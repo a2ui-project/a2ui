@@ -6,7 +6,7 @@ something the next run should know.
 ## Opening the draft PR
 
 A PR cannot be opened without a commit, so the first commit on the branch is
-the skeleton of the central README, `samples/simple_chat/generated/README.md`:
+the skeleton of the central README, `samples/simple_chat/a2ui/README.md`:
 the table of examples with empty cells and an empty `TODO` section per
 example. The run fills it in later, so no temporary change is left behind.
 Open the PR with `gh pr create --draft`, and put the PR link into the README

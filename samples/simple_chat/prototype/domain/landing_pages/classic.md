@@ -39,4 +39,4 @@ and a drain in about an hour.
 
 $699. [Add to Cart]
 
-Self-link: https://github.com/a2ui-project/a2ui/blob/1257e213288b3615121a8a7edcb2b05e886c620f/samples/simple_chat/text_only/domain/landing_pages/classic.md
+Self-link: https://github.com/a2ui-project/a2ui/blob/main/samples/simple_chat/prototype/domain/landing_pages/classic.md

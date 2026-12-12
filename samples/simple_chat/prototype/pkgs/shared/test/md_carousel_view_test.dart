@@ -18,9 +18,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_ui/shared_ui.dart';
 
 void main() {
-  Map<String, String> cards(int count) => {
-    for (int i = 0; i < count; i++) 'Model $i': 'Card **$i**.',
-  };
+  List<MdCarouselItem> cards(int count) => [
+    for (int i = 0; i < count; i++)
+      (title: 'Model $i', markdown: 'Card **$i**.'),
+  ];
 
   Future<void> pumpCarousel(WidgetTester tester, int count) async {
     await tester.pumpWidget(
@@ -69,5 +70,26 @@ void main() {
     await pumpCarousel(tester, 1);
     await pumpCarousel(tester, 6);
     expect(shown(tester, 'Scroll right'), isTrue);
+  });
+
+  testWidgets('keeps cards with the same title, in order', (tester) async {
+    final List<MdCarouselItem> selected = [];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MdCarouselView(
+            items: const [
+              (title: 'Mini', markdown: 'First.'),
+              (title: 'Mini', markdown: 'Second.'),
+            ],
+            onSelect: selected.add,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Mini'), findsNWidgets(2));
+    await tester.tap(find.text('Select').last);
+    expect(selected, [(title: 'Mini', markdown: 'Second.')]);
   });
 }

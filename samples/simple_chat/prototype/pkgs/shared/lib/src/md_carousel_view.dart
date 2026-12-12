@@ -17,6 +17,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'open_link.dart';
 
+/// One card of a [MdCarouselView]: the [title] shown at its top and the
+/// [markdown] rendered below it.
+typedef MdCarouselItem = ({String title, String markdown});
+
 /// A horizontally scrolling list of markdown texts, each with a 'Select'
 /// button.
 ///
@@ -26,17 +30,11 @@ import 'open_link.dart';
 class MdCarouselView extends StatefulWidget {
   const MdCarouselView({super.key, required this.items, this.onSelect});
 
-  /// The cards to show: each key is the name shown at the top of a card, each
-  /// value is the markdown rendered below it. Iteration order is the order the
-  /// cards appear in, so pass a map that preserves insertion order (the
-  /// default for map literals).
-  ///
-  /// Names double as the identity of a card, so two cards cannot share one.
-  final Map<String, String> items;
+  /// The cards to show, in order.
+  final List<MdCarouselItem> items;
 
-  /// Called with the name and value of the card whose 'Select' button the user
-  /// pressed.
-  final void Function(String title, String value)? onSelect;
+  /// Called with the card whose 'Select' button the user pressed.
+  final void Function(MdCarouselItem item)? onSelect;
 
   /// Tall enough for a few lines of markdown above the button.
   static const double _carouselHeight = 280.0;
@@ -114,11 +112,6 @@ class _MdCarouselViewState extends State<MdCarouselView> {
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
 
-    // `items.keys` and `items.values` are lazy iterables with no `[]`, so the
-    // entries are materialized once instead of walked per card.
-    final List<MapEntry<String, String>> entries = widget.items.entries
-        .toList();
-
     return SizedBox(
       height: MdCarouselView._carouselHeight,
       child: Stack(
@@ -135,19 +128,19 @@ class _MdCarouselViewState extends State<MdCarouselView> {
               controller: _controller,
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(vertical: 4.0),
-              itemCount: entries.length,
+              itemCount: widget.items.length,
               separatorBuilder: (context, index) =>
                   const SizedBox(width: MdCarouselView._cardSpacing),
               itemBuilder: (context, index) {
-                final MapEntry<String, String> entry = entries[index];
+                final MdCarouselItem item = widget.items[index];
                 return SizedBox(
                   width: MdCarouselView._cardWidth,
                   child: _MdCarouselCard(
-                    name: entry.key,
-                    markdown: entry.value,
+                    title: item.title,
+                    markdown: item.markdown,
                     onSelect: widget.onSelect == null
                         ? null
-                        : () => widget.onSelect!(entry.key, entry.value),
+                        : () => widget.onSelect!(item),
                   ),
                 );
               },
@@ -220,13 +213,13 @@ class _ScrollArrow extends StatelessWidget {
 /// A single card in a [MdCarouselView].
 class _MdCarouselCard extends StatelessWidget {
   const _MdCarouselCard({
-    required this.name,
+    required this.title,
     required this.markdown,
     this.onSelect,
   });
 
   /// Shown at the top of the card, above the markdown.
-  final String name;
+  final String title;
 
   final String markdown;
   final VoidCallback? onSelect;
@@ -241,16 +234,16 @@ class _MdCarouselCard extends StatelessWidget {
       elevation: 4,
       child: Padding(
         padding: const EdgeInsets.all(16.0),
-        // Makes the name and the markdown selectable without replacing either
+        // Makes the title and the markdown selectable without replacing either
         // with a `SelectableText`, which has no `overflow` and so would cost
-        // the name its ellipsis, and without `MarkdownBody.selectable`, which
+        // the title its ellipsis, and without `MarkdownBody.selectable`, which
         // takes over the gestures that `onTapLink` needs.
         child: SelectionArea(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                name,
+                title,
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),

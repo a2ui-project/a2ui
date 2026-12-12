@@ -1,7 +1,7 @@
 # Generating the A2UI examples
 
 This document explains how an agent generates the A2UI examples under
-[generated](./generated/) from the [text-only prototype](./prototype/README.md).
+[a2ui](./a2ui/) from the [text-only prototype](./prototype/README.md).
 The [a2ui-refresh-samples](../../.agents/skills/a2ui-refresh-samples/SKILL.md)
 skill does the work this document describes.
 
@@ -17,7 +17,7 @@ language, without blank lines, comments, configuration and lockfiles.
 The generated examples are delivered as a pull request named 'Refresh samples'
 for this repository, that:
 
-1. Refreshes the content of the folder `generated`.
+1. Refreshes the content of the folder `a2ui`.
 2. Makes sure [launch.json](../../.vscode/launch.json) contains a configuration
    to run every A2UI app in this folder.
 3. Links the issues that were created to report the problems noticed in the
@@ -25,7 +25,7 @@ for this repository, that:
 4. Links a video demo of each generated A2UI application, posted as a comment
    on the PR.
 5. Links the previous auto-generated PR and all other PRs that changed the
-   content of the directory `generated`.
+   content of the directory `a2ui`.
 6. Contains a table that compares the A2UI complexity of each example with the
    number from the previous PR.
 
@@ -49,7 +49,7 @@ Each technology directory should contain:
 
 ## Central README
 
-The README.md in the directory `generated` should contain:
+The README.md in the directory `a2ui` should contain:
 
 1. A link to the pull request that generated the examples.
 2. A list of the examples, with the following information for each:
@@ -75,7 +75,7 @@ repository, except previous versions of the generated examples.
 ## Steps and quality of the generated examples
 
 1. Create a draft PR named 'Refresh samples'. Its first commit is the
-   skeleton of the central README, `samples/simple_chat/generated/README.md`
+   skeleton of the central README, `samples/simple_chat/a2ui/README.md`
    (a PR cannot be opened without a commit).
 2. If the language differs, create packages `shared` and `text_only` in the
    needed language(s). It is fine to reuse them if they already exist.
@@ -94,7 +94,9 @@ repository, except previous versions of the generated examples.
    2. The samples should use the express format, not JSON.
    3. The samples should use the protocol version marked `current` in
       [specification/versions.json](../../specification/versions.json).
-   4. A2UI complexity should not increase significantly.
+   4. A2UI complexity should not increase significantly: an increase over
+      the previous PR of more than 15% or more than 50 lines is flagged in
+      the PR description for human review.
 5. In addition, use common sense to detect issues of the A2UI SDKs or the
    protocol specification that lowered the quality of the examples, or made
    it hard to create examples of good quality.

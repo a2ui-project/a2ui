@@ -2,7 +2,7 @@
 name: a2ui-refresh-samples
 description: >
   Creates the pull request that refreshes the auto-generated A2UI examples
-  under samples/simple_chat/generated: generates them from the text-only
+  under samples/simple_chat/a2ui: generates them from the text-only
   prototype, records a video of each, files issues for the problems found,
   and reports the A2UI complexity. Use when asked to refresh, regenerate or
   add the generated samples.
