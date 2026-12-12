@@ -28,6 +28,23 @@ efficiently, by adding details to `implementation_details.md`, and maybe
 adding other relevant documentation or scripts. If working in an IDE, just
 change the skill; otherwise create a PR.
 
+## Issues and the PR
+
+Every file mentioned in an issue, in the PR description or in a comment is a
+link to that file on GitHub, so the reader can open it with one click. Keep
+the path as the link text:
+
+```markdown
+[dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart](https://github.com/a2ui-project/a2ui/blob/main/dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart)
+```
+
+Link SDK and documentation files on `main`. Link the generated examples and
+other files that only exist on the PR's branch on that branch, so that the
+link works before the PR is merged:
+`https://github.com/a2ui-project/a2ui/blob/refresh-samples/<path>`. Add
+`#L<n>` or `#L<n>-L<m>` when a line matters. A bare path in backticks is only
+for a file that does not exist yet.
+
 ## Videos
 
 Record a video of each refreshed app with the
