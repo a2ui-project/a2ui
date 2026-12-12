@@ -33,6 +33,7 @@ _MESSAGE_PROCESSOR_SCALING = "test_message_processor_scaling_conformance.py"
 _MULTI_CATALOG = "test_multi_catalog_conformance.py"
 _NODE_RESOLUTION = "test_node_resolution_conformance.py"
 _RPC = "test_rpc_conformance.py"
+_URL_SECURITY_POLICY = "test_url_security_policy_conformance.py"
 _VALIDATOR = "test_validator_conformance.py"
 
 
@@ -61,6 +62,10 @@ ACTION_OWNERS: dict[str, str] = {
     "route_agent_function": _AGENT_FUNCTION_ROUTING,
     "select_catalog": _MULTI_CATALOG,
     "to_json": _CATALOG,
+    "url_policy_check": _URL_SECURITY_POLICY,
+    "url_policy_entries": _URL_SECURITY_POLICY,
+    "url_policy_resolution": _URL_SECURITY_POLICY,
+    "url_redact": _URL_SECURITY_POLICY,
     "validate": _VALIDATOR,
     "validate_common_type": _COMMON_TYPES,
     "validation_schema": _CATALOG,
@@ -97,7 +102,6 @@ UNRUNNABLE_SUITES: dict[str, str] = {
         " (Lit, React, Angular, Flutter, SwiftUI), which the core library"
         " does not have; the framework adapter harnesses run them."
     ),
-    "core/url_security_policy.yaml": "URL security policy not implemented yet (#4045)",
 }
 
 

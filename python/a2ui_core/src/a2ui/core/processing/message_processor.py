@@ -100,6 +100,13 @@ from .operations import (
 
 from ..rpc import CallOptions, OutboundListener, RpcHandler
 from ..resolution.data_context import DataContext
+from ..security._basic_catalog_url_properties import BASIC_CATALOG_IDS
+from ..security.url_security_policy import (
+    DEFAULT_URL_SECURITY_POLICY,
+    UrlCheckInfo,
+    UrlSecurityPolicy,
+    apply_url_security_policy,
+)
 
 PendingAgentCallCallback = Callable[[Any, Optional[dict[str, Any]]], None]
 
@@ -120,6 +127,10 @@ class MessageProcessorOptions:
         report_errors_only: When True, process_messages suppresses raising A2uiError after reporting.
         max_agent_call_cache_entries: The most settled agent function call
             answers each surface keeps (evicting the oldest first).
+        url_security_policy: Decides which URLs components and functions may
+            load, open, or embed on every surface this processor creates.
+            Defaults to `PermissiveUrlSecurityPolicy`, which applies only the
+            built-in baseline checks.
     """
 
     validation_config: ValidationConfig | None = None
@@ -128,6 +139,7 @@ class MessageProcessorOptions:
     error_handler: Callable[[dict[str, Any]], None] | None = None
     report_errors_only: bool = False
     max_agent_call_cache_entries: int = 256
+    url_security_policy: UrlSecurityPolicy | None = None
 
 
 @dataclass
@@ -240,10 +252,16 @@ class MessageProcessor:
         self.max_agent_call_cache_entries = _check_max_agent_call_cache_entries(
             opts.max_agent_call_cache_entries
         )
+        self.url_security_policy: UrlSecurityPolicy = (
+            opts.url_security_policy
+            if opts.url_security_policy is not None
+            else DEFAULT_URL_SECURITY_POLICY
+        )
         self.rpc = RpcHandler(
             catalogs=_ReadOnlyCatalogSequence(self._catalogs),
             outbound_listener=opts.outbound_listener,
             default_timeout_ms=opts.default_timeout_ms,
+            url_security_policy=self.url_security_policy,
         )
         self.model.on_surface_deleted.subscribe(self.rpc.cancel_surface_calls)
         if action_handler:
@@ -747,6 +765,7 @@ class MessageProcessor:
             default_catalog=target_catalog,
             available_catalogs=available_catalogs,
             max_agent_call_cache_entries=self.max_agent_call_cache_entries,
+            url_security_policy=self.url_security_policy,
         )
         return DataContext(surface=fallback_surface, path="/")
 
@@ -845,6 +864,9 @@ class MessageProcessor:
             self._validate_surface_theme(
                 surface_id, surface_catalog, theme, validation_config
             )
+        theme, blocked_icon_url = self._sanitize_theme_icon_url(
+            theme, surface_catalog, surface_id
+        )
 
         surface_proto_ver = getattr(surface_catalog, "protocol_version", None) or (
             to_protocol_version(msg_version)
@@ -882,6 +904,7 @@ class MessageProcessor:
             protocol_version=surface_proto_ver,
             metadata=op.metadata,
             max_agent_call_cache_entries=self.max_agent_call_cache_entries,
+            url_security_policy=self.url_security_policy,
         )
         if op.root:
             new_surface.root_id = op.root
@@ -897,6 +920,17 @@ class MessageProcessor:
                 new_surface, _version_label(surface_proto_ver)
             )
         self.model.add_surface(new_surface)
+        if blocked_icon_url is not None:
+            # Reports the blocked URL on the new surface's warning stream.
+            new_surface._report_blocked_url(  # pylint: disable=protected-access
+                blocked_icon_url,
+                "media",
+                UrlCheckInfo(
+                    surface_id=surface_id,
+                    catalog_id=getattr(surface_catalog, "catalog_id", None),
+                    property_name="theme.iconUrl",
+                ),
+            )
 
         try:
             if op.data_model is not None:
@@ -1358,6 +1392,56 @@ class MessageProcessor:
                 path=first_path,
                 surface_id=surface.id,
             )
+
+    def _sanitize_theme_icon_url(
+        self, theme: Any, surface_catalog: Any, surface_id: str
+    ) -> tuple[Any, str | None]:
+        """Passes the basic catalog theme's `iconUrl` through the URL policy.
+
+        A blocked URL is removed from the theme and returned for reporting,
+        and a rewritten one (for example, through a media proxy) replaces the
+        original.
+
+        Returns:
+            The theme to use, and the blocked `iconUrl`, if any.
+        """
+        catalog_id = getattr(surface_catalog, "catalog_id", None)
+        if not isinstance(theme, dict):
+            return theme, None
+        theme_schema = getattr(
+            surface_catalog, "resolved_theme_schema", None
+        ) or getattr(surface_catalog, "theme_schema", None)
+        theme_props = (
+            theme_schema.get("properties") if isinstance(theme_schema, dict) else None
+        )
+        icon_prop = (
+            theme_props.get("iconUrl") if isinstance(theme_props, dict) else None
+        )
+        icon_url_context: Any = None
+        if isinstance(icon_prop, dict):
+            icon_url_context = icon_prop.get("x-a2ui-url-context") or "media"
+        elif catalog_id in BASIC_CATALOG_IDS:
+            icon_url_context = "media"
+        if not icon_url_context or icon_url_context == "none":
+            return theme, None
+        icon_url = theme.get("iconUrl")
+        if not isinstance(icon_url, str):
+            return theme, None
+        allowed = apply_url_security_policy(
+            self.url_security_policy,
+            icon_url,
+            icon_url_context,
+            UrlCheckInfo(
+                surface_id=surface_id,
+                catalog_id=catalog_id,
+                property_name="theme.iconUrl",
+            ),
+        )
+        if allowed == icon_url:
+            return theme, None
+        if allowed is None:
+            return {k: v for k, v in theme.items() if k != "iconUrl"}, icon_url
+        return {**theme, "iconUrl": allowed}, None
 
     def _validate_surface_theme(
         self,
