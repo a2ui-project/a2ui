@@ -29,7 +29,7 @@ A catalog marks a component property that holds a URL with the `x-a2ui-url-conte
 }
 ```
 
-The allowed values are `media`, `navigation`, `embed`, and `none`. `none` marks a property whose name looks like a URL but whose value isn't one (for example a `urlLabel` text), so tooling that looks for unmarked URL properties can skip it.
+The allowed values are `media`, `navigation`, `embed`, and `none`. Catalog loading rejects any other value for `x-a2ui-url-context` (such as `"Media"`), so a typo can never leave a property unchecked. `none` marks a property whose name looks like a URL but whose value isn't one (for example a `urlLabel` text), so tooling that looks for unmarked URL properties can skip it. When a property combines multiple schemas via `$ref`, `allOf`, `oneOf`, or `anyOf`, the strictest declared context applies (`embed` > `navigation` > `media` > `none`), and recursive `#/$defs/` cycles are guarded so resolution always terminates. Derived catalogs (such as `Catalog.derive()` on a basic catalog) retain the basic catalog's built-in URL marks.
 
 The keyword is part of how catalogs are written, not part of the messages an agent sends:
 
@@ -37,7 +37,7 @@ The keyword is part of how catalogs are written, not part of the messages an age
 2. Agents never send it, and their payloads don't change.
 3. JSON Schema validators ignore keywords that start with `x-`, so an SDK that doesn't know the keyword still accepts the catalog. It just doesn't apply the policy to that property.
 
-The keyword can mark a string property, a string-list property (such as `DynamicStringList`, where each element is checked and a blocked element resolves to `null` at its index), or a property nested inside objects, arrays (`items`), maps (`additionalProperties`), `allOf`/`oneOf`/`anyOf` branches, and local `#/$defs/` references. Non-string resolved values on a marked property are left unchanged unless a list property contains strings to check. The published basic catalogs don't carry the keyword yet. Until they do, each SDK treats the basic catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and `AudioPlayer.url` as `media` through a built-in list.
+The keyword can mark a string property, a string-list property (such as `DynamicStringList`, where each string element is checked and a blocked element resolves to `null` at its index), or a property nested inside objects, arrays (`items`), maps (`additionalProperties`), `allOf`/`oneOf`/`anyOf` branches, and local `#/$defs/` references. Non-string resolved values (other than lists of strings) are left unchanged so union properties combining a marked URL string with a non-string variant keep their non-string values; components accepting a marked string property must ignore non-string values rather than coercing them to strings. The published basic catalogs don't carry the keyword yet. Until they do, each SDK treats the basic catalog's `Image.url`, `Video.url`, `Video.posterUrl`, and `AudioPlayer.url` as `media` through a built-in list.
 
 ## The baseline
 
@@ -50,7 +50,7 @@ The baseline blocks a URL that:
 3. Contains a backslash anywhere. Browsers read `\` as `/`, so `/\evil.example` reaches another host.
 4. Uses `http:` or `https:` without `//` followed by a non-empty host (such as `https:evil.example` or `https:///evil.example`), or includes userinfo (`@` in the authority, such as `https://user:pass@example.com` or `https://good.example@evil.example`).
 5. Starts with `//` (a protocol-relative URL, which reaches another host).
-6. Uses `http:` or `https:` with a host that is invalid after percent-decoding (malformed `%` escapes, ASCII controls, whitespace, or forbidden host characters such as `/`, `\`, `?`, `#`, `@`, `:`, `[`, `]` outside a valid RFC 4291 IPv6 literal without a zone ID), has empty labels (such as `.example.com`, `a..b`, or `example.com..`), has an invalid port (ports must be ASCII digits `0` to `65535` without leading zeros except `0`), or has a last label (after dropping at most one trailing dot) that is a number (ASCII digits, `0x`/`0X` alone, or `0x`/`0X` followed by hex digits), unless the host is a dotted-decimal IPv4 address with four parts from 0 to 255 and no leading zeros. IPv4-mapped IPv6 addresses compare and redact in canonical RFC 5952 form and do not match bare IPv4 entries.
+6. Uses `http:` or `https:` with a host that is not either (a) a literal, unencoded RFC 4291 IPv6 address in `[...]` without a zone ID (so percent-encoded brackets such as `https://%5B::1%5D/` and zoned literals such as `[fe80::1%25eth0]` are rejected), or (b) a hostname that, after percent-decoding, has no malformed `%` escapes, no ASCII controls or whitespace, none of the WHATWG forbidden host characters (` `, `#`, `%`, `/`, `:`, `<`, `>`, `?`, `@`, `[`, `\`, `]`, `^`, `|`), no empty labels (such as `.example.com`, `a..b`, or `example.com..`), and no numeric last label (after dropping at most one trailing dot: ASCII digits, `0x`/`0X` alone, or `0x`/`0X` followed by hex digits) unless it is a dotted-decimal IPv4 address with four parts from 0 to 255 and no leading zeros; or has an invalid port (an empty port such as `https://example.com:/`, non-ASCII-digit port, leading-zero port such as `:0443` except `:0`, or port above `65535`). IPv4-mapped IPv6 addresses compare and redact in WHATWG hex form (`[::ffff:7f00:1]`) and do not match bare IPv4 entries.
 7. Uses `http:` or `https:` with a host that contains a non-ASCII character after percent-decoding, such as `faß.de` or `１２７.１`. Browsers convert such hosts with IDNA rules that SDK URL parsers don't all follow, and some of them (fullwidth digits and dots, soft hyphens) become numeric IPv4 hosts. Write the punycode form (`xn--fa-hia.de`) instead.
 
 Scheme names compare without regard to case. A URL without a scheme (a scheme is letters, digits, `+`, `-`, or `.`, starting with a letter and followed by `:`) is relative. What passes depends on the context:
@@ -61,7 +61,7 @@ Scheme names compare without regard to case. A URL without a scheme (a scheme is
 | `navigation` | `http(s)` URLs with a host; `mailto:`; `tel:`; relative URLs                                                                                                                                                                                                                                      |
 | `embed`      | `http(s)` URLs with a host                                                                                                                                                                                                                                                                        |
 
-Everything else is blocked, including `javascript:`, `vbscript:`, `file:`, `blob:`, and `data:` URLs outside `media`. SVG `data:` URLs are blocked by default because SVG can carry script and links.
+Everything else is blocked, including `javascript:`, `vbscript:`, `file:`, `blob:`, and `data:` URLs outside `media`. SVG `data:` URLs are blocked by default because SVG can carry script and links. Note that `catalogs/basic/v1/catalog.json` currently constrains literal `openUrl.args.url` to `format: "uri"`; relaxing it to `format: "uri-reference"` for literal relative URLs is planned alongside the `x-a2ui-url-context` catalog update.
 
 An allowed URL is returned exactly as written. The policy doesn't trim, normalize, or re-serialize it.
 
@@ -69,7 +69,7 @@ An allowed URL is returned exactly as written. The policy doesn't trim, normaliz
 
 Each core SDK provides two ready-made policies.
 
-The permissive policy is the default. It allows every URL the baseline allows. Its one option, `allowedMediaDataTypes`, accepts an allowlist of additional `data:` media types (such as `image/svg+xml`) for `media`, matched case-insensitively without parameters.
+The permissive policy is the default. It allows every URL the baseline allows. Its one option, `allowedMediaDataTypes`, opts into specific additional `data:` media types (such as `image/svg+xml`) in the `media` context, matched case-insensitively without parameters; hosts should only list media types safe to render in passive media elements and avoid active document types such as `text/html`.
 
 The allowlist policy adds a host list per context, defaults to HTTPS-only and fail-closed for omitted contexts, and accepts `allowedMediaDataTypes` too:
 
@@ -91,7 +91,7 @@ The order for every URL is: baseline, then the policy (host check, then rewrite)
 
 ## How SDKs apply the policy
 
-1. The host app sets one policy on the message processor. Every surface the processor creates uses it, and leaving it unset means the permissive policy (kept as the default for backward compatibility with existing renderers; hosts must configure an allowlist policy to block arbitrary-host exfiltration).
+1. The host app sets one policy on the message processor. Every surface the processor creates uses it (across v0.9, v0.9.1, and v1.0 surfaces), and leaving it unset means the permissive policy (kept as the default for backward compatibility with existing renderers; hosts must configure an allowlist policy to block arbitrary-host exfiltration).
 2. When the resolver resolves a property marked with `x-a2ui-url-context`, it passes the final value through the policy before the component sees it. Values built from data bindings or `formatString` are checked after they resolve, and checked again whenever they change.
 3. A blocked URL resolves to no value (or `null` at that element's index inside a string list). Components show their empty state without making a request. The policy never substitutes a placeholder such as `about:blank`.
 4. A URL is checked once. A value the resolver already checked isn't checked again by component code, so a rewritten URL that points at a proxy doesn't need the proxy's host on the list.
@@ -100,11 +100,11 @@ The order for every URL is: baseline, then the policy (host check, then rewrite)
 
 ## Reporting blocked URLs
 
-A blocked URL produces a `URL_BLOCKED` diagnostic on the surface error/warning channel (or, for `openUrl`, a `URL_BLOCKED` error) that never carries the URL itself, only a redacted form:
+A blocked URL produces a local-only `URL_BLOCKED` diagnostic on the surface warning channel (not sent outbound to the agent), or for `openUrl` a `URL_BLOCKED` error, that never carries the URL itself, only a redacted form:
 
-1. An `http(s)` URL with no unsafe characters whose host and optional numeric port (`0` to `65535`) pass the baseline checks redacts to lowercase `scheme://host[:port]`. The host is written as the allowlist compares it: percent-decoded, lowercase, with one trailing dot dropped, and IPv6 addresses in compressed form. A default port (`80` for `http`, `443` for `https`) is left out.
+1. An `http(s)` URL with no unsafe characters (baseline items 2 and 3, anywhere in the URL) that starts with `scheme://`, has no `@` userinfo in the authority, and whose host and optional numeric port (`0` to `65535`, without empty or leading-zero ports) pass the baseline checks redacts to lowercase `scheme://host[:port]`. The host is written as the allowlist compares it: percent-decoded, lowercase, with one trailing dot dropped, and IPv6 addresses in compressed form (IPv4-mapped IPv6 in WHATWG hex form). A default port (`80` for `http`, `443` for `https`) is left out.
 2. Any other `http(s)` URL redacts to its lowercase scheme alone (`http:` or `https:`).
-3. A `data:` URL with a `,` and a valid `type/subtype` before the first `;` or `,` (with no unsafe characters) redacts to lowercase `data:type/subtype`; any other `data:` URL redacts to `data:`. Other schemes redact to lowercase `scheme:`, and any input without a leading scheme (including empty strings, `//...`, or inputs with leading whitespace) redacts to `relative`.
+3. A `data:` URL with no unsafe characters anywhere in the URL, containing `,`, and starting with a valid RFC 9110 `type/subtype` token pair terminated by `;` or `,` redacts to lowercase `data:type/subtype`; any other `data:` URL redacts to `data:`. Other schemes redact to lowercase `scheme:`, and any input without a leading scheme (including empty strings, `//...`, or inputs with leading whitespace) redacts to `relative`.
 
 Userinfo, path, query, fragment, and `data:` payloads never appear in a report.
 
@@ -112,3 +112,4 @@ Userinfo, path, query, fragment, and `data:` payloads never appear in a report.
 
 1. Data sent back to the agent the app already talks to (actions, data model sync, agent function calls).
 2. URLs a component fetches without going through a property or the policy, such as a third-party SDK that loads its own resources. A platform Content Security Policy is the backstop for those.
+3. Disabling hostless baseline schemes (`mailto:`, `tel:`, `data:`) in `AllowlistUrlSecurityPolicy`. Host lists govern network hosts; hosts that want to disable `mailto:`, `tel:`, or `data:` completely can wrap `AllowlistUrlSecurityPolicy` in a custom `UrlSecurityPolicy`.
