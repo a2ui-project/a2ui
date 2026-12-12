@@ -17,6 +17,18 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'open_link.dart';
 
+/// Whether the user interrupted an answer, and whether it can still resume.
+enum Interruption {
+  /// The answer is not interrupted.
+  none,
+
+  /// The user paused the answer, and can still resume it.
+  paused,
+
+  /// The user stopped the answer for good.
+  stopped,
+}
+
 /// One message of a chat, in a rounded bubble.
 ///
 /// A message from the user sits on the right and shows its text as typed. A
@@ -28,8 +40,7 @@ class MessageBubble extends StatelessWidget {
     super.key,
     required this.text,
     required this.isUser,
-    this.interrupted = false,
-    this.isPaused = false,
+    this.interruption = Interruption.none,
   });
 
   final String text;
@@ -37,11 +48,8 @@ class MessageBubble extends StatelessWidget {
   /// Whether the user wrote this message, rather than the model.
   final bool isUser;
 
-  /// Whether the user paused this answer before it was finished.
-  final bool interrupted;
-
-  /// Whether this interrupted answer can still be resumed.
-  final bool isPaused;
+  /// Whether the user interrupted this answer before it was finished.
+  final Interruption interruption;
 
   @override
   Widget build(BuildContext context) {
@@ -83,11 +91,11 @@ class MessageBubble extends StatelessWidget {
                   ),
                 ),
               ),
-            if (interrupted)
+            if (interruption != Interruption.none)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  isPaused ? 'Paused' : 'Stopped',
+                  interruption == Interruption.paused ? 'Paused' : 'Stopped',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

@@ -40,6 +40,7 @@ import {
   type CheckableResolvedProps,
   hasValidationErrors,
   HostAccessibility,
+  isNodeAtLeastV10,
   type ResolvedAccessibilityAttributes,
   resolveAccessibilityProps,
 } from './host_accessibility.js';
@@ -535,7 +536,8 @@ export abstract class A2uiLitElement<
     super.updated(changedProperties);
     dispatchA2uiElementConnected(this);
     const props = this.controller?.props as CheckableResolvedProps | undefined;
-    this.applyAccessibilityAttributes(resolveAccessibilityProps(props), props);
+    const atLeastV10 = isNodeAtLeastV10(this.node, this.context);
+    this.applyAccessibilityAttributes(resolveAccessibilityProps(props, atLeastV10), props);
   }
 }
 

@@ -14,11 +14,11 @@
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:plugin_platform_interface/plugin_platform_interface.dart';
-import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'package:shared_ui/shared_ui.dart';
+
+import 'fake_url_launcher.dart';
 
 void main() {
   Future<void> pumpBubble(WidgetTester tester, MessageBubble bubble) =>
@@ -47,7 +47,7 @@ void main() {
   });
 
   testWidgets('opens a link that is tapped in a model message', (tester) async {
-    final launcher = _FakeUrlLauncher();
+    final launcher = FakeUrlLauncher();
     UrlLauncherPlatform.instance = launcher;
     await pumpBubble(
       tester,
@@ -71,15 +71,18 @@ void main() {
       const MessageBubble(
         text: 'Partial',
         isUser: false,
-        interrupted: true,
-        isPaused: true,
+        interruption: Interruption.paused,
       ),
     );
     expect(find.text('Paused'), findsOneWidget);
 
     await pumpBubble(
       tester,
-      const MessageBubble(text: 'Partial', isUser: false, interrupted: true),
+      const MessageBubble(
+        text: 'Partial',
+        isUser: false,
+        interruption: Interruption.stopped,
+      ),
     );
     expect(find.text('Stopped'), findsOneWidget);
   });
@@ -97,22 +100,4 @@ void main() {
 
     expect(find.text('Just Shining Eco'), findsOneWidget);
   });
-}
-
-/// Records the URLs that `url_launcher` is asked to open.
-class _FakeUrlLauncher extends UrlLauncherPlatform
-    with MockPlatformInterfaceMixin {
-  final List<String> launched = [];
-
-  @override
-  LinkDelegate? get linkDelegate => null;
-
-  @override
-  Future<bool> canLaunch(String url) async => true;
-
-  @override
-  Future<bool> launchUrl(String url, LaunchOptions options) async {
-    launched.add(url);
-    return true;
-  }
 }

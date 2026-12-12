@@ -58,6 +58,7 @@ describe('A2uiRendererService', () => {
 
   it('should be created', () => {
     expect(service).toBeTruthy();
+    expect(service.useUniversalComponents).toBeTrue();
   });
 
   describe('initialization', () => {
@@ -133,7 +134,10 @@ describe('A2uiRendererService', () => {
       TestBed.configureTestingModule({
         providers: [
           A2uiRendererService,
-          {provide: A2UI_RENDERER_CONFIG, useValue: {catalogs: [mockCatalog]}},
+          {
+            provide: A2UI_RENDERER_CONFIG,
+            useValue: {catalogs: [mockCatalog], useUniversalComponents: false},
+          },
           {provide: MarkdownRenderer, useValue: {render: async () => '<p>rendered</p>'}},
         ],
       });
@@ -192,6 +196,7 @@ describe('provideA2Ui', () => {
 
     const service = TestBed.inject(A2uiRendererService);
     expect(service).toBeTruthy();
+    expect(service.useUniversalComponents).toBeTrue();
   });
 
   it('should support providing the configuration via a factory function', () => {
@@ -207,6 +212,7 @@ describe('provideA2Ui', () => {
 
     const service = TestBed.inject(A2uiRendererService);
     expect(service).toBeTruthy();
+    expect(service.useUniversalComponents).toBeTrue();
   });
 
   it('should provide BasicCatalog in configuration', () => {
@@ -239,7 +245,7 @@ describe('provideA2Ui', () => {
     TestBed.configureTestingModule({
       providers: [provideA2Ui({catalogs: [basicCat], useUniversalComponents: false})],
     });
-    TestBed.inject(A2uiRendererService);
+    expect(TestBed.inject(A2uiRendererService).useUniversalComponents).toBeFalse();
     expect(basicCat.components.size).toBeGreaterThan(1);
     for (const comp of basicCat.components.values()) {
       expect(comp.component).toEqual(jasmine.any(Function));

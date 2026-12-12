@@ -17,16 +17,18 @@ import 'package:url_launcher/url_launcher.dart';
 
 final Logger _logger = Logger('openLink');
 
-/// Opens [href] with the platform's default handler.
+/// Opens [href], a web link, with the platform's default handler.
 ///
 /// A link that cannot be parsed or opened is logged and dropped: tapping a
-/// broken link should do nothing, not tear down the widget it sits in.
+/// broken link should do nothing, not tear down the widget it sits in. Links
+/// come from Markdown the model writes, where the text can hide the target,
+/// so only `http` and `https` links open: not local files or other apps.
 Future<void> openLink(String? href) async {
   if (href == null || href.isEmpty) return;
 
   final Uri? url = Uri.tryParse(href);
-  if (url == null) {
-    _logger.warning('Ignoring a markdown link that is not a URL: $href');
+  if (url == null || !(url.isScheme('https') || url.isScheme('http'))) {
+    _logger.warning('Ignoring a markdown link that is not a web URL: $href');
     return;
   }
 

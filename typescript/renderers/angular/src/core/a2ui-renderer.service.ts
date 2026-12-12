@@ -50,10 +50,10 @@ export interface RendererConfiguration {
   /** The catalogs containing the available components and functions. */
   catalogs: AngularCatalog[];
   /**
-   * When true, `ComponentHostComponent` mounts catalog entries backed by a universal Web Component
-   * (plain `WebComponentImplementation` entries, and `createComponentImplementation` entries whose
-   * `componentApi` is a universal Web Component such as `@a2ui/web_core`'s basic catalog) as W3C
-   * Custom Elements. When false (default), dual entries render as native Angular components.
+   * When true (default), `ComponentHostComponent` mounts catalog entries backed by a universal
+   * Web Component (plain `WebComponentImplementation` entries, and `createComponentImplementation`
+   * entries whose `componentApi` is a universal Web Component such as `@a2ui/web_core`'s basic
+   * catalog) as W3C Custom Elements. When false, dual entries render as native Angular components.
    *
    * Angular-backed entries wrapped with `toWebComponent` (`<a2ui-ng-*>`) always mount natively via
    * `NgComponentOutlet` at `ComponentHostComponent`. Children of a universal container component
@@ -120,7 +120,7 @@ export class A2uiRendererService implements OnDestroy {
   private _catalogs: AngularCatalog[] = [];
   private readonly _injector = inject(Injector);
   private readonly _config = inject(A2UI_RENDERER_CONFIG, {optional: true});
-  private readonly _useUniversalComponents = this._config?.useUniversalComponents ?? false;
+  private readonly _useUniversalComponents = this._config?.useUniversalComponents ?? true;
 
   constructor() {
     initializeAngularReactivity(this._injector.get(EnvironmentInjector));

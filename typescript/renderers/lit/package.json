@@ -53,6 +53,7 @@
     "build:tsc": "wireit",
     "dev": "yarn serve --watch",
     "test": "wireit",
+    "test:ci": "wireit",
     "test:unit": "wireit",
     "test:integration": "wireit",
     "demo": "yarn workspace @a2ui/lit-explorer dev",
@@ -65,7 +66,12 @@
   "wireit": {
     "test": {
       "dependencies": [
-        "test:unit",
+        "test:unit"
+      ]
+    },
+    "test:ci": {
+      "dependencies": [
+        "test",
         "test:integration"
       ]
     },
@@ -76,7 +82,10 @@
       ]
     },
     "test:integration": {
-      "command": "yarn workspace @a2ui/lit-explorer test:ci"
+      "command": "yarn workspace @a2ui/lit-explorer test:ci",
+      "dependencies": [
+        "build"
+      ]
     },
     "build": {
       "dependencies": [

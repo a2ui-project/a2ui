@@ -1065,3 +1065,150 @@
                     key: "k"
       expect_error:
         category: "ValidationError"
+
+# --- RendererState.commit and surfaceCatalogs ---
+
+- name: test_renderer_state_commit_returns_touched_and_tracks_surface_catalogs
+  description: Committing multi-surface payloads returns touched surface IDs in first-seen order, tracks default catalog IDs in surfaceCatalogs, and removes deleted surfaces from surfaceCatalogs.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s2"
+            catalogId: "conformance/simplified"
+            components:
+              - id: "root"
+                component: "Text"
+                text: "Second"
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s1"
+            catalogId: "conformance/simplified"
+            components:
+              - id: "root"
+                component: "Text"
+                text: "First"
+        - version: "1.0"
+          updateDataModel:
+            surfaceId: "s2"
+            path: "/note"
+            value: "updated"
+      expect_touched: ["s2", "s1"]
+      expect_surface_catalogs:
+        s1: "conformance/simplified"
+        s2: "conformance/simplified"
+    - payload:
+        - version: "1.0"
+          deleteSurface:
+            surfaceId: "s2"
+      expect_touched: ["s2"]
+      expect_surface_catalogs:
+        s1: "conformance/simplified"
+    - payload:
+        - version: "1.0"
+          deleteSurface:
+            surfaceId: "s1"
+      expect_touched: ["s1"]
+      expect_surface_catalogs: {}
+
+- name: test_renderer_state_commit_empty_payload_is_noop
+  description: Committing an empty payload returns an empty touched list and leaves existing surfaces and surfaceCatalogs unchanged.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload: []
+      expect_touched: []
+      expect_surface_catalogs: {}
+    - payload:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s1"
+            catalogId: "conformance/simplified"
+            components:
+              - id: "root"
+                component: "Text"
+                text: "Keep"
+      expect_touched: ["s1"]
+      expect_surface_catalogs:
+        s1: "conformance/simplified"
+    - payload: []
+      expect_touched: []
+      expect_surface_catalogs:
+        s1: "conformance/simplified"
+      expect_surfaces:
+        s1:
+          components:
+            root:
+              component: "Text"
+              text: "Keep"
+
+- name: test_renderer_state_commit_rolls_back_surface_catalogs_on_topology_error
+  description: When commit fails checkTopology after creating a new surface with a dangling child reference, both the new surface and its surfaceCatalogs entry are rolled back atomically.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s1"
+            catalogId: "conformance/simplified"
+            components:
+              - id: "root"
+                component: "Text"
+                text: "Stable"
+      expect_touched: ["s1"]
+      expect_surface_catalogs:
+        s1: "conformance/simplified"
+    - payload:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s2"
+            catalogId: "conformance/simplified"
+            components:
+              - id: "root"
+                component: "Column"
+                children: ["dangling_child"]
+      expect_error:
+        category: "ValidationError"
+        message: "dangling_child"
+    - payload: []
+      expect_touched: []
+      expect_surface_catalogs:
+        s1: "conformance/simplified"
+      expect_surfaces:
+        s1:
+          components:
+            root:
+              component: "Text"
+              text: "Stable"
+
+- name: test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface
+  description: A v1.0 surface created without a default catalogId is recorded with null in surfaceCatalogs and removed on delete.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/simplified_catalog_v1_0.json"
+    - "test_data/catalogs/custom_catalog_v1_0.json"
+  turns:
+    - payload:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s1"
+            components:
+              - id: "root"
+                component: "Text"
+                "@catalogId": "conformance/simplified"
+                text: "Explicit catalog"
+      expect_touched: ["s1"]
+      expect_surface_catalogs:
+        s1: null
+    - payload:
+        - version: "1.0"
+          deleteSurface:
+            surfaceId: "s1"
+      expect_touched: ["s1"]
+      expect_surface_catalogs: {}

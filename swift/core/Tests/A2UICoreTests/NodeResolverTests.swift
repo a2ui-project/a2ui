@@ -1050,7 +1050,7 @@ struct NodeResolverTests {
           type: "ProductCard",
           properties: [
             "title": .string("iPhone"),
-            "accessibility": .object([
+            "@accessibility": .object([
               "label": .object(["@path": .string("/productName")]),
               "hidden": .object(["@path": .string("/hidden")]),
               "live": .string("polite"),
@@ -1125,6 +1125,106 @@ struct NodeResolverTests {
     dataModel.set("/caption", value: .string("Quarterly revenue"))
     let updated = try #require(resolver.resolveTree())
     #expect(updated.explicitAccessibilityAttributes?.label == "Quarterly revenue")
+  }
+
+  @Test func v10CustomObjectAccessibilityPropertyIsNotReadAsExplicitAccessibility() throws {
+    let schema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "VenueCard" },
+            "accessibility": {
+              "type": "object",
+              "properties": {
+                "label": { "type": "string" },
+                "description": { "type": "string" },
+                "live": { "type": "string" },
+                "hidden": { "type": "boolean" }
+              }
+            }
+          }
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let catalog = Catalog(
+      id: "venues",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "VenueCard", schema: schema)]
+    ).eraseToAnyCatalog()
+    let resolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: SurfaceComponentsModel(components: [
+        "root": ComponentModel(
+          id: "root",
+          type: "VenueCard",
+          properties: [
+            "accessibility": .object([
+              "label": .string("Step-free entrance"),
+              "description": .string("Ramp at main door"),
+              "live": .string("polite"),
+              "hidden": .boolean(true),
+            ])
+          ]
+        )
+      ]),
+      dataModel: DataModel(),
+      protocolVersion: .v10
+    )
+
+    let node = try #require(resolver.resolveTree())
+    #expect(node.explicitAccessibilityAttributes == nil)
+    let custom = try #require(node.dictionary(for: "accessibility"))
+    #expect((custom["label"] as? String) == "Step-free entrance")
+  }
+
+  @Test func preV10BareAccessibilityPropertyResolvesAsExplicitAccessibility() throws {
+    let schema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Card" },
+            "title": { "type": "string" }
+          }
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let catalog = Catalog(
+      id: "legacy",
+      protocolVersion: .v09,
+      components: [AnyComponentAPI(name: "Card", schema: schema)]
+    ).eraseToAnyCatalog()
+    let resolver = NodeResolver(
+      surfaceID: "s1",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: SurfaceComponentsModel(components: [
+        "root": ComponentModel(
+          id: "root",
+          type: "Card",
+          properties: [
+            "title": .string("Deal"),
+            "accessibility": .object([
+              "label": .string("Featured Deal"),
+              "live": .string("polite"),
+            ]),
+          ]
+        )
+      ]),
+      dataModel: DataModel(),
+      protocolVersion: .v09
+    )
+
+    let node = try #require(resolver.resolveTree())
+    #expect(
+      node.explicitAccessibilityAttributes
+        == AccessibilityAttributes(label: "Featured Deal", live: "polite")
+    )
   }
 
   @Test func prefixedChecksMixinResolvesBesideCustomChecksProperty() throws {

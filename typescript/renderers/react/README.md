@@ -438,7 +438,8 @@ Uses [Vitest](https://vitest.dev/) +
 [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/).
 
 ```bash
-yarn test          # Run typecheck, unit tests, and integration tests
+yarn test          # Run typecheck and unit tests
+yarn test:ci       # Run typecheck, unit tests, and explorer integration tests
 yarn test:unit     # Run unit tests once
 yarn test:watch    # Watch mode
 ```

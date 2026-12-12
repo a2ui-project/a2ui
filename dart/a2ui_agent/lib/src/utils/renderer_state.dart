@@ -224,9 +224,32 @@ class RendererState {
       surface.id,
   ];
 
+  /// A snapshot mapping each tracked surface id to its default catalog id, or
+  /// `null` when the surface has no default catalog.
+  Map<String, String?> get surfaceCatalogs =>
+      Map<String, String?>.unmodifiable({
+        for (final String surfaceId in surfaceIds)
+          surfaceId: getSurface(surfaceId)?.defaultCatalog?.id,
+      });
+
   /// The surface with [surfaceId], or null. Callers must not modify it.
   SurfaceModel<ComponentApi>? getSurface(String surfaceId) =>
       _processor.model.getSurface(surfaceId);
+
+  /// Applies and topology-checks [messages] atomically, rolling back on error.
+  ///
+  /// Equivalent to running [apply] and [checkTopology] inside [transaction].
+  /// Returns the ids of the surfaces the messages create, update, or delete,
+  /// in the order the messages first name them.
+  ///
+  /// Throws [A2uiValidationError] if any message or resulting surface topology
+  /// is invalid; the state is rolled back unchanged.
+  List<String> commit(Iterable<AgentToRendererMessage> messages) =>
+      transaction(() {
+        final List<String> touched = apply(messages);
+        checkTopology(touched);
+        return touched;
+      });
 
   /// Removes or restores a provisional component on [surfaceId] when a later
   /// statement in the same scope supersedes its wire ID.
@@ -440,11 +463,17 @@ class RendererState {
 
   /// Hands the function calls held back to the renderer's processor, in the
   /// order they were applied.
+  ///
+  /// Uses [MessageProcessor.processMessagesWithErrors] so that a call whose
+  /// target surface was deleted later in the same frame does not throw after
+  /// commit or drop the held calls after it. The calls were checked when they
+  /// were held, so they run under the processor's own config, and the
+  /// renderer answers such a call as it answers any call on a missing surface.
   void _runCalls() {
     if (_calls.isEmpty) return;
     final List<CallRendererFunctionMessage> calls = [..._calls];
     _calls.clear();
-    _processUnlogged(calls);
+    _processor.processMessagesWithErrors(calls);
   }
 
   /// Checks [message] and holds it back until the outermost [apply] or

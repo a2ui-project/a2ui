@@ -21,10 +21,13 @@
 // 1. Untrusted PR code runs only in the unprivileged `pull_request` workflow
 //    (`docs_site_preview.yml`), which calls the `stage` CLI subcommand to
 //    produce a static HTML bundle.
-// 2. The privileged `docs_site_preview_deploy.yml` workflow always loads this
-//    module from `main`, never checks out PR code, validates that the staged
-//    bundle contains no symlinks or `.git` directories, and resolves the PR
-//    number from GitHub's API rather than trusting artifact metadata alone.
+// 2. Privileged reconciliation runs from `main`: `docs.yml` prunes closed and
+//    stale previews before pushing one atomic `gh-pages` commit on main merges,
+//    while `docs_site_preview_deploy.yml` handles `workflow_run` PR deploys,
+//    daily cleanup sweeps, and manual runs without checking out PR code,
+//    validating that staged bundles contain no symlinks or `.git` directories
+//    and resolving the PR number from GitHub's API rather than artifact
+//    metadata alone.
 
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -36,7 +39,9 @@ export const PREVIEW_SUBDIR = 'pr-preview';
 export const SITE_ORIGIN = 'https://a2ui.org';
 export const MAX_BUNDLE_BYTES = 200 * 1024 * 1024;
 export const MAX_CHANGED_PAGE_LINKS = 10;
+export const DEFAULT_STALE_PREVIEW_DAYS = 30;
 
+const MS_PER_DAY = 86_400_000;
 const NOINDEX_META_TAG = '<meta name="robots" content="noindex, nofollow">';
 const GIT_BOT_NAME = 'github-actions[bot]';
 const GIT_BOT_EMAIL = '41898282+github-actions[bot]@users.noreply.github.com';
@@ -115,31 +120,201 @@ export function validateSiteDirectory(siteDir, {maxBytes = MAX_BUNDLE_BYTES} = {
   return totalBytes;
 }
 
-/**
- * Inserts `<meta name="robots" content="noindex, nofollow">` into an HTML
- * document's `<head>` if no `robots` meta tag is already present.
- */
-export function injectNoindexMeta(html) {
-  if (/<meta\b[^>]*\bname\s*=\s*["']robots["']/i.test(html)) {
-    return html;
+const RAW_HTML_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title']);
+const PREVIEW_CRAWLER_FILE_RE = /^(?:robots\.txt|sitemap(?:-index|-.*)?\.xml(?:\.gz)?)$/i;
+
+function parseHtmlTagAttributes(rawAttrs) {
+  const attrs = new Map();
+  const attrRegex =
+    /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  for (const match of rawAttrs.matchAll(attrRegex)) {
+    const name = match[1].toLowerCase();
+    const val = match[2] ?? match[3] ?? match[4] ?? '';
+    if (!attrs.has(name)) {
+      attrs.set(name, val);
+    }
   }
-  if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${NOINDEX_META_TAG}\n</head>`);
-  }
-  if (/<head\b[^>]*>/i.test(html)) {
-    return html.replace(/<head\b[^>]*>/i, match => `${match}\n${NOINDEX_META_TAG}`);
-  }
-  return html;
+  return attrs;
 }
 
-function applyNoindexToHtmlTree(dir) {
+/**
+ * Removes HTML opening/self-closing tags matching `shouldRemove(tagName, attrs)`
+ * outside HTML comments, CDATA blocks, `<template>` subtrees, and raw-text elements.
+ */
+function stripHtmlTags(html, shouldRemove) {
+  const removals = [];
+  let templateDepth = 0;
+  let i = 0;
+  const len = html.length;
+
+  while (i < len) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) break;
+
+    if (html.startsWith('<!--', lt)) {
+      const commentEnd = html.indexOf('-->', lt + 4);
+      i = commentEnd === -1 ? len : commentEnd + 3;
+      continue;
+    }
+
+    if (html.startsWith('<![CDATA[', lt)) {
+      const cdataEnd = html.indexOf(']]>', lt + 9);
+      i = cdataEnd === -1 ? len : cdataEnd + 3;
+      continue;
+    }
+
+    const nextCh = html[lt + 1];
+    if (!nextCh) break;
+
+    if (nextCh === '!' || nextCh === '?') {
+      const declEnd = html.indexOf('>', lt + 2);
+      i = declEnd === -1 ? len : declEnd + 1;
+      continue;
+    }
+
+    if (nextCh === '/') {
+      if (!/[a-zA-Z]/.test(html[lt + 2] || '')) {
+        i = lt + 1;
+        continue;
+      }
+      const closeEnd = html.indexOf('>', lt + 2);
+      if (closeEnd === -1) break;
+      const closeNameMatch = /^\/\s*([a-zA-Z][a-zA-Z0-9:-]*)/.exec(html.slice(lt + 1, closeEnd));
+      if (closeNameMatch && closeNameMatch[1].toLowerCase() === 'template' && templateDepth > 0) {
+        templateDepth--;
+      }
+      i = closeEnd + 1;
+      continue;
+    }
+
+    if (!/[a-zA-Z]/.test(nextCh)) {
+      i = lt + 1;
+      continue;
+    }
+
+    let cursor = lt + 1;
+    let quote = null;
+    while (cursor < len) {
+      const ch = html[cursor];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      cursor++;
+    }
+    if (cursor >= len) break;
+
+    const tagInner = html.slice(lt + 1, cursor);
+    const selfClosing = /^(?:[a-zA-Z][a-zA-Z0-9:-]*|[\s\S]*[\s"'])\/\s*$/.test(tagInner);
+    const cleanedInner = selfClosing ? tagInner.replace(/\/\s*$/, '') : tagInner;
+    const nameMatch = /^([a-zA-Z][a-zA-Z0-9:-]*)([\s\S]*)$/.exec(cleanedInner);
+    const tagEnd = cursor + 1;
+    i = tagEnd;
+    if (!nameMatch) continue;
+
+    const tagName = nameMatch[1].toLowerCase();
+    if (tagName === 'template') {
+      if (!selfClosing) {
+        templateDepth++;
+      }
+      continue;
+    }
+
+    const attrs = parseHtmlTagAttributes(nameMatch[2]);
+    if (templateDepth === 0 && shouldRemove(tagName, attrs)) {
+      let start = lt;
+      let end = tagEnd;
+      const prevNewline = html.lastIndexOf('\n', lt - 1);
+      const linePrefix = html.slice(prevNewline + 1, lt);
+      if (/^[ \t]*$/.test(linePrefix)) {
+        if (html.startsWith('\r\n', end)) {
+          start = prevNewline + 1;
+          end += 2;
+        } else if (html[end] === '\n') {
+          start = prevNewline + 1;
+          end += 1;
+        }
+      }
+      removals.push([start, end]);
+    }
+
+    if (RAW_HTML_TEXT_TAGS.has(tagName) && !selfClosing) {
+      const closeRegex = new RegExp(`<\\/\\s*${tagName}\\b[^>]*>`, 'gi');
+      closeRegex.lastIndex = i;
+      const closeMatch = closeRegex.exec(html);
+      i = closeMatch ? closeMatch.index + closeMatch[0].length : len;
+    }
+  }
+
+  if (removals.length === 0) {
+    return html;
+  }
+
+  let out = '';
+  let lastIdx = 0;
+  for (const [start, end] of removals) {
+    if (start > lastIdx) {
+      out += html.slice(lastIdx, start);
+    }
+    lastIdx = Math.max(lastIdx, end);
+  }
+  out += html.slice(lastIdx);
+  return out;
+}
+
+/**
+ * Replaces any existing `robots` meta tags with
+ * `<meta name="robots" content="noindex, nofollow">`.
+ */
+export function injectNoindexMeta(html) {
+  const withoutRobots = stripHtmlTags(
+    html,
+    (tagName, attrs) =>
+      tagName === 'meta' && (attrs.get('name') || '').trim().toLowerCase() === 'robots',
+  );
+
+  if (/<\/head>/i.test(withoutRobots)) {
+    return withoutRobots.replace(/<\/head>/i, `${NOINDEX_META_TAG}\n</head>`);
+  }
+  if (/<head\b[^>]*>/i.test(withoutRobots)) {
+    return withoutRobots.replace(/<head\b[^>]*>/i, match => `${match}\n${NOINDEX_META_TAG}`);
+  }
+  if (/<body\b[^>]*>/i.test(withoutRobots)) {
+    return withoutRobots.replace(/<body\b[^>]*>/i, match => `${NOINDEX_META_TAG}${match}`);
+  }
+  if (/<html\b[^>]*>/i.test(withoutRobots)) {
+    return withoutRobots.replace(/<html\b[^>]*>/i, match => `${match}${NOINDEX_META_TAG}`);
+  }
+  if (/<!doctype\b[^>]*>/i.test(withoutRobots)) {
+    return withoutRobots.replace(/<!doctype\b[^>]*>/i, match => `${match}\n${NOINDEX_META_TAG}`);
+  }
+  return withoutRobots ? `${NOINDEX_META_TAG}\n${withoutRobots}` : NOINDEX_META_TAG;
+}
+
+/**
+ * Strips `<link rel="canonical">` and `<link rel="sitemap">` tags and enforces
+ * `<meta name="robots" content="noindex, nofollow">` on a PR preview HTML page.
+ */
+export function sanitizePreviewHtml(html) {
+  const withoutCanonicalOrSitemap = stripHtmlTags(html, (tagName, attrs) => {
+    if (tagName !== 'link') return false;
+    const relTokens = (attrs.get('rel') || '').toLowerCase().split(/\s+/).filter(Boolean);
+    return relTokens.includes('canonical') || relTokens.includes('sitemap');
+  });
+  return injectNoindexMeta(withoutCanonicalOrSitemap);
+}
+
+function sanitizePreviewHtmlTree(dir) {
   for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      applyNoindexToHtmlTree(fullPath);
+      sanitizePreviewHtmlTree(fullPath);
     } else if (entry.isFile() && entry.name.endsWith('.html')) {
       const original = fs.readFileSync(fullPath, 'utf8');
-      const updated = injectNoindexMeta(original);
+      const updated = sanitizePreviewHtml(original);
       if (updated !== original) {
         fs.writeFileSync(fullPath, updated, 'utf8');
       }
@@ -147,9 +322,22 @@ function applyNoindexToHtmlTree(dir) {
   }
 }
 
+function stripPreviewCrawlerFiles(dir) {
+  for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      stripPreviewCrawlerFiles(fullPath);
+    } else if (entry.isFile() && PREVIEW_CRAWLER_FILE_RE.test(entry.name)) {
+      fs.rmSync(fullPath, {force: true});
+    }
+  }
+}
+
 /**
- * Stages `distDir` into `outDir/site` (stripping root `CNAME`/`.nojekyll` and
- * marking all HTML pages `noindex, nofollow`) alongside `outDir/pr-metadata.json`.
+ * Stages `distDir` into `outDir/site` (stripping `CNAME`, `.nojekyll`,
+ * `robots.txt`, and `sitemap*.xml`, and sanitizing all HTML pages with
+ * `noindex, nofollow` and no canonical/sitemap links) alongside
+ * `outDir/pr-metadata.json`.
  */
 export function stagePreviewBundle({
   distDir,
@@ -192,7 +380,8 @@ export function stagePreviewBundle({
 
   fs.rmSync(path.join(stagedSiteDir, 'CNAME'), {force: true});
   fs.rmSync(path.join(stagedSiteDir, '.nojekyll'), {force: true});
-  applyNoindexToHtmlTree(stagedSiteDir);
+  stripPreviewCrawlerFiles(stagedSiteDir);
+  sanitizePreviewHtmlTree(stagedSiteDir);
 
   validateSiteDirectory(stagedSiteDir, {maxBytes});
 
@@ -365,6 +554,113 @@ export function collectChangedPreviewLinks({
   return links;
 }
 
+function parseStaleAfterDays(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const days = Number(value);
+  return Number.isFinite(days) && days > 0 ? days : null;
+}
+
+function isStaleOpenPr(pr, prNum, keepNum, nowMs, maxAgeMs) {
+  if (maxAgeMs === null || prNum === keepNum) return false;
+  const updatedAt = pr?.updated_at;
+  if (typeof updatedAt !== 'string' || !updatedAt.trim()) return false;
+  const updatedMs = Date.parse(updatedAt);
+  if (!Number.isFinite(updatedMs)) return false;
+  return nowMs - updatedMs > maxAgeMs;
+}
+
+/**
+ * Splits open PRs into active PR numbers to keep and stale PR numbers whose
+ * `updated_at` timestamp is strictly older than `staleAfterDays`. PRs missing a
+ * valid `updated_at` timestamp stay active so incomplete metadata never deletes
+ * a live preview.
+ */
+export function partitionActiveOpenPrs(
+  openPrs,
+  {staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS, now = new Date(), keepPrNumber = null} = {},
+) {
+  const nowMs =
+    now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.parse(String(now));
+  const days = parseStaleAfterDays(staleAfterDays);
+  const maxAgeMs = days !== null && Number.isFinite(nowMs) ? days * MS_PER_DAY : null;
+  const keepNum = keepPrNumber == null ? null : parsePositivePrNumber(keepPrNumber);
+
+  const activeSet = new Set();
+  const staleSet = new Set();
+  for (const pr of openPrs) {
+    const prNum = parsePositivePrNumber(pr.number);
+    if (isStaleOpenPr(pr, prNum, keepNum, nowMs, maxAgeMs)) {
+      staleSet.add(prNum);
+    } else {
+      activeSet.add(prNum);
+    }
+  }
+
+  return {
+    activePrNumbers: [...activeSet].sort((a, b) => a - b),
+    stalePrNumbers: [...staleSet].sort((a, b) => a - b),
+  };
+}
+
+function prunePreviewSubdirs(previewRoot, keepSet) {
+  const removedPrNumbers = [];
+  if (!fs.existsSync(previewRoot) || !fs.statSync(previewRoot).isDirectory()) {
+    return removedPrNumbers;
+  }
+  for (const entry of fs.readdirSync(previewRoot, {withFileTypes: true})) {
+    const match = /^pr-([1-9]\d*)$/.exec(entry.name);
+    if (!match) continue;
+    const prNum = Number.parseInt(match[1], 10);
+    if (!keepSet.has(prNum)) {
+      fs.rmSync(path.join(previewRoot, entry.name), {recursive: true, force: true});
+      removedPrNumbers.push(prNum);
+    }
+  }
+  if (fs.readdirSync(previewRoot).length === 0) {
+    fs.rmSync(previewRoot, {recursive: true, force: true});
+  }
+  removedPrNumbers.sort((a, b) => a - b);
+  return removedPrNumbers;
+}
+
+function splitRemovedPrNumbers(removedPrNumbers, staleSet) {
+  const closedRemovedPrNumbers = [];
+  const staleRemovedPrNumbers = [];
+  for (const prNum of removedPrNumbers) {
+    if (staleSet.has(prNum)) {
+      staleRemovedPrNumbers.push(prNum);
+    } else {
+      closedRemovedPrNumbers.push(prNum);
+    }
+  }
+  return {closedRemovedPrNumbers, staleRemovedPrNumbers};
+}
+
+/**
+ * Prunes closed and stale `pr-<M>` directories under `siteDir/pr-preview/` in
+ * place without creating `.nojekyll`.
+ */
+export function prunePreviewDirectory({
+  siteDir,
+  openPrs,
+  staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
+  now = new Date(),
+}) {
+  const {activePrNumbers, stalePrNumbers} = partitionActiveOpenPrs(openPrs, {
+    staleAfterDays,
+    now,
+  });
+  const removedPrNumbers = prunePreviewSubdirs(
+    path.join(siteDir, PREVIEW_SUBDIR),
+    new Set(activePrNumbers),
+  );
+  const {closedRemovedPrNumbers, staleRemovedPrNumbers} = splitRemovedPrNumbers(
+    removedPrNumbers,
+    new Set(stalePrNumbers),
+  );
+  return {removedPrNumbers, closedRemovedPrNumbers, staleRemovedPrNumbers};
+}
+
 /**
  * Updates `ghPagesDir/pr-preview/` on disk: deploys `deploy` (if provided) and
  * deletes any `pr-<M>` subdirectories whose PR number is not in `openPrNumbers`.
@@ -393,27 +689,13 @@ export function syncGhPagesPreviewTree({
     fs.cpSync(deploy.siteDir, destDir, {recursive: true, verbatimSymlinks: true});
     fs.rmSync(path.join(destDir, 'CNAME'), {force: true});
     fs.rmSync(path.join(destDir, '.nojekyll'), {force: true});
+    stripPreviewCrawlerFiles(destDir);
+    sanitizePreviewHtmlTree(destDir);
     deployedPrNumber = parsedPr;
     openSet.add(parsedPr);
   }
 
-  const removedPrNumbers = [];
-  if (fs.existsSync(previewRoot)) {
-    for (const entry of fs.readdirSync(previewRoot, {withFileTypes: true})) {
-      const match = /^pr-([1-9]\d*)$/.exec(entry.name);
-      if (!match) continue;
-      const prNum = Number.parseInt(match[1], 10);
-      if (!openSet.has(prNum)) {
-        fs.rmSync(path.join(previewRoot, entry.name), {recursive: true, force: true});
-        removedPrNumbers.push(prNum);
-      }
-    }
-    if (fs.readdirSync(previewRoot).length === 0) {
-      fs.rmSync(previewRoot, {recursive: true, force: true});
-    }
-  }
-
-  removedPrNumbers.sort((a, b) => a - b);
+  const removedPrNumbers = prunePreviewSubdirs(previewRoot, openSet);
   return {deployedPrNumber, removedPrNumbers};
 }
 
@@ -426,15 +708,24 @@ function defaultExecGit(ghPagesDir) {
     });
 }
 
-function buildCommitMessage({deployedPrNumber, headSha, removedPrNumbers}) {
+function buildCommitMessage({
+  deployedPrNumber,
+  headSha,
+  closedRemovedPrNumbers = [],
+  staleRemovedPrNumbers = [],
+}) {
   const parts = [];
   if (deployedPrNumber !== null) {
     const shortSha = headSha ? ` (${headSha.slice(0, 7)})` : '';
     parts.push(`Deploy docs/site preview for PR #${deployedPrNumber}${shortSha}`);
   }
-  if (removedPrNumbers.length > 0) {
-    const list = removedPrNumbers.map(n => `#${n}`).join(', ');
+  if (closedRemovedPrNumbers.length > 0) {
+    const list = closedRemovedPrNumbers.map(n => `#${n}`).join(', ');
     parts.push(`prune closed PR previews (${list})`);
+  }
+  if (staleRemovedPrNumbers.length > 0) {
+    const list = staleRemovedPrNumbers.map(n => `#${n}`).join(', ');
+    parts.push(`prune stale PR previews (${list})`);
   }
   const message = parts.join('; ') || 'Reconcile docs/site PR previews';
   return message.charAt(0).toUpperCase() + message.slice(1);
@@ -447,10 +738,12 @@ function buildCommitMessage({deployedPrNumber, headSha, removedPrNumbers}) {
 export function commitAndPushGhPages({
   ghPagesDir,
   openPrNumbers,
+  stalePrNumbers = [],
   deploy = null,
   maxAttempts = 3,
   execGit = defaultExecGit(ghPagesDir),
 }) {
+  const staleSet = new Set(stalePrNumbers.map(n => parsePositivePrNumber(n)));
   execGit(['config', '--local', 'user.name', GIT_BOT_NAME]);
   execGit(['config', '--local', 'user.email', GIT_BOT_EMAIL]);
 
@@ -462,6 +755,10 @@ export function commitAndPushGhPages({
     }
 
     const syncResult = syncGhPagesPreviewTree({ghPagesDir, openPrNumbers, deploy});
+    const {closedRemovedPrNumbers, staleRemovedPrNumbers} = splitRemovedPrNumbers(
+      syncResult.removedPrNumbers,
+      staleSet,
+    );
     const hasPreviewPath =
       fs.existsSync(path.join(ghPagesDir, PREVIEW_SUBDIR)) ||
       Boolean(execGit(['ls-files', '--', PREVIEW_SUBDIR]).trim());
@@ -471,19 +768,20 @@ export function commitAndPushGhPages({
 
     const stagedStatus = execGit(['status', '--porcelain', '--', ...managedPaths]);
     if (!stagedStatus.trim()) {
-      return {pushed: false, ...syncResult};
+      return {pushed: false, ...syncResult, closedRemovedPrNumbers, staleRemovedPrNumbers};
     }
 
     const commitMsg = buildCommitMessage({
       deployedPrNumber: syncResult.deployedPrNumber,
       headSha: deploy?.headSha,
-      removedPrNumbers: syncResult.removedPrNumbers,
+      closedRemovedPrNumbers,
+      staleRemovedPrNumbers,
     });
     execGit(['commit', '-m', commitMsg]);
 
     try {
       execGit(['push', 'origin', 'HEAD:gh-pages']);
-      return {pushed: true, ...syncResult};
+      return {pushed: true, ...syncResult, closedRemovedPrNumbers, staleRemovedPrNumbers};
     } catch (error) {
       if (attempt === maxAttempts) {
         throw error;
@@ -503,6 +801,7 @@ export function formatActivePreviewComment({
   runUrl,
   changedLinks = [],
   siteOrigin = SITE_ORIGIN,
+  staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
 }) {
   const parsedPr = parsePositivePrNumber(prNumber);
   const cleanOrigin = siteOrigin.replace(/\/+$/, '');
@@ -526,22 +825,29 @@ export function formatActivePreviewComment({
   const metaParts = [];
   if (shortSha) metaParts.push(`Built from commit \`${shortSha}\``);
   if (runUrl) metaParts.push(`[Workflow run](${runUrl})`);
+  const days = parseStaleAfterDays(staleAfterDays);
+  const expiryNotice =
+    days !== null ? `when the PR closes or after ${days} days of inactivity` : 'when the PR closes';
   metaParts.push(
-    'GitHub Pages may take ~30–60s to propagate updates. This preview is removed automatically when the PR closes.',
+    `GitHub Pages may take ~30–60s to propagate updates. This preview is removed automatically ${expiryNotice}.`,
   );
 
   lines.push('', `<sub>${metaParts.join(' · ')}</sub>`);
   return lines.join('\n');
 }
 
-export function formatRemovedPreviewComment({prNumber}) {
+export function formatRemovedPreviewComment({
+  prNumber,
+  reason = 'closed',
+  staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
+}) {
   const parsedPr = parsePositivePrNumber(prNumber);
-  return [
-    PREVIEW_COMMENT_MARKER,
-    '### 🧹 Docs Site Preview Removed',
-    '',
-    `The preview for PR #${parsedPr} has been cleaned up because the pull request is closed.`,
-  ].join('\n');
+  const days = parseStaleAfterDays(staleAfterDays) ?? DEFAULT_STALE_PREVIEW_DAYS;
+  const detail =
+    reason === 'stale'
+      ? `The preview for PR #${parsedPr} has been cleaned up after ${days} days of inactivity. Pushing a new commit to this pull request will rebuild and publish a fresh preview.`
+      : `The preview for PR #${parsedPr} has been cleaned up because the pull request is closed.`;
+  return [PREVIEW_COMMENT_MARKER, '### 🧹 Docs Site Preview Removed', '', detail].join('\n');
 }
 
 async function findExistingPreviewComment({github, owner, repo, prNumber}) {
@@ -579,11 +885,18 @@ export async function upsertPreviewComment({github, owner, repo, prNumber, body}
   return {action: 'created', commentId: created.data.id};
 }
 
-export async function markPreviewRemovedComment({github, owner, repo, prNumber}) {
+export async function markPreviewRemovedComment({
+  github,
+  owner,
+  repo,
+  prNumber,
+  reason = 'closed',
+  staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
+}) {
   const existing = await findExistingPreviewComment({github, owner, repo, prNumber});
   if (!existing) return {action: 'none', commentId: null};
 
-  const body = formatRemovedPreviewComment({prNumber});
+  const body = formatRemovedPreviewComment({prNumber, reason, staleAfterDays});
   if (existing.body === body) return {action: 'unchanged', commentId: existing.id};
 
   await github.rest.issues.updateComment({
@@ -596,8 +909,179 @@ export async function markPreviewRemovedComment({github, owner, repo, prNumber})
 }
 
 /**
+ * Updates sticky preview comments for closed and stale PRs whose preview
+ * directories were removed from `gh-pages`. Per-PR API failures log a warning
+ * without failing the remaining updates or the deployment workflow.
+ */
+export async function notifyRemovedPreviews({
+  github,
+  owner,
+  repo,
+  closedRemovedPrNumbers = [],
+  staleRemovedPrNumbers = [],
+  staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
+}) {
+  const entries = [
+    ...closedRemovedPrNumbers.map(prNumber => ({prNumber, reason: 'closed'})),
+    ...staleRemovedPrNumbers.map(prNumber => ({prNumber, reason: 'stale'})),
+  ];
+
+  for (const {prNumber, reason} of entries) {
+    try {
+      await markPreviewRemovedComment({
+        github,
+        owner,
+        repo,
+        prNumber,
+        reason,
+        staleAfterDays,
+      });
+    } catch (error) {
+      console.warn(
+        `[docs-site-preview] Could not update ${reason} preview comment on PR #${prNumber}: ${error.message}`,
+      );
+    }
+  }
+}
+
+function resolveDeployTargetFromWorkflowRun({bundleDir, workflowRun, openPrs, repoFullName}) {
+  if (!bundleDir) {
+    throw new Error('bundleDir is required when handling a workflow_run event');
+  }
+  const metadataPath = path.join(bundleDir, 'pr-metadata.json');
+  if (!fs.existsSync(metadataPath)) {
+    throw new Error(`Missing pr-metadata.json in downloaded artifact: ${metadataPath}`);
+  }
+  const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+  const artifactPrNumber = parsePositivePrNumber(metadata.pr_number);
+  const artifactSha = validateHeadSha(metadata.head_sha);
+
+  const runSha = validateHeadSha(workflowRun?.head_sha);
+  if (artifactSha !== runSha) {
+    throw new Error(
+      `Artifact head_sha (${artifactSha}) does not match workflow_run.head_sha (${runSha})`,
+    );
+  }
+
+  const resolution = resolveWorkflowRunPr({workflowRun, openPrs, repoFullName});
+  if (!resolution.pr) {
+    console.log(
+      `[docs-site-preview] PR for workflow_run ${workflowRun?.id} is no longer open (${resolution.reason}); skipping deploy.`,
+    );
+    return null;
+  }
+  if (resolution.pr.number !== artifactPrNumber) {
+    throw new Error(
+      `Artifact pr_number (#${artifactPrNumber}) does not match authoritative open PR (#${resolution.pr.number})`,
+    );
+  }
+  if (resolution.stale) {
+    console.log(
+      `[docs-site-preview] Skipping stale build ${artifactSha.slice(0, 7)} for PR #${resolution.pr.number} (head is now ${String(resolution.pr.head?.sha || '').slice(0, 7)}).`,
+    );
+    return null;
+  }
+  return {
+    prNumber: resolution.pr.number,
+    headSha: artifactSha,
+    siteDir: path.join(bundleDir, 'site'),
+    runUrl: workflowRun?.html_url || null,
+  };
+}
+
+async function postDeployedPreviewComment({
+  github,
+  owner,
+  repo,
+  deployTarget,
+  siteOrigin,
+  staleAfterDays,
+}) {
+  let prFiles = [];
+  try {
+    prFiles = await github.paginate(github.rest.pulls.listFiles, {
+      owner,
+      repo,
+      pull_number: deployTarget.prNumber,
+      per_page: 100,
+    });
+  } catch (error) {
+    console.warn(
+      `[docs-site-preview] Could not list modified files for PR #${deployTarget.prNumber}: ${error.message}`,
+    );
+  }
+
+  const changedLinks = collectChangedPreviewLinks({
+    prFiles,
+    previewSiteDir: deployTarget.siteDir,
+    prNumber: deployTarget.prNumber,
+    siteOrigin,
+  });
+  const body = formatActivePreviewComment({
+    prNumber: deployTarget.prNumber,
+    headSha: deployTarget.headSha,
+    runUrl: deployTarget.runUrl,
+    changedLinks,
+    siteOrigin,
+    staleAfterDays,
+  });
+  await upsertPreviewComment({
+    github,
+    owner,
+    repo,
+    prNumber: deployTarget.prNumber,
+    body,
+  });
+}
+
+/**
+ * Reconciles `siteDir/pr-preview/` before `docs.yml` pushes the main site to
+ * `gh-pages`. Fails open on GitHub API errors so transient outages never block
+ * production documentation deployments.
+ */
+export async function reconcileMainSitePreviews({
+  github,
+  context,
+  siteDir,
+  staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
+  now = new Date(),
+}) {
+  if (typeof siteDir !== 'string' || !siteDir.trim()) {
+    throw new Error('siteDir must be a non-empty path string');
+  }
+
+  const emptyResult = {
+    removedPrNumbers: [],
+    closedRemovedPrNumbers: [],
+    staleRemovedPrNumbers: [],
+  };
+  if (!fs.existsSync(path.join(siteDir, PREVIEW_SUBDIR))) {
+    return emptyResult;
+  }
+
+  const {owner, repo} = context.repo;
+  let openPrs;
+  try {
+    openPrs = await github.paginate(github.rest.pulls.list, {
+      owner,
+      repo,
+      state: 'open',
+      per_page: 100,
+    });
+  } catch (error) {
+    console.warn(
+      `[docs-site-preview] Could not list open PRs; skipping preview pruning: ${error.message}`,
+    );
+    return emptyResult;
+  }
+
+  return prunePreviewDirectory({siteDir, openPrs, staleAfterDays, now});
+}
+
+/**
  * Main entrypoint invoked via `actions/github-script` in
- * `.github/workflows/docs_site_preview_deploy.yml`.
+ * `.github/workflows/docs_site_preview_deploy.yml` for PR preview deploys
+ * (`workflow_run`), daily sweeps (`schedule`), and manual runs.
  */
 export default async function reconcileDocsSitePreviews({
   github,
@@ -605,6 +1089,8 @@ export default async function reconcileDocsSitePreviews({
   ghPagesDir,
   bundleDir = null,
   siteOrigin = SITE_ORIGIN,
+  staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
+  now = new Date(),
   execGit,
 }) {
   const {owner, repo} = context.repo;
@@ -616,111 +1102,50 @@ export default async function reconcileDocsSitePreviews({
     state: 'open',
     per_page: 100,
   });
-  const openPrNumbers = openPrs.map(pr => pr.number);
 
-  let deployTarget = null;
+  const deployTarget =
+    context.eventName === 'workflow_run'
+      ? resolveDeployTargetFromWorkflowRun({
+          bundleDir,
+          workflowRun: context.payload.workflow_run,
+          openPrs,
+          repoFullName,
+        })
+      : null;
 
-  if (context.eventName === 'workflow_run') {
-    if (!bundleDir) {
-      throw new Error('bundleDir is required when handling a workflow_run event');
-    }
-    const metadataPath = path.join(bundleDir, 'pr-metadata.json');
-    if (!fs.existsSync(metadataPath)) {
-      throw new Error(`Missing pr-metadata.json in downloaded artifact: ${metadataPath}`);
-    }
-    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-    const artifactPrNumber = parsePositivePrNumber(metadata.pr_number);
-    const artifactSha = validateHeadSha(metadata.head_sha);
-
-    const workflowRun = context.payload.workflow_run;
-    const runSha = validateHeadSha(workflowRun?.head_sha);
-    if (artifactSha !== runSha) {
-      throw new Error(
-        `Artifact head_sha (${artifactSha}) does not match workflow_run.head_sha (${runSha})`,
-      );
-    }
-
-    const resolution = resolveWorkflowRunPr({workflowRun, openPrs, repoFullName});
-    if (!resolution.pr) {
-      console.log(
-        `[docs-site-preview] PR for workflow_run ${workflowRun?.id} is no longer open (${resolution.reason}); skipping deploy.`,
-      );
-    } else if (resolution.pr.number !== artifactPrNumber) {
-      throw new Error(
-        `Artifact pr_number (#${artifactPrNumber}) does not match authoritative open PR (#${resolution.pr.number})`,
-      );
-    } else if (resolution.stale) {
-      console.log(
-        `[docs-site-preview] Skipping stale build ${artifactSha.slice(0, 7)} for PR #${resolution.pr.number} (head is now ${String(resolution.pr.head?.sha || '').slice(0, 7)}).`,
-      );
-    } else {
-      deployTarget = {
-        prNumber: resolution.pr.number,
-        headSha: artifactSha,
-        siteDir: path.join(bundleDir, 'site'),
-        runUrl: workflowRun?.html_url || null,
-      };
-    }
-  }
+  const {activePrNumbers, stalePrNumbers} = partitionActiveOpenPrs(openPrs, {
+    staleAfterDays,
+    now,
+    keepPrNumber: deployTarget?.prNumber ?? null,
+  });
 
   const pushResult = commitAndPushGhPages({
     ghPagesDir,
-    openPrNumbers,
+    openPrNumbers: activePrNumbers,
+    stalePrNumbers,
     deploy: deployTarget,
     execGit,
   });
 
   if (deployTarget) {
-    let prFiles = [];
-    try {
-      prFiles = await github.paginate(github.rest.pulls.listFiles, {
-        owner,
-        repo,
-        pull_number: deployTarget.prNumber,
-        per_page: 100,
-      });
-    } catch (error) {
-      console.warn(
-        `[docs-site-preview] Could not list modified files for PR #${deployTarget.prNumber}: ${error.message}`,
-      );
-    }
-
-    const changedLinks = collectChangedPreviewLinks({
-      prFiles,
-      previewSiteDir: deployTarget.siteDir,
-      prNumber: deployTarget.prNumber,
-      siteOrigin,
-    });
-    const body = formatActivePreviewComment({
-      prNumber: deployTarget.prNumber,
-      headSha: deployTarget.headSha,
-      runUrl: deployTarget.runUrl,
-      changedLinks,
-      siteOrigin,
-    });
-    await upsertPreviewComment({
+    await postDeployedPreviewComment({
       github,
       owner,
       repo,
-      prNumber: deployTarget.prNumber,
-      body,
+      deployTarget,
+      siteOrigin,
+      staleAfterDays,
     });
   }
 
-  for (const removedPrNumber of pushResult.removedPrNumbers) {
-    try {
-      await markPreviewRemovedComment({
-        github,
-        owner,
-        repo,
-        prNumber: removedPrNumber,
-      });
-    } catch (error) {
-      console.warn(
-        `[docs-site-preview] Could not update closed preview comment on PR #${removedPrNumber}: ${error.message}`,
-      );
-    }
-  }
+  await notifyRemovedPreviews({
+    github,
+    owner,
+    repo,
+    closedRemovedPrNumbers: pushResult.closedRemovedPrNumbers,
+    staleRemovedPrNumbers: pushResult.staleRemovedPrNumbers,
+    staleAfterDays,
+  });
 
   return pushResult;
 }

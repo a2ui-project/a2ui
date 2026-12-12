@@ -70,16 +70,7 @@ class _ChatPageState extends State<ChatPage> {
           MessageBubble(
             text: message.text,
             isUser: message.role == Role.user,
-            // A resumed answer is being written again, so it is marked only
-            // while paused.
-            interrupted:
-                message.interrupted &&
-                !(status == ChatStatus.streaming &&
-                    identical(message, current)),
-            // Only the current answer can still be resumed; an earlier one
-            // was stopped for good.
-            isPaused:
-                status == ChatStatus.paused && identical(message, current),
+            interruption: _interruptionOf(message, status, current),
           ),
         // Kept with the current answer, above any context the user sends
         // meanwhile.
@@ -108,4 +99,22 @@ class _ChatPageState extends State<ChatPage> {
         ),
     ];
   }
+}
+
+/// How [message] shows that the user interrupted it, given the chat's
+/// [status] and its [current] answer.
+Interruption _interruptionOf(
+  ChatMessage message,
+  ChatStatus status,
+  ChatMessage? current,
+) {
+  if (!message.interrupted) return Interruption.none;
+  final bool isCurrent = identical(message, current);
+  // A resumed answer is being written again, so it is marked only while
+  // paused.
+  if (isCurrent && status == ChatStatus.streaming) return Interruption.none;
+  // Only the current answer can still be resumed; an earlier one was stopped
+  // for good.
+  if (isCurrent && status == ChatStatus.paused) return Interruption.paused;
+  return Interruption.stopped;
 }

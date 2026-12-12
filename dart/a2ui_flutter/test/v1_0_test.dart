@@ -16,6 +16,7 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -38,6 +39,14 @@ Map<String, Object?> _createSurface(
   },
 };
 
+/// A v1.0 `updateComponents` message carrying [components].
+Map<String, Object?> _updateComponents(
+  List<Map<String, Object?>> components,
+) => {
+  'version': '1.0',
+  'updateComponents': {'surfaceId': testSurfaceId, 'components': components},
+};
+
 /// Renders [components] on a v1.0 surface of [catalog], the v1.0 basic
 /// catalog unless given another.
 Future<SurfaceHarness> _pump(
@@ -46,11 +55,13 @@ Future<SurfaceHarness> _pump(
   Map<String, Object?>? dataModel,
   CatalogImplementation? catalog,
   ValidationConfig? validationConfig = ValidationConfig.strict,
+  A2uiFallbacks? fallbacks,
 }) => pumpSurface(
   tester,
   [_createSurface(components, dataModel: dataModel)],
   catalog: catalog ?? basicCatalog(),
   validationConfig: validationConfig,
+  fallbacks: fallbacks,
 );
 
 Map<String, Object?> _bind(String path) => {'@path': path};
@@ -76,6 +87,44 @@ void main() {
 
     expect(find.text('Hello, Ada'), findsOneWidget);
     expect(harness.errors, isEmpty);
+  });
+
+  testWidgets('shows fallbacks in the basic containers, a slot each', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      [
+        {
+          'id': 'root',
+          'component': 'Column',
+          'children': ['a', 'late', 'card', 'b'],
+        },
+        {'id': 'a', 'component': 'Text', 'text': 'A'},
+        {'id': 'card', 'component': 'Card', 'child': 'weird'},
+        {'id': 'weird', 'component': 'StarRating'},
+        {'id': 'b', 'component': 'Text', 'text': 'B'},
+      ],
+      validationConfig: const ValidationConfig(
+        allowDanglingReferences: true,
+        allowUnknownElements: true,
+      ),
+      fallbacks: A2uiFallbacks(
+        pending: (context, info) =>
+            Text('pending ${info.componentId} in ${info.parentComponentType}'),
+        error: (context, info) => Text(
+          '${info.error.type} ${info.error.componentType} in '
+          '${info.parentComponentType}',
+        ),
+      ),
+    );
+
+    expect(find.text('pending late in Column'), findsOneWidget);
+    expect(find.text('unknown-type StarRating in Card'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('pending late in Column')).dy,
+      tester.getBottomLeft(find.text('A')).dy + 8,
+    );
   });
 
   testWidgets('shows each template item its @index', (tester) async {
@@ -407,6 +456,149 @@ void main() {
       expect(find.bySemanticsLabel('Secret'), findsNothing);
       semantics.dispose();
     });
+
+    testWidgets(
+      'ignores a custom object-valued accessibility property on a v1.0 '
+      'component when @accessibility is omitted',
+      (tester) async {
+        const customCatalogId = 'https://example.com/custom-a11y.json';
+        Map<Object?, Object?>? seenAccessibility;
+        final CatalogImplementation customCatalog = CatalogImplementation(
+          id: customCatalogId,
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: [
+            ComponentImplementation(
+              name: 'CustomVenue',
+              schema: Schema.object(
+                properties: {
+                  'accessibility': Schema.object(
+                    properties: {
+                      'label': CommonSchemasV1.dynamicString,
+                      'description': Schema.string(),
+                      'live': Schema.string(),
+                      'hidden': Schema.boolean(),
+                    },
+                  ),
+                },
+              ),
+              builder: (context, node, props, buildChild) {
+                final Object? raw = props.value('accessibility');
+                seenAccessibility = raw is Map
+                    ? Map<Object?, Object?>.from(raw)
+                    : null;
+                final String? customLabel = raw is Map
+                    ? ComponentProps.asString(raw['label'])
+                    : null;
+                return Text(customLabel ?? 'none');
+              },
+            ),
+          ],
+        );
+
+        final SemanticsHandle semantics = tester.ensureSemantics();
+        final SurfaceHarness harness = await pumpSurface(
+          tester,
+          [
+            {
+              'version': '1.0',
+              'createSurface': {
+                'surfaceId': testSurfaceId,
+                'catalogId': customCatalogId,
+                'dataModel': {'venueLabel': 'Step-free entrance'},
+                'components': [
+                  {
+                    'id': 'root',
+                    'component': 'CustomVenue',
+                    'accessibility': {
+                      'label': _bind('/venueLabel'),
+                      'description': 'Ramp at main door',
+                      'live': 'polite',
+                      'hidden': true,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          catalog: customCatalog,
+          validationConfig: ValidationConfig.strict,
+        );
+
+        expect(harness.errors, isEmpty);
+        expect(seenAccessibility?['description'], 'Ramp at main door');
+        // Because custom accessibility.hidden is not protocol @accessibility,
+        // the component stays visible in the semantics tree with its label.
+        expect(find.text('Step-free entrance'), findsOneWidget);
+        expect(find.bySemanticsLabel('Step-free entrance'), findsOneWidget);
+        expect(
+          tester.getSemantics(find.bySemanticsLabel('Step-free entrance')),
+          isSemantics(hint: '', isLiveRegion: false),
+        );
+
+        // When @accessibility is also provided, NodeView applies @accessibility
+        // while keeping the custom accessibility map intact for the builder.
+        harness.processor.processMessages([
+          _updateComponents([
+            {
+              'id': 'root',
+              'component': 'CustomVenue',
+              'accessibility': {
+                'label': _bind('/venueLabel'),
+                'description': 'Ramp at main door',
+                'live': 'assertive',
+              },
+              '@accessibility': {
+                'label': 'Venue card',
+                'description': 'Protocol description',
+                'live': 'polite',
+              },
+            },
+          ]),
+        ]);
+        await tester.pump();
+
+        expect(seenAccessibility?['description'], 'Ramp at main door');
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(RegExp('^Venue card'))),
+          matchesSemantics(
+            label: 'Venue card\nStep-free entrance',
+            hint: 'Protocol description',
+            isLiveRegion: true,
+          ),
+        );
+
+        // Future 1.x surface versions (outside the closed enum) also keep
+        // bare custom accessibility isolated from protocol semantics even when
+        // no defaultCatalog is configured.
+        final futureSurface = SurfaceModel<ComponentImplementation>(
+          'future-v1-1',
+          availableCatalogs: [customCatalog],
+          protocolVersion: '1.1',
+        );
+        addTearDown(futureSurface.dispose);
+        futureSurface.componentsModel.addComponent(
+          ComponentModel('root', 'CustomVenue', {
+            'accessibility': {
+              'label': 'Future entrance',
+              'description': 'Lift at east door',
+              'live': 'polite',
+              'hidden': true,
+            },
+          }, catalog: customCatalogId),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: A2uiSurface(surface: futureSurface)),
+          ),
+        );
+        expect(find.bySemanticsLabel('Future entrance'), findsOneWidget);
+        expect(
+          tester.getSemantics(find.bySemanticsLabel('Future entrance')),
+          isSemantics(hint: '', isLiveRegion: false),
+        );
+        semantics.dispose();
+      },
+    );
   });
 
   group('basic components', () {
@@ -630,5 +822,228 @@ void main() {
         expect(find.byIcon(Icons.videocam_off), findsOneWidget);
       });
     });
+  });
+
+  group('properties the agent got wrong', () {
+    // A literal is checked against the component's schema while the message
+    // is processed, so one of the wrong type is rejected before it reaches a
+    // widget. What a bound path holds is not checked, so the values a widget
+    // must survive arrive through bindings.
+
+    // Replaces a rendered Text with the component and expects the update to be
+    // rejected and reported, leaving the Text in place. The processor has no
+    // validation config: the schema check does not depend on one.
+    Future<void> expectRejected(
+      WidgetTester tester,
+      Map<String, Object?> component,
+    ) async {
+      final SurfaceHarness harness = await _pump(tester, [
+        {'id': 'root', 'component': 'Text', 'text': 'Before'},
+      ], validationConfig: null);
+
+      expect(
+        () => harness.process([
+          _updateComponents([
+            {'id': 'root', ...component},
+          ]),
+        ]),
+        throwsA(isA<A2uiValidationError>()),
+      );
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Before'), findsOneWidget);
+      expect(harness.errorCodes, ['VALIDATION_FAILED']);
+    }
+
+    Slider slider(WidgetTester tester) =>
+        tester.widget<Slider>(find.byType(Slider));
+
+    testWidgets('Slider shows a value above max at max', (tester) async {
+      await _pump(tester, [
+        {'id': 'root', 'component': 'Slider', 'value': 42, 'min': 0, 'max': 10},
+      ]);
+
+      expect(tester.takeException(), isNull);
+      expect(slider(tester).max, 10);
+      expect(slider(tester).value, 10);
+    });
+
+    testWidgets('Slider shows a max below min as an empty range', (
+      tester,
+    ) async {
+      await _pump(tester, [
+        {'id': 'root', 'component': 'Slider', 'value': 0, 'min': 0, 'max': -1},
+      ]);
+
+      expect(tester.takeException(), isNull);
+      expect(slider(tester).min, 0);
+      expect(slider(tester).max, 0);
+      expect(slider(tester).value, 0);
+    });
+
+    for (final (String name, Object? value) in [
+      ('a string', 'ten'),
+      ('a list', <Object?>[]),
+    ]) {
+      testWidgets('Slider starts at min when the bound value is $name', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          [
+            {
+              'id': 'root',
+              'component': 'Slider',
+              'min': 2,
+              'max': 8,
+              'value': _bind('/volume'),
+            },
+          ],
+          dataModel: {'volume': value},
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(slider(tester).value, 2);
+      });
+    }
+
+    Future<void> pumpTextField(WidgetTester tester, Object? value) => _pump(
+      tester,
+      [
+        {
+          'id': 'root',
+          'component': 'TextField',
+          'label': 'Name',
+          'value': _bind('/name'),
+        },
+      ],
+      dataModel: {'name': value},
+    );
+
+    String fieldText(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    testWidgets('TextField is empty when the bound value is a list', (
+      tester,
+    ) async {
+      await pumpTextField(tester, <Object?>[]);
+
+      expect(tester.takeException(), isNull);
+      expect(fieldText(tester), isEmpty);
+    });
+
+    testWidgets('TextField shows a bound number as text', (tester) async {
+      await pumpTextField(tester, 42);
+
+      expect(tester.takeException(), isNull);
+      expect(fieldText(tester), '42');
+    });
+
+    Future<void> pumpDateTimeInput(WidgetTester tester, Object? value) => _pump(
+      tester,
+      [
+        {'id': 'root', 'component': 'DateTimeInput', 'value': _bind('/date')},
+      ],
+      dataModel: {'date': value},
+    );
+
+    testWidgets('DateTimeInput is empty when the bound value is a list', (
+      tester,
+    ) async {
+      await pumpDateTimeInput(tester, <Object?>[]);
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.widget<InputDecorator>(find.byType(InputDecorator)).isEmpty,
+        isTrue,
+      );
+    });
+
+    testWidgets('DateTimeInput renders a bound number', (tester) async {
+      await pumpDateTimeInput(tester, 42);
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(InputDecorator), findsOneWidget);
+    });
+
+    testWidgets('Tabs shows an empty title when the bound title is a list', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        [
+          {
+            'id': 'root',
+            'component': 'Tabs',
+            'tabs': [
+              {'title': _bind('/title'), 'child': 'inbox'},
+            ],
+          },
+          {'id': 'inbox', 'component': 'Text', 'text': 'Inbox'},
+        ],
+        dataModel: {'title': <Object?>[]},
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(tester.widget<Tab>(find.byType(Tab)).text, isEmpty);
+      expect(find.text('Inbox'), findsOneWidget);
+    });
+
+    for (final (String type, String name, Map<String, Object?> props) in [
+      ('Slider', 'a max that is a string', {'value': 0.5, 'max': 'ten'}),
+      ('Slider', 'a max that is a list', {'value': 0.5, 'max': <Object?>[]}),
+      ('Slider', 'a max bound to a path', {'value': 0.5, 'max': _bind('/max')}),
+      (
+        'Slider',
+        'checks that are a string',
+        {'value': 0.5, 'max': 1, 'checks': 'required'},
+      ),
+      (
+        'TextField',
+        'a variant that is a list',
+        {'label': 'Name', 'value': '', 'variant': <Object?>[]},
+      ),
+      (
+        'TextField',
+        'a variant that is a number',
+        {'label': 'Name', 'value': '', 'variant': 42},
+      ),
+      ('DateTimeInput', 'a value that is a number', {'value': 42}),
+      ('DateTimeInput', 'a value that is a list', {'value': <Object?>[]}),
+      (
+        'DateTimeInput',
+        'an enableDate that is a string',
+        {'value': '2026-01-15', 'enableDate': 'yes'},
+      ),
+      ('Tabs', 'tabs that are a string', {'tabs': 'one'}),
+      ('Tabs', 'tabs that are a number', {'tabs': 7}),
+      ('Tabs', 'a payload without tabs', {}),
+      ('Tabs', 'an empty list of tabs', {'tabs': <Object?>[]}),
+      (
+        'Tabs',
+        'a tab that names no child',
+        {
+          'tabs': [
+            {'title': 'One'},
+          ],
+        },
+      ),
+      (
+        'Tabs',
+        'a tab that is not an object',
+        {
+          'tabs': [
+            {'title': 'First', 'child': 'first'},
+            42,
+            {'title': 'Third', 'child': 'third'},
+          ],
+        },
+      ),
+    ]) {
+      testWidgets('$type rejects $name before it renders', (tester) async {
+        await expectRejected(tester, {'component': type, ...props});
+      });
+    }
   });
 }

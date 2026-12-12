@@ -25,6 +25,7 @@
     "publish:package": "node ../../scripts/publish-package.mjs --skip-prepare",
     "demo": "yarn workspace @a2ui/angular-explorer dev",
     "test": "wireit",
+    "test:ci": "wireit",
     "test:unit": "wireit",
     "test:exports": "wireit",
     "test:integration": "wireit",
@@ -118,7 +119,12 @@
     "test": {
       "dependencies": [
         "test:unit",
-        "test:exports",
+        "test:exports"
+      ]
+    },
+    "test:ci": {
+      "dependencies": [
+        "test",
         "test:integration",
         "test:closure-compiler"
       ]
