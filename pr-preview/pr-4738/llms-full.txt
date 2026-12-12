@@ -9178,7 +9178,7 @@ Each decision is optional and independent, and each has its own class in the pac
 
 The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
 
-The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to delegate one more decision at a time, or select any decision on its own. The panels below the code say what changes and which class does it.
+The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to stack one more strategy at a time: earlier steps stay checked and the strategy each step adds is shown in green. The order is only for the walkthrough; every strategy is optional and works on its own, so you can also select any decision by itself. The panels below the code say what changes and which class does it.
 
 What each step of the diagram means:
 
@@ -9416,25 +9416,25 @@ Two more strategies in the package, `prose` and `rpc`, do not replace a decision
 
 ### Upgrade a plain-text reply with ProseSurfaceUpgrader
 
-`ProseSurfaceUpgrader` runs after a plain-text agent has replied, so the agent's prompt does not change. One decision batch asks `gate:has_structured_content` and `select:template`. A `FieldExtractor` then fills each `TypedFieldSpec` of the chosen `ProseTemplateSpec` from the reply. If any check fails, `upgrade()` abstains and the user sees the text alone. The diagram below runs three replies through it; the probabilities are illustrative, and the reasons are the ones the package returns. See the [Card Dealer sample](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer).
+`ProseSurfaceUpgrader` runs after a plain-text agent has replied, so the agent's prompt does not change. One decision batch asks `gate:has_structured_content` and `select:template`. A `FieldExtractor` then fills each `TypedFieldSpec` of the chosen `ProseTemplateSpec` from the reply. If any check fails, `upgrade()` abstains and the user sees the text alone. The diagram below shows the three outcomes of `upgrade()`; the probabilities are illustrative, and the reasons are the ones the package returns. See the [Card Dealer sample](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer).
 
-What the three replies in the diagram show:
+What each outcome in the diagram means:
 
-- **An order update:** `gate:has_structured_content` passes and `select:template` picks `order_details`. The extractor finds `/orderId`, `/status` and `/estimatedDelivery` in the reply. `upgrade()` returns `createSurface` and `updateDataModel`, and the user sees a card under the text.
-- **Small talk:** the gate answer is below `gate_threshold`, so `upgrade()` abstains with the reason `structured-content gate 0.040 below gate_threshold 0.500`. The extractor never runs.
-- **An update with a field missing:** both questions pass, but the reply never gives the order number, which the template requires. `upgrade()` abstains with `missing field '/orderId'` instead of inventing a value.
+- **Surface created:** `gate:has_structured_content` passes and `select:template` picks `order_details`. The extractor finds `/orderId`, `/status` and `/estimatedDelivery` in the reply. `upgrade()` returns `createSurface` and `updateDataModel`, and the user sees a card under the text.
+- **Abstained at the gate:** the reply is general guidance with no record values. The gate answer is below `gate_threshold`, so `upgrade()` abstains with the reason `structured-content gate 0.040 below gate_threshold 0.500`. The extractor never runs.
+- **Abstained on a missing field:** both questions pass, but the reply never gives the order number, which the template requires. `upgrade()` abstains with `missing field '/orderId'` instead of inventing a value.
 
 In every case the text reply reaches the user unchanged. The card is added only when every check passes.
 
 ### Validate form input over RPC with build_predicate_agent_functions
 
-`build_predicate_agent_functions` turns each `NamedPredicateSpec` into an `AgentFunction` that a form can call from [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server, the renderer sends only the value, and a `SessionRateLimiter` caps calls per session. The function's schema accepts only a string `value`, so if you validate a surface whose check binds `{"@path": ...}`, declare the function with a schema that also accepts a path, as the Typeahead sample does. The diagram below shows the `callAgentFunction` and `agentFunctionResponse` messages for three inputs. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
+`build_predicate_agent_functions` turns each `NamedPredicateSpec` into an `AgentFunction` that a form can call from [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server, the renderer sends only the value, and a `SessionRateLimiter` caps calls per session. The function's schema accepts only a string `value`, so if you validate a surface whose check binds `{"@path": ...}`, declare the function with a schema that also accepts a path, as the Typeahead sample does. The diagram below shows the `callAgentFunction` and `agentFunctionResponse` messages for each of the three responses. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
 
-What the three inputs in the diagram show:
+What each response in the diagram means:
 
-- **A launch agenda:** the renderer sends `callAgentFunction` for `agenda_on_topic` with the field's value. The agent checks the length and the session's rate limit, asks `predicate:agenda_on_topic`, and replies with `agentFunctionResponse` carrying `value: true`. The check passes.
-- **A lunch plan:** the same call gets `value: false`. The field shows the check's message, and a button with the same check is disabled.
-- **The 11th check in a minute:** `SessionRateLimiter` refuses the call before the decision model runs, and the reply carries an error with the code `RATE_LIMITED`.
+- **`value: true`:** the renderer sends `callAgentFunction` for `agenda_on_topic` with the field's value. The agent checks the length and the session's rate limit, asks `predicate:agenda_on_topic`, and replies with `agentFunctionResponse` carrying `value: true`. The check passes.
+- **`value: false`:** the same call for an off-topic agenda gets `value: false`. The field shows the check's message, and a button with the same check is disabled.
+- **`RATE_LIMITED` error:** the session has made more calls than the limit allows (10 per minute by default), so `SessionRateLimiter` refuses the call before the decision model runs, and the reply carries an error with the code `RATE_LIMITED`.
 
 The question itself never leaves the server: the renderer only ever sends the value and gets back true, false or an error.
 
