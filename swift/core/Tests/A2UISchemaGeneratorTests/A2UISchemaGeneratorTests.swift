@@ -490,10 +490,15 @@ struct A2UISchemaGeneratorTests {
   }
 
   private func makeCatalogFixture(
+    v09Components: [String: [String: Any]] = [:],
     v091Components: [String: [String: Any]],
     v10Components: [String: [String: Any]]
   ) throws -> URL {
     let root = try makeTempDirectory()
+    try writeJSON(
+      ["components": v09Components],
+      to: root.appendingPathComponent("catalogs/basic/v0_9/catalog.json")
+    )
     try writeJSON(
       ["components": v091Components],
       to: root.appendingPathComponent("catalogs/basic/v0_9_1/catalog.json")

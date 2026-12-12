@@ -40,6 +40,13 @@
   JavaScript's `String(number)` does, as the web renderers do: `0.00001` instead of `1e-05`, `1e-7`
   instead of `1e-07`, `100000000000000000000` instead of `1e+20`, and `9223372036854776000` instead
   of `9.223372036854776e+18`. [#4362](https://github.com/a2ui-project/a2ui/pull/4362)
+- Add `Catalog.fromJSON(_:id:protocolVersion:)`, `Catalog.toJSON()`, and
+  `Catalog.validationSchema()` in `A2UICore`, along with read-only catalog document metadata
+  properties (`schemaDialect`, `schemaID`, `title`, `description`) and `FunctionAPI.description`.
+  Built-in `BasicCatalog` instances now preserve canonical published documents across v0.9,
+  v0.9.1, and v1.0
+  ([#3842](https://github.com/a2ui-project/a2ui/issues/3842),
+  [#4469](https://github.com/a2ui-project/a2ui/pull/4469)).
 
 ## 0.13.0
 

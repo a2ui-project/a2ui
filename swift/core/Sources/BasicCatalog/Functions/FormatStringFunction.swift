@@ -18,26 +18,43 @@ import OrderedCollections
 
 /// Performs string interpolation of data model values and other functions.
 public final class FormatStringFunction: FunctionImplementation, Sendable {
-  public let api = FunctionAPI(
-    name: "formatString",
-    returnType: .string,
-    schema: try! Schema(
-      instance: """
-        {
-          "type": "object",
-          "properties": {
-            "value": { "type": "string" }
-          },
-          "required": ["value"],
-          "additionalProperties": false
-        }
-        """
-    )
-  )
+  public let api: FunctionAPI
 
   private let parser = ExpressionParser()
 
-  public init() {}
+  public convenience init() {
+    self.init(usesRendererTerminology: true)
+  }
+
+  package init(usesRendererTerminology: Bool) {
+    let callerKind = usesRendererTerminology ? "renderer-side" : "client-side"
+    let description = """
+      Performs string interpolation of data model values and other functions in the catalog \
+      functions list and returns the resulting string. The value string can contain interpolated \
+      expressions in the `${expression}` format. Supported expression types include: JSON \
+      Pointer paths to the data model (e.g., `${/absolute/path}` or `${relative/path}`), and \
+      \(callerKind) function calls (e.g., `${now()}`). Function arguments must be named (e.g., \
+      `${formatDate(value:${/currentDate}, format:'MM-dd')}`). To include a literal `${` \
+      sequence, escape it as `\\${`.
+      """
+    self.api = FunctionAPI(
+      name: "formatString",
+      description: description,
+      returnType: .string,
+      schema: try! Schema(
+        instance: """
+          {
+            "type": "object",
+            "properties": {
+              "value": { "type": "string" }
+            },
+            "required": ["value"],
+            "additionalProperties": false
+          }
+          """
+      )
+    )
+  }
 
   public func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
     guard let valueString = arguments["value"]?.stringValue else {
