@@ -133,6 +133,10 @@ function findNodeInList(
  * directly, while a bare id (or a child reference without a node) is resolved from
  * the surface's `NodeResolver` root tree and tracked until it appears.
  *
+ * Once a component resolves, this host sets `data-a2ui-surface-id` and
+ * `data-a2ui-component-id` on `<a2ui-v09-component-host>` (and omits both while
+ * unresolved or when `surfaceId` or `componentKey` is empty).
+ *
  * Usually, you'll use the higher-level {@link SurfaceComponent} which automatically
  * sets up a host for the 'root' component.
  */
@@ -146,6 +150,10 @@ function findNodeInList(
     // Marks a host that renders nothing (its component has not resolved), so a container that
     // wraps each child in an item element can drop that item too (see ListComponent).
     '[attr.data-a2ui-empty]': 'componentType() ? null : ""',
+    // Identify the rendered A2UI component in the DOM, for developer tooling
+    // (e.g. mapping rendered elements back to components in A2UI Composer).
+    '[attr.data-a2ui-surface-id]': 'hostComponentId() && surfaceId() ? surfaceId() : null',
+    '[attr.data-a2ui-component-id]': 'hostComponentId() && surfaceId() ? hostComponentId() : null',
   },
   // The quotes around the input keys passed to *ngComponentOutlet are critical to survive Closure
   // minification. Prettier keeps them (`quoteProps: "preserve"` in the root `.prettierrc`).
@@ -189,7 +197,7 @@ export class ComponentHostComponent {
       // Quoted to prevent property renaming under Closure Compiler.
       'props': this.props(),
       'surfaceId': this.surfaceId(),
-      'componentId': this.resolvedComponentId,
+      'componentId': this.hostComponentId() ?? '',
       'dataContextPath': this.resolvedDataContextPath,
     };
     if (this.acceptsMetadata()) {
@@ -204,8 +212,10 @@ export class ComponentHostComponent {
   private activeSurface?: SurfaceModel<AngularComponentImplementation>;
   private mountedWcEl: UniversalComponentHostElement | null = null;
 
-  protected resolvedComponentId: string = '';
   protected resolvedDataContextPath: string = '/';
+
+  /** The id of the component rendered by this host, once resolved. */
+  protected readonly hostComponentId = signal<string | null>(null);
 
   private stopProps?: () => void;
   private stopMetadata?: () => void;
@@ -223,7 +233,10 @@ export class ComponentHostComponent {
       const key = this.componentKey();
       const surfaceId = this.surfaceId();
       this.surfaceRetry();
-      if (!key || !surfaceId) return;
+      if (!key || !surfaceId) {
+        untracked(() => this.resetState());
+        return;
+      }
 
       const surface = untracked(() => this.rendererService.surfaceGroup?.getSurface(surfaceId));
       if (!surface) {
@@ -331,7 +344,6 @@ export class ComponentHostComponent {
     }
     this.resetState();
     this.activeSurface = surface;
-    this.resolvedComponentId = id;
     this.resolvedDataContextPath = basePath;
 
     if (!node || node.isPlaceholder || !node.impl || !node.context) {
@@ -339,6 +351,7 @@ export class ComponentHostComponent {
       return;
     }
     this.resolvedNode = node;
+    this.hostComponentId.set(id);
     this.resolvedDataContextPath = node.dataPath;
 
     // Entries backed by a real Web Component (such as the Lit basic catalog) mount as that
@@ -475,6 +488,7 @@ export class ComponentHostComponent {
 
     this.resolvedNode = undefined;
     this.activeSurface = undefined;
+    this.hostComponentId.set(null);
 
     this.componentType.set(null);
     if (this.currentBoundProps) {
