@@ -160,6 +160,7 @@ function finalizePropertyZod(
   rootDoc?: Record<string, unknown>,
   visitedPointers?: Set<string>,
   defCache?: Map<string, z.ZodTypeAny>,
+  maxItems?: number,
 ): z.ZodTypeAny {
   let result = baseZod;
   if (propSchema.not && typeof propSchema.not === 'object') {
@@ -181,6 +182,11 @@ function finalizePropertyZod(
       return val;
     }, result);
   }
+  // Outside the `not` check, so an oversized array is rejected before `not`
+  // parses its items, and inside `.default()`, which stays outermost.
+  if (typeof maxItems === 'number') {
+    result = rejectOversizedArray(result, maxItems);
+  }
   if (propSchema.default !== undefined) {
     result = result.default(propSchema.default);
   }
@@ -188,6 +194,37 @@ function finalizePropertyZod(
     result = result.describe(propSchema.description);
   }
   return result;
+}
+
+/**
+ * Rejects an array longer than `maxItems` before any of its items are parsed.
+ *
+ * Zod 3 records a failed `.max()` but keeps parsing every item, and runs any
+ * refinement on the array (such as the `uniqueItems` check) after that, so the
+ * work a value costs is not bounded by `maxItems` (GHSA-mrhx-c7xc-m3w5). The
+ * check runs as a fatal preprocess issue, which stops parsing before `arr`
+ * sees the value. JSON Schema output is unchanged: `zod-to-json-schema`
+ * describes a preprocess by its inner schema, which still carries `maxItems`.
+ *
+ * @param arr Array schema, possibly wrapped in refinements, that already
+ *   declares `.max(maxItems)`.
+ * @param maxItems Maximum number of items the array may hold.
+ * @returns Schema that fails fast on oversized arrays and otherwise parses as `arr`.
+ */
+function rejectOversizedArray(arr: z.ZodTypeAny, maxItems: number): z.ZodTypeAny {
+  return z.preprocess((val, ctx) => {
+    if (Array.isArray(val) && val.length > maxItems) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.too_big,
+        maximum: maxItems,
+        inclusive: true,
+        exact: false,
+        type: 'array',
+        fatal: true,
+      });
+    }
+    return val;
+  }, arr);
 }
 
 /**
@@ -488,7 +525,8 @@ function convertPropertyToZod(
         {message: 'Array items must be unique'},
       );
     }
-    return finalizePropertyZod(arr, propSchema, rootDoc, visitedPointers, defCache);
+    const maxItems = typeof propSchema.maxItems === 'number' ? propSchema.maxItems : undefined;
+    return finalizePropertyZod(arr, propSchema, rootDoc, visitedPointers, defCache, maxItems);
   }
 
   // Primitives
