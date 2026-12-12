@@ -279,9 +279,18 @@ LLM_REPLY = """Here is your order.
 </a2ui>"""
 
 async def main() -> None:
+    # Scripted answers stand in for a confident decision model.
+    # Replace the mock with your decision model.
+    model = MockDecisionModel(
+        scripted_answers={
+            "route:tier": ("template", 0.9),
+            "route:template": ("detail", 0.9),
+            "fit:preset_sufficient": 0.9,
+        }
+    )
     fmt = DecisionFormat(
         [BasicCatalog("v1.0")],
-        MockDecisionModel(),
+        model,
         presets=[BASIC_CATALOG_PRESET],
     )
     system_prompt = fmt.prompt_generator.generate()  # Add this to your LLM call.
@@ -303,7 +312,7 @@ message: updateComponents
 message: updateDataModel
 ```
 
-That block took two decision calls.
+The scripted answers pick the `detail` template with confidence above every threshold, so the block takes two decision calls and renders that template without falling back. With unscripted answers, the mock is not sure about any template, and the turn takes one of the other paths described in [When the decision model is not sure](#when-the-decision-model-is-not-sure).
 
 - `BASIC_CATALOG_PRESET` supplies layouts for the [Basic catalog](/specification/v1.0-basic-catalog-implementation-guide/). For your own catalog, pass your own `presets`, `templates` or `macros`. Without any, `DecisionFormat` binds the payload directly onto catalog components.
 - `default_cascade_config()` sets `max_questions=2` and `needs_ui_threshold=0.0`. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
