@@ -258,6 +258,24 @@
     - url: "//evil.example/page"
       context: navigation
       expect: null
+    - url: "https://cdn.example.com:0443/a.png"
+      context: media
+      expect: null
+    - url: "https://cdn.example.com:65536/a.png"
+      context: media
+      expect: null
+    - url: "https://[fe80::1%25eth0]/a.png"
+      context: media
+      expect: null
+    - url: "https://cdn.example.com%2F.evil.example/a.png"
+      context: media
+      expect: null
+    - url: "https://example%00.com/a.png"
+      context: media
+      expect: null
+    - url: "https://a..b.example.com/a.png"
+      context: media
+      expect: null
 
 - name: baseline_numeric_hosts_must_be_dotted_decimal_ipv4
   features: [F-CORE-47]
@@ -612,12 +630,11 @@
       context: embed
       expect: "https://apps.example.com/app"
 
-- name: allowlist_blocks_relative_urls_once_a_list_is_set
+- name: allowlist_blocks_relative_urls_by_default
   features: [F-CORE-47]
   description: >-
-    A context with a host list blocks relative URLs unless allowRelative names it.
-    Contexts without a list keep the baseline, which allows relative media and
-    navigation URLs.
+    An allowlist policy blocks relative URLs in every context by default unless
+    allowRelative opts into that context.
   action: url_policy_check
   policy:
     type: allowlist
@@ -1090,7 +1107,7 @@
     - dispatchAction: {surfaceId: main, componentId: blocked, userActivation: true}
       expect:
         openedUrls: []
-        errors: [{code: URL_BLOCKED, surfaceId: main}]
+        errors: [{code: URL_BLOCKED, surfaceId: main, message: "^(?!.*secret)"}]
     - dispatchAction: {surfaceId: main, componentId: allowed, userActivation: true}
       expect:
         openedUrls: ["https://shop.example.com/p/123"]
