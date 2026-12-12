@@ -44,7 +44,11 @@ export default async function simpleChat({
   type,
   scroll,
 }) {
-  const then = args.flatMap((a, i) => (a === '--then' ? [args[i + 1]] : []));
+  // A '--then' with no value after it, or followed by another flag, adds
+  // nothing.
+  const then = args.flatMap((a, i) =>
+    a === '--then' && i + 1 < args.length && !args[i + 1].startsWith('--') ? [args[i + 1]] : [],
+  );
 
   /** The names of the buttons on screen, without the app's own. */
   async function options() {

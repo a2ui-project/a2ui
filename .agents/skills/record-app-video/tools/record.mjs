@@ -53,7 +53,11 @@ const argv = process.argv.slice(2);
 const split = argv.indexOf('--');
 const own = split === -1 ? argv : argv.slice(0, split);
 const scenarioArgs = split === -1 ? [] : argv.slice(split + 1);
-const option = name => (own.includes(name) ? own[own.indexOf(name) + 1] : null);
+// An option with no value after it, or followed by another flag, is unset.
+const option = name => {
+  const value = own[own.indexOf(name) + 1];
+  return own.includes(name) && value !== undefined && !value.startsWith('--') ? value : null;
+};
 
 const [url, out] = own;
 if (!url || !out || out.startsWith('--')) throw new Error(USAGE);

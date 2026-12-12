@@ -119,8 +119,6 @@ class _MdCarouselViewState extends State<MdCarouselView> {
     final List<MapEntry<String, String>> entries = widget.items.entries
         .toList();
 
-    _syncArrowsAfterFrame();
-
     return SizedBox(
       height: MdCarouselView._carouselHeight,
       child: Stack(

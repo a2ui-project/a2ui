@@ -12,7 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:text_only/chat_controller.dart';
 import 'package:text_only/gemini.dart';
 
@@ -86,4 +91,98 @@ void main() {
     expect(added.first, contains('stopped'));
     expect(added.skip(1), ['45 cm', 'two people']);
   });
+
+  group('answer', () {
+    final List<ChatMessage> history = [ChatMessage.user('Hi')];
+
+    GeminiAssistant withResponse(int status, String body) => GeminiAssistant(
+      apiKey: 'key',
+      systemPrompt: 'prompt',
+      newClient: () => MockClient.streaming(
+        (request, bodyStream) async =>
+            http.StreamedResponse(Stream.value(utf8.encode(body)), status),
+      ),
+    );
+
+    String event(Map<String, Object?> json) => 'data: ${jsonEncode(json)}\n\n';
+
+    Map<String, Object?> part(String text, {bool thought = false}) => {
+      'candidates': [
+        {
+          'content': {
+            'parts': [
+              {'text': text, 'thought': thought},
+            ],
+          },
+        },
+      ],
+    };
+
+    test('streams thoughts and text, skipping empty events', () async {
+      final String body = [
+        event(part('Hmm', thought: true)),
+        'data: \n\n',
+        event(part('Hello')),
+        'data: [DONE]\n\n',
+      ].join();
+
+      expect(await withResponse(200, body).answer(history).toList(), [
+        (text: 'Hmm', isThought: true),
+        (text: 'Hello', isThought: false),
+      ]);
+    });
+
+    test('fails on a status other than 200', () {
+      expect(
+        withResponse(429, '').answer(history).toList(),
+        throwsA(isA<http.ClientException>()),
+      );
+    });
+
+    test('fails on an error in the stream', () {
+      final String body = event({
+        'error': {'message': 'Quota exceeded'},
+      });
+      expect(
+        withResponse(200, body).answer(history).toList(),
+        throwsA(isA<http.ClientException>()),
+      );
+    });
+
+    test('closes the client when the listener cancels', () async {
+      final client = _PendingClient();
+      final assistant = GeminiAssistant(
+        apiKey: 'key',
+        systemPrompt: 'prompt',
+        newClient: () => client,
+      );
+
+      final StreamSubscription<AnswerChunk> subscription = assistant
+          .answer(history)
+          .listen((_) {});
+      await Future<void>.delayed(Duration.zero);
+      expect(client.isClosed, isFalse);
+
+      await subscription.cancel();
+      expect(client.isClosed, isTrue);
+    });
+  });
+}
+
+/// A client whose request never gets a response until it is closed.
+class _PendingClient extends http.BaseClient {
+  final Completer<http.StreamedResponse> _response = Completer();
+  bool isClosed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _response.future;
+
+  @override
+  void close() {
+    isClosed = true;
+    if (!_response.isCompleted) {
+      _response.completeError(http.ClientException('closed'));
+    }
+  }
 }
