@@ -62,9 +62,11 @@ needs no imports from this skill: everything it uses comes in the context.
    fills in the repository of the checkout, and the endpoint serves pull
    requests too). If the user named none, record anyway, and at the end give
    the path of the local file and ask where to attach it.
-2. Install the recorder once, in [tools](tools): `npm install`. If
-   Playwright reports that its browser is missing,
-   `npx playwright install chromium-headless-shell` gets it.
+2. Install the recorder once. [tools](tools) is the Yarn workspace
+   `@a2ui/record-app-video`, so `yarn install` at the root of the repo
+   installs it. If Playwright reports that its browser is missing,
+   `yarn workspace @a2ui/record-app-video exec playwright install chromium-headless-shell`
+   gets it.
 3. Find out how the app runs, from its README, the scripts in its
    `package.json`, and its entry in
    [.vscode/launch.json](../../../.vscode/launch.json). Start any backend it

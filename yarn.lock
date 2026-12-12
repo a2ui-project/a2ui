@@ -480,6 +480,14 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@a2ui/record-app-video@workspace:.agents/skills/record-app-video/tools":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/record-app-video@workspace:.agents/skills/record-app-video/tools"
+  dependencies:
+    playwright: "npm:^1.60.0"
+  languageName: unknown
+  linkType: soft
+
 "@a2ui/restaurant@workspace:samples/client/angular/projects/restaurant":
   version: 0.0.0-use.local
   resolution: "@a2ui/restaurant@workspace:samples/client/angular/projects/restaurant"

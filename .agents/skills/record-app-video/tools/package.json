@@ -1,10 +1,18 @@
 {
-  "name": "record-app-video",
+  "name": "@a2ui/record-app-video",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "description": "Records a web app going through a scenario.",
+  "scripts": {
+    "build": "echo 'Workspace has no build step.'",
+    "test": "node -e 'const fs=require(\"fs\"); const path=require(\"path\"); function find(d){for(const f of fs.readdirSync(d)){const p=path.join(d,f);if(f===\"node_modules\"||f===\"dist\")continue;if(fs.statSync(p).isDirectory()){if(find(p))return true;}else if(f.includes(\".test.\")||f.includes(\".spec.\"))return true;}return false;} if(find(\".\")){require(\"child_process\").execSync(\"npx vitest run\",{stdio:\"inherit\"});}else{console.log(\"Workspace has no tests.\");}'",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "echo \"Workspace has no lint configuration.\"",
+    "lint:fix": "echo \"Workspace has no lint configuration.\""
+  },
   "dependencies": {
-    "playwright": "~1.63.0"
+    "playwright": "^1.60.0"
   }
 }
