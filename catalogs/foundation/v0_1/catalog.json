@@ -1295,7 +1295,7 @@
             }
           },
           "required": ["componentIds"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1321,7 +1321,7 @@
             }
           },
           "required": ["a", "b"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1347,7 +1347,7 @@
             }
           },
           "required": ["a", "b"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1373,7 +1373,7 @@
             }
           },
           "required": ["a", "b"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1394,7 +1394,7 @@
             }
           },
           "required": ["value"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1709,7 +1709,7 @@
             }
           },
           "required": ["url"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1810,7 +1810,7 @@
             }
           },
           "required": ["path", "value"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1833,7 +1833,7 @@
             }
           },
           "required": ["path"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1868,7 +1868,7 @@
             }
           },
           "required": ["path", "delta"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1895,7 +1895,7 @@
             }
           },
           "required": ["a", "b"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1921,7 +1921,7 @@
             }
           },
           "required": ["a", "b"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1947,7 +1947,7 @@
             }
           },
           "required": ["a", "b"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1973,7 +1973,7 @@
             }
           },
           "required": ["a", "b"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -1999,7 +1999,7 @@
             }
           },
           "required": ["value"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -2037,7 +2037,7 @@
               "required": ["max"]
             }
           ],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -2085,7 +2085,7 @@
             }
           },
           "required": ["items", "op"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -2111,7 +2111,7 @@
             }
           },
           "required": ["a", "b"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -2142,7 +2142,7 @@
             }
           },
           "required": ["a", "b", "op"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
@@ -2172,7 +2172,7 @@
             }
           },
           "required": ["condition", "then", "else"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         }
       },
       "required": ["@call", "args"],
