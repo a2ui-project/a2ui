@@ -150,10 +150,11 @@ export function resolveUniversalInjector(
  * Custom Element host that mounts and manages the lifecycle of an Angular component inside the
  * DOM for universal A2UI rendering.
  *
- * The Angular component to mount is resolved when the element connects, from the catalog entry of
- * the element's `context` (the entry that owns this element), so `context` must be set before the
- * element is attached to the document. `customElements` refuses to define one class under two tag
- * names, so {@link toWebComponent} derives an empty subclass per Angular component.
+ * The Angular component to mount is resolved from the catalog entry of the element's `node` or
+ * `context` (the entry that owns this element): when the element connects, or, for an element
+ * connected without either, when one is first assigned. `customElements` refuses to define one
+ * class under two tag names, so {@link toWebComponent} derives an empty subclass per Angular
+ * component.
  *
  * While connected with a `node`, the element applies the node's `accessibility` attributes and
  * validation state, on itself or on the elements the component marks with
@@ -189,6 +190,13 @@ export class AngularWcHost extends HTMLElement {
     this.style.display = 'contents';
 
     if (!this.componentRef) {
+      const node = this._node;
+      const context = this._context;
+      if (!node && !context) {
+        // Mounted once `node` or `context` is assigned; a host may assign it after inserting the
+        // element, as `@a2ui/react` does from its ref callback.
+        return;
+      }
       const injector = this.injector;
       if (!injector) {
         throw new Error(
@@ -198,14 +206,6 @@ export class AngularWcHost extends HTMLElement {
         );
       }
       registerUniversalHostInjector(this, injector);
-      const node = this._node;
-      const context = this._context;
-      if (!node && !context) {
-        throw new Error(
-          `Cannot instantiate Web Component '${this.tagName.toLowerCase()}': 'node' or 'context' must be ` +
-            `set before the element is connected.`,
-        );
-      }
       // The catalog entry that owns this element pairs it with the Angular component to mount.
       const entry = node
         ? (node.impl as AngularComponentImplementation | undefined)
@@ -313,6 +313,10 @@ export class AngularWcHost extends HTMLElement {
     if (node.context) {
       this._context = node.context;
     }
+    if (!this.componentRef && this.isConnected) {
+      this.connectedCallback();
+      return;
+    }
     if (this.componentRef) {
       this.subscribeToNode(node);
       this.updateContext();
@@ -330,6 +334,10 @@ export class AngularWcHost extends HTMLElement {
       this._node = undefined;
     }
     this._context = ctx;
+    if (!this.componentRef && this.isConnected) {
+      this.connectedCallback();
+      return;
+    }
     if (this._node) {
       this.subscribeToNode(this._node);
     } else {
