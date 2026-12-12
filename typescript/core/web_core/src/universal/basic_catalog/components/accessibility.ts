@@ -32,6 +32,11 @@ export {
   setHostAccessibilityAttributes,
 };
 
+/** Checkable props plus the failed check results, which carry each result's severity. */
+interface ValidationMessageProps extends CheckableResolvedProps {
+  validationResults?: Array<{message: string; severity: 'error' | 'warning' | 'info'}>;
+}
+
 /**
  * Sets group-level `role`, `aria-label`, and `aria-description` directly onto
  * wrapperless layout host elements (`Column` and `Row`) only when explicitly set.
@@ -70,16 +75,30 @@ export function getAccessibilityDescription(
   return hasAttributeValue(a11y?.description) ? String(a11y?.description) : nothing;
 }
 
-export function getValidationErrorId(
-  domId: string,
-  props?: CheckableResolvedProps,
-): string | typeof nothing {
-  return hasValidationErrors(props) ? `${domId}-error` : nothing;
+/**
+ * Failed `warning` and `info` check results. A blocking error takes their
+ * place, so the control shows one kind of message at a time.
+ */
+function getValidationHints(props?: ValidationMessageProps) {
+  if (hasValidationErrors(props)) return [];
+  return (props?.validationResults ?? []).filter(
+    result => result.severity === 'warning' || result.severity === 'info',
+  );
 }
 
-export function renderValidationErrors(
+/** The ID of the rendered error or hint block, for the control's `aria-describedby`. */
+export function getValidationMessageId(
   domId: string,
-  props?: CheckableResolvedProps,
+  props?: ValidationMessageProps,
+): string | typeof nothing {
+  if (hasValidationErrors(props)) return `${domId}-error`;
+  return getValidationHints(props).length > 0 ? `${domId}-hint` : nothing;
+}
+
+/** Renders the blocking error messages, or the warning and info hints when there are none. */
+export function renderValidationMessages(
+  domId: string,
+  props?: ValidationMessageProps,
 ): TemplateResult | typeof nothing {
   if (hasValidationErrors(props)) {
     return html`
@@ -90,5 +109,14 @@ export function renderValidationErrors(
       </div>
     `;
   }
-  return nothing;
+  const hints = getValidationHints(props);
+  if (hints.length === 0) return nothing;
+  return html`
+    <div id="${domId}-hint" class="a2ui-validation-hints">
+      ${hints.map(
+        hint =>
+          html`<div class="a2ui-hint-message a2ui-hint-${hint.severity}">${hint.message}</div>`,
+      )}
+    </div>
+  `;
 }

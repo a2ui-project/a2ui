@@ -18,9 +18,9 @@ import {html, nothing, css} from 'lit';
 import {
   getAccessibilityDescription,
   getAccessibilityLabel,
-  getValidationErrorId,
+  getValidationMessageId,
   hasAttributeValue,
-  renderValidationErrors,
+  renderValidationMessages,
 } from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
 import type {SliderSupportedApis} from './supported_apis.js';
@@ -37,6 +37,7 @@ export class A2uiSliderElement extends BasicCatalogA2uiLitElement<SliderSupporte
    * - `--a2ui-slider-thumb-color`: Accent color of the slider thumb. Defaults to `--a2ui-color-primary`.
    * - `--a2ui-slider-track-color`: Background color of the slider track. Defaults to `--a2ui-color-secondary`.
    * - `--a2ui-slider-color-error`: Text color of validation error messages. Defaults to `red`.
+   * - `--a2ui-slider-color-warning`: Text color of warning hint messages. Defaults to `light-dark(#8a5300, #f0b44c)`.
    *
    * Global theme variables read by this component:
    *
@@ -44,7 +45,7 @@ export class A2uiSliderElement extends BasicCatalogA2uiLitElement<SliderSupporte
    * - `--a2ui-spacing-m`: Fallback outer margin of the component.
    * - `--a2ui-label-font-size`: Fallback font size of the header. Defaults to `--a2ui-font-size-s`.
    * - `--a2ui-font-size-s`: Fallback header font size when `--a2ui-label-font-size` is unset.
-   * - `--a2ui-font-size-xs`: Font size of validation error messages.
+   * - `--a2ui-font-size-xs`: Font size of validation error and hint messages.
    * - `--a2ui-text-color-text`: Text color of the header. Defaults to `--a2ui-color-on-background`.
    * - `--a2ui-color-on-background`: Fallback text color of the header.
    * - `--a2ui-color-primary`: Fallback accent color of the slider thumb.
@@ -80,6 +81,12 @@ export class A2uiSliderElement extends BasicCatalogA2uiLitElement<SliderSupporte
       color: var(--a2ui-slider-color-error, red);
       font-size: var(--a2ui-font-size-xs, 0.75rem);
     }
+    .a2ui-hint-message {
+      font-size: var(--a2ui-font-size-xs, 0.75rem);
+    }
+    .a2ui-hint-warning {
+      color: var(--a2ui-slider-color-warning, light-dark(#8a5300, #f0b44c));
+    }
   `;
 
   override render() {
@@ -113,12 +120,12 @@ export class A2uiSliderElement extends BasicCatalogA2uiLitElement<SliderSupporte
           aria-label=${getAccessibilityLabel(props.accessibility)}
           aria-description=${getAccessibilityDescription(props.accessibility)}
           aria-invalid=${isInvalid ? 'true' : nothing}
-          aria-describedby=${getValidationErrorId(this.domId, props)}
+          aria-describedby=${getValidationMessageId(this.domId, props)}
           .value=${props.value?.toString() || '0'}
           @input=${(e: Event) => props.setValue?.(Number((e.target as HTMLInputElement).value))}
           class="a2ui-slider"
         />
-        ${renderValidationErrors(this.domId, props)}
+        ${renderValidationMessages(this.domId, props)}
       </div>
     `;
   }
