@@ -115,7 +115,7 @@ describe('A2uiGenerator', () => {
   test('checks an example that creates a surface in full', () => {
     const config = new CatalogConfig(basicCatalogV10);
     const examples = {
-      'dangling_turn': [
+      [basicCatalogV10.id]: [
         {
           version: '1.0' as const,
           createSurface: {
@@ -130,20 +130,25 @@ describe('A2uiGenerator', () => {
 
     expect(() => generator.createProcessor(mockCapabilities)).toThrow(A2uiValidationError);
     expect(() => generator.createProcessor(mockCapabilities)).toThrow(
-      /Example 'dangling_turn' is invalid.*Dangling reference 'missing'/,
+      `The examples for catalog '${basicCatalogV10.id}' are invalid`,
+    );
+    expect(() => generator.createProcessor(mockCapabilities)).toThrow(
+      /Dangling reference 'missing'/,
     );
   });
 
   test('throws a validation error when an example message is not an object', () => {
     const config = new CatalogConfig(basicCatalogV10);
     // Examples loaded from JSON bypass the type, so a null entry can reach the generator.
-    const examples = {'broken_turn': [null]} as unknown as ConstructorParameters<
+    const examples = {[basicCatalogV10.id]: [null]} as unknown as ConstructorParameters<
       typeof A2uiGenerator
     >[1];
     const generator = new A2uiGenerator([config], examples);
 
     expect(() => generator.createProcessor(mockCapabilities)).toThrow(A2uiValidationError);
-    expect(() => generator.createProcessor(mockCapabilities)).toThrow(/broken_turn/);
+    expect(() => generator.createProcessor(mockCapabilities)).toThrow(
+      `The examples for catalog '${basicCatalogV10.id}' contain a message that is not an object`,
+    );
   });
 
   test('binds the state to the processor', () => {
