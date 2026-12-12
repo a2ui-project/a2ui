@@ -278,23 +278,6 @@ Stream<AgentToRendererMessage> runTurn(
 
 The stream compiles the model's output into standard A2UI wire messages (`agent_to_renderer.json` in `v1.0`, `server_to_client.json` in `v0.9.1`). In `v1.0`, `createSurface` embeds initial `components` and `dataModel` directly and binds dynamic values with `{"@path": "..."}`, whereas `v0.9.1` sends separate `updateComponents` and `updateDataModel` envelopes and binds paths with `{"path": "..."}`:
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json',
-      title: 'v1.0 Agent-to-Renderer Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json',
-      title: 'v0.9.1 Server-to-Client Message Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -461,23 +444,6 @@ Stream<AgentToRendererMessage> handleRendererMessage(
 <summary>Wire format: inbound action message</summary>
 
 When the user clicks **Confirm order**, the client resolves `context` bindings against its local [data model](/concepts/glossary/#data-model) and sends the `action` message below (`"version": "1.0"` in `v1.0`, `"version": "v0.9"` in `v0.9.1`). `RendererToAgentMessageProcessor` processes `v1.0` envelopes; agents serving `v0.9.1` clients pass the `action` payload directly to the turn runner:
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json',
-      title: 'v1.0 Renderer-to-Agent Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json',
-      title: 'v0.9.1 Client-to-Server Message Schema',
-    },
-  ]}
-/>
 
 #### v1.0
 
@@ -877,23 +843,6 @@ def prepare_negotiated_turn(
 
 Client renderers attach their supported [capabilities](/concepts/glossary/#capabilities) in transport [metadata](/concepts/messages/#metadata) (`a2uiRendererCapabilities` under `"1.0"` in `v1.0`, or `a2uiClientCapabilities` under `"v0.9.1"` in `v0.9.1`; clients should also include a `"v0.9"` entry alongside `"v0.9.1"` when talking to agents that read only `"v0.9"`, such as `@a2ui/agent` and Dart `readRendererCapabilities`, or those agents will not find any capabilities):
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_capabilities.json',
-      href: '/specification/v1.0/schemas/#renderer_capabilities.json',
-      title: 'v1.0 Renderer Capabilities Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_capabilities.json',
-      href: '/specification/v0.9.1/schemas/#client_capabilities.json',
-      title: 'v0.9.1 Client Capabilities Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -1033,23 +982,6 @@ final rendererMessages = RendererToAgentMessageProcessor(
 <summary>Wire format: callAgentFunction and agentFunctionResponse</summary>
 
 When the client invokes an agent-hosted function in `v1.0`, it sends [`callAgentFunction`](/concepts/messages/#callagentfunction-v10-only) and awaits the correlated [`agentFunctionResponse`](/concepts/messages/#agentfunctionresponse-v10-only):
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'callAgentFunction',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json/properties/callAgentFunction',
-      title: 'v1.0 Call Agent Function Schema',
-    },
-    {
-      version: 'v1.0',
-      label: 'AgentFunctionResponseMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/AgentFunctionResponseMessage',
-      title: 'v1.0 Agent Function Response Schema',
-    },
-  ]}
-/>
 
 ```json
 {
@@ -1216,23 +1148,6 @@ Map<String, Object?> readSyncedSurfaceData(
 <summary>Wire format: synchronized data-model metadata</summary>
 
 Below is an inbound [`action`](/concepts/messages/#action) request accompanied by synchronized data-model metadata (`a2uiRendererDataModel` in `v1.0`, `a2uiClientDataModel` in `v0.9.1`):
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_data_model.json',
-      href: '/specification/v1.0/schemas/#renderer_data_model.json',
-      title: 'v1.0 Renderer Data Model Metadata Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_data_model.json',
-      href: '/specification/v0.9.1/schemas/#client_data_model.json',
-      title: 'v0.9.1 Client Data Model Metadata Schema',
-    },
-  ]}
-/>
 
 #### v1.0
 
