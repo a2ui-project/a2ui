@@ -156,20 +156,6 @@ export class TextComponent extends BasicCatalogComponent<typeof TextApi> {
 
   resolvedText = signal<string>('');
 
-  /**
-   * Checks the URLs of Markdown links and images (when the Markdown renderer
-   * renders them) against the surface's URL security policy.
-   */
-  private readonly sanitizeMarkdownUrl = (url: string, context: UrlContext) => {
-    const surface = this.surface();
-    return surface
-      ? surface.sanitizeUrl(url, context, {
-          componentType: 'Text',
-          componentId: this.componentId(),
-          propertyName: 'text',
-        })
-      : undefined;
-  };
   private renderRequestId = 0;
 
   constructor() {
@@ -179,8 +165,18 @@ export class TextComponent extends BasicCatalogComponent<typeof TextApi> {
         return;
       }
       const text = this.text();
+      const surface = this.surface();
+      const componentId = this.componentId();
       const requestId = ++this.renderRequestId;
-      this.markdownRenderer.render(text, {sanitizeUrl: this.sanitizeMarkdownUrl}).then(rendered => {
+      const sanitizeUrl = (url: string, context: UrlContext) =>
+        surface
+          ? surface.sanitizeUrl(url, context, {
+              componentType: 'Text',
+              componentId,
+              propertyName: 'text',
+            })
+          : undefined;
+      this.markdownRenderer.render(text, {sanitizeUrl}).then(rendered => {
         if (requestId === this.renderRequestId) {
           this.resolvedText.set(rendered);
         }

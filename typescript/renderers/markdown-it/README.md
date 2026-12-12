@@ -34,7 +34,11 @@ Every link `href` is checked as a `navigation` URL and every image `src` as a
 `media` URL through `MarkdownRendererOptions.sanitizeUrl`. A2UI `Text`
 components fill it in with their surface's URL security policy, so the
 `urlSecurityPolicy` set on the message processor decides which links and images
-render. A blocked link renders as its text and a blocked image as its alt text,
+render. If your policy opts into extra `data:` media types via
+`allowedMediaDataTypes` (such as `'image/svg+xml'`), pass the same
+`allowedMediaDataTypes` list to `createMarkdownRenderer` so its baseline
+re-check keeps them. A blocked link renders as its text and a blocked image as
+its alt text,
 including links that markdown-it would otherwise leave as raw Markdown, such as
 `javascript:` links. Without a `sanitizeUrl`, the built-in URL baseline checks
 still apply.

@@ -31,7 +31,7 @@ export interface MarkdownComponentProps {
    * when the policy blocks it, in which case render the link as its text and the image as its alt
    * text.
    */
-  sanitizeUrl: (url: string, context: UrlContext) => string | undefined;
+  sanitizeUrl?: (url: string, context: UrlContext) => string | undefined;
 }
 
 /**
