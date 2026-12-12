@@ -23,6 +23,10 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./build": {
+      "types": "./dist/builder/index.d.ts",
+      "default": "./dist/builder/index.js"
+    },
     "./contract": {
       "types": "./dist/contract/index.d.ts",
       "default": "./dist/contract/index.js"
@@ -31,6 +35,9 @@
       "types": "./dist/mcp/server/index.d.ts",
       "default": "./dist/mcp/server/index.js"
     }
+  },
+  "bin": {
+    "a2ui-embed": "./dist/builder/cli.js"
   },
   "files": [
     "dist"
@@ -63,7 +70,7 @@
       ]
     },
     "build": {
-      "command": "tsc -b --pretty",
+      "command": "tsc -b --pretty && node scripts/make-bin-executable.mjs",
       "dependencies": [
         "../core/web_core:build",
         "../renderers/lit:build",
@@ -72,6 +79,8 @@
       "files": [
         "src/**/*.ts",
         "src/**/*.json",
+        "scripts/make-bin-executable.mjs",
+        "package.json",
         "tsconfig.json"
       ],
       "output": [
@@ -98,8 +107,7 @@
     "test:node": {
       "command": "node --import tsx --test \"src/**/*.test.ts\"",
       "dependencies": [
-        "../core/web_core:build",
-        "copy-spec"
+        "build"
       ],
       "files": [
         "src/**/*.ts",
@@ -169,6 +177,7 @@
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.4",
     "ajv": "^8.17.1",
+    "esbuild": "^0.28.1",
     "zod": "^3.25.76"
   },
   "peerDependencies": {
@@ -191,7 +200,6 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@types/jasmine": "^6.0.0",
     "@types/node": "^25.9.3",
-    "esbuild": "^0.28.1",
     "eslint": "^10.4.1",
     "gts": "^7.0.0",
     "jasmine-core": "^6.3.0",
@@ -200,6 +208,7 @@
     "karma-esbuild": "^2.3.0",
     "karma-jasmine": "^5.1.0",
     "lit": "^3.3.3",
+    "playwright": "1.58.1",
     "prettier": "^3.8.4",
     "tsx": "^4.22.4",
     "typescript": "6.0.3",
