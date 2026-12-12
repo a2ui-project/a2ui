@@ -49,10 +49,10 @@ export interface PayloadUrlCheckOptions {
   /**
    * What to do with a blocked URL. `'report'`, the default, lists it and leaves the messages
    * as they are. `'strip'` also replaces the URL with an empty string in a copy of the message
-   * holding it: the component's value, or, for a bound URL, the value where the payload sets
-   * it. The renderer's baseline blocks an empty URL, so the property resolves to unset, as it
-   * would after the renderer blocked the URL itself, and the message still matches the
-   * catalog's schema.
+   * holding it (or deletes optional `theme` keys so `format: "uri"` validation still passes): the
+   * component's value, or, for a bound URL, the value where the payload sets it. Because
+   * `openUrl.args.url` is required with `format: "uri"`, stripping it to `''` cannot pass strict
+   * schema validation; drop or retry messages with blocked `openUrl` calls.
    */
   onBlocked?: 'report' | 'strip';
 }
@@ -214,6 +214,8 @@ interface StripTarget {
   readonly messageIndex: number;
   /** Path from the message object to the value. */
   readonly path: readonly (string | number)[];
+  /** Delete the key instead of writing `''` (for optional `format: "uri"` fields like `theme`). */
+  readonly deleteKey?: boolean;
 }
 
 type ObjectBehavior = Extract<BehaviorNode, {type: 'OBJECT'}>;
@@ -290,6 +292,7 @@ export function checkPayloadUrls(
     context: UrlContext,
     found: Omit<BlockedPayloadUrl, 'context' | 'redactedUrl'>,
     location: readonly (string | number)[],
+    deleteKey?: boolean,
   ) => {
     // The renderer's `openUrl` tells the policy only the function and the surface.
     const info: UrlCheckInfo =
@@ -312,7 +315,7 @@ export function checkPayloadUrls(
     if (reported.has(key)) return;
     reported.add(key);
     blocked.push({...found, context, redactedUrl: redactUrl(url)});
-    strip.push({messageIndex: found.messageIndex, path: location});
+    strip.push({messageIndex: found.messageIndex, path: location, deleteKey});
   };
 
   const checkLiteralUrls = (
@@ -493,32 +496,40 @@ export function checkPayloadUrls(
         surface.bindings.delete(componentId);
       }
       const prev = componentId !== undefined ? surface.components.get(componentId) : undefined;
-      const type = typeof component['component'] === 'string' ? component['component'] : prev?.type;
-      if (typeof type !== 'string') return;
-      const namedId = atLeastV10
-        ? componentCatalogId(component, catalogs, surface.catalogId, type)
-        : undefined;
-      const effectiveId = namedId ?? prev?.catalogId ?? surface.catalogId;
-      const catalog = findCatalog(catalogs, effectiveId, type);
+      const rawType =
+        typeof component['component'] === 'string' && component['component']
+          ? component['component']
+          : undefined;
+      const type = rawType ?? prev?.type;
       let catalogId: string | undefined;
-      if (catalog !== undefined) {
-        catalogId = catalog.id;
-      } else if (effectiveId !== undefined && !catalogs.some(c => c.id === effectiveId)) {
-        // The component's catalog isn't one the agent holds. Its schema is unknown, so only the
-        // properties the built-in list or the policy's `urlProperties` name for it are checked.
-        catalogId = effectiveId;
-      }
-      if (componentId !== undefined) {
-        surface.components.set(componentId, {type, catalogId});
-      }
-      if (catalogId !== undefined) {
-        checkMarkedUrls(component, componentId, type, catalogId, catalog, {
-          surfaceId,
-          surface,
-          messageIndex,
-          atLeastV10,
-          location: [...listPath, listIndex],
-        });
+      if (typeof type === 'string') {
+        const namedId = atLeastV10
+          ? componentCatalogId(component, catalogs, surface.catalogId, type)
+          : undefined;
+        const keepPrevCatalog =
+          !atLeastV10 && prev !== undefined && (rawType === undefined || rawType === prev.type);
+        const effectiveId =
+          namedId ?? (keepPrevCatalog ? prev.catalogId : undefined) ?? surface.catalogId;
+        const catalog = findCatalog(catalogs, effectiveId, type);
+        if (catalog !== undefined) {
+          catalogId = catalog.id;
+        } else if (effectiveId !== undefined && !catalogs.some(c => c.id === effectiveId)) {
+          // The component's catalog isn't one the agent holds. Its schema is unknown, so only the
+          // properties the built-in list or the policy's `urlProperties` name for it are checked.
+          catalogId = effectiveId;
+        }
+        if (componentId !== undefined) {
+          surface.components.set(componentId, {type, catalogId});
+        }
+        if (catalogId !== undefined) {
+          checkMarkedUrls(component, componentId, type, catalogId, catalog, {
+            surfaceId,
+            surface,
+            messageIndex,
+            atLeastV10,
+            location: [...listPath, listIndex],
+          });
+        }
       }
       // The renderer checks the URL of an `openUrl` call, such as a button action, as
       // `navigation` when the call runs.
@@ -568,7 +579,7 @@ export function checkPayloadUrls(
         writes: existing?.writes ?? newWriteIndex(),
         bindings: new Map(),
         bindingIndex: newBindingNode(),
-        components: new Map(),
+        components: new Map(existing?.components),
       };
       surfaces.set(surfaceId, surface);
       for (const [componentId, bindings] of existing?.bindings ?? []) {
@@ -579,18 +590,32 @@ export function checkPayloadUrls(
         applyInitialData(surface, create['dataModel'], messageIndex);
       }
       const theme = create['theme'];
-      if (
-        isJsonObject(theme) &&
-        surface.catalogId !== undefined &&
-        isBasicCatalog(surface.catalogId) &&
-        typeof theme['iconUrl'] === 'string'
-      ) {
-        checkString(
-          theme['iconUrl'],
-          'media',
-          {messageIndex, surfaceId, catalogId: surface.catalogId, propertyName: 'theme.iconUrl'},
-          ['createSurface', 'theme', 'iconUrl'],
-        );
+      if (isJsonObject(theme) && surface.catalogId !== undefined) {
+        const themeCatalog = catalogs.find(c => c.id === surface.catalogId);
+        const themeBehavior = themeCatalog?.themeSchema
+          ? scrapeSchemaBehavior(themeCatalog.themeSchema)
+          : undefined;
+        const themeShape = themeBehavior?.type === 'OBJECT' ? themeBehavior.shape : {};
+        const keys = new Set(Object.keys(themeShape));
+        if (isBasicCatalog(surface.catalogId)) keys.add('iconUrl');
+        for (const key of keys) {
+          const marked = Object.hasOwn(themeShape, key)
+            ? urlContextOfNode(themeShape[key])
+            : undefined;
+          const context =
+            marked === 'none'
+              ? undefined
+              : (marked ??
+                (key === 'iconUrl' && isBasicCatalog(surface.catalogId) ? 'media' : undefined));
+          if (!context || typeof theme[key] !== 'string') continue;
+          checkString(
+            theme[key],
+            context,
+            {messageIndex, surfaceId, catalogId: surface.catalogId, propertyName: `theme.${key}`},
+            ['createSurface', 'theme', key],
+            true,
+          );
+        }
       }
       checkComponents(create['components'], surfaceId, surface, messageIndex, atLeastV10, [
         'createSurface',
@@ -639,13 +664,14 @@ export function checkPayloadUrls(
     return {messages: messages as AgentToRendererMessage[], blocked};
   }
   const copies = new Map<number, JsonObject>();
-  for (const {messageIndex, path} of strip) {
+  for (const {messageIndex, path, deleteKey} of strip) {
     let copy = copies.get(messageIndex);
     if (copy === undefined) {
       copy = structuredClone(messages[messageIndex]) as JsonObject;
       copies.set(messageIndex, copy);
     }
-    replaceAt(copy, path, '');
+    if (deleteKey) removeAt(copy, path);
+    else replaceAt(copy, path, '');
   }
   return {
     messages: messages.map((m, i) => copies.get(i) ?? m) as AgentToRendererMessage[],
@@ -681,7 +707,9 @@ function collectTemplateChildren(
   messages: readonly unknown[],
   catalogs: CatalogApi[],
 ): Map<string, Set<string>> {
-  const result = new Map<string, Set<string>>();
+  const templateRoots = new Map<string, Set<string>>();
+  const directRefs = new Map<string, Set<string>>();
+  const childEdges = new Map<string, Map<string, Set<string>>>();
   const surfaceCatalogs = new Map<string, string | undefined>();
   const live = new Set<string>();
   const created = new Set<string>();
@@ -748,41 +776,114 @@ function collectTemplateChildren(
       }
       const tree = trees.get(key);
       if (tree === undefined) continue;
-      let ids = result.get(lifetimeKey);
-      if (ids === undefined) {
-        ids = new Set();
-        result.set(lifetimeKey, ids);
+      let tRoots = templateRoots.get(lifetimeKey);
+      if (tRoots === undefined) {
+        tRoots = new Set();
+        templateRoots.set(lifetimeKey, tRoots);
       }
-      collectTemplateIds(tree, component, ids);
+      let dRefs = directRefs.get(lifetimeKey);
+      if (dRefs === undefined) {
+        dRefs = new Set();
+        directRefs.set(lifetimeKey, dRefs);
+      }
+      let edges = childEdges.get(lifetimeKey);
+      if (edges === undefined) {
+        edges = new Map();
+        childEdges.set(lifetimeKey, edges);
+      }
+      const parentId = typeof component['id'] === 'string' ? component['id'] : undefined;
+      let children: Set<string> | undefined;
+      if (parentId !== undefined) {
+        children = edges.get(parentId);
+        if (children === undefined) {
+          children = new Set();
+          edges.set(parentId, children);
+        }
+      }
+      collectTemplateIds(tree, component, tRoots, dRefs, children);
+    }
+  }
+  const result = new Map<string, Set<string>>();
+  for (const [lifetimeKey, roots] of templateRoots) {
+    const edges = childEdges.get(lifetimeKey);
+    const nonTemplate = directRefs.get(lifetimeKey);
+    const expanded = new Set<string>();
+    const queue = [...roots];
+    while (queue.length > 0) {
+      const id = queue.pop()!;
+      if (expanded.has(id)) continue;
+      expanded.add(id);
+      for (const child of edges?.get(id) ?? []) {
+        if (!expanded.has(child)) queue.push(child);
+      }
+    }
+    if (nonTemplate !== undefined) {
+      for (const id of nonTemplate) {
+        expanded.delete(id);
+      }
+    }
+    if (expanded.size > 0) {
+      result.set(lifetimeKey, expanded);
     }
   }
   return result;
 }
 
-/** Adds the `componentId` of each list template found at a child list position of `node`. */
-function collectTemplateIds(node: BehaviorNode, value: unknown, into: Set<string>): void {
+/**
+ * Adds the `componentId` of each list template (requiring a non-empty `path`) and tracks
+ * direct child references so template descendants can be expanded while components also
+ * referenced outside a template remain checked at root scope.
+ */
+function collectTemplateIds(
+  node: BehaviorNode,
+  value: unknown,
+  intoTemplates: Set<string>,
+  intoDirect: Set<string>,
+  parentChildren?: Set<string>,
+): void {
   switch (node.type) {
     case 'STRUCTURAL':
-      if (isJsonObject(value) && typeof value['componentId'] === 'string') {
-        into.add(value['componentId']);
+      if (
+        isJsonObject(value) &&
+        typeof value['componentId'] === 'string' &&
+        typeof value['path'] === 'string' &&
+        value['path'].length > 0
+      ) {
+        intoTemplates.add(value['componentId']);
+      } else if (typeof value === 'string' && value.length > 0) {
+        intoDirect.add(value);
+        parentChildren?.add(value);
+      } else if (Array.isArray(value)) {
+        for (const item of value) {
+          if (typeof item === 'string' && item.length > 0) {
+            intoDirect.add(item);
+            parentChildren?.add(item);
+          }
+        }
       }
       return;
     case 'ARRAY':
       if (Array.isArray(value)) {
-        for (const item of value) collectTemplateIds(node.element, item, into);
+        for (const item of value) {
+          collectTemplateIds(node.element, item, intoTemplates, intoDirect, parentChildren);
+        }
       } else if (
         node.templateFallback &&
         isJsonObject(value) &&
-        typeof value['componentId'] === 'string'
+        typeof value['componentId'] === 'string' &&
+        typeof value['path'] === 'string' &&
+        value['path'].length > 0
       ) {
-        into.add(value['componentId']);
+        intoTemplates.add(value['componentId']);
       }
       return;
     case 'OBJECT':
       if (!isJsonObject(value)) return;
       for (const [key, child] of Object.entries(value)) {
         const childNode = Object.hasOwn(node.shape, key) ? node.shape[key] : node.catchall;
-        if (childNode !== undefined) collectTemplateIds(childNode, child, into);
+        if (childNode !== undefined) {
+          collectTemplateIds(childNode, child, intoTemplates, intoDirect, parentChildren);
+        }
       }
       return;
     default:
@@ -1162,5 +1263,16 @@ function replaceAt(root: JsonObject, path: readonly (string | number)[], value: 
   }
   if (current !== null && typeof current === 'object') {
     (current as Record<string | number, unknown>)[path[path.length - 1]] = value;
+  }
+}
+
+function removeAt(root: JsonObject, path: readonly (string | number)[]): void {
+  let current: unknown = root;
+  for (const segment of path.slice(0, -1)) {
+    if (current === null || typeof current !== 'object') return;
+    current = (current as Record<string | number, unknown>)[segment];
+  }
+  if (current !== null && typeof current === 'object' && !Array.isArray(current)) {
+    delete (current as Record<string | number, unknown>)[path[path.length - 1]];
   }
 }

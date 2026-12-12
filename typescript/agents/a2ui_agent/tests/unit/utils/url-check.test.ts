@@ -392,7 +392,7 @@ describe('checkPayloadUrls', () => {
     ]);
     expect(
       (result.messages[0] as unknown as {createSurface: {theme: Message}}).createSurface.theme,
-    ).toEqual({iconUrl: ''});
+    ).toEqual({});
     expect((result.messages[1] as {updateDataModel: Message}).updateDataModel.value).toBe('');
   });
 
@@ -765,7 +765,7 @@ describe('checkPayloadUrls', () => {
       [2, 'root'],
     ]);
     const create = result.messages[2] as {createSurface: Message};
-    expect(create.createSurface['theme']).toEqual({iconUrl: ''});
+    expect(create.createSurface['theme']).toEqual({});
   });
 
   it('keeps rechecking earlier components when a createSurface follows them', () => {
@@ -813,9 +813,15 @@ describe('checkPayloadUrls', () => {
       const value = i % 2 === 0 ? 'https://attacker.example/' : 'https://cdn.example.com/b.png';
       messages.push(v10({updateDataModel: {surfaceId: 's', path: `/l/${i}`, value}}));
     }
-    const start = Date.now();
-    const result = checkPayloadUrls([PRODUCT_CATALOG], messages, {policy: CDN_ONLY});
-    expect(Date.now() - start).toBeLessThan(2000);
+    let calls = 0;
+    const countingPolicy: UrlSecurityPolicy = {
+      sanitizeUrl(url, context, info) {
+        calls++;
+        return CDN_ONLY.sanitizeUrl(url, context, info);
+      },
+    };
+    const result = checkPayloadUrls([PRODUCT_CATALOG], messages, {policy: countingPolicy});
+    expect(calls).toBe(n * 2);
     expect(result.blocked).toHaveLength(n / 2);
     expect(result.blocked[1]).toMatchObject({messageIndex: 4, propertyName: 'imageUrl[]'});
   });

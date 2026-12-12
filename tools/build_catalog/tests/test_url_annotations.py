@@ -257,7 +257,7 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
             ],
         )
 
-    def test_reports_marks_under_map_keywords(self):
+    def test_reports_marks_under_unsupported_keywords(self):
         marked = {**DYNAMIC_STRING, "x-a2ui-url-context": "media"}
         problems = find_url_annotation_problems(
             catalog({
@@ -271,6 +271,7 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
                             },
                         },
                         "extra": {"unevaluatedProperties": marked},
+                        "tuple": {"type": "array", "prefixItems": [marked]},
                         "plain": {
                             "type": "object",
                             "additionalProperties": {
@@ -302,31 +303,37 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
                     " under unevaluatedProperties"
                 ),
                 (
-                    f"Gallery.additionalProperties: {keyword} is not supported under"
-                    " additionalProperties"
+                    f"Gallery.tuple.prefixItems: {keyword} is not supported"
+                    " under prefixItems"
                 ),
             ],
         )
 
-    def test_reports_marks_under_map_keywords_in_shared_definitions(self):
+    def test_reports_marks_under_unsupported_keywords_in_shared_definitions(self):
         document = {
             **catalog({}),
             "$defs": {
+                "MediaUrl": {
+                    "type": "string",
+                    "x-a2ui-url-context": "media",
+                },
                 "Links": {
                     "type": "object",
                     "properties": {
                         "byName": {
-                            "additionalProperties": {"x-a2ui-url-context": "media"}
+                            "patternProperties": {
+                                "^x": {"$ref": "#/$defs/MediaUrl"}
+                            }
                         }
                     },
-                }
+                },
             },
         }
         self.assertEqual(
             find_url_annotation_problems(document),
             [
-                "$defs.Links.properties.byName.additionalProperties:"
-                " x-a2ui-url-context is not supported under additionalProperties"
+                "$defs.Links.properties.byName.patternProperties:"
+                " x-a2ui-url-context is not supported under patternProperties"
             ],
         )
 

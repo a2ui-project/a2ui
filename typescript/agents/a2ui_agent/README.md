@@ -151,7 +151,7 @@ for (const url of blocked) console.warn(`Blocked ${url.redactedUrl} in ${url.pro
 send(messages);
 ```
 
-The check replays the messages in order, as the renderer applies them. It covers literal values, the literal URL of an `openUrl` call (checked as `navigation`), and data bindings to values the same payload sets, including each value a bound path takes while its component exists. It can't resolve function calls such as `formatString`, bindings inside list templates, or values set by earlier payloads; the renderer still checks those. A blocked URL that comes from the data model is reported, and stripped, in the message that set it. With `onBlocked: 'strip'`, each blocked value becomes an empty string, which the renderer treats as unset. The default, `'report'`, leaves the messages as they are.
+The check replays the messages in order, as the renderer applies them. It covers literal values, the literal URL of an `openUrl` call (checked as `navigation`), and data bindings to values the same payload sets, including each value a bound path takes while its component exists. It can't resolve function calls such as `formatString`, bindings inside list templates, or values set by earlier payloads; the renderer still checks those. A blocked URL that comes from the data model is reported, and stripped, in the message that set it. With `onBlocked: 'strip'`, each blocked component or data-model value becomes an empty string (which the renderer treats as unset) and blocked optional `theme` keys are removed; blocked `openUrl` literals require dropping or retrying the message because `openUrl.args.url` requires `format: "uri"`. The default, `'report'`, leaves the messages as they are.
 
 ## Agent functions
 
