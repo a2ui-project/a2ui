@@ -9176,7 +9176,7 @@ A [decision model](/concepts/glossary/#decision-model) answers a batch of typed 
   `callAgentFunction` calls. `DecisionCascadeRouter` also accepts v0.9 and v0.9.1 catalogs. The A2UI
   messages the package produces are standard messages, so renderers need no changes.
 
-## The five decisions
+## Decisions you can delegate
 
 Each decision is optional and independent, and each has its own class in the package. Delegate only the decisions your use case needs: the strategies stack in any combination, and each one you add takes one more decision from the LLM. When the decision model is not confident, the turn can fall back to Express, where the LLM writes the layout as it does without a decision model.
 
@@ -9222,17 +9222,17 @@ What each step of the diagram means:
 
 Each decision is optional. The steps stack them in order to show the full picture, but you can delegate any one of them on its own. At every step, a turn the decision model is not sure about can fall back to Express.
 
-## Choose a strategy
+## Pick the strategies you need
 
 Start from the situation you are in. Each strategy works on its own, and you can combine them. They also run at different moments of a turn.
 
-| Your situation                                                                                | Strategy                                                                                                               | When it runs                                                  |
-| :-------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
-| The LLM writes screens, and you want it to skip turns that need none or read fewer components | [`DecisionCascadeRouter`](#route-turns-with-decisioncascaderouter)                                                     | Before the LLM is called                                      |
-| You have screen layouts you want reused instead of rewritten each turn                        | [`DecisionFormat`](#compose-strategies-with-decisionformat) (template selection, optional components and data binding) | After the LLM replies, in place of the LLM writing the layout |
-| Your agent answers only in plain text, and you want cards next to its replies                 | [`ProseSurfaceUpgrader`](#add-cards-to-a-plain-text-agent-with-prosesurfaceupgrader)                                   | After the agent's plain-text reply                            |
-| A form needs a check that takes judgment, such as "is this agenda about the launch?"          | [A decision predicate](#check-form-input-with-a-decision-predicate)                                                    | After the screen is shown, when the user edits a field        |
-| None of these: you want to ask your own questions                                             | [`ask()`](#connect-a-decision-model)                                                                                   | Whenever your code calls it                                   |
+| Your situation                                                                                | Strategy                                                                                                                      | When it runs                                                  |
+| :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
+| The LLM writes screens, and you want it to skip turns that need none or read fewer components | [`DecisionCascadeRouter`](#route-turns-with-decisioncascaderouter)                                                            | Before the LLM is called                                      |
+| You have screen layouts you want reused instead of rewritten each turn                        | [`DecisionFormat`](#reuse-your-screen-layouts-with-decisionformat) (template selection, optional components and data binding) | After the LLM replies, in place of the LLM writing the layout |
+| Your agent answers only in plain text, and you want cards next to its replies                 | [`ProseSurfaceUpgrader`](#add-cards-to-a-plain-text-agent-with-prosesurfaceupgrader)                                          | After the agent's plain-text reply                            |
+| A form needs a check that takes judgment, such as "is this agenda about the launch?"          | [A decision predicate](#check-form-input-with-a-decision-predicate)                                                           | After the screen is shown, when the user edits a field        |
+| None of these: you want to ask your own questions                                             | [`ask()`](#connect-your-decision-model)                                                                                       | Whenever your code calls it                                   |
 
 Decision models only choose among the templates, cards, fields and questions you described in advance, and those descriptions are all the decision model reads, so write them as carefully as a catalog. For open-ended requests that need a screen no template covers, keep Express, or keep the Express fallback on.
 
@@ -9270,7 +9270,7 @@ sequenceDiagram
     end
 ```
 
-## Install
+## Install the package
 
 #### Python
 
@@ -9288,7 +9288,7 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-## Connect a decision model
+## Connect your decision model
 
 Every strategy needs a decision model: something that takes a batch of questions and returns a probability for each possible answer. The examples on this page run offline on a mock decision model. To use a real one, you write a small function that sends each batch to your decision model service. Both are shown below, each asking two questions in one call.
 
@@ -9428,7 +9428,7 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-## Compose strategies with DecisionFormat
+## Reuse your screen layouts with DecisionFormat
 
 `DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM no longer writes components. It writes a small JSON block, the `DecisionBlock`, with what to show and what the user can do. The decision model then picks a template, decides its optional components and binds the values. The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
 
@@ -9766,7 +9766,7 @@ Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-exp
 
 See it running in the [Typeahead sample](#typeahead-build-a-screen-while-the-user-types).
 
-## Samples
+## Run the samples
 
 Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. The recordings below were captured on `gemini-decision-1`. The trace panel on the right of each recording lists every decision call with its question id and probability.
 
@@ -9817,7 +9817,7 @@ Each sample's README lists its prerequisites, the `./run.sh` launcher and the in
 
 The [decision playground](https://github.com/a2ui-project/a2ui/tree/main/samples/agent/adk/decision_playground) in the A2UI repository runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
 
-## Measured latency
+## Latency and evaluation
 
 The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of five questions, over 30 batches per model:
 
