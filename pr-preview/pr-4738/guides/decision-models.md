@@ -18,7 +18,7 @@ A [decision model](/concepts/glossary/#decision-model) answers a batch of typed 
 
 ## Decisions you can delegate
 
-Each decision is optional and independent, and each has its own class in the package. Delegate only the decisions your use case needs: the strategies stack in any combination, and each one you add takes one more decision from the LLM. When the decision model is not confident, the turn can fall back to Express, where the LLM writes the layout as it does without a decision model.
+Every strategy is optional, yet they compose: delegate one decision on its own, or combine several, and each one you add takes one more decision from the LLM. Each has its own class in the package. When the decision model is not confident, the turn can fall back to Express, where the LLM writes the layout as it does without a decision model.
 
 | Decision            | The question                                             | SDK class                                  | What changes                                                                                          |
 | :------------------ | :------------------------------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
@@ -60,11 +60,11 @@ What each step of the diagram means:
 - **+ Data binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
 - **`DecisionFormat`:** the LLM writes only a `DecisionBlock` with the content. `DecisionFormat` picks the template, its optional components and the bindings. By default it asks no pruning questions and does not act on the gate.
 
-Each decision is optional. The steps stack them in order to show the full picture, but you can delegate any one of them on its own. At every step, a turn the decision model is not sure about can fall back to Express.
+The steps add the strategies in order only to show the full picture. At every step, a turn the decision model is not sure about can fall back to Express.
 
-## Pick the strategies you need
+## Combine the strategies you need
 
-Start from the situation you are in. Each strategy works on its own, and you can combine them. They also run at different moments of a turn.
+Start from the situation you are in, and add a strategy for each row that applies. The strategies run at different moments of a turn.
 
 | Your situation                                                                                | Strategy                                                                                                                      | When it runs                                                  |
 | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
