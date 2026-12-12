@@ -60,7 +60,11 @@ _URL_LIKE_NAME = re.compile(
 _NON_STRING_TYPES = frozenset(
     {"object", "array", "number", "integer", "boolean", "null"}
 )
-_MAP_KEYWORDS = ("additionalProperties", "patternProperties", "unevaluatedProperties")
+_UNSUPPORTED_URL_KEYWORDS = (
+    "patternProperties",
+    "unevaluatedProperties",
+    "prefixItems",
+)
 _SCHEMA_MAP_KEYWORDS = frozenset(
     {"properties", "$defs", "definitions", "dependentSchemas", "patternProperties"}
 )
@@ -95,12 +99,21 @@ def _may_hold_string(schema: Any) -> bool:
     return True
 
 
-def _contains_url_mark(schema: Any, depth: int = 0, is_map: bool = False) -> bool:
+def _contains_url_mark(
+    schema: Any,
+    catalog: dict[str, Any] | None = None,
+    depth: int = 0,
+    is_map: bool = False,
+    visited: set[str] | None = None,
+) -> bool:
     """Returns whether a schema holds a non-`none` `x-a2ui-url-context` anywhere inside it."""
     if depth > 64:
         return False
     if isinstance(schema, list):
-        return any(_contains_url_mark(item, depth + 1) for item in schema)
+        return any(
+            _contains_url_mark(item, catalog, depth + 1, False, visited)
+            for item in schema
+        )
     if not isinstance(schema, dict):
         return False
     if (
@@ -109,13 +122,52 @@ def _contains_url_mark(schema: Any, depth: int = 0, is_map: bool = False) -> boo
         and schema[URL_CONTEXT_KEYWORD] != "none"
     ):
         return True
+    if not is_map and catalog is not None:
+        ref = schema.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/"):
+            seen = visited if visited is not None else set()
+            if ref not in seen:
+                next_seen = seen | {ref}
+                target = _resolve_local_ref(catalog, ref)
+                if _contains_url_mark(target, catalog, depth + 1, False, next_seen):
+                    return True
     return any(
         (is_map or keyword not in _DATA_KEYWORDS)
         and _contains_url_mark(
-            value, depth + 1, not is_map and keyword in _SCHEMA_MAP_KEYWORDS
+            value,
+            catalog,
+            depth + 1,
+            not is_map and keyword in _SCHEMA_MAP_KEYWORDS,
+            visited,
         )
         for keyword, value in schema.items()
     )
+
+
+def _has_url_context(
+    catalog: dict[str, Any],
+    schema: Any,
+    seen: set[str] | None = None,
+) -> bool:
+    """Returns whether `schema` (or a local `$ref`/combinator branch) carries `x-a2ui-url-context`."""
+    if not isinstance(schema, dict):
+        return False
+    if URL_CONTEXT_KEYWORD in schema:
+        return True
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/"):
+        visited = seen if seen is not None else set()
+        if ref not in visited:
+            target = _resolve_local_ref(catalog, ref)
+            if _has_url_context(catalog, target, visited | {ref}):
+                return True
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        branches = schema.get(keyword)
+        if isinstance(branches, list) and any(
+            _has_url_context(catalog, branch, seen) for branch in branches
+        ):
+            return True
+    return False
 
 
 def _resolve_local_ref(root: dict[str, Any], ref: str) -> Any:
@@ -154,8 +206,8 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
     string, and it has no `x-a2ui-url-context`, unless the built-in list for
     the catalog's ID covers it. A mark with a value other than `media`,
     `navigation`, `embed`, or `none` is reported wherever it appears, and so
-    is any mark under `additionalProperties`, `patternProperties`, or
-    `unevaluatedProperties`, which catalog loaders reject.
+    is any mark under `patternProperties`, `unevaluatedProperties`, or
+    `prefixItems`, which catalog loaders reject.
 
     Args:
       catalog: The catalog document.
@@ -181,6 +233,14 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
     def walk(schema: Any, component: str, path: str, seen: set[str]) -> None:
         if not isinstance(schema, dict):
             return
+        if URL_CONTEXT_KEYWORD in schema:
+            mark = schema[URL_CONTEXT_KEYWORD]
+            if not isinstance(mark, str) or mark not in URL_CONTEXT_VALUES:
+                label = f"{component}.{path}" if path else component
+                report(
+                    label,
+                    f"{label}: unknown {URL_CONTEXT_KEYWORD} value {json.dumps(mark)}",
+                )
         ref = schema.get("$ref")
         if isinstance(ref, str) and ref not in seen:
             seen.add(ref)
@@ -199,9 +259,9 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
         items = schema.get("items")
         if isinstance(items, dict):
             walk(items, component, f"{path}[]", seen)
-        for keyword in _MAP_KEYWORDS:
+        for keyword in _UNSUPPORTED_URL_KEYWORDS:
             if _contains_url_mark(
-                schema.get(keyword), 0, keyword == "patternProperties"
+                schema.get(keyword), catalog, 0, keyword == "patternProperties"
             ):
                 label = (
                     f"{component}.{path}.{keyword}"
@@ -222,13 +282,7 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
 
     def check(prop: Any, component: str, path: str, name: str) -> None:
         label = f"{component}.{path}"
-        if isinstance(prop, dict) and URL_CONTEXT_KEYWORD in prop:
-            mark = prop[URL_CONTEXT_KEYWORD]
-            if not isinstance(mark, str) or mark not in URL_CONTEXT_VALUES:
-                report(
-                    label,
-                    f"{label}: unknown {URL_CONTEXT_KEYWORD} value {json.dumps(mark)}",
-                )
+        if _has_url_context(catalog, prop):
             return
         if not looks_like_url_property(name) or not _may_hold_string(prop):
             return
@@ -239,7 +293,7 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
     for component, schema in components.items():
         walk(schema, component, "", set())
 
-    # Shared definitions may hold a map-valued mark that no component path reaches.
+    # Shared definitions may hold a bad or unsupported mark that no component path reaches.
     def scan_definitions(
         value: Any, label: str, depth: int, is_map: bool = False
     ) -> None:
@@ -251,11 +305,20 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
             return
         if not isinstance(value, dict):
             return
+        if not is_map and URL_CONTEXT_KEYWORD in value:
+            mark = value[URL_CONTEXT_KEYWORD]
+            if not isinstance(mark, str) or mark not in URL_CONTEXT_VALUES:
+                report(
+                    label,
+                    f"{label}: unknown {URL_CONTEXT_KEYWORD} value {json.dumps(mark)}",
+                )
         for key, child in value.items():
             if not is_map and key in _DATA_KEYWORDS:
                 continue
-            if not is_map and key in _MAP_KEYWORDS:
-                if _contains_url_mark(child, 0, key == "patternProperties"):
+            if not is_map and key in _UNSUPPORTED_URL_KEYWORDS:
+                if _contains_url_mark(
+                    child, catalog, 0, key == "patternProperties"
+                ):
                     report(
                         f"{label}.{key}",
                         f"{label}.{key}: {URL_CONTEXT_KEYWORD} is not supported under"
@@ -306,6 +369,12 @@ def add_built_in_url_marks(catalog: Any) -> None:
                 prop = properties.get(name)
                 if isinstance(prop, dict):
                     prop.setdefault(URL_CONTEXT_KEYWORD, mark)
+    defs = catalog.get("$defs")
+    theme = defs.get("theme") if isinstance(defs, dict) else None
+    theme_props = theme.get("properties") if isinstance(theme, dict) else None
+    icon_url = theme_props.get("iconUrl") if isinstance(theme_props, dict) else None
+    if isinstance(icon_url, dict):
+        icon_url.setdefault(URL_CONTEXT_KEYWORD, "media")
 
 
 def _catalog_files(paths: list[Path]) -> list[Path]:
