@@ -44,6 +44,21 @@ class TestFixLicenses(unittest.TestCase):
         self.assertTrue(fix_licenses.should_ignore("eval/bin/transcrypt"))
         self.assertTrue(fix_licenses.should_ignore("third_party/lib/foo.c"))
         self.assertFalse(fix_licenses.should_ignore("src/main.py"))
+        self.assertTrue(
+            fix_licenses.should_ignore(
+                "a2ui_agent/src/inference-formats/express/generated/ExpressLexer.ts"
+            )
+        )
+        self.assertTrue(
+            fix_licenses.should_ignore(
+                "a2ui_agent/inference_formats/express/generated/express_lexer.py"
+            )
+        )
+        self.assertFalse(
+            fix_licenses.should_ignore(
+                "samples/simple_chat/generated/ts_react/app/src/App.tsx"
+            )
+        )
 
         active_patterns = [p for p in fix_licenses.IGNORE_PATTERNS if p != "LICENSE"]
         self.assertFalse(
