@@ -92,6 +92,10 @@ export function buildArticleJsonLd({
     '@type': 'TechArticle',
     headline: title,
     url: normalizedUrl,
+    author: {
+      '@type': 'Organization',
+      name: siteName,
+    },
     publisher: {
       '@type': 'Organization',
       name: siteName,

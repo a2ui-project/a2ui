@@ -81,6 +81,10 @@ test('buildArticleJsonLd returns null without dates and emits normalized TechArt
       datePublished: '2026-11-11',
       dateModified: '2026-12-11',
       image: 'https://a2ui.org/assets/a2ui_gallery_examples.png',
+      author: {
+        '@type': 'Organization',
+        name: 'A2UI',
+      },
       publisher: {
         '@type': 'Organization',
         name: 'A2UI',
@@ -497,6 +501,7 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
     assert.ok(jsonLdMatch, `${specRel} missing TechArticle JSON-LD`);
     const parsed = JSON.parse(jsonLdMatch[1]);
     assert.equal(parsed['@type'], 'TechArticle');
+    assert.deepEqual(parsed.author, {'@type': 'Organization', name: 'A2UI'});
     assert.equal(parsed.datePublished, '2026-11-11');
     assert.equal(parsed.dateModified, '2026-12-11');
   }
