@@ -178,7 +178,12 @@ export interface CapabilitiesOptions {
  * Options for configuring a MessageProcessor instance.
  */
 export interface MessageProcessorOptions {
-  /** Default protocol version to use for capability generation and data model reporting. Defaults to 'v0.9'. */
+  /**
+   * Protocol version of the errors and outbound actions that carry no version of
+   * their own. When omitted, it is taken from the registered catalogs: `1.0` if
+   * they are all v1.0 or later, `v0.8` if they are all v0.8, and `v0.9` otherwise.
+   * Errors from v0.8 messages always use `v0.8`.
+   */
   version?: ProtocolVersion;
   /** Custom version adapter resolver or registry. Defaults to VersionAdapterFactory. */
   adapterRegistry?: VersionAdapterResolver;
@@ -771,7 +776,12 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   }
 
   private handleProcessingError(err: unknown, context: ErrorEnvelopeContext): RendererErrorMessage {
-    const errorMsg = mapErrorToRendererMessage(err, context);
+    const isV08Action =
+      context.actionType === 'beginRendering' ||
+      context.actionType === 'surfaceUpdate' ||
+      context.actionType === 'dataModelUpdate';
+    const version = context.version ?? (isV08Action ? 'v0.8' : this.fallbackWireVersion());
+    const errorMsg = mapErrorToRendererMessage(err, {...context, version});
     const payload = {
       code: errorMsg.error.code,
       message: errorMsg.error.message,
@@ -787,17 +797,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       this.model.emitError(payload);
     }
     this.errorHandler?.(errorMsg);
-    const isV08Action =
-      context.actionType === 'beginRendering' ||
-      context.actionType === 'surfaceUpdate' ||
-      context.actionType === 'dataModelUpdate';
-    const effectiveVersion = context.version ?? (isV08Action ? 'v0.8' : this.fallbackWireVersion());
-    const outboundErrorMsg =
-      effectiveVersion === context.version
-        ? errorMsg
-        : mapErrorToRendererMessage(err, {...context, version: effectiveVersion});
-    if (this.unifiedOutbound && compareSemVer(outboundErrorMsg.version, '0.8') !== 0) {
-      this.invokeOutboundListener(outboundErrorMsg);
+    if (this.unifiedOutbound && compareSemVer(errorMsg.version, '0.8') !== 0) {
+      this.invokeOutboundListener(errorMsg);
     }
     return errorMsg;
   }

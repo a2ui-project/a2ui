@@ -2924,6 +2924,31 @@ describe('MessageProcessor', () => {
       assert.strictEqual((outboundLog[0] as RendererErrorMessage).error.code, 'INTEGRITY_ERROR');
     });
 
+    it('reports an error without a version at the version of the registered catalogs to errorHandler, processMessagesWithErrors and outboundListener', () => {
+      const errorLog: RendererErrorMessage[] = [];
+      const outboundLog: unknown[] = [];
+      const proc = new MessageProcessor([v10Catalog], undefined, {
+        errorHandler: err => {
+          errorLog.push(err);
+        },
+        outboundListener: msg => {
+          outboundLog.push(msg);
+        },
+        unifiedOutbound: true,
+        reportErrorsOnly: true,
+      });
+
+      const returned = proc.processMessagesWithErrors({
+        updateComponents: {surfaceId: 's1', components: []},
+      });
+
+      assert.strictEqual(returned.length, 1);
+      assert.strictEqual(returned[0].version, '1.0');
+      assert.strictEqual(errorLog.length, 1);
+      assert.strictEqual(errorLog[0].version, '1.0');
+      assert.deepStrictEqual(outboundLog, errorLog);
+    });
+
     it('does not forward v0.8 actions or v0.8 errors to outboundListener', async () => {
       const v08Cat = new Catalog('cat-v08', '0.8', []);
       const actionLog: unknown[] = [];
