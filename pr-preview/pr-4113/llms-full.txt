@@ -13173,6 +13173,8 @@ import {AllowlistUrlSecurityPolicy} from '@a2ui/web_core';
 import {type ActionPayload, MessageProcessor, basicCatalog} from '@a2ui/web_core/v1_0';
 
 export class AgentSession {
+  constructor(private readonly sendToAgent: (message: unknown) => Promise<void> | void) {}
+
   readonly processor = new MessageProcessor<LitComponentApi>(
     [basicCatalog],
     (action: ActionPayload) => void this.sendToAgent({version: '1.0', action}),
@@ -13195,6 +13197,8 @@ import {AllowlistUrlSecurityPolicy} from '@a2ui/web_core';
 import {type ActionPayload, MessageProcessor, basicCatalog} from '@a2ui/web_core/v1_0';
 
 export class AgentSession {
+  constructor(private readonly sendToAgent: (message: unknown) => Promise<void> | void) {}
+
   readonly processor = new MessageProcessor<ReactCatalogComponent>(
     [basicCatalog],
     (action: ActionPayload) => void this.sendToAgent({version: '1.0', action}),
@@ -13286,7 +13290,7 @@ When you write a standalone `catalog.json` (see [How to Define a Catalog](/guide
 }
 ```
 
-The allowed values are `media`, `navigation`, `embed`, and `none`. Use `none` on a property whose name looks like a URL but whose value isn't one, such as a `urlLabel` text, so tools that look for unmarked URL properties skip it. Any other value, such as `"Media"`, makes loading the catalog fail, so a typo can't leave a property unchecked. Marks other than `none` under `patternProperties` or `unevaluatedProperties` fail at load time too; declare URL properties by name or under `additionalProperties` instead, or configure top-level properties through `urlProperties`.
+The allowed values are `media`, `navigation`, `embed`, and `none`. Use `none` on a property whose name looks like a URL but whose value isn't one, such as a `urlLabel` text, so tools that look for unmarked URL properties skip it. Any other value, such as `"Media"`, makes loading the catalog fail, so a typo can't leave a property unchecked. Marks other than `none` under `patternProperties`, `unevaluatedProperties`, or `prefixItems` fail at load time too; declare URL properties by name or under `additionalProperties` instead, or configure top-level properties through `urlProperties`.
 
 The keyword belongs to the catalog, not to the messages an agent sends. Agents never send it, and their payloads don't change. JSON Schema validators ignore keywords that start with `x-`, so an SDK that doesn't support the policy still accepts the catalog; it just doesn't check that property.
 
@@ -13406,7 +13410,8 @@ The `rewrite` option takes a hook per context that changes a URL after the host 
 new AllowlistUrlSecurityPolicy({
   media: ['cdn.example.com', '*.googleusercontent.com'],
   rewrite: {
-    media: url => `https://proxy.example.com/?u=${encodeURIComponent(url)}`,
+    media: url =>
+      /^https?:\/\//i.test(url) ? `https://proxy.example.com/?u=${encodeURIComponent(url)}` : url,
   },
 });
 ```
@@ -13432,10 +13437,12 @@ class MapTilePolicy implements UrlSecurityPolicy {
   sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | null | undefined {
     // Enforce the base allowlist for every component first.
     const allowed = this.base.sanitizeUrl(url, context, info);
-    if (!allowed || !/^https:\/\//i.test(allowed)) return undefined;
-    // Further restrict MapTile to the tile server.
+    if (!allowed) return undefined;
+    // Further restrict MapTile to the tile server over HTTPS.
     if (info?.componentType === 'MapTile') {
-      return new URL(allowed).hostname === 'tiles.example.com' ? allowed : undefined;
+      if (!/^https:\/\//i.test(allowed)) return undefined;
+      const host = new URL(allowed).hostname.replace(/\.$/, '');
+      return host === 'tiles.example.com' ? allowed : undefined;
     }
     return allowed;
   }
@@ -13446,13 +13453,13 @@ The URLs your policy sees have already passed the baseline, and the baseline che
 
 ### Customize openUrl on the catalog
 
-By default, `openUrl` opens an allowed URL in a new browser tab. Hosts needing custom navigation behavior (such as a confirmation dialog or an in-app browser) can override the `openUrl` function on the catalog, calling `context.sanitizeUrl(url, 'navigation', {functionName: 'openUrl'})` before navigating.
+By default, `openUrl` opens an allowed URL in a new browser tab. Hosts needing custom navigation behavior (such as a confirmation dialog or an in-app browser) can override the `openUrl` function on the catalog, checking the URL with `applyUrlSecurityPolicy(context.surface.urlSecurityPolicy, url, 'navigation', {functionName: 'openUrl', surfaceId: context.surface.id})` and throwing `A2uiUrlBlockedError` when it returns `undefined` so blocked calls are reported on `SurfaceModel.onError` without emitting a duplicate warning on `SurfaceModel.onWarning`.
 
 `openUrl` still requires a user action, whatever the policy allows.
 
-### Allow links and images in Markdown
+### Check links and images in Markdown
 
-`Text` passes the surface's `sanitizeUrl` callback to the configured `MarkdownRenderer` so Markdown link targets can be checked as `navigation` and image sources as `media`. Custom `MarkdownRenderer` implementations must enforce `options.sanitizeUrl` (stripping links and images by default or dropping any URL for which `sanitizeUrl` returns `undefined`). Built-in policy-aware Markdown rendering in `@a2ui/markdown-it` is tracked in [#4045](https://github.com/a2ui-project/a2ui/issues/4045).
+`Text` passes the surface's `sanitizeUrl` callback to the configured `MarkdownRenderer` so Markdown link targets can be checked as `navigation` and image sources as `media`. Custom `MarkdownRenderer` implementations must enforce `options.sanitizeUrl` (stripping links and images by default or dropping any URL for which `sanitizeUrl` returns `undefined`). Note that `@a2ui/markdown-it`'s current `renderMarkdown` does not yet filter Markdown URLs; built-in policy-aware Markdown rendering in `@a2ui/markdown-it` is tracked in [#4045](https://github.com/a2ui-project/a2ui/issues/4045).
 
 ### Mark URL properties of catalogs you can't edit
 
@@ -14772,7 +14779,7 @@ The [`catalogs/basic/catalog.json`] provides the baseline set of components and 
 | **@index**         | Returns the 0-based index of the current item during template rendering.        |
 | **required**       | Checks that the value is not null, undefined, or empty.                         |
 | **regex**          | Checks that the value contains a match for a pattern in the A2UI regex dialect. |
-| **length**         | Checks string length constraints.                                               |
+| **length**         | Checks string or array length constraints.                                      |
 | **numeric**        | Checks numeric range constraints.                                               |
 | **email**          | Checks that the value is a valid email address.                                 |
 | **formatString**   | Does string interpolation of data model values and registered functions.        |
@@ -16793,9 +16800,11 @@ The following table lists client-side renderers implemented and maintained by th
 | **[BinaryTape/a2ui-kmp](https://github.com/BinaryTape/a2ui-kmp)**<br />(`ai.littlepress.a2ui:material3-a2ui`)<br />[Maven](https://central.sonatype.com/artifact/ai.littlepress.a2ui/material3-a2ui)                                 | Compose Multiplatform (Android, desktop JVM, iOS)         | `v0.9.x`         | Active       | Port of Google's Jetpack Compose renderer; official Android artifacts, upstream sources for desktop and iOS.      |
 | **[uny/a2ui-compose](https://github.com/uny/a2ui-compose)**<br />(`dev.ynagai.a2ui:a2ui-material3`)<br />[Docs](https://uny.github.io/a2ui-compose/) · [Maven](https://central.sonatype.com/namespace/dev.ynagai.a2ui)               | Compose Multiplatform (Android, iOS, desktop, macOS, Web) | `v1.0`           | Active       | Compose Multiplatform renderer for desktop, mobile, and web from a single codebase.                               |
 | **[lbb00/a2ui-miniprogram](https://github.com/lbb00/a2ui-miniprogram)**<br />(`a2ui-miniprogram`) · [npm](https://www.npmjs.com/package/a2ui-miniprogram)                                                                            | WeChat Mini Program                                       | `v0.9.x`, `v1.0` | Active       | WeChat Mini Program renderer covering all 18 Basic Catalog components, client RPC, and component generics.        |
+| **[josechudev/streamlit-a2ui](https://github.com/josechudev/streamlit-a2ui)**<br />(`streamlit-a2ui`) · [PyPI](https://pypi.org/project/streamlit-a2ui/)                                                                             | Streamlit (Python, Web)                                   | `v1.0`           | Active       | Streamlit component wrapping the official `@a2ui/react` renderer; actions return to Python.                       |
 | **[xpert-ai/a2ui-react](https://www.npmjs.com/package/@xpert-ai/a2ui-react)**<br />(`@xpert-ai/a2ui-react`)                                                                                                                          | React (Web)                                               | —                | Early stage  | React renderer built with ShadCN UI components.                                                                   |
 | **[josh-english-2k18/a2ui-3d-renderer](https://github.com/josh-english-2k18/a2ui-3d-renderer)**                                                                                                                                      | WebGL / Three.js                                          | —                | Experimental | Three.js and WebGL 3D renderer for A2UI surfaces.                                                                 |
 | **[AINative-Studio/ai-kit-a2ui](https://github.com/AINative-Studio/ai-kit-a2ui)**                                                                                                                                                    | React (Web)                                               | —                | Early stage  | React and ShadCN renderer designed for the AIKit framework.                                                       |
+| **[Dhaulagiri/ember-a2ui](https://github.com/Dhaulagiri/ember-a2ui)**<br />[Demo](https://dhaulagiri.github.io/ember-a2ui/)                                                                                                          | Ember (Web)                                               | `v0.9.x`, `v1.0` | Experimental | Ember renderer built on `@a2ui/web_core`; custom catalog components can be Glimmer components.                    |
 
 ## Agent libraries
 
@@ -16814,6 +16823,7 @@ The following projects publish domain-specific catalogs together with the render
 | Project                                                                                                                                                                                                                            | Platforms                                                          | Versions | Status       | Description                                                                                                                                                                  |
 | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------- | :------- | :----------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **[googlemaps/a2ui](https://github.com/googlemaps/a2ui)**<br />(`@googlemaps/a2ui`, `maui-a2ui-python`) · [Docs](https://developers.google.com/maps/ai/agentic-ui-toolkit) · [Samples](https://github.com/googlemaps-samples/a2ui) | Web (Lit), Android (Views), iOS (SwiftUI), Python agent (ADK, A2A) | `v0.9.x` | Experimental | Google Maps Platform Agentic UI toolkit. Extends the basic catalog with `GoogleMap` and `PlaceDetailsCompact` components so agents can show maps, routes, and place details. |
+| **[diegolopezrm/quincena](https://github.com/diegolopezrm/quincena)** · [Demo](https://diegolopezrm.github.io/quincena/)                                                                                                           | Flutter (Android, iOS, web)                                        | `v0.9`   | Active       | Personal finance app where an agent answers with screens built from twenty finance components and six functions, all generated with genui_gen.                               |
 
 ## Related generative UI projects
 
@@ -16823,6 +16833,7 @@ The following projects are related generative UI tools that interact with or sup
 | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **[vercel-labs/json-render](https://github.com/vercel-labs/json-render)**<br />(`@json-render/*`) · [Docs](https://json-render.dev/)                                  | React, Vue, Svelte, Solid, React Native    | Generative UI framework by Vercel that uses its own JSON schema with Zod-based component catalogs, streaming, and cross-platform rendering; includes an [A2UI adapter](https://json-render.dev/docs/a2ui).                                                                                           |
 | **[thesysdev/openui](https://github.com/thesysdev/openui/tree/main/packages/a2ui)**<br />(`@openuidev/a2ui`) · [Docs](https://www.openui.com/docs/api-reference/a2ui) | Framework-agnostic core with React adapter | Experimental generative UI profile from OpenUI that follows A2UI v1.0 surface and envelope lifecycles while sending component updates as [OpenUI Lang](https://www.openui.com/docs/openui-lang) statements rather than Basic Catalog JSON (not compatible with standard A2UI agents out of the box). |
+| **[diegolopezrm/genui_gen](https://github.com/diegolopezrm/genui_gen)**<br />(`genui_gen`) · [Docs](https://diegolopezrm.github.io/genui_gen/)                        | Flutter                                    | Code generator for `a2ui_flutter` catalogs: annotate a widget, run `build_runner`, and get a component whose JSON schema, builder and examples come from its constructor. Works with v0.9 and v1.0 catalogs.                                                                                         |
 
 ## Community showcase and contributing
 
