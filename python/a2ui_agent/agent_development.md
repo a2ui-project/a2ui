@@ -497,6 +497,7 @@ changes. Put it in an `A2uiProcessorStore` instead, which keeps the processor
 of each session's latest request in memory.
 
 ```python
+from a2ui.a2a import try_activate_a2ui_extension
 from a2ui.adk import A2uiProcessorStore
 from a2ui.constants import A2UI_RENDERER_CAPABILITIES_KEY
 
@@ -602,8 +603,12 @@ agent card. At runtime, use `try_activate_a2ui_extension` to negotiate the
 version, and create the request's processor with that version's generator.
 
 ```python
+from a2ui.a2a import get_a2ui_agent_extension, try_activate_a2ui_extension
 from a2ui.constants import A2UI_CLIENT_CAPABILITIES_KEY, A2UI_RENDERER_CAPABILITIES_KEY
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats import DirectJsonFormatFactory
+from a2ui.processor import A2uiGenerator, CatalogConfig
 
 # During initialization: one generator per supported version
 generators = {
