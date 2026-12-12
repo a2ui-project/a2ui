@@ -1,12 +1,12 @@
 # How to Use Decision Models with A2UI
 
-> Hand the layout decisions an LLM makes while writing a screen to a decision model, one at a time or all together, with the experimental a2ui-agent-experimental package.
+> Delegate the layout decisions an LLM makes while writing a screen to a decision model, one at a time or all together, with the experimental a2ui-agent-experimental package.
 
 Canonical URL: https://a2ui.org/guides/decision-models/
 
-When an LLM writes a screen, it makes five decisions on the way: whether to show a screen, which components to use, how to lay them out, which optional parts to include, and which value goes in which slot. All five happen inside one generation, so you cannot time, test or replace any one of them.
+When an LLM writes a screen, it makes five decisions on the way: whether to show a screen, which components to use, how to lay them out, which optional components to include, and which value goes in which slot. All five happen inside one generation, so you cannot time, test or replace any one of them.
 
-A [decision model](/concepts/glossary/#decision-model) answers a batch of typed questions (yes or no, pick one, score this) in one short call and returns a probability with each answer. The [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/) package turns each of the five decisions into such a question, so you can hand any of them to a decision model and leave the rest with the LLM.
+A [decision model](/concepts/glossary/#decision-model) answers a batch of typed questions (yes or no, pick one, score this) in one short call and returns a probability with each answer. The [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/) package turns each of the five decisions into such a question, so you can delegate any of them to a decision model and leave the rest with the LLM.
 
 > **Note**
   Everything in `a2ui-agent-experimental` can change or be removed in any release. It is a Python
@@ -18,32 +18,32 @@ A [decision model](/concepts/glossary/#decision-model) answers a batch of typed 
 
 ## The five decisions
 
-Each decision is optional and independent, and each has its own class in the package. Hand over only the decisions your use case needs, in any combination. `DecisionFormat` composes the strategies too, but it does not run all of them: by default it asks no pruning questions, does not act on the gate, and takes one path per turn. If none of them fits, you can still [ask your own questions](#ask-a-question) with `ask()`.
+Each decision is optional and independent, and each has its own class in the package. Delegate only the decisions your use case needs. The strategies stack: each one you add takes one more decision from the LLM, in any combination. Fallback is built into the package: when the decision model is not confident, the turn can fall back to Express, where the LLM writes the layout as it does without a decision model (see [When the decision model is not sure](#when-the-decision-model-is-not-sure)). `DecisionFormat` composes the strategies too, but it does not run all of them: by default it asks no pruning questions, does not act on the gate, and takes one path per turn. If none of them fits, you can still [ask your own questions](#ask-a-question) with `ask()`.
 
-| Decision    | The question                         | Hand it over with                          | What changes                                                                                          |
-| :---------- | :----------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
-| Gate        | Does this turn need a screen at all? | `DecisionCascadeRouter`                    | On a text-only turn no surface is created and the catalog stays out of the prompt.                    |
-| Pruning     | Which components does it need?       | `DecisionCascadeRouter`                    | A smaller [catalog](/concepts/catalogs/) goes into the prompt.                                   |
-| Templates   | How is the screen laid out?          | `DecisionCascadeRouter` and your templates | A template you registered is selected instead of a layout the LLM invents.                            |
-| Gated parts | Which optional parts appear?         | `GatedTemplateEvaluator`                   | Components marked `a2ui_gate` or `a2ui_variant` in a template are kept or removed.                    |
-| Binding     | Which value goes in which slot?      | `ToolPointerBinder`                        | Each slot gets a path into the [data model](/concepts/data-binding/). The LLM retypes no values. |
-| As needed   | Templates, gated parts and binding   | `DecisionFormat`                           | The LLM writes a small JSON block with no components in it.                                           |
+| Decision            | The question                                             | SDK class                                  | What changes                                                                                          |
+| :------------------ | :------------------------------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| Surface decision    | Does this turn need a screen at all?                     | `DecisionCascadeRouter`                    | On a text-only turn no surface is created and the catalog stays out of the prompt.                    |
+| Component selection | Which components does it need?                           | `DecisionCascadeRouter`                    | A smaller [catalog](/concepts/catalogs/) goes into the prompt.                                   |
+| Template selection  | How is the screen laid out?                              | `DecisionCascadeRouter` and your templates | A template you registered is selected instead of a layout the LLM invents.                            |
+| Optional components | Which optional components appear?                        | `GatedTemplateEvaluator`                   | Components marked `a2ui_gate` or `a2ui_variant` in a template are kept or removed.                    |
+| Data binding        | Which value goes in which slot?                          | `ToolPointerBinder`                        | Each slot gets a path into the [data model](/concepts/data-binding/). The LLM retypes no values. |
+| Composed            | Template selection, optional components and data binding | `DecisionFormat`                           | The LLM writes a small JSON block with no components in it.                                           |
 
 The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
 
-The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to hand over one more decision at a time, or select any decision on its own. The panels below the code say what changes and which class does it.
+The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to delegate one more decision at a time, or select any decision on its own. The panels below the code say what changes and which class does it.
 
 What each step of the diagram means:
 
-- **Today:** the LLM reads all 18 Basic catalog components and writes the whole Express block. All five decisions are made inside that one generation.
-- **+ Gate:** `DecisionCascadeRouter` first asks `gate:needs_ui`. If the turn needs no screen, the LLM answers in text and never reads the catalog.
-- **+ Pruning:** the router also asks one `prune:*` question per component, so the LLM reads only the components this request needs (4 of 18 here).
-- **+ Templates:** with templates registered, the router also asks `route:template`. The chosen template fixes the layout, so the LLM no longer arranges components.
-- **+ Gated parts:** `GatedTemplateEvaluator` asks one yes-or-no question for each optional part of the template, such as the "Running late" line.
-- **+ Binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
-- **`DecisionFormat`:** the LLM writes only a `DecisionBlock` with the content. `DecisionFormat` picks the template, its optional parts and the bindings. By default it asks no pruning questions and does not act on the gate.
+- **Express only:** the LLM reads all 18 Basic catalog components and writes the whole Express block. All five decisions are made inside that one generation.
+- **+ Surface decision:** `DecisionCascadeRouter` first asks `gate:needs_ui`. If the turn needs no screen, the LLM answers in text and never reads the catalog.
+- **+ Component selection:** the router also asks one `prune:*` question per component, so the LLM reads only the components this request needs (4 of 18 here).
+- **+ Template selection:** with templates registered, the router also asks `route:template`. The chosen template fixes the layout, so the LLM no longer arranges components.
+- **+ Optional components:** `GatedTemplateEvaluator` asks one yes-or-no question for each optional component of the template, such as the "Running late" line.
+- **+ Data binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
+- **`DecisionFormat`:** the LLM writes only a `DecisionBlock` with the content. `DecisionFormat` picks the template, its optional components and the bindings. By default it asks no pruning questions and does not act on the gate.
 
-Each decision is optional. The steps add them in order to show the full picture, but you can hand over any one of them on its own.
+Each decision is optional. The steps stack them in order to show the full picture, but you can delegate any one of them on its own. At every step, a turn the decision model is not sure about can fall back to Express.
 
 ## Install
 
@@ -95,6 +95,8 @@ needs_screen: 0.5
 card: ('order_details', 0.9482491478153083)
 ```
 
+The mock has no opinion on the yes-or-no question, which is why it reports 0.5. A real decision model returns a calibrated probability for every answer.
+
 #### TypeScript
 
 Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
@@ -103,9 +105,7 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-The mock has no opinion on the yes-or-no question, which is why it reports 0.5. A real decision model returns a calibrated probability for every answer.
-
-## Hand over the gate and pruning
+## Route turns with DecisionCascadeRouter
 
 `DecisionCascadeRouter` asks one batch before the LLM runs: a gate question (`gate:needs_ui`), a tier question (`route:tier`), a `route:template` question when you register templates, and one `prune:*` question per component.
 
@@ -133,6 +133,8 @@ asyncio.run(main())
 pruned_catalog 20
 ```
 
+For the Basic catalog this batch has 20 questions (one gate, one tier and 18 pruning questions; this example registers no templates) and goes out in one call.
+
 #### TypeScript
 
 Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
@@ -141,9 +143,9 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-For the Basic catalog the batch has 20 questions (one gate, one tier and 18 pruning questions; this example registers no templates) and goes out in one call. `decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with. Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session. To skip pruning, for example with a small catalog, set `config=CascadeConfig(max_questions=...)` below the batch size: the router leaves out the `prune:*` questions and returns `full_catalog` instead of `pruned_catalog`.
+`decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with. If no template reaches `template_min_confidence` (0.70 by default), the router returns the next-ranked catalog tier instead, so the LLM writes Express for that turn. Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session. To skip pruning, for example with a small catalog, set `config=CascadeConfig(max_questions=...)` below the batch size: the router leaves out the `prune:*` questions and returns `full_catalog` instead of `pruned_catalog`.
 
-## Hand over the layout with DecisionFormat
+## Compose strategies with DecisionFormat
 
 `DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM writes a `DecisionBlock`: what to show and what the user can do, with no component names. The decision model then picks a layout and binds the values.
 
@@ -195,6 +197,8 @@ message: updateComponents
 message: updateDataModel
 ```
 
+That block took two decision calls.
+
 #### TypeScript
 
 Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
@@ -203,10 +207,10 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-That block took two decision calls. `DecisionFormat` does not run every strategy on every turn:
+`DecisionFormat` does not run every strategy on every turn:
 
 - It asks no pruning questions by default, because the LLM reads no catalog, and it does not act on the gate, because the LLM already chose to write a block. `default_cascade_config()` sets `max_questions=2` and `needs_ui_threshold=0.0`. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
-- Each turn takes one path, reported in `SynthesisResult.tier`: a template with its optional parts, direct binding onto catalog components, the cached layout, or a fallback.
+- Each turn takes one path, reported in `SynthesisResult.tier`: a template with its optional components, direct binding onto catalog components, the cached layout, or a fallback.
 - You can switch paths off in `DecisionFormatConfig` with `enable_direct_catalog_binding`, `enable_cache` and `fallback_to_express`.
 
 The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
@@ -221,6 +225,8 @@ The prompt rules that teach the LLM the block contain no catalog schema, so the 
 ## When the decision model is not sure
 
 For each `DecisionBlock`, `DecisionFormat` tries a fixed sequence of paths and stops at the first one that produces a surface. A block that sets `delete` removes the surface. A block whose payload has the same shape as the previous turn's reuses the cached layout and sends only the data. Otherwise the first decision call routes the turn and picks a template. If a preset or template wins, a second call answers its gates, variants and slot bindings together. If none fits, the payload is bound directly onto catalog components, and if that fails too, the turn falls back to Express or to your own generator.
+
+The Express fallback runs when the block carries a `fallbackDsl` field with an Express snippet (`fallback_to_express` is on by default) or when you pass `fallback_fn`. The default prompt rules do not ask the LLM for `fallbackDsl`, so add it to your prompt if you want that path. With neither, a turn whose template the decision model is not sure about still renders the closest template and sets `SynthesisResult.degraded`.
 
 ```mermaid
 sequenceDiagram
@@ -338,6 +344,8 @@ needs_screen: 0.5
 card: ('order_details', 0.3333333333333333)
 ```
 
+The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`.
+
 #### TypeScript
 
 Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
@@ -346,7 +354,7 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`. Pass `my_decision_model` anywhere this guide passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question: the latency figures below are per batch.
+Pass `my_decision_model` anywhere this guide passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question: the latency figures below are per batch.
 
 The A2UI repository has HTTP adapters for Google's `gemini-decision-1` and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service.
 
