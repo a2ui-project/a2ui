@@ -16,6 +16,7 @@
 
 import {Component, computed, ChangeDetectionStrategy, inject, signal, effect} from '@angular/core';
 import {MarkdownRenderer} from '@a2ui/angular';
+import type {UrlContext} from '@a2ui/web_core';
 import {BasicCatalogComponent} from './basic-catalog-component';
 import {TextApi} from '@a2ui/web_core/v0_9/basic_catalog';
 
@@ -154,6 +155,7 @@ export class TextComponent extends BasicCatalogComponent<typeof TextApi> {
   });
 
   resolvedText = signal<string>('');
+
   private renderRequestId = 0;
 
   constructor() {
@@ -163,8 +165,18 @@ export class TextComponent extends BasicCatalogComponent<typeof TextApi> {
         return;
       }
       const text = this.text();
+      const surface = this.surface();
+      const componentId = this.optionalComponentId();
       const requestId = ++this.renderRequestId;
-      this.markdownRenderer.render(text).then(rendered => {
+      const sanitizeUrl = (url: string, context: UrlContext) =>
+        surface
+          ? surface.sanitizeUrl(url, context, {
+              componentType: 'Text',
+              componentId,
+              propertyName: 'text',
+            })
+          : undefined;
+      this.markdownRenderer.render(text, {sanitizeUrl}).then(rendered => {
         if (requestId === this.renderRequestId) {
           this.resolvedText.set(rendered);
         }

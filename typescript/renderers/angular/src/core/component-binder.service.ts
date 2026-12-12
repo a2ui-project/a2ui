@@ -15,9 +15,18 @@
  */
 
 import {Injectable, inject, Signal as AngularSignal, EnvironmentInjector} from '@angular/core';
+import type {z} from 'zod';
+import {
+  BASIC_CATALOG_URL_PROPERTIES,
+  scrapeComponentBehavior,
+  type BehaviorNode,
+  type UrlContext,
+  type UrlPropertyMap,
+} from '@a2ui/web_core';
 import {
   ComponentContext,
   type ComponentNode,
+  GenericBinder,
   ResolvedBinding,
   computed,
   getValue,
@@ -25,6 +34,8 @@ import {
   isComponentNode,
   isWritable,
   peekValue,
+  setValue,
+  signal,
 } from '@a2ui/web_core';
 import {BoundProperty, ComponentTemplate} from './types';
 import {assertAngularSignal, initializeAngularReactivity} from './reactivity';
@@ -168,6 +179,7 @@ export class ComponentBinder {
     const props = context.componentModel.properties;
     const bound: Record<string, BoundProperty<unknown>> = {};
     const cleanups: Array<() => void> = [];
+    const nestedUrls = new NestedUrlProperties(context, cleanups);
     const checksKey = isAtLeastVersion(
       context.dataContext.surface?.protocolVersion ??
         context.dataContext.surface?.defaultCatalog?.protocolVersion,
@@ -176,18 +188,25 @@ export class ComponentBinder {
       ? '@checks'
       : 'checks';
 
-    for (const key of Object.keys(props)) {
-      const value = props[key];
-      bound[key] = this.bindProperty(key, value, context, cleanups);
+    try {
+      for (const key of Object.keys(props)) {
+        const value = props[key];
+        bound[key] = this.bindProperty(key, value, context, cleanups, nestedUrls);
 
-      // Below v1.0 a component's check rules are `checks`; from v1.0 the
-      // processor stores them under `@checks`, while any bare `checks` entry
-      // is an ordinary custom component property.
-      if (key === checksKey) {
-        const checkProps = this.bindChecks(value, context, cleanups);
-        bound['isValid'] = checkProps.isValid;
-        bound['validationErrors'] = checkProps.validationErrors;
+        // Below v1.0 a component's check rules are `checks`; from v1.0 the
+        // processor stores them under `@checks`, while any bare `checks` entry
+        // is an ordinary custom component property.
+        if (key === checksKey) {
+          const checkProps = this.bindChecks(value, context, cleanups);
+          bound['isValid'] = checkProps.isValid;
+          bound['validationErrors'] = checkProps.validationErrors;
+        }
       }
+    } catch (err) {
+      for (const cleanup of cleanups) {
+        cleanup();
+      }
+      throw err;
     }
 
     if (cleanups.length > 0) {
@@ -201,21 +220,46 @@ export class ComponentBinder {
     value: any,
     context: ComponentContext,
     cleanups: Array<() => void>,
+    nestedUrls: NestedUrlProperties,
   ): BoundProperty<unknown> {
     const isChildListTemplate =
       value && typeof value === 'object' && 'componentId' in value && 'path' in value;
     const isBoundPath =
       value && typeof value === 'object' && 'path' in value && !('componentId' in value);
 
+    const urlAnnotation = urlContextOfProperty(context, key);
+    const urlContext = urlAnnotation === 'none' ? undefined : urlAnnotation;
+    if (urlAnnotation === undefined && !['child', 'trigger', 'content', 'children'].includes(key)) {
+      const nestedSignal = nestedUrls.signalFor(key);
+      if (nestedSignal) {
+        return {
+          value: nestedSignal as AngularSignal<unknown>,
+          raw: value,
+          template: undefined,
+          onUpdate: isBoundPath
+            ? (newValue: unknown) => context.dataContext.set(value.path, newValue)
+            : () => {},
+        };
+      }
+    }
+
     const baseSignal = isChildListTemplate
       ? this.createChildListSignal(value, context, cleanups)
       : context.dataContext.resolveSignal(value);
 
-    const {valueSignal, template} = this.transformStructuralSignal(key, value, baseSignal, context);
+    const {valueSignal: structuralSignal, template} = this.transformStructuralSignal(
+      key,
+      value,
+      baseSignal,
+      context,
+    );
 
-    if (valueSignal?.unsubscribe) {
-      cleanups.push(() => valueSignal.unsubscribe!());
+    if (structuralSignal?.unsubscribe) {
+      cleanups.push(() => structuralSignal.unsubscribe!());
     }
+    const valueSignal = urlContext
+      ? this.filterUrlSignal(structuralSignal, key, urlContext, context)
+      : structuralSignal;
 
     return {
       value: valueSignal as AngularSignal<unknown>,
@@ -225,6 +269,29 @@ export class ComponentBinder {
         ? (newValue: unknown) => context.dataContext.set(value.path, newValue)
         : () => {}, // No-op for non-bound values
     };
+  }
+
+  /**
+   * Passes every value of a URL property through the surface's URL security policy, as
+   * `GenericBinder` does on the `bindNode` path.
+   */
+  private filterUrlSignal(
+    valueSignal: unknown,
+    key: string,
+    urlContext: UrlContext,
+    context: ComponentContext,
+  ) {
+    assertAngularSignal(valueSignal);
+    const filter = (value: unknown, propertyName: string): unknown => {
+      if (value === undefined || value === null) return value;
+      if (Array.isArray(value)) {
+        return value.map(item => filter(item, `${propertyName}[]`));
+      }
+      return typeof value === 'string'
+        ? context.sanitizeUrl(value, urlContext, {propertyName})
+        : undefined;
+    };
+    return computed(() => filter(valueSignal(), key));
   }
 
   private createChildListSignal(
@@ -367,6 +434,97 @@ export class ComponentBinder {
       errorMessage: (messageSig() as string) || 'Validation failed',
     };
   }
+}
+
+/**
+ * Resolves the properties whose schema marks URLs below the top level (for example
+ * `items: z.array(z.object({thumbUrl: mediaUrl()}))`) through a `GenericBinder`, which applies
+ * the surface's URL security policy to every marked value, as `bindNode(node)` does.
+ */
+class NestedUrlProperties {
+  private binder?: GenericBinder<Record<string, unknown>>;
+  private readonly schema: z.ZodTypeAny | undefined;
+  private readonly behavior: BehaviorNode | undefined;
+
+  constructor(
+    private readonly context: ComponentContext,
+    private readonly cleanups: Array<() => void>,
+  ) {
+    const {catalog, type} = context.componentModel;
+    this.schema = catalog?.components.get(type)?.schema;
+    this.behavior = this.schema ? scrapeComponentBehavior(this.schema) : undefined;
+  }
+
+  /** Returns a signal of the filtered value, or undefined when the property marks no nested URL. */
+  signalFor(key: string) {
+    const propertyBehavior = propertyBehaviorOf(this.behavior, key);
+    if (!this.schema || !hasUrlContextInBehavior(propertyBehavior)) return undefined;
+    // The binder disposes itself when its last listener unsubscribes.
+    this.binder ??= new GenericBinder<Record<string, unknown>>(this.context, this.schema);
+    const binder = this.binder;
+    const valueSignal = signal<unknown>(binder.snapshot[key]);
+    const subscription = binder.subscribe(props => setValue(valueSignal, props[key]));
+    this.cleanups.push(() => subscription.unsubscribe());
+    return valueSignal;
+  }
+}
+
+function propertyBehaviorOf(
+  behavior: BehaviorNode | undefined,
+  key: string,
+): BehaviorNode | undefined {
+  if (behavior?.type !== 'OBJECT') return undefined;
+  return Object.hasOwn(behavior.shape, key) ? behavior.shape[key] : behavior.catchall;
+}
+
+function hasUrlContextInBehavior(node: BehaviorNode | undefined): boolean {
+  if (!node) return false;
+  switch (node.type) {
+    case 'DYNAMIC':
+    case 'STATIC':
+      return node.urlContext !== undefined && node.urlContext !== 'none';
+    case 'ARRAY':
+      return (
+        (node.urlContext !== undefined && node.urlContext !== 'none') ||
+        hasUrlContextInBehavior(node.element)
+      );
+    case 'OBJECT':
+      return (
+        hasUrlContextInBehavior(node.catchall) ||
+        Object.values(node.shape).some(hasUrlContextInBehavior)
+      );
+    default:
+      return false;
+  }
+}
+
+/**
+ * Returns the URL context of a top-level property, with the precedence `GenericBinder` uses: the
+ * host's `UrlSecurityPolicy.urlProperties`, then the schema's mark (see `mediaUrl()`), then the
+ * built-in list for the basic catalogs.
+ */
+function urlContextOfProperty(
+  context: ComponentContext,
+  key: string,
+): UrlContext | 'none' | undefined {
+  const {catalog, type} = context.componentModel;
+  if (!catalog) return undefined;
+  const lookup = (map: UrlPropertyMap | undefined) => {
+    const properties = map && Object.hasOwn(map, catalog.id) ? map[catalog.id] : undefined;
+    const component = properties && Object.hasOwn(properties, type) ? properties[type] : undefined;
+    return component && Object.hasOwn(component, key) ? component[key] : undefined;
+  };
+  const rootSchema = catalog.components.get(type)?.schema;
+  const node = rootSchema
+    ? propertyBehaviorOf(scrapeComponentBehavior(rootSchema), key)
+    : undefined;
+  const schemaContext =
+    node && (node.type === 'DYNAMIC' || node.type === 'STATIC') ? node.urlContext : undefined;
+  const annotation =
+    lookup(context.dataContext.surface?.urlSecurityPolicy?.urlProperties) ??
+    schemaContext ??
+    lookup(BASIC_CATALOG_URL_PROPERTIES);
+  return annotation;
 }
 
 function toChild(node: ComponentNode): Child {

@@ -24,7 +24,7 @@ const jsdom = new JSDOM('');
 import {describe, it} from 'node:test';
 import assert from 'node:assert';
 import {MarkdownItRenderer} from './raw-markdown.js';
-import {renderMarkdown} from './markdown.js';
+import {createMarkdownRenderer, renderMarkdown} from './markdown.js';
 
 describe('MarkdownItRenderer', () => {
   it('renders basic markdown', () => {
@@ -71,15 +71,12 @@ describe('renderMarkdown', () => {
     assert.match(html, /<h1>Hello World<\/h1>/);
   });
 
-  it('sanitizes malicious markdown links', async () => {
-    // Markdown-it strips javascript links by default, emitting the raw markdown string.
-    // DOMPurify acts as a secondary layer of defense.
+  it('renders a javascript: link as its text', async () => {
     const input = 'This is a test [link](javascript:alert("XSS"))';
     const html = await renderMarkdown(input);
 
-    // Ensure the javascript protocol link is neutralized completely
-    assert.doesNotMatch(html, /href="javascript:alert/);
-    assert.match(html, /\[link\]\(javascript:alert\("XSS"\)\)/); // It remains raw text
+    assert.doesNotMatch(html, /javascript:/);
+    assert.match(html, /<p>This is a test link<\/p>/);
   });
 
   it('safely escapes HTML input without enabling raw HTML', async () => {
@@ -110,5 +107,199 @@ describe('renderMarkdown', () => {
 
     assert.match(html, /<h1 class="text-h1 bold">Heading<\/h1>/);
     assert.match(html, /<p class="body-text">Paragraph text<\/p>/);
+  });
+});
+
+describe('renderMarkdown follows the Markdown subset', () => {
+  it('renders links as their text', async () => {
+    const html = await renderMarkdown('Visit [Docs](https://example.com) and <https://a.example>.');
+    assert.doesNotMatch(html, /<a\b/);
+    assert.match(html, /Visit Docs and https:\/\/a\.example\./);
+  });
+
+  it('renders images as their alt text', async () => {
+    const html = await renderMarkdown('Look at ![a *nice* photo](https://example.com/p.png)');
+    assert.doesNotMatch(html, /<img\b/);
+    assert.match(html, /Look at a nice photo/);
+  });
+
+  it('escapes HTML in image alt text', async () => {
+    const html = await renderMarkdown('![<b>bold</b>](https://example.com/p.png)');
+    assert.doesNotMatch(html, /<b>/);
+    assert.match(html, /&lt;b&gt;bold&lt;\/b&gt;/);
+  });
+
+  it('ignores a sanitizer, since links and images stay off', async () => {
+    const calls: string[] = [];
+    const html = await renderMarkdown('[a](https://example.com) ![b](https://example.com/b.png)', {
+      sanitizeUrl: url => {
+        calls.push(url);
+        return url;
+      },
+    });
+    assert.doesNotMatch(html, /<a\b|<img\b/);
+    assert.deepStrictEqual(calls, []);
+  });
+});
+
+describe('createMarkdownRenderer', () => {
+  it('renders links as text when only images are enabled', async () => {
+    const render = createMarkdownRenderer({allowImages: true});
+    const html = await render('[a](https://example.com) ![b](https://example.com/b.png)');
+    assert.doesNotMatch(html, /<a\b/);
+    assert.match(html, /<img src="https:\/\/example\.com\/b\.png" alt="b">/);
+  });
+
+  it('checks links as navigation and images as media URLs', async () => {
+    const calls: Array<[string, string]> = [];
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render('[a](https://example.com/x) ![b](https://cdn.example.com/b.png)', {
+      sanitizeUrl: (url, context) => {
+        calls.push([url, context]);
+        return url;
+      },
+    });
+    assert.deepStrictEqual(calls, [
+      ['https://example.com/x', 'navigation'],
+      ['https://cdn.example.com/b.png', 'media'],
+    ]);
+    assert.match(html, /<a href="https:\/\/example\.com\/x">a<\/a>/);
+    assert.match(html, /<img src="https:\/\/cdn\.example\.com\/b\.png" alt="b">/);
+  });
+
+  it('renders a blocked link as its text and a blocked image as its alt text', async () => {
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render(
+      'See [the *docs*](https://evil.example/?d=1) then [ok](https://ok.example) ![pic](https://evil.example/p.png)',
+      {sanitizeUrl: url => (url.startsWith('https://evil.example') ? undefined : url)},
+    );
+    assert.doesNotMatch(html, /evil\.example/);
+    assert.doesNotMatch(html, /<img\b/);
+    assert.match(html, /See the <em>docs<\/em> then <a href="https:\/\/ok\.example">ok<\/a> pic/);
+  });
+
+  it('uses the URL the sanitizer returns', async () => {
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render('[a](https://other.example/a) ![b](https://other.example/b.png)', {
+      sanitizeUrl: url => `https://proxy.example/?u=${encodeURIComponent(url)}`,
+    });
+    assert.match(html, /href="https:\/\/proxy\.example\/\?u=https%3A%2F%2Fother\.example%2Fa"/);
+    assert.match(html, /src="https:\/\/proxy\.example\/\?u=https%3A%2F%2Fother\.example%2Fb\.png"/);
+  });
+
+  it('blocks URLs when the sanitizer throws', async () => {
+    const render = createMarkdownRenderer({allowLinks: true});
+    const html = await render('[a](https://example.com)', {
+      sanitizeUrl: () => {
+        throw new Error('boom');
+      },
+    });
+    assert.doesNotMatch(html, /<a\b/);
+    assert.match(html, /<p>a<\/p>/);
+  });
+
+  it('applies the baseline checks without a sanitizer', async () => {
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render(
+      '[rel](/page) [mail](mailto:a@example.com) ![png](data:image/png;base64,iVBORw0KGgo=)',
+    );
+    assert.match(html, /<a href="\/page">rel<\/a>/);
+    assert.match(html, /<a href="mailto:a@example\.com">mail<\/a>/);
+    assert.match(html, /<img src="data:image\/png;base64,iVBORw0KGgo=" alt="png">/);
+  });
+
+  it('blocks what the baseline rejects without a sanitizer', async () => {
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render(
+      '[a](https:evil.example) ![b](ftp://example.com/b.png) [c](javascript:alert(1)) ' +
+        '![d](data:image/svg+xml;base64,PHN2Zz4=) [e](vbscript:x) [f](file:///etc/passwd)',
+    );
+    assert.doesNotMatch(html, /<a\b|<img\b|javascript|svg|vbscript|file:/);
+    assert.match(html, /<p>a b c d e f<\/p>/);
+  });
+
+  it('passes javascript: and SVG data URLs to the sanitizer', async () => {
+    const seen: string[] = [];
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render('[a](javascript:alert(1)) ![b](data:image/svg+xml,x)', {
+      sanitizeUrl: url => {
+        seen.push(url);
+        return undefined;
+      },
+    });
+    assert.strictEqual(seen.length, 2);
+    assert.match(html, /<p>a b<\/p>/);
+  });
+
+  it('checks autolinks and reference links', async () => {
+    const calls: Array<[string, string]> = [];
+    const render = createMarkdownRenderer({allowLinks: true});
+    const html = await render(
+      '<https://evil.example/x> and [ref][1]\n\n[1]: https://evil.example/r',
+      {
+        sanitizeUrl: (url, context) => {
+          calls.push([url, context]);
+          return undefined;
+        },
+      },
+    );
+    assert.deepStrictEqual(calls, [
+      ['https://evil.example/x', 'navigation'],
+      ['https://evil.example/r', 'navigation'],
+    ]);
+    assert.match(html, /<p>https:\/\/evil\.example\/x and ref<\/p>/);
+  });
+
+  it('keeps links and images balanced when an outer link is blocked', async () => {
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render('[![img](https://ok.example/i.png)](https://evil.example) after', {
+      sanitizeUrl: url => (url.includes('evil') ? undefined : url),
+    });
+    assert.match(html, /<p><img src="https:\/\/ok\.example\/i\.png" alt="img"> after<\/p>/);
+  });
+
+  it('renders the alt text of a blocked image that contains a link', async () => {
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render('![alt [lnk](https://ok.example)](https://evil.example/p.png)', {
+      sanitizeUrl: url => (url.includes('evil') ? undefined : url),
+    });
+    assert.match(html, /<p>alt lnk<\/p>/);
+  });
+
+  it('percent-encodes characters that could break out of the attribute', async () => {
+    const render = createMarkdownRenderer({allowLinks: true});
+    const html = await render('[a](<https://ok.example/"onmouseover=alert(1)>)');
+    assert.doesNotMatch(html, /"onmouseover/);
+    assert.match(html, /href="https:\/\/ok\.example\/%22onmouseover=alert\(1\)"/);
+  });
+
+  it('keeps tag classes on allowed links', async () => {
+    const render = createMarkdownRenderer({allowLinks: true});
+    const html = await render('[a](https://example.com)', {tagClassMap: {a: ['link']}});
+    assert.match(html, /<a href="https:\/\/example\.com" class="link">a<\/a>/);
+  });
+
+  it('allows opted-in allowedMediaDataTypes with and without a sanitizer', async () => {
+    const svg = 'data:image/svg+xml;base64,PHN2Zz4=';
+    const render = createMarkdownRenderer({
+      allowImages: true,
+      allowedMediaDataTypes: ['image/svg+xml'],
+    });
+    const htmlDefault = await render(`![logo](${svg})`);
+    assert.match(htmlDefault, /<img src="data:image\/svg\+xml;base64,PHN2Zz4=" alt="logo">/);
+
+    const htmlWithSanitizer = await render(`![logo](${svg})`, {
+      sanitizeUrl: url => url,
+    });
+    assert.match(htmlWithSanitizer, /<img src="data:image\/svg\+xml;base64,PHN2Zz4=" alt="logo">/);
+  });
+
+  it('re-checks sanitizer output against the baseline policy', async () => {
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render('[click](https://ok.example) ![pic](https://ok.example/a.png)', {
+      sanitizeUrl: () => 'javascript:alert(1)',
+    });
+    assert.doesNotMatch(html, /<a\b|<img\b|javascript:/);
+    assert.match(html, /<p>click pic<\/p>/);
   });
 });

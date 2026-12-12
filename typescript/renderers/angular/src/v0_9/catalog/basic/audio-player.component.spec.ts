@@ -90,4 +90,14 @@ describe('AudioPlayerComponent', () => {
     const audio = fixture.nativeElement.querySelector('audio') as HTMLAudioElement;
     expect(audio.getAttribute('src')).toBeFalsy();
   });
+
+  it('should drop blocked audio URLs', () => {
+    setComponentProps(fixture, {
+      ...defaultProps,
+      url: createBoundProperty('javascript:alert(1)'),
+    });
+    fixture.detectChanges();
+    const audio = fixture.nativeElement.querySelector('audio') as HTMLAudioElement;
+    expect(audio.getAttribute('src')).toBeNull();
+  });
 });
