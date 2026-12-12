@@ -17,7 +17,13 @@
 import type {McpUiHostStyles, McpUiStyles} from '@modelcontextprotocol/ext-apps/app-bridge';
 import type {CallToolResult} from '@modelcontextprotocol/sdk/types.js';
 import {ACTION_TOOL_NAME} from '../src/contract/index.js';
-import {deepQuery, deepText, EmbedTestHost, waitFor} from './embed_test_host.js';
+import {
+  deepQuery,
+  deepText,
+  EmbedTestHost,
+  waitFor,
+  type EmbedTestHostOptions,
+} from './embed_test_host.js';
 
 const CATALOG_ID = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 const SURFACE_ID = 'report';
@@ -1051,5 +1057,278 @@ describe('startEmbedApp model context', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
 
     expect(host.messages).toEqual([]);
+  });
+});
+
+describe('startEmbedApp markdown', () => {
+  let host: EmbedTestHost;
+
+  afterEach(async () => {
+    expect(host.cspViolations).withContext('CSP violations').toEqual([]);
+    await host.dispose();
+  });
+
+  /** Starts the app and spies on the warnings it logs. */
+  async function start(options: EmbedTestHostOptions = {}): Promise<jasmine.Spy> {
+    host = await EmbedTestHost.start(options);
+    return spyOn(
+      (host.iframe.contentWindow as Window & typeof globalThis).console,
+      'warn',
+    ).and.callThrough();
+  }
+
+  async function renderText(text: string) {
+    await host.sendPayload(
+      payload([
+        {version: '1.0', createSurface: {surfaceId: SURFACE_ID, catalogId: CATALOG_ID}},
+        {
+          version: '1.0',
+          updateComponents: {
+            surfaceId: SURFACE_ID,
+            components: [
+              {id: 'root', component: 'Column', children: ['body']},
+              {id: 'body', component: 'Text', text},
+            ],
+          },
+        },
+      ]),
+    );
+  }
+
+  /** The rendered body Text, once its content no longer is the plain placeholder. */
+  function renderedText(): Promise<HTMLElement> {
+    return waitFor(() => {
+      const text = deepQuery(host.document, '.a2ui-text-body');
+      return text && !text.querySelector('.no-markdown-renderer') ? text : null;
+    }, 'the rendered text');
+  }
+
+  function markdownWarnings(warn: jasmine.Spy): unknown[][] {
+    return warn.calls.allArgs().filter(args => String(args[0]).includes('MarkdownDirective'));
+  }
+
+  it('renders headings, lists, code and links without a warning', async () => {
+    const warn = await start();
+    await renderText(
+      '## Steps\n\n- Open the **issue**\n- Run `yarn test`\n\n[Docs](https://a2ui.org/docs)',
+    );
+
+    const text = await renderedText();
+
+    expect(text.querySelector('h2')?.textContent).toBe('Steps');
+    expect(Array.from(text.querySelectorAll('li'), item => item.textContent)).toEqual([
+      'Open the issue',
+      'Run yarn test',
+    ]);
+    expect(text.querySelector('strong')?.textContent).toBe('issue');
+    expect(text.querySelector('code')?.textContent).toBe('yarn test');
+    expect(text.querySelector('a')?.getAttribute('href')).toBe('https://a2ui.org/docs');
+    expect(markdownWarnings(warn)).toEqual([]);
+  });
+
+  it('escapes raw HTML and drops script links', async () => {
+    await start();
+    await renderText(
+      '<img src=x onerror="window.injected = true"><b>bold</b> [run](javascript:alert(1))',
+    );
+
+    const text = await renderedText();
+
+    expect(text.querySelector('img, b, script')).toBeNull();
+    expect(text.querySelector('a')).toBeNull();
+    expect(text.textContent).toContain('<b>bold</b>');
+    expect(text.textContent).toContain('[run](javascript:alert(1))');
+    expect((host.iframe.contentWindow as unknown as {injected?: boolean}).injected).toBeUndefined();
+  });
+
+  it('opens links through the host instead of navigating the app', async () => {
+    await start();
+    await renderText('See [the issue](https://github.com/a2ui-project/a2ui/issues/1).');
+    const link = await waitFor(
+      () => deepQuery(host.document, '.a2ui-text-body a') as HTMLAnchorElement | null,
+      'the link',
+    );
+
+    link.click();
+
+    await waitFor(() => host.openedLinks.length === 1, 'the open-link request');
+    expect(host.openedLinks).toEqual(['https://github.com/a2ui-project/a2ui/issues/1']);
+    expect(host.iframe.contentWindow!.location.href).toBe('about:srcdoc');
+    expect(host.document.querySelector('a2ui-surface')).not.toBeNull();
+  });
+
+  it('shows a notice when the host does not open links', async () => {
+    await start({capabilities: {serverTools: {}}});
+    await renderText('[Docs](https://a2ui.org/docs)');
+    const link = await waitFor(() => deepQuery(host.document, '.a2ui-text-body a'), 'the link');
+
+    link.click();
+
+    const notice = await waitFor(
+      () => host.document.querySelector('.a2ui-embed__notice'),
+      'the notice',
+    );
+    expect(notice.textContent).toContain('https://a2ui.org/docs');
+    expect(host.openedLinks).toEqual([]);
+    expect(host.iframe.contentWindow!.location.href).toBe('about:srcdoc');
+  });
+
+  it('shows a notice when opening a link rejects', async () => {
+    await start();
+    host.onOpenLink = async () => {
+      throw new Error('Blocked by policy');
+    };
+    await renderText('[Docs](https://a2ui.org/docs)');
+    const link = await waitFor(() => deepQuery(host.document, '.a2ui-text-body a'), 'the link');
+
+    link.click();
+
+    const notice = await waitFor(
+      () => host.document.querySelector('.a2ui-embed__notice'),
+      'the open-link error notice',
+    );
+    expect(notice.getAttribute('role')).toBe('alert');
+    expect(notice.textContent).toContain('The link could not be opened:');
+    expect(notice.textContent).toContain('Blocked by policy');
+    expect(host.openedLinks).toEqual(['https://a2ui.org/docs']);
+  });
+
+  it('suppresses an open-link error notice after the session is replaced', async () => {
+    await start();
+    let rejectOpenLink: ((error: Error) => void) | undefined;
+    host.onOpenLink = () =>
+      new Promise((_, reject) => {
+        rejectOpenLink = reject;
+      });
+    await renderText('[Docs](https://a2ui.org/docs)');
+    const link = await waitFor(() => deepQuery(host.document, '.a2ui-text-body a'), 'the link');
+
+    link.click();
+    await waitFor(() => host.openedLinks.length === 1, 'the open-link request');
+
+    await renderText('Replacement view');
+    await waitFor(
+      () => deepQuery(host.document, '.a2ui-text-body')?.textContent?.includes('Replacement view'),
+      'the replacement view',
+    );
+
+    const frame = host.iframe.contentWindow!;
+    const errorDelivered = new Promise<void>(resolve => {
+      const onMessage = (event: MessageEvent) => {
+        if (event.data && typeof event.data === 'object' && 'error' in event.data) {
+          frame.removeEventListener('message', onMessage);
+          setTimeout(resolve, 0);
+        }
+      };
+      frame.addEventListener('message', onMessage);
+    });
+    rejectOpenLink!(new Error('Blocked by policy'));
+    await errorDelivered;
+
+    expect(host.document.querySelector('.a2ui-embed__notice')).toBeNull();
+  });
+
+  it('suppresses an open-link error notice after close', async () => {
+    await start();
+    let resolveOpenLink: ((result: {isError?: boolean}) => void) | undefined;
+    host.onOpenLink = () =>
+      new Promise(resolve => {
+        resolveOpenLink = resolve;
+      });
+    await renderText('[Docs](https://a2ui.org/docs)');
+    const embed = host.document.querySelector('.a2ui-embed')!;
+    const link = await waitFor(() => deepQuery(host.document, '.a2ui-text-body a'), 'the link');
+
+    link.click();
+    await waitFor(() => host.openedLinks.length === 1, 'the open-link request');
+
+    await (
+      host.iframe.contentWindow as Window & {embedApp?: {close(): Promise<void>}}
+    ).embedApp!.close();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    resolveOpenLink!({});
+
+    expect(embed.querySelector('.a2ui-embed__notice')).toBeNull();
+    expect(embed.childElementCount).toBe(0);
+  });
+
+  it('scrolls in-page fragment links without navigating the srcdoc frame', async () => {
+    await start();
+    await renderText('[Jump](#section) [Encoded](#my%20section) [Bad](#bad) [Top](#)');
+    const text = await waitFor(() => {
+      const body = deepQuery(host.document, '.a2ui-text-body');
+      return body && body.querySelectorAll('a').length === 4 ? body : null;
+    }, 'the fragment links');
+    const links = Array.from(text.querySelectorAll('a'));
+    // Set raw malformed percent-encoding directly because markdown-it escapes partial sequences.
+    links[2].setAttribute('href', '#%E0%A4%A');
+
+    const section = host.document.createElement('div');
+    section.id = 'section';
+    const scrollSection = spyOn(section, 'scrollIntoView');
+    const encoded = host.document.createElement('div');
+    encoded.id = 'my section';
+    const scrollEncoded = spyOn(encoded, 'scrollIntoView');
+    text.append(section, encoded);
+
+    const frame = host.iframe.contentWindow!;
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.error ?? event.message);
+    frame.addEventListener('error', onError);
+    for (const link of links) {
+      const click = new MouseEvent('click', {bubbles: true, composed: true, cancelable: true});
+      link.dispatchEvent(click);
+      expect(click.defaultPrevented).toBeTrue();
+    }
+    frame.removeEventListener('error', onError);
+
+    expect(errors).toEqual([]);
+    expect(scrollSection).toHaveBeenCalledTimes(1);
+    expect(scrollEncoded).toHaveBeenCalledTimes(1);
+
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(host.openedLinks).toEqual([]);
+    expect(frame.location.href).toBe('about:srcdoc');
+  });
+
+  it('prevents navigation and does not open relative or malformed links', async () => {
+    await start();
+    await renderText(
+      '[Local](/docs) [Empty]() [Proto](//example.com/p) [SingleHttps](https:/docs) [SingleHttp](http:/docs)',
+    );
+    const links = await waitFor(() => {
+      const found = deepQuery(host.document, '.a2ui-text-body')?.querySelectorAll('a');
+      return found && found.length === 5 ? Array.from(found) : null;
+    }, 'the non-openable links');
+    expect(links.map(link => link.getAttribute('href'))).toEqual([
+      '/docs',
+      '',
+      '//example.com/p',
+      'https:/docs',
+      'http:/docs',
+    ]);
+
+    for (const link of links) {
+      const click = new MouseEvent('click', {bubbles: true, composed: true, cancelable: true});
+      link.dispatchEvent(click);
+      expect(click.defaultPrevented).toBeTrue();
+    }
+
+    // ui/open-link crosses postMessage asynchronously, so yield before checking it stayed empty.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(host.openedLinks).toEqual([]);
+    expect(host.iframe.contentWindow!.location.href).toBe('about:srcdoc');
+    expect(host.document.querySelector('a2ui-surface')).not.toBeNull();
+  });
+
+  it('shows the text as typed without a markdown renderer, and logs no warning', async () => {
+    const warn = await start({app: 'embed_app_plain'});
+    await renderText('## Steps <b>now</b>');
+
+    const text = await renderedText();
+
+    expect(text.textContent?.trim()).toBe('## Steps <b>now</b>');
+    expect(text.querySelector('h2, b')).toBeNull();
+    expect(markdownWarnings(warn)).toEqual([]);
   });
 });
