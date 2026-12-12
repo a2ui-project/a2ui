@@ -107,6 +107,7 @@ jobs:
             python -c "
           import importlib.util
           import a2ui.experimental.decision
+          import a2ui.experimental.vertical
           leaked = [m for m in ('a2a', 'google.adk', 'google.genai', 'httpx') if importlib.util.find_spec(m.split('.')[0]) and importlib.util.find_spec(m)]
           assert not leaked, f'a2ui-agent-experimental pulls in forbidden dependencies: {leaked}'
           "
