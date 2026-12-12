@@ -39,6 +39,9 @@ The following technologies should be covered:
 | ts_react       | TypeScript | React, js    |
 | python_angular | Python     | Angular      |
 
+A Flutter app, in the prototype and in the generated examples, has only the
+web and macOS platforms.
+
 Each technology directory should contain:
 
 1. Packages `shared` and `text_only`, if those of the prototype cannot be used

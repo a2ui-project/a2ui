@@ -17,8 +17,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'open_link.dart';
 
-/// One card of a [MdCarouselView]: the [title] shown at its top and the
-/// [markdown] rendered below it.
+/// One card of a [MdCarouselView]: the `title` shown at its top and the
+/// `markdown` rendered below it.
 typedef MdCarouselItem = ({String title, String markdown});
 
 /// A horizontally scrolling list of markdown texts, each with a 'Select'
