@@ -2197,3 +2197,106 @@
     one: "traveler"
     other: "travelers"
   expect: "travelers"
+
+# --- LengthFunction v1.0 array bindings (ChoicePicker) & literal arrays ---
+- name: test_evaluate_function_v10_length_array_binding_valid
+  description: >-
+    Verifies v1.0 length accepts a ChoicePicker-style array data binding within min/max bounds.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    form:
+      choices: ["A", "B"]
+  function: length
+  args:
+    value:
+      "@path": "/form/choices"
+    min: 2
+    max: 3
+  expect:
+    valid: true
+
+- name: test_evaluate_function_v10_length_array_binding_empty
+  description: >-
+    Verifies v1.0 length evaluates an empty array binding as length 0 instead of failing schema validation.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    form:
+      choices: []
+  function: length
+  args:
+    value:
+      "@path": "/form/choices"
+    min: 2
+    max: 3
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_length_array_binding_too_short
+  description: >-
+    Verifies v1.0 length returns valid: false when a bound array has fewer elements than min.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    form:
+      choices: ["A"]
+  function: length
+  args:
+    value:
+      "@path": "/form/choices"
+    min: 2
+    max: 3
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_length_array_binding_too_long
+  description: >-
+    Verifies v1.0 length returns valid: false when a bound array has more elements than max.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel:
+    form:
+      choices: ["A", "B", "C", "D"]
+  function: length
+  args:
+    value:
+      "@path": "/form/choices"
+    min: 2
+    max: 3
+  expect:
+    valid: false
+
+- name: test_evaluate_function_v10_length_literal_array_valid
+  description: >-
+    Verifies v1.0 length accepts a literal array value within min/max bounds.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  dataModel: {}
+  function: length
+  args:
+    value: ["A", "B"]
+    min: 2
+    max: 3
+  expect:
+    valid: true

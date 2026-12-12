@@ -1490,7 +1490,7 @@
       "type": "object"
     },
     "length": {
-      "description": "Checks string length constraints.",
+      "description": "Checks string or array length constraints.",
       "properties": {
         "@call": {
           "const": "length"
@@ -1520,8 +1520,22 @@
               "type": "integer"
             },
             "value": {
-              "$ref": "#/$defs/DynamicString",
-              "description": "Represents a string"
+              "description": "The string or array whose length to check.",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/DataBinding"
+                },
+                {
+                  "$ref": "#/$defs/FunctionCall",
+                  "description": "Invokes a named function, combining common function properties with the catalog function definition."
+                }
+              ]
             }
           },
           "required": [
