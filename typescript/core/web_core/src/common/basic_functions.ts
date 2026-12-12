@@ -30,9 +30,13 @@ import {
   registerRuntimeArgumentSchema,
 } from '../catalog/types.js';
 import {coerceDynamicBoolean} from '../catalog/validation_result_coercion.js';
-import {A2uiExpressionError} from '../errors.js';
+import {A2uiExpressionError, A2uiUrlBlockedError} from '../errors.js';
 import {DataContext} from '../resolution/data-context.js';
 import {activeCallCatalogId, withoutAgentRouting} from '../resolution/data-context-internal.js';
+import {
+  applyUrlSecurityPolicy,
+  DEFAULT_URL_SECURITY_POLICY,
+} from '../security/url_security_policy.js';
 import {isAtLeastVersion} from './semver.js';
 import {MAX_REGEX_VALUE_CODE_POINTS, analyzeRegex, countCodePoints} from './regex_subset.js';
 
@@ -724,33 +728,67 @@ export function executePluralize(
   return String(forms[category] ?? forms['other'] ?? '');
 }
 
-/** Opens a specified URL in a new browser tab. */
-export function executeOpenUrl(urlInput: unknown): void {
-  const target = typeof urlInput === 'string' ? urlInput : undefined;
-  if (!target || typeof window === 'undefined' || typeof window['open'] !== 'function') return;
+/**
+ * Opens a URL after the URL security policy allows it as `navigation`.
+ *
+ * @param urlInput The URL to open.
+ * @param context The context the function runs in, which supplies the
+ *   surface's URL security policy. Without one the default permissive policy
+ *   applies and the URL opens in a new tab.
+ * @throws {A2uiUrlBlockedError} If the policy blocks the URL.
+ */
+export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
+  if (typeof urlInput !== 'string') {
+    throw new A2uiExpressionError('openUrl requires a string url argument.', 'openUrl');
+  }
+  const target = urlInput;
 
+  const surfaceId = context?.surface?.id;
+  const info = {functionName: 'openUrl', surfaceId};
+  // A blocked URL is reported once, as the `URL_BLOCKED` error below, so this
+  // applies the policy directly rather than through `sanitizeUrl`, which would
+  // also report it as a warning.
+  const allowed = applyUrlSecurityPolicy(
+    context?.surface?.urlSecurityPolicy ?? DEFAULT_URL_SECURITY_POLICY,
+    target,
+    'navigation',
+    info,
+  );
+  if (allowed === undefined) {
+    throw new A2uiUrlBlockedError(
+      'The URL security policy blocked the URL passed to openUrl.',
+      'openUrl',
+      {surfaceId},
+    );
+  }
+
+  if (typeof window === 'undefined' || typeof window['open'] !== 'function') return;
   const baseHref =
-    typeof window !== 'undefined' && typeof window.location !== 'undefined' && window.location.href
+    typeof window.location !== 'undefined' && window.location.href
       ? window.location.href
       : undefined;
-
-  let url: URL;
-  try {
-    url = baseHref ? new URL(target, baseHref) : new URL(target);
-  } catch (e) {
-    throw new A2uiExpressionError(`Invalid URL specified: ${target}`, 'openUrl', e);
+  let targetHref = allowed;
+  if (baseHref) {
+    let url: URL;
+    try {
+      url = new URL(allowed, baseHref);
+    } catch {
+      throw new A2uiUrlBlockedError(
+        'The URL security policy blocked the URL passed to openUrl.',
+        'openUrl',
+        {surfaceId},
+      );
+    }
+    if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
+      throw new A2uiUrlBlockedError(
+        'The URL security policy blocked the URL passed to openUrl.',
+        'openUrl',
+        {surfaceId},
+      );
+    }
+    targetHref = url.href;
   }
-
-  if (
-    url.protocol !== 'https:' &&
-    url.protocol !== 'http:' &&
-    url.protocol !== 'mailto:' &&
-    url.protocol !== 'tel:'
-  ) {
-    throw new A2uiExpressionError(`Unsupported URL scheme: ${url.protocol}`, 'openUrl');
-  }
-
-  window.open(url.href, '_blank', 'noopener,noreferrer');
+  window.open(targetHref, '_blank', 'noopener,noreferrer');
 }
 
 // ---------------------------------------------------------------------------
@@ -839,5 +877,5 @@ export function createPluralizeImplementation(api: any, locale?: string): Functi
 }
 
 export function createOpenUrlImplementation(api: any): FunctionImplementation {
-  return createFunctionImplementation(api, args => executeOpenUrl(args.url));
+  return createFunctionImplementation(api, (args, context) => executeOpenUrl(args.url, context));
 }

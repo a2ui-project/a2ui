@@ -225,6 +225,7 @@ export {
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
   SurfaceModel,
+  type SurfaceModelOptions,
 } from '../state/surface-model.js';
 export {
   type A2uiErrorDetail,
@@ -237,6 +238,7 @@ export {
   A2uiCatalogError,
   A2uiIntegrityError,
   A2uiRecursionError,
+  A2uiUrlBlockedError,
 } from '../errors.js';
 export type {ResolvedChildRef} from '../resolution/index.js';
 export type {DataBindingType, FunctionCallType} from '../types/common-types.js';
@@ -370,6 +372,60 @@ export {
   type RegexNode,
   type RegexRejection,
 } from '../common/regex_subset.js';
+import type {z} from 'zod';
+import {
+  embedUrl as coreEmbedUrl,
+  mediaUrl as coreMediaUrl,
+  navigationUrl as coreNavigationUrl,
+  type UrlSchema,
+} from '../security/index.js';
+import {DynamicStringSchema as V09DynamicStringSchema} from './schema/common-types.js';
+
+/** v0.9-bound {@link coreMediaUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function mediaUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  description?: string,
+  base?: T,
+): UrlSchema<T> {
+  return coreMediaUrl(description, base ?? (V09DynamicStringSchema as unknown as T));
+}
+
+/** v0.9-bound {@link coreNavigationUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function navigationUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  description?: string,
+  base?: T,
+): UrlSchema<T> {
+  return coreNavigationUrl(description, base ?? (V09DynamicStringSchema as unknown as T));
+}
+
+/** v0.9-bound {@link coreEmbedUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function embedUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  description?: string,
+  base?: T,
+): UrlSchema<T> {
+  return coreEmbedUrl(description, base ?? (V09DynamicStringSchema as unknown as T));
+}
+
+export {
+  AllowlistUrlSecurityPolicy,
+  type AllowlistUrlSecurityPolicyOptions,
+  applyUrlSecurityPolicy,
+  BASIC_CATALOG_URL_PROPERTIES,
+  PermissiveUrlSecurityPolicy,
+  redactUrl,
+  URL_CONTEXT_KEYWORD,
+  URL_CONTEXTS,
+  type UrlCheckInfo,
+  type UrlContext,
+  type UrlContextAnnotation,
+  urlContextOf,
+  type UrlPropertyMap,
+  type UrlRewriteHook,
+  type UrlSchema,
+  type UrlSecurityPolicy,
+  type UrlSecurityPolicyOptions,
+  type UrlString,
+  type UrlValue,
+} from '../security/index.js';
 export {
   getComponentReferences,
   validateRecursionAndPaths,

@@ -26,6 +26,7 @@ export {
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
   SurfaceModel,
+  type SurfaceModelOptions,
 } from './surface-model.js';
 export {SurfaceGroupModel} from './surface-group-model.js';
 export {SurfaceComponentsModel} from './surface-components-model.js';

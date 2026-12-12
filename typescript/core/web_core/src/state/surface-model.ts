@@ -31,6 +31,28 @@ import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.
 import {A2uiExpressionError, A2uiRpcError, RpcErrorCode} from '../errors.js';
 import {computed, getValue, peekValue, setValue, signal, Signal} from '../reactivity/signals.js';
 import {resolveSurfaceCatalog} from './resolve-surface-catalog.js';
+import {
+  applyUrlSecurityPolicy,
+  DEFAULT_URL_SECURITY_POLICY,
+  redactUrl,
+  type UrlCheckInfo,
+  type UrlContext,
+  type UrlSecurityPolicy,
+} from '../security/url_security_policy.js';
+
+/** Options of a {@link SurfaceModel}, set once at construction. */
+export interface SurfaceModelOptions {
+  /**
+   * Decides which URLs components and functions on the surface may load,
+   * open, or embed. Defaults to `PermissiveUrlSecurityPolicy`.
+   */
+  readonly urlSecurityPolicy?: UrlSecurityPolicy;
+}
+
+/** The most blocked URLs a surface remembers to report each only once. */
+const MAX_REPORTED_BLOCKED_URLS = 256;
+/** How many characters of a blocked URL its report memory entry keeps. */
+const MAX_REPORTED_URL_KEY_LENGTH = 2048;
 
 /**
  * Normalizes a protocol version to the canonical wire form (`'1.0'` for 1.0+,
@@ -96,14 +118,21 @@ export interface A2uiErrorPayload {
  * physically exist in the active DataModel).
  */
 export interface A2uiWarningPayload {
-  /** Machine-readable warning code (e.g. `'MISSING_DATA_BINDING'`). */
-  code: 'MISSING_DATA_BINDING' | (string & {});
+  /** Machine-readable warning code (e.g. `'MISSING_DATA_BINDING'`, `'URL_BLOCKED'`). */
+  code: 'MISSING_DATA_BINDING' | 'URL_BLOCKED' | (string & {});
   /** Absolute JSON pointer path associated with the warning, if applicable. */
   path?: string;
   /** Human-readable explanation of the warning condition. */
   message: string;
   /** Identifier of the surface where the warning occurred, if bound. */
   surfaceId?: string;
+  /**
+   * For `URL_BLOCKED`: the blocked URL without its path, query, fragment,
+   * user info, or `data:` payload (see `redactUrl`).
+   */
+  redactedUrl?: string;
+  /** For `URL_BLOCKED`: how the blocked URL would have been used. */
+  context?: UrlContext;
   [key: string]: unknown;
 }
 
@@ -148,6 +177,25 @@ export interface AgentFunctionCallOptions {
  * processor's `RpcHandler`.
  */
 export type AgentFunctionCaller = (call: AgentFunctionCall) => Promise<unknown>;
+
+/**
+ * Reports a URL the surface's policy already blocked, once, as a
+ * `URL_BLOCKED` warning, without asking the policy again. Package-internal:
+ * for URLs checked before the surface existed, such as a theme's `iconUrl`.
+ *
+ * @param surface The surface to report on.
+ * @param url The blocked URL.
+ * @param context How the URL would have been used.
+ * @param info Where the URL came from. The surface ID is filled in.
+ */
+export function reportBlockedSurfaceUrl(
+  surface: SurfaceModel<any>,
+  url: string,
+  context: UrlContext,
+  info: UrlCheckInfo,
+): void {
+  surface.reportBlockedUrl(url, context, {...info, surfaceId: surface.id});
+}
 
 /**
  * State model for a single UI surface.
@@ -216,6 +264,20 @@ export class SurfaceModel<
 
   private _agentFunctionCaller?: AgentFunctionCaller;
 
+  /**
+   * Decides which URLs components and functions on this surface may load,
+   * open, or embed. Set once at construction: `MessageProcessor` passes
+   * `MessageProcessorOptions.urlSecurityPolicy`, and a surface created without
+   * one uses `PermissiveUrlSecurityPolicy`.
+   *
+   * Components and functions don't read it directly: they call
+   * `sanitizeUrl` on the context they receive, and the resolver filters
+   * properties annotated as URLs.
+   */
+  readonly urlSecurityPolicy: UrlSecurityPolicy;
+
+  /** Keys of blocked URLs already reported, to warn about each only once. */
+  private readonly reportedBlockedUrls = new Set<string>();
   /**
    * Sends calls to functions the renderer does not implement to the agent.
    *
@@ -313,6 +375,7 @@ export class SurfaceModel<
    *   default catalog's version when omitted.
    * @param maxAgentCallCacheEntries The most settled agent function answers
    *   to cache (256 by default). See {@link maxAgentCallCacheEntries}.
+   * @param options The surface's URL security policy.
    * @throws {RangeError} If `maxAgentCallCacheEntries` isn't a positive integer.
    */
   constructor(
@@ -326,6 +389,7 @@ export class SurfaceModel<
     metadata?: A2uiMetadata,
     protocolVersion?: string,
     maxAgentCallCacheEntries?: number,
+    options?: SurfaceModelOptions,
   );
   /**
    * Initializes a new `SurfaceModel` with the pre-1.0 argument order.
@@ -360,7 +424,9 @@ export class SurfaceModel<
     metadata?: A2uiMetadata,
     protocolVersion?: string,
     maxAgentCallCacheEntries?: number,
+    options?: SurfaceModelOptions,
   ) {
+    this.urlSecurityPolicy = options?.urlSecurityPolicy ?? DEFAULT_URL_SECURITY_POLICY;
     if (maxAgentCallCacheEntries !== undefined) {
       assertMaxAgentCallCacheEntries(maxAgentCallCacheEntries);
       this._maxAgentCallCacheEntries = maxAgentCallCacheEntries;
@@ -794,6 +860,80 @@ export class SurfaceModel<
   }
 
   /**
+   * Checks a URL against the built-in baseline and this surface's
+   * {@link urlSecurityPolicy}.
+   *
+   * A blocked URL is reported once as a `URL_BLOCKED` warning on
+   * {@link onWarning}, carrying a redacted form of the URL (`redactedUrl`:
+   * scheme and host, the media type of a `data:` URL, or only the scheme),
+   * its context, and `info`. The full URL is never reported, since its path
+   * or query may hold the data being exfiltrated.
+   *
+   * Components and functions usually call `sanitizeUrl` on their
+   * `ComponentContext` or `DataContext`, which fill in `info`.
+   *
+   * A value that isn't a string, such as a missing optional prop or a number
+   * from the data model, resolves to `undefined` without a warning, as it
+   * does for a marked prop.
+   *
+   * @param url The URL to check.
+   * @param context How the URL is used.
+   * @param info Where the URL comes from. The surface ID is filled in.
+   * @return The URL to use, possibly rewritten, or `undefined` when blocked.
+   */
+  sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined {
+    if (typeof url !== 'string') return undefined;
+    const fullInfo: UrlCheckInfo = {...info, surfaceId: this.id};
+    const result = applyUrlSecurityPolicy(this.urlSecurityPolicy, url, context, fullInfo);
+    if (result === undefined) this.reportBlockedUrl(url, context, fullInfo);
+    return result;
+  }
+
+  /** @internal */
+  reportBlockedUrl(url: string, context: UrlContext, info: UrlCheckInfo): void {
+    if (this.isDisposed) return;
+    // Keys keep the URL's length, an FNV-1a hash of the full URL, and at most
+    // its first MAX_REPORTED_URL_KEY_LENGTH characters, so the report memory
+    // stays small for huge URLs without colliding on equal-length suffixes.
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < url.length; i++) {
+      hash ^= url.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    const key = JSON.stringify([
+      url.length,
+      hash >>> 0,
+      url.slice(0, MAX_REPORTED_URL_KEY_LENGTH),
+      context,
+      info.componentId,
+      info.propertyName,
+      info.functionName,
+    ]);
+    if (this.reportedBlockedUrls.has(key)) return;
+    if (this.reportedBlockedUrls.size >= MAX_REPORTED_BLOCKED_URLS) {
+      // Forget the oldest report; a Set iterates in insertion order.
+      const oldest = this.reportedBlockedUrls.values().next().value;
+      if (oldest !== undefined) this.reportedBlockedUrls.delete(oldest);
+    }
+    this.reportedBlockedUrls.add(key);
+    const source = info.propertyName
+      ? `property '${info.propertyName}'${info.componentId ? ` of '${info.componentId}'` : ''}`
+      : info.functionName
+        ? `function '${info.functionName}'`
+        : 'a component';
+    // The full URL may carry the data being exfiltrated in its path or query,
+    // so only a redacted form leaves the surface.
+    const redactedUrl = redactUrl(url);
+    void this.dispatchWarning({
+      ...info,
+      code: 'URL_BLOCKED',
+      message: `The URL security policy blocked ${context === 'embed' ? 'an' : 'a'} ${context} URL (${redactedUrl}) in ${source}.`,
+      redactedUrl,
+      context,
+    });
+  }
+
+  /**
    * Disposes the surface, data model, components, and event emitters.
    */
   dispose(): void {
@@ -801,6 +941,7 @@ export class SurfaceModel<
     this._agentFunctionCaller = undefined;
     this.inFlightAgentCalls.clear();
     this.settledAgentCalls.clear();
+    this.reportedBlockedUrls.clear();
     this.dataModel.dispose();
     this.componentsModel.dispose();
     this._onAction.dispose();

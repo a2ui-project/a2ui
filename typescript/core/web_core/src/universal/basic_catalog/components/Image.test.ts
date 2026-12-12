@@ -30,6 +30,7 @@ import {
   type WebComponentImplementation,
 } from '../../index.js';
 import {ImageApi} from '../../../v0_9/basic_catalog/components/basic_components.js';
+import {AllowlistUrlSecurityPolicy, PermissiveUrlSecurityPolicy} from '../../../security/index.js';
 
 describe('Image Component', () => {
   let basicCatalog: Catalog<WebComponentImplementation>;
@@ -299,5 +300,99 @@ describe('Image Component', () => {
     assert.strictEqual(img?.getAttribute('alt'), '');
     assert.strictEqual(img?.hasAttribute('aria-label'), false);
     assert.strictEqual(img?.hasAttribute('aria-description'), false);
+  });
+  it('runs the URL baseline even when the resolver does not check url', async () => {
+    const svg = 'data:image/svg+xml,%3Csvg%20onload%3Dalert(1)%2F%3E';
+    for (const allowSvg of [false, true]) {
+      // The host turns off the resolver check for Image.url, as for a catalog
+      // whose schema doesn't mark it.
+      const policy = new PermissiveUrlSecurityPolicy({
+        ...(allowSvg ? {allowedMediaDataTypes: ['image/svg+xml']} : {}),
+        urlProperties: {[basicCatalog.id]: {Image: {url: 'none'}}},
+      });
+      const svgProcessor = new MessageProcessor([basicCatalog], undefined, {
+        urlSecurityPolicy: policy,
+      });
+      svgProcessor.processMessages([
+        {version: 'v0.9', createSurface: {surfaceId: 's', catalogId: basicCatalog.id}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's',
+            components: [{id: 'img', component: 'Image', url: svg}],
+          },
+        },
+      ]);
+      const el = document.createElement('a2ui-image') as A2uiWebComponentElement;
+      element = el;
+      document.body.appendChild(el);
+      await asyncUpdate(el, e => {
+        e.context = new ComponentContext(svgProcessor.model.getSurface('s')!, 'img');
+      });
+      assert.strictEqual(
+        el.querySelector('img')?.getAttribute('src') ?? null,
+        allowSvg ? svg : null,
+      );
+      el.remove();
+      element = null;
+    }
+  });
+
+  it('renders the rewritten URL, and no src while the bound URL is blocked', async () => {
+    const policy = new AllowlistUrlSecurityPolicy({
+      media: ['cdn.example.com'],
+      rewrite: {media: url => `https://proxy.example/?u=${encodeURIComponent(url)}`},
+    });
+    const policyProcessor = new MessageProcessor([basicCatalog], undefined, {
+      urlSecurityPolicy: policy,
+    });
+    policyProcessor.processMessages([
+      {version: 'v0.9', createSurface: {surfaceId: 's', catalogId: basicCatalog.id}},
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 's',
+          components: [{id: 'img', component: 'Image', url: {path: '/photo'}}],
+        },
+      },
+      {
+        version: 'v0.9',
+        updateDataModel: {surfaceId: 's', path: '/photo', value: 'https://cdn.example.com/a.png'},
+      },
+    ]);
+    const policySurface = policyProcessor.model.getSurface('s')!;
+    const warnings: Array<{code: string; redactedUrl?: unknown}> = [];
+    policySurface.onWarning.subscribe(w => {
+      warnings.push(w as never);
+    });
+    const el = document.createElement('a2ui-image') as A2uiWebComponentElement;
+    element = el;
+    document.body.appendChild(el);
+    await asyncUpdate(el, e => {
+      e.context = new ComponentContext(policySurface, 'img');
+    });
+    const src = () => el.querySelector('img')?.getAttribute('src') ?? null;
+    const proxied = (url: string) => `https://proxy.example/?u=${encodeURIComponent(url)}`;
+    assert.strictEqual(src(), proxied('https://cdn.example.com/a.png'));
+
+    const steps: Array<[string, string | null]> = [
+      ['https://evil.example/?d=secret', null],
+      ['https://cdn.example.com/b.png', proxied('https://cdn.example.com/b.png')],
+      ['https://evil.example/?d=secret', null],
+    ];
+    for (const [url, expected] of steps) {
+      await asyncUpdate(el, () => {
+        policySurface.dataModel.set('/photo', url);
+      });
+      await new Promise(r => setTimeout(r, 0));
+      await asyncUpdate(el);
+      assert.strictEqual(src(), expected, url);
+    }
+    // Reported once, redacted.
+    assert.deepStrictEqual(
+      warnings.map(w => [w.code, w.redactedUrl]),
+      [['URL_BLOCKED', 'https://evil.example']],
+    );
+    policyProcessor.dispose();
   });
 });
