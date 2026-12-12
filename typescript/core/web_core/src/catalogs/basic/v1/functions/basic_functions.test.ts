@@ -158,6 +158,21 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
       });
     });
 
+    it('length accepts array values and rejects numbers', () => {
+      assert.deepStrictEqual(invoke('length', {value: ['A', 'B'], min: 2, max: 3}), {
+        valid: true,
+      });
+      assert.deepStrictEqual(invoke('length', {value: [], min: 2, max: 3}), {
+        valid: false,
+        message: 'Minimum length is 2.',
+      });
+      assert.deepStrictEqual(invoke('length', {value: ['A', 'B', 'C', 'D'], min: 2, max: 3}), {
+        valid: false,
+        message: 'Maximum length is 3.',
+      });
+      assert.throws(() => invoke('length', {value: 42, min: 1}), A2uiExpressionError);
+    });
+
     it('numeric reports which bound was crossed', () => {
       assert.deepStrictEqual(invoke('numeric', {value: 10, min: 5, max: 15}), {valid: true});
       assert.deepStrictEqual(invoke('numeric', {value: 3, min: 5}), {

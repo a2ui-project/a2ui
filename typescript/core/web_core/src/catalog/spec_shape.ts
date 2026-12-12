@@ -654,9 +654,10 @@ export class SpecShaper {
       case 'ZodNever':
         return {not: {}};
       case 'ZodArray': {
+        const itemsSchema = this.toJson(def['type'] as z.ZodTypeAny, catalogDefs);
         const result: JsonObject = {
           type: 'array',
-          items: this.toJson(def['type'] as z.ZodTypeAny, catalogDefs),
+          ...(Object.keys(itemsSchema).length > 0 ? {items: itemsSchema} : {}),
         };
         const min = def['minLength'] as {value: number} | null;
         const max = def['maxLength'] as {value: number} | null;

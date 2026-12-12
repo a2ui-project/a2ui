@@ -1079,4 +1079,52 @@ void main() {
       expect(done, isTrue);
     });
   });
+
+  group('length array validation', () {
+    test('v1.0 length accepts List values and checks min/max bounds', () {
+      final DataContext context = _contextFor(
+        v10,
+        protocolVersion: A2uiProtocolVersion.v1_0,
+      );
+      expect(
+        v10.invoke('length', {
+          'value': <String>['A', 'B'],
+          'min': 2,
+          'max': 3,
+        }, context),
+        equals(const ValidationResult(valid: true)),
+      );
+      expect(
+        v10.invoke('length', {
+          'value': <String>[],
+          'min': 2,
+          'max': 3,
+        }, context),
+        equals(
+          const ValidationResult(valid: false, message: 'Minimum length is 2.'),
+        ),
+      );
+      expect(
+        v10.invoke('length', {
+          'value': <String>['A', 'B', 'C', 'D'],
+          'min': 2,
+          'max': 3,
+        }, context),
+        equals(
+          const ValidationResult(valid: false, message: 'Maximum length is 3.'),
+        ),
+      );
+    });
+
+    test('v1.0 length rejects non-string, non-list values', () {
+      final DataContext context = _contextFor(
+        v10,
+        protocolVersion: A2uiProtocolVersion.v1_0,
+      );
+      expect(
+        () => v10.invoke('length', {'value': 42, 'min': 1}, context),
+        throwsA(isA<A2uiExpressionError>()),
+      );
+    });
+  });
 }

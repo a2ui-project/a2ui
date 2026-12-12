@@ -259,9 +259,9 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 ### `length`
 
-**Description:** Validates string length constraints.
+**Description:** Validates string or array length constraints.
 
-**Logic:** Ensure the length of the string `args.value` is `>= args.min` (if `min` is provided) and `<= args.max` (if `max` is provided).
+**Logic:** Measure the length of `args.value` (character count for strings, element count for arrays) and ensure it is `>= args.min` (if `min` is provided) and `<= args.max` (if `max` is provided).
 
 ### `numeric`
 

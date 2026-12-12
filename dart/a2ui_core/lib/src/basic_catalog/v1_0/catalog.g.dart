@@ -775,13 +775,21 @@ List<FunctionApi> basicFunctionSignaturesV1_0() => [
   ),
   FunctionApi(
     name: 'length',
-    description: 'Checks string length constraints.',
+    description: 'Checks string or array length constraints.',
     returnType: A2uiReturnType.validationResult,
     argumentSchema: Schema.fromMap(const <String, Object?>{
       'type': 'object',
       'properties': <String, Object?>{
         'value': <String, Object?>{
-          r'$ref': r'common_types.json#/$defs/DynamicString',
+          'description': 'The string or array whose length to check.',
+          'oneOf': <Object?>[
+            <String, Object?>{'type': 'string'},
+            <String, Object?>{'type': 'array'},
+            <String, Object?>{r'$ref': r'common_types.json#/$defs/DataBinding'},
+            <String, Object?>{
+              r'$ref': r'common_types.json#/$defs/FunctionCall',
+            },
+          ],
         },
         'min': <String, Object?>{
           'type': 'integer',
