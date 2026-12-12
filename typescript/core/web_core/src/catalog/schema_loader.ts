@@ -994,18 +994,61 @@ function isExplicitlyOpen(schema: Record<string, unknown>): boolean {
 }
 
 /**
+ * A `oneOf`, `anyOf` or `not` that applies to the whole arguments object,
+ * rather than to one of its properties.
+ */
+interface ArgCombinator {
+  readonly kind: 'oneOf' | 'anyOf' | 'not';
+  readonly branches: readonly unknown[];
+  /**
+   * The `$ref` pointers followed to reach this combinator while checking one
+   * value. A branch that refers back to one of them would check that value
+   * against itself forever.
+   */
+  readonly ancestors: ReadonlySet<string>;
+}
+
+/** The pieces of a function arguments schema, gathered by {@link collectArgSubSchemas}. */
+interface CollectedArgSchemas {
+  schemas: Record<string, unknown>[];
+  combinators: ArgCombinator[];
+  hasUnresolvable: boolean;
+  /** A `$ref` that leads back into a combinator branch it was reached from. */
+  cycle?: string;
+}
+
+/** An arguments object schema, or a combinator branch, converted to Zod. */
+interface ConvertedArgs {
+  readonly zod: z.ZodTypeAny;
+  /** Set when the schema loops back through a combinator branch: see {@link ArgCombinator}. */
+  readonly cycle?: string;
+}
+
+/**
  * Collects sub-schemas and references for function argument definitions.
  *
  * Resolves local document pointers (`#/`), recurses into `allOf` compositions,
- * and detects unresolvable references or open combiners (`oneOf`, `anyOf`).
+ * gathers the `oneOf`, `anyOf` and `not` that apply to the arguments object,
+ * and detects unresolvable references.
+ *
+ * @param allowShorthand Whether a shorthand parameter map is accepted. It is
+ *     for a function's own arguments schema only: inside a `oneOf`, `anyOf`
+ *     or `not` branch, `{required: ['a']}` is a JSON Schema, not a map.
+ * @param ancestors The `$ref` pointers followed through combinator branches
+ *     to reach `schema`; a `$ref` to one of them is reported as a cycle.
+ * @param refPath The `$ref` pointers this call followed to reach `schema`.
  */
 function collectArgSubSchemas(
   schema: Record<string, unknown>,
   rootDoc?: Record<string, unknown>,
   visited = new Set<string>(),
-): {schemas: Record<string, unknown>[]; hasUnresolvable: boolean} {
-  const result: {schemas: Record<string, unknown>[]; hasUnresolvable: boolean} = {
+  allowShorthand = true,
+  ancestors: ReadonlySet<string> = new Set<string>(),
+  refPath: readonly string[] = [],
+): CollectedArgSchemas {
+  const result: CollectedArgSchemas = {
     schemas: [],
+    combinators: [],
     hasUnresolvable: false,
   };
 
@@ -1013,7 +1056,7 @@ function collectArgSubSchemas(
     return result;
   }
 
-  if (isShorthandParameterMap(schema)) {
+  if (allowShorthand && isShorthandParameterMap(schema)) {
     result.schemas.push({
       type: 'object',
       properties: schema,
@@ -1026,12 +1069,19 @@ function collectArgSubSchemas(
     if (ref.startsWith('#/')) {
       if (!rootDoc) {
         result.hasUnresolvable = true;
+      } else if (ancestors.has(ref)) {
+        result.cycle = ref;
       } else if (!visited.has(ref)) {
         visited.add(ref);
         const target = resolveJsonPointer(rootDoc, ref);
         if (target) {
-          const sub = collectArgSubSchemas(target, rootDoc, visited);
+          const sub = collectArgSubSchemas(target, rootDoc, visited, allowShorthand, ancestors, [
+            ...refPath,
+            ref,
+          ]);
           result.schemas.push(...sub.schemas);
+          result.combinators.push(...sub.combinators);
+          result.cycle ??= sub.cycle;
           if (sub.hasUnresolvable) {
             result.hasUnresolvable = true;
           }
@@ -1047,8 +1097,17 @@ function collectArgSubSchemas(
   if (Array.isArray(schema.allOf)) {
     for (const sub of schema.allOf) {
       if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
-        const subResult = collectArgSubSchemas(sub as Record<string, unknown>, rootDoc, visited);
+        const subResult = collectArgSubSchemas(
+          sub as Record<string, unknown>,
+          rootDoc,
+          visited,
+          allowShorthand,
+          ancestors,
+          refPath,
+        );
         result.schemas.push(...subResult.schemas);
+        result.combinators.push(...subResult.combinators);
+        result.cycle ??= subResult.cycle;
         if (subResult.hasUnresolvable) {
           result.hasUnresolvable = true;
         }
@@ -1056,9 +1115,27 @@ function collectArgSubSchemas(
     }
   }
 
+  // An `anyOf` of bare `required` groups keeps its dedicated check in
+  // `convertFunctionArgsJsonSchemaToZod`. Every other `oneOf`, `anyOf` and
+  // `not` is checked against the arguments object as a whole.
   const requiredDisjunction = extractRequiredDisjunction(schema.anyOf);
-  if ((Array.isArray(schema.anyOf) && !requiredDisjunction) || Array.isArray(schema.oneOf)) {
-    result.hasUnresolvable = true;
+  const combinatorAncestors = new Set([...ancestors, ...refPath]);
+  if (Array.isArray(schema.anyOf) && !requiredDisjunction) {
+    result.combinators.push({
+      kind: 'anyOf',
+      branches: schema.anyOf,
+      ancestors: combinatorAncestors,
+    });
+  }
+  if (Array.isArray(schema.oneOf)) {
+    result.combinators.push({
+      kind: 'oneOf',
+      branches: schema.oneOf,
+      ancestors: combinatorAncestors,
+    });
+  }
+  if (typeof schema.not === 'boolean' || isPlainObject(schema.not)) {
+    result.combinators.push({kind: 'not', branches: [schema.not], ancestors: combinatorAncestors});
   }
 
   if (
@@ -1101,20 +1178,50 @@ function extractRequiredDisjunction(branches: unknown): string[][] | undefined {
  *
  * Maps function argument schemas to object properties, requiring fields listed in
  * `required` and applying strictness or passthrough based on `additionalProperties`,
- * `patternProperties` and reference resolution.
+ * `patternProperties` and reference resolution. A `oneOf`, `anyOf` or `not` on the
+ * arguments object itself is checked against the arguments as written.
  *
  * @param rawSchema Raw function arguments schema.
  * @param rootDoc Optional root schema document for reference resolution.
  * @param defCache Cache mapping reference strings to resolved Zod schemas.
  * @return Zod object schema validating function arguments, wrapped in a
- *     refinement when `patternProperties` apply.
+ *     refinement when `patternProperties` or argument-level combinators apply.
  */
 export function convertFunctionArgsJsonSchemaToZod(
   rawSchema: Record<string, unknown>,
   rootDoc?: Record<string, unknown>,
   defCache = new Map<string, z.ZodTypeAny>(),
 ): z.ZodTypeAny {
-  const collected = collectArgSubSchemas(rawSchema, rootDoc);
+  return convertArgsObjectToZod(rawSchema, rootDoc, defCache, true).zod;
+}
+
+/**
+ * Converts an arguments object schema, or one branch of an arguments-level
+ * `oneOf`, `anyOf` or `not`, into a Zod schema.
+ *
+ * @param rawSchema The JSON Schema of the object.
+ * @param rootDoc Optional root schema document for reference resolution.
+ * @param defCache Cache mapping reference strings to resolved Zod schemas.
+ * @param isArguments Whether `rawSchema` is a function's own arguments schema.
+ *     Arguments reject undeclared names unless the schema opens itself, and may
+ *     be a shorthand parameter map. A branch follows JSON Schema instead: it
+ *     accepts other names unless it closes itself, and names it requires stay
+ *     required even when it doesn't declare them.
+ * @param ancestors For a branch, the `$ref` pointers followed to reach it.
+ * @return The Zod schema of the object, and the `$ref` it loops back through
+ *     if it does.
+ */
+function convertArgsObjectToZod(
+  rawSchema: Record<string, unknown>,
+  rootDoc: Record<string, unknown> | undefined,
+  defCache: Map<string, z.ZodTypeAny>,
+  isArguments: boolean,
+  ancestors: ReadonlySet<string> = new Set<string>(),
+): ConvertedArgs {
+  const collected = collectArgSubSchemas(rawSchema, rootDoc, undefined, isArguments, ancestors);
+  if (collected.cycle !== undefined) {
+    return {zod: z.never(), cycle: collected.cycle};
+  }
   const requiredSet = new Set<string>();
   for (const s of collected.schemas) {
     if (Array.isArray(s.required)) {
@@ -1140,13 +1247,31 @@ export function convertFunctionArgsJsonSchemaToZod(
       Object.assign(shape, propShape);
     }
   }
+  if (!isArguments) {
+    const undeclared: Record<string, unknown> = {};
+    for (const name of requiredSet) {
+      if (!Object.hasOwn(shape, name)) undeclared[name] = {};
+    }
+    Object.assign(
+      shape,
+      convertPropertiesToShape(undeclared, requiredSet, false, rootDoc, undefined, defCache),
+    );
+  }
 
   const obj = z.object(shape);
+  const allSchemas = [rawSchema, ...collected.schemas.filter(s => s !== rawSchema)];
+  // A `oneOf` or `anyOf` branch may declare names the object itself doesn't,
+  // so the object stays open unless it closes with `additionalProperties:
+  // false`, as JSON Schema does. The branches themselves are checked by
+  // `applyArgCombinators`, which also applies `unevaluatedProperties: false`.
+  const hasBranches = collected.combinators.some(c => c.kind !== 'not');
+  const closedByAdditional = allSchemas.some(s => s.additionalProperties === false);
+  const closedByUnevaluated = allSchemas.some(s => s.unevaluatedProperties === false);
   const allowExtra =
     collected.hasUnresolvable ||
-    collected.schemas.some(isExplicitlyOpen) ||
-    isExplicitlyOpen(rawSchema);
-  const allSchemas = [rawSchema, ...collected.schemas.filter(s => s !== rawSchema)];
+    allSchemas.some(isExplicitlyOpen) ||
+    (hasBranches && !closedByAdditional) ||
+    (!isArguments && !closedByAdditional && !closedByUnevaluated);
   let closed: z.ZodTypeAny = closeObjectSchema(
     obj,
     allSchemas,
@@ -1166,7 +1291,159 @@ export function convertFunctionArgsJsonSchemaToZod(
       );
     }
   }
-  return closed;
+  const unevaluated =
+    hasBranches && closedByUnevaluated && !closedByAdditional && !collected.hasUnresolvable
+      ? {declared: new Set(Object.keys(shape)), patterns: patternRegexes(allSchemas)}
+      : undefined;
+  return applyArgCombinators(closed, collected.combinators, rootDoc, defCache, unevaluated);
+}
+
+/** The compiled `patternProperties` keys of `schemas`; invalid patterns are skipped. */
+function patternRegexes(schemas: ReadonlyArray<Record<string, unknown>>): RegExp[] {
+  const regexes: RegExp[] = [];
+  for (const schema of schemas) {
+    if (!isPlainObject(schema.patternProperties)) continue;
+    for (const pattern of Object.keys(schema.patternProperties)) {
+      try {
+        regexes.push(new RegExp(pattern, 'u'));
+      } catch {
+        // Skipped, as `closeObjectSchema` skips it.
+      }
+    }
+  }
+  return regexes;
+}
+
+/**
+ * Converts one branch of an arguments-level `oneOf`, `anyOf` or `not` into a
+ * Zod schema.
+ *
+ * Function arguments are always an object, so a branch without a `type`, such
+ * as `{required: ['a']}`, is converted as an object schema, with its own
+ * `oneOf`, `anyOf` and `not` checked the same way. A branch whose `type`
+ * isn't `object` can never match.
+ */
+function convertArgBranchToZod(
+  branch: unknown,
+  rootDoc: Record<string, unknown> | undefined,
+  defCache: Map<string, z.ZodTypeAny>,
+  ancestors: ReadonlySet<string>,
+): ConvertedArgs {
+  if (typeof branch === 'boolean') return {zod: branch ? z.unknown() : z.never()};
+  if (!isPlainObject(branch)) return {zod: z.unknown()};
+  if (branch.type !== undefined && branch.type !== 'object') {
+    return {zod: convertPropertyToZod(branch, rootDoc, new Set<string>(), defCache)};
+  }
+  return convertArgsObjectToZod(branch, rootDoc, defCache, false, ancestors);
+}
+
+/**
+ * Whether a branch evaluates the property `key`, for `unevaluatedProperties`.
+ *
+ * Only the branch's own `properties`, `patternProperties` and
+ * `additionalProperties` are read. A branch that composes other schemas is
+ * taken to evaluate every key, which can accept a key JSON Schema rejects
+ * but never rejects one it accepts.
+ */
+function branchEvaluates(branch: unknown, key: string): boolean {
+  if (!isPlainObject(branch)) return branch === true;
+  if (
+    typeof branch.$ref === 'string' ||
+    ['allOf', 'anyOf', 'oneOf', 'dependentSchemas', 'if'].some(k => k in branch) ||
+    (branch.additionalProperties !== undefined && branch.additionalProperties !== false) ||
+    (branch.unevaluatedProperties !== undefined && branch.unevaluatedProperties !== false)
+  ) {
+    return true;
+  }
+  if (isPlainObject(branch.properties) && Object.hasOwn(branch.properties, key)) return true;
+  return patternRegexes([branch]).some(regex => regex.test(key));
+}
+
+/**
+ * Applies the `oneOf`, `anyOf` and `not` that hold for the whole arguments
+ * object.
+ *
+ * The branches are checked against the arguments as written, before
+ * `argsZod` fills in defaults, which they must not see: a `oneOf` of
+ * `{required: ['a']}` and `{required: ['b']}` would otherwise match both
+ * branches whenever `a` has a default.
+ *
+ * @param argsZod The converted arguments object.
+ * @param combinators The combinators collected from the arguments schema.
+ * @param rootDoc Optional root schema document for reference resolution.
+ * @param defCache Cache mapping reference strings to resolved Zod schemas.
+ * @param unevaluated Set when the object closes with `unevaluatedProperties:
+ *     false`: the names and patterns it declares itself. A name that neither
+ *     they nor a matching `oneOf` or `anyOf` branch evaluates is rejected.
+ * @return `argsZod`, preceded by a check of the combinators when there are any.
+ *     A branch that loops back through a `$ref` it was reached from has no
+ *     result to check (a JSON Schema validator recurses forever on it), so
+ *     every value is rejected instead, and the loop is reported to the caller.
+ */
+function applyArgCombinators(
+  argsZod: z.ZodTypeAny,
+  combinators: readonly ArgCombinator[],
+  rootDoc: Record<string, unknown> | undefined,
+  defCache: Map<string, z.ZodTypeAny>,
+  unevaluated?: {declared: ReadonlySet<string>; patterns: readonly RegExp[]},
+): ConvertedArgs {
+  if (combinators.length === 0) return {zod: argsZod};
+  const checks = combinators.map(({kind, branches, ancestors}) => ({
+    kind,
+    branches: branches.map(raw => {
+      const {zod, cycle} = convertArgBranchToZod(raw, rootDoc, defCache, ancestors);
+      return {raw, zod, cycle};
+    }),
+  }));
+  const cycle = checks.flatMap(({branches}) => branches).find(branch => branch.cycle)?.cycle;
+  if (cycle !== undefined) {
+    return {
+      zod: z.preprocess((args, ctx) => {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Circular schema reference '${cycle}' in an arguments-level oneOf, anyOf or not.`,
+        });
+        return args;
+      }, argsZod),
+      cycle,
+    };
+  }
+  const zod = z.preprocess((args, ctx) => {
+    const matchedBranches: unknown[] = [];
+    for (const {kind, branches} of checks) {
+      const matches = branches.filter(branch => branch.zod.safeParse(args).success);
+      if (kind !== 'not') matchedBranches.push(...matches.map(branch => branch.raw));
+      if (kind === 'oneOf' && matches.length !== 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Arguments must match exactly one "oneOf" schema, but matched ${matches.length}.`,
+        });
+      } else if (kind === 'anyOf' && matches.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Arguments must match at least one "anyOf" schema.',
+        });
+      } else if (kind === 'not' && matches.length > 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Value matched prohibited "not" schema',
+        });
+      }
+    }
+    if (unevaluated && isPlainObject(args)) {
+      const unrecognized = Object.keys(args).filter(
+        key =>
+          !unevaluated.declared.has(key) &&
+          !unevaluated.patterns.some(regex => regex.test(key)) &&
+          !matchedBranches.some(branch => branchEvaluates(branch, key)),
+      );
+      if (unrecognized.length > 0) {
+        ctx.addIssue({code: z.ZodIssueCode.unrecognized_keys, keys: unrecognized});
+      }
+    }
+    return args;
+  }, argsZod);
+  return {zod};
 }
 
 /**
