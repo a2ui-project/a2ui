@@ -772,8 +772,12 @@ export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
     let url: URL;
     try {
       url = new URL(allowed, baseHref);
-    } catch (e) {
-      throw new A2uiExpressionError(`Invalid URL specified: ${allowed}`, 'openUrl', e);
+    } catch {
+      throw new A2uiUrlBlockedError(
+        'The URL security policy blocked the URL passed to openUrl.',
+        'openUrl',
+        {surfaceId},
+      );
     }
     if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
       throw new A2uiUrlBlockedError(

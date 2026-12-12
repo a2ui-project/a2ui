@@ -289,12 +289,25 @@ function rewriteRefMarkers(
  * `x-a2ui-url-context` beside the schema's other keywords.
  */
 const withUrlContextKeyword: PostProcessCallback = (jsonSchema, def) => {
-  if (!jsonSchema || !def) return jsonSchema;
-  const urlDef = def as {a2uiUrlContext?: unknown; a2uiUrlContextInDocument?: boolean};
-  const fromDef = urlDef.a2uiUrlContextInDocument === false ? undefined : urlDef.a2uiUrlContext;
-  const fromSpec = getSpecAnnotation(def)?.keywords?.[URL_CONTEXT_KEYWORD];
-  const urlContext = fromDef ?? fromSpec;
-  return urlContext !== undefined
+  const readContext = (d: unknown): unknown => {
+    if (!d || typeof d !== 'object') return undefined;
+    const u = d as {
+      a2uiUrlContext?: unknown;
+      a2uiUrlContextInDocument?: boolean;
+      typeName?: string;
+      innerType?: {_def?: unknown};
+    };
+    if (u.a2uiUrlContextInDocument === false) return undefined;
+    if (u.a2uiUrlContext !== undefined) return u.a2uiUrlContext;
+    const fromSpec = getSpecAnnotation(d)?.keywords?.[URL_CONTEXT_KEYWORD];
+    if (fromSpec !== undefined) return fromSpec;
+    if (u.typeName === 'ZodNullable' && u.innerType?._def) {
+      return readContext(u.innerType._def);
+    }
+    return undefined;
+  };
+  const urlContext = readContext(def);
+  return jsonSchema && urlContext !== undefined
     ? {...jsonSchema, [URL_CONTEXT_KEYWORD]: urlContext}
     : jsonSchema;
 };

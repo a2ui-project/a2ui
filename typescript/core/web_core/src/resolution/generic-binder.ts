@@ -1249,7 +1249,7 @@ export interface ResolvedChildRef {
  * too, as at the top level.
  */
 export type ResolveA2uiProp<T> =
-  IsUrlProp<T> extends true ? string | undefined : ResolveNonUrlProp<T>;
+  IsUrlProp<T> extends true ? string | undefined | Extract<T, null> : ResolveNonUrlProp<T>;
 
 type ResolveNonUrlProp<T> = 0 extends 1 & T
   ? T

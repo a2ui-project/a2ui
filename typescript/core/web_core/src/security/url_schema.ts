@@ -111,6 +111,7 @@ export function markUrlContext<T extends z.ZodTypeAny>(
   const def = schema._def as UrlContextDef;
   def.a2uiUrlContext = context;
   if (options.inDocument === false) def.a2uiUrlContextInDocument = false;
+  else delete def.a2uiUrlContextInDocument;
   return schema;
 }
 
