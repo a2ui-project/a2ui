@@ -31,7 +31,19 @@ Each decision is optional and independent, and each has its own class in the pac
 
 The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
 
-The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Select any decision to hand it to a decision model, or pick a setup named after the class that does the work. The router setups show that you can skip a decision: without registered templates the router asks no template question, and with a small catalog it asks no pruning questions. The tokens of each handed-over decision change color, and the panels below the code say what changes and which class does it. The `DecisionFormat` setup replaces the Express block with the `DecisionBlock` the LLM writes, and shows that it does not act on the gate and asks no pruning questions. Once a template is in play, the "not sure" button shows what happens when an answer falls below your threshold.
+The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to hand over one more decision at a time, or select any decision on its own. The panels below the code say what changes and which class does it.
+
+What each step of the diagram means:
+
+- **Today:** the LLM reads all 18 Basic catalog components and writes the whole Express block. All five decisions are made inside that one generation.
+- **+ Gate:** `DecisionCascadeRouter` first asks `gate:needs_ui`. If the turn needs no screen, the LLM answers in text and never reads the catalog.
+- **+ Pruning:** the router also asks one `prune:*` question per component, so the LLM reads only the components this request needs (4 of 18 here).
+- **+ Templates:** with templates registered, the router also asks `route:template`. The chosen template fixes the layout, so the LLM no longer arranges components.
+- **+ Gated parts:** `GatedTemplateEvaluator` asks one yes-or-no question for each optional part of the template, such as the "Running late" line.
+- **+ Binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
+- **`DecisionFormat`:** the LLM writes only a `DecisionBlock` with the content. `DecisionFormat` picks the template, its optional parts and the bindings. By default it asks no pruning questions and does not act on the gate.
+
+Each decision is optional. The steps add them in order to show the full picture, but you can hand over any one of them on its own.
 
 ## Install
 
@@ -245,17 +257,33 @@ Every answer carries a probability, and you set the thresholds in `DecisionForma
 
 A turn that falls back costs what it costs with Express today. The decision path does not have to cover every request to be worth adding.
 
-## Uses outside the five decisions
+## The prose and rpc strategies
 
-Two more strategies in the package do not replace a decision inside the generation.
+Two more strategies in the package, `prose` and `rpc`, do not replace a decision inside the generation.
 
-### Add a card after a plain-text reply
+### Upgrade a plain-text reply with ProseSurfaceUpgrader
 
 `ProseSurfaceUpgrader` runs after a plain-text agent has replied, so the agent's prompt does not change. One decision batch asks `gate:has_structured_content` and `select:template`. A `FieldExtractor` then fills each `TypedFieldSpec` of the chosen `ProseTemplateSpec` from the reply. If any check fails, `upgrade()` abstains and the user sees the text alone. The diagram below runs three replies through it; the probabilities are illustrative, and the reasons are the ones the package returns. See the [Card Dealer sample](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer).
 
-### Answer a form check on the server
+What the three replies in the diagram show:
+
+- **An order update:** `gate:has_structured_content` passes and `select:template` picks `order_details`. The extractor finds `/orderId`, `/status` and `/estimatedDelivery` in the reply. `upgrade()` returns `createSurface` and `updateDataModel`, and the user sees a card under the text.
+- **Small talk:** the gate answer is below `gate_threshold`, so `upgrade()` abstains with the reason `structured-content gate 0.040 below gate_threshold 0.500`. The extractor never runs.
+- **An update with a field missing:** both questions pass, but the reply never gives the order number, which the template requires. `upgrade()` abstains with `missing field '/orderId'` instead of inventing a value.
+
+In every case the text reply reaches the user unchanged. The card is added only when every check passes.
+
+### Validate form input over RPC with build_predicate_agent_functions
 
 `build_predicate_agent_functions` turns each `NamedPredicateSpec` into an `AgentFunction` that a form can call from [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server, the renderer sends only the value, and a `SessionRateLimiter` caps calls per session. The function's schema accepts only a string `value`, so if you validate a surface whose check binds `{"@path": ...}`, declare the function with a schema that also accepts a path, as the Typeahead sample does. The diagram below shows the `callAgentFunction` and `agentFunctionResponse` messages for three inputs. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
+
+What the three inputs in the diagram show:
+
+- **A launch agenda:** the renderer sends `callAgentFunction` for `agenda_on_topic` with the field's value. The agent checks the length and the session's rate limit, asks `predicate:agenda_on_topic`, and replies with `agentFunctionResponse` carrying `value: true`. The check passes.
+- **A lunch plan:** the same call gets `value: false`. The field shows the check's message, and a button with the same check is disabled.
+- **The 11th check in a minute:** `SessionRateLimiter` refuses the call before the decision model runs, and the reply carries an error with the code `RATE_LIMITED`.
+
+The question itself never leaves the server: the renderer only ever sends the value and gets back true, false or an error.
 
 ## Connect your own decision model
 
