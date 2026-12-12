@@ -47,15 +47,49 @@ Each decision is optional. The steps stack them in order to show the full pictur
 
 ## Choose a strategy
 
-Start from the situation you are in. Each strategy works on its own, and you can combine them.
+Start from the situation you are in. Each strategy works on its own, and you can combine them. They also run at different moments of a turn.
 
-| Your situation                                                                                | Strategy                                                               | Section                                                                                       |
-| :-------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------- |
-| The LLM writes screens, and you want it to skip turns that need none or read fewer components | `DecisionCascadeRouter`                                                | [Route turns with DecisionCascadeRouter](#route-turns-with-decisioncascaderouter)             |
-| You have screen layouts you want reused instead of rewritten each turn                        | `DecisionFormat` (template selection, optional components and binding) | [Compose strategies with DecisionFormat](#compose-strategies-with-decisionformat)             |
-| Your agent answers only in plain text, and you want cards next to its replies                 | `ProseSurfaceUpgrader`                                                 | [Add cards to a plain-text agent](#add-cards-to-a-plain-text-agent-with-prosesurfaceupgrader) |
-| A form needs a check that takes judgment, such as "is this agenda about the launch?"          | A decision predicate                                                   | [Check form input with a decision predicate](#check-form-input-with-a-decision-predicate)     |
-| None of these: you want to ask your own questions                                             | `ask()`                                                                | [Connect a decision model](#connect-a-decision-model)                                         |
+| Your situation                                                                                | Strategy                                                                                                               | When it runs                                                  |
+| :-------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
+| The LLM writes screens, and you want it to skip turns that need none or read fewer components | [`DecisionCascadeRouter`](#route-turns-with-decisioncascaderouter)                                                     | Before the LLM is called                                      |
+| You have screen layouts you want reused instead of rewritten each turn                        | [`DecisionFormat`](#compose-strategies-with-decisionformat) (template selection, optional components and data binding) | After the LLM replies, in place of the LLM writing the layout |
+| Your agent answers only in plain text, and you want cards next to its replies                 | [`ProseSurfaceUpgrader`](#add-cards-to-a-plain-text-agent-with-prosesurfaceupgrader)                                   | After the agent's plain-text reply                            |
+| A form needs a check that takes judgment, such as "is this agenda about the launch?"          | [A decision predicate](#check-form-input-with-a-decision-predicate)                                                    | After the screen is shown, when the user edits a field        |
+| None of these: you want to ask your own questions                                             | [`ask()`](#connect-a-decision-model)                                                                                   | Whenever your code calls it                                   |
+
+The sequence below places each strategy in one turn. Every `opt` block is optional: a turn runs only the strategies you added.
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Agent as Agent server
+    participant Model as Decision model
+    participant LLM
+    participant Renderer
+    User->>Agent: Request
+    opt DecisionCascadeRouter
+        Agent->>Model: Needs a screen? Which template? Which components?
+        Model-->>Agent: Tier and the catalogs to prompt with
+    end
+    Agent->>LLM: Prompt
+    LLM-->>Agent: Reply: text, Express or a DecisionBlock
+    opt DecisionFormat, when the reply is a DecisionBlock
+        Agent->>Model: Which template? Which optional components? Which value in each slot?
+        Model-->>Agent: Answers with probabilities
+    end
+    opt ProseSurfaceUpgrader, when the reply is plain text
+        Agent->>Model: Does the reply hold a record? Which card fits?
+        Model-->>Agent: A card, or abstain
+    end
+    Agent->>Renderer: Text and A2UI messages
+    opt Decision predicate, when the user edits a field
+        User->>Renderer: Types a value
+        Renderer->>Agent: callAgentFunction with the value
+        Agent->>Model: One yes-or-no question
+        Model-->>Agent: P(yes)
+        Agent-->>Renderer: agentFunctionResponse: true, false or an error
+    end
+```
 
 ## Install
 
