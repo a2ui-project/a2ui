@@ -33,6 +33,23 @@ The content of the screen (the data, the labels and the actions) stays with the 
 
 The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to stack one more strategy at a time: earlier steps stay checked and the strategy each step adds is shown in green. The order is only for the walkthrough; every strategy is optional and works on its own, so you can also select any decision by itself. The panels below the code say what changes and which class does it.
 
+```mermaid
+flowchart LR
+  llm(["LLM writes the screen"]) --> msgs["Standard A2UI v1.0 messages"]
+  subgraph five["Five decisions inside that generation, each optional"]
+    gate["Surface decision: gate:needs_ui"]
+    prune["Component selection: prune:*"]
+    template["Template selection: route:template"]
+    parts["Optional components: gate:component"]
+    bind["Data binding: bind:target:slot"]
+  end
+  llm --- five
+  router(["DecisionCascadeRouter"]) -.->|"any of"| gate & prune & template
+  gte(["GatedTemplateEvaluator"]) -.-> parts
+  tpb(["ToolPointerBinder"]) -.-> bind
+  df(["DecisionFormat: one path per turn; no pruning, gate not acted on by default"]) -.-> template & parts & bind
+```
+
 What each step of the diagram means:
 
 - **Express only:** the LLM reads all 18 Basic catalog components and writes the whole Express block. All five decisions are made inside that one generation.
@@ -386,6 +403,19 @@ The upgrader runs after an agent that only writes plain text has replied, so the
 
 The diagram shows the three outcomes. The probabilities are illustrative; the reasons are the ones the package returns.
 
+```mermaid
+flowchart LR
+  reply(["LLM reply in plain text"]) --> batch
+  subgraph batch["One DecisionBatch"]
+    g["gate:has_structured_content >= gate_threshold"] --> s["select:template >= min_template_confidence"]
+  end
+  s --> ex["FieldExtractor fills each TypedFieldSpec"]
+  ex -->|"all required fields grounded"| card["ProseUpgradeResult.messages: a companion surface"]
+  g -->|"below threshold"| none["abstained=True, prose only"]
+  s -->|"none or low confidence"| none
+  ex -->|"missing, truncated or ungrounded"| none
+```
+
 What each outcome in the diagram means:
 
 - **Surface created:** both questions pass and the template is `order_details`. The extractor finds `/orderId`, `/status` and `/estimatedDelivery` in the reply. The result holds `createSurface` and `updateDataModel` messages, and the user sees a card under the text.
@@ -479,6 +509,22 @@ See it running in the [Card Dealer sample](#card-dealer-add-cards-to-a-plain-tex
 Some form checks need judgment, such as "is this meeting agenda about the product launch?" A decision predicate answers one such yes-or-no question on the agent. The component declares a [check](/concepts/actions-and-functions/) that calls a function by name. The renderer has no local implementation, so it sends a `callAgentFunction` message with the field's value, and the agent answers with `agentFunctionResponse`: `true`, `false` or an error. The question text stays on your server, and a per-session rate limit stops a busy form from running up your model bill.
 
 The diagram shows the three possible responses. The probabilities are illustrative; the message shapes, error codes and texts are the protocol's and the package's own.
+
+```mermaid
+sequenceDiagram
+  participant R as Renderer
+  participant A as Agent: AgentFunction agenda_on_topic
+  participant D as Decision model
+  R->>A: callAgentFunction {"@call": "agenda_on_topic", args: {value}}
+  A->>A: max_input_length, SessionRateLimiter(session_id)
+  alt within quota
+    A->>D: DecisionBatch(state=value, one yes-or-no question)
+    D-->>A: P(yes)
+    A-->>R: agentFunctionResponse {value: P(yes) >= 0.5}
+  else over quota
+    A-->>R: agentFunctionResponse {error: RATE_LIMITED}
+  end
+```
 
 What each response in the diagram means:
 
