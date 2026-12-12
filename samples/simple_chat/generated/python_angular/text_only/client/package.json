@@ -1,0 +1,15 @@
+{
+  "name": "@a2ui-samples/simple-chat-text-only-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Angular client of the text-only chat, talking to the Python text-only server.",
+  "scripts": {
+    "start": "yarn workspace @a2ui-samples/simple-chat-angular ng serve text-only-client",
+    "build": "yarn workspace @a2ui-samples/simple-chat-angular ng build text-only-client",
+    "test": "yarn workspace @a2ui-samples/simple-chat-angular ng test text-only-client --watch=false --browsers=ChromeHeadless",
+    "lint": "yarn workspace @a2ui-samples/simple-chat-angular eslint text_only/client",
+    "lint:fix": "yarn workspace @a2ui-samples/simple-chat-angular eslint text_only/client --fix",
+    "format": "yarn workspace @a2ui-samples/simple-chat-angular prettier --write text_only/client",
+    "format:check": "yarn workspace @a2ui-samples/simple-chat-angular prettier --check text_only/client"
+  }
+}

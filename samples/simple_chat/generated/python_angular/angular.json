@@ -1,0 +1,129 @@
+{
+  "$schema": "../../../../node_modules/@angular/cli/lib/config/schema.json",
+  "version": 1,
+  "projects": {
+    "shared": {
+      "projectType": "library",
+      "root": "shared",
+      "sourceRoot": "shared/src",
+      "prefix": "app",
+      "architect": {
+        "test": {
+          "builder": "@angular/build:karma",
+          "options": {
+            "tsConfig": "shared/tsconfig.spec.json"
+          }
+        }
+      }
+    },
+    "text-only-client": {
+      "projectType": "application",
+      "root": "text_only/client",
+      "sourceRoot": "text_only/client/src",
+      "prefix": "app",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": "dist/text-only-client",
+            "browser": "text_only/client/src/main.ts",
+            "index": "text_only/client/src/index.html",
+            "tsConfig": "text_only/client/tsconfig.app.json",
+            "preserveSymlinks": true,
+            "styles": ["text_only/client/src/styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {"type": "initial", "maximumWarning": "1.5MB", "maximumError": "2.5MB"},
+                {"type": "anyComponentStyle", "maximumWarning": "4kB", "maximumError": "8kB"}
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "port": 4201,
+            "proxyConfig": "text_only/client/proxy.conf.json"
+          },
+          "configurations": {
+            "production": {"buildTarget": "text-only-client:build:production"},
+            "development": {"buildTarget": "text-only-client:build:development"}
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:karma",
+          "options": {
+            "tsConfig": "text_only/client/tsconfig.spec.json",
+            "styles": ["text_only/client/src/styles.css"]
+          }
+        }
+      }
+    },
+    "renderer": {
+      "projectType": "application",
+      "root": "renderer",
+      "sourceRoot": "renderer/src",
+      "prefix": "app",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": "dist/renderer",
+            "browser": "renderer/src/main.ts",
+            "index": "renderer/src/index.html",
+            "tsConfig": "renderer/tsconfig.app.json",
+            "preserveSymlinks": true,
+            "styles": ["renderer/src/styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {"type": "initial", "maximumWarning": "1.5MB", "maximumError": "2.5MB"},
+                {"type": "anyComponentStyle", "maximumWarning": "4kB", "maximumError": "8kB"}
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "port": 4202,
+            "proxyConfig": "renderer/proxy.conf.json"
+          },
+          "configurations": {
+            "production": {"buildTarget": "renderer:build:production"},
+            "development": {"buildTarget": "renderer:build:development"}
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:karma",
+          "options": {
+            "tsConfig": "renderer/tsconfig.spec.json",
+            "styles": ["renderer/src/styles.css"]
+          }
+        }
+      }
+    }
+  },
+  "cli": {
+    "analytics": false
+  }
+}

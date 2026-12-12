@@ -1,0 +1,227 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {afterEach, beforeEach, expect, test} from 'vitest';
+
+import {ChatA2ui} from '../src/a2ui.js';
+import {ChatController} from '../src/chat-controller.js';
+import {FakeAssistant, settle} from './fake-assistant.js';
+
+let assistant: FakeAssistant;
+let chat: ChatController;
+
+/** Built once: the catalog and the prompt do not change between tests. */
+const a2ui = new ChatA2ui();
+
+beforeEach(() => {
+  assistant = new FakeAssistant();
+  chat = new ChatController(assistant, a2ui);
+});
+
+afterEach(() => chat.dispose());
+
+const texts = () => chat.messages.map(m => m.text);
+
+test('sending starts an answer that streams into one message', async () => {
+  chat.send('hi');
+  expect(chat.status).toBe('streaming');
+  expect(assistant.requests).toHaveLength(1);
+  expect(assistant.requests[0].map(m => m.text)).toEqual(['hi']);
+
+  assistant.write('Hello');
+  assistant.write(', there');
+  await assistant.finish();
+
+  expect(texts()).toEqual(['hi', 'Hello, there']);
+  expect(chat.status).toBe('idle');
+});
+
+test('thinking shows until the answer starts', async () => {
+  chat.send('hi');
+  expect(chat.thinking.isVisible).toBe(true);
+
+  assistant.think('Let me see');
+  await settle();
+  expect(chat.thinking.text).toBe('Let me see');
+  // Thoughts are not the answer.
+  expect(texts()).toEqual(['hi', '']);
+
+  assistant.write('Hello');
+  await settle();
+  expect(chat.thinking.isVisible).toBe(false);
+});
+
+test('pausing keeps the partial answer and stops the stream', async () => {
+  chat.send('hi');
+  assistant.write('Hel');
+  await settle();
+
+  chat.pause();
+
+  expect(chat.status).toBe('paused');
+  expect(assistant.cancelled).toBe(true);
+  expect(texts()).toEqual(['hi', 'Hel']);
+  expect(chat.messages.at(-1)!.interrupted).toBe(true);
+});
+
+test('pausing while thinking keeps the box, stopped', async () => {
+  chat.send('hi');
+  assistant.think('Let me see');
+  await settle();
+
+  chat.pause();
+
+  expect(chat.thinking.isVisible).toBe(true);
+  expect(chat.thinking.isPaused).toBe(true);
+  expect(chat.thinking.text).toBe('Let me see');
+
+  chat.resume();
+  expect(chat.thinking.isPaused).toBe(false);
+});
+
+test('cancelling while thinking drops the empty answer and the box', () => {
+  chat.send('hi');
+  chat.pause();
+
+  chat.cancel();
+
+  expect(texts()).toEqual(['hi']);
+  expect(chat.thinking.isVisible).toBe(false);
+});
+
+test('context after a pause while thinking replaces the empty answer', () => {
+  chat.send('hi');
+  chat.pause();
+
+  chat.send('I rent');
+
+  expect(texts()).toEqual(['hi', 'I rent', '']);
+});
+
+test('resuming with nothing added continues the same message', async () => {
+  chat.send('hi');
+  assistant.write('A space with dedicated');
+  await settle();
+  chat.pause();
+
+  chat.resume();
+
+  expect(assistant.requests.at(-1)!.at(-1)!.text).toBe('A space with dedicated');
+  // A resumed turn often starts without the space it needs.
+  assistant.write('water');
+  assistant.write(' and a drain?');
+  await assistant.finish();
+
+  expect(texts()).toEqual(['hi', 'A space with dedicated water and a drain?']);
+  expect(chat.messages.at(-1)!.interrupted).toBe(false);
+});
+
+test('chunks of one answer are joined as they come', async () => {
+  chat.send('hi');
+  assistant.write('Hel');
+  assistant.write('lo');
+  await assistant.finish();
+
+  expect(texts()).toEqual(['hi', 'Hello']);
+});
+
+test('context sent while streaming waits, then gets its own answer', async () => {
+  chat.send('hi');
+  assistant.write('Hello');
+  await settle();
+
+  chat.send('I rent');
+  // The answer goes on.
+  expect(assistant.requests).toHaveLength(1);
+  assistant.write(', there');
+  await assistant.finish();
+
+  expect(texts()).toEqual(['hi', 'Hello, there', 'I rent', '']);
+  expect(chat.status).toBe('streaming');
+  expect(assistant.requests.at(-1)!.at(-1)!.text).toBe('I rent');
+});
+
+test('resuming after context sent before the pause writes a new answer', async () => {
+  chat.send('hi');
+  assistant.write('Hel');
+  await settle();
+  chat.send('I rent');
+  chat.pause();
+
+  chat.resume();
+
+  expect(assistant.requests.at(-1)!.at(-1)!.text).toBe('I rent');
+  assistant.write('Then the Mini.');
+  await assistant.finish();
+  expect(texts()).toEqual(['hi', 'Hel', 'I rent', 'Then the Mini.']);
+});
+
+test('context sent while paused starts a new answer', async () => {
+  chat.send('hi');
+  assistant.write('Hel');
+  await settle();
+  chat.pause();
+
+  chat.send('I have a 45 cm gap');
+  expect(chat.status).toBe('streaming');
+  expect(assistant.requests).toHaveLength(2);
+
+  assistant.write('Then the Slim.');
+  await assistant.finish();
+
+  expect(texts()).toEqual(['hi', 'Hel', 'I have a 45 cm gap', 'Then the Slim.']);
+  expect(chat.messages[1].interrupted).toBe(true);
+});
+
+test('cancelling keeps the partial answer and waits for the user', async () => {
+  chat.send('hi');
+  assistant.write('Hel');
+  await settle();
+  chat.pause();
+
+  chat.cancel();
+
+  expect(chat.status).toBe('idle');
+  expect(texts()).toEqual(['hi', 'Hel']);
+  expect(chat.messages.at(-1)!.interrupted).toBe(true);
+  expect(assistant.requests).toHaveLength(1);
+});
+
+test('a failed answer can be resumed', async () => {
+  chat.send('hi');
+  assistant.fail(new Error('Gemini returned 503.'));
+  await settle();
+
+  expect(chat.status).toBe('paused');
+  expect(chat.error).toContain('503');
+
+  chat.resume();
+  expect(chat.error).toBeUndefined();
+  expect(assistant.requests).toHaveLength(2);
+});
+
+test('a chunk that arrives after a pause is dropped', async () => {
+  chat.send('hi');
+  assistant.write('Hel');
+  await settle();
+
+  chat.pause();
+  assistant.write('lo');
+  await settle();
+
+  expect(texts()).toEqual(['hi', 'Hel']);
+  expect(chat.status).toBe('paused');
+});

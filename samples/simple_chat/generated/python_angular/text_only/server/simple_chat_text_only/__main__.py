@@ -1,0 +1,31 @@
+"""Runs the text-only chat server."""
+
+from __future__ import annotations
+
+import os
+
+from dotenv import load_dotenv
+import uvicorn
+
+from .gemini import GeminiAssistant
+from .prompt import load_system_prompt
+from .server import create_app
+
+PORT = 8001
+
+
+def main() -> None:
+    load_dotenv()
+    api_key = os.environ.get("GEMINI_API_KEY", "")
+    if not api_key:
+        print("GEMINI_API_KEY is not set: the chat will ask for it.")
+    assistant = (
+        GeminiAssistant(api_key=api_key, system_prompt=load_system_prompt())
+        if api_key
+        else None
+    )
+    uvicorn.run(create_app(assistant), host="127.0.0.1", port=PORT)
+
+
+if __name__ == "__main__":
+    main()

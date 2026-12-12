@@ -1,0 +1,22 @@
+[project]
+name = "simple-chat-text-only"
+version = "0.1.0"
+description = "Text-only chat server that streams Gemini answers to the Angular client."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.28.0",
+    "python-dotenv>=1.1.0",
+    "starlette>=1.0.0",
+    "uvicorn>=0.40.0",
+]
+
+[project.scripts]
+simple-chat-text-only = "simple_chat_text_only.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["simple_chat_text_only"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

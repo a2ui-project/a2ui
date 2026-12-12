@@ -1,0 +1,42 @@
+name: a2ui_chat
+description: "Chat that guides users to a product, with UI the model generates through A2UI."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.5
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  a2ui_agent:
+    path: ../../../../../dart/a2ui_agent
+  a2ui_core:
+    path: ../../../../../dart/a2ui_core
+  a2ui_flutter:
+    path: ../../../../../dart/a2ui_flutter
+  flutter_markdown_plus: ^1.0.7
+  http: ^1.6.0
+  json_schema_builder: ^0.1.7
+  material_ui: ^1.0.0
+  shared_ui:
+    path: ../../../prototype/pkgs/shared
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  # assets/blueprints and assets/domain link to prototype/blueprints and
+  # prototype/domain, so the chat blueprint and the domain knowledge are
+  # bundled from where they are written rather than copied.
+  assets:
+    - assets/blueprints/conversation.md
+    - assets/domain/just_shining.md
+    - assets/domain/landing_pages/
+    - assets/domain/product_cards/

@@ -1,0 +1,27 @@
+/* A teal theme, like the prototype's, as the variables the shared components read. */
+:root {
+  --primary: #00695c;
+  --on-primary: #ffffff;
+  --primary-container: #a7f3e8;
+  --secondary-container: #cce8e2;
+  --on-secondary-container: #05201c;
+  --surface-container-lowest: #ffffff;
+  --surface-container-low: #f3f5f4;
+  --surface-container-highest: #e1e3e2;
+  --on-surface-variant: #3f4946;
+  --outline: #6f7976;
+  --error: #ba1a1a;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: #191c1b;
+  background: #fbfdfc;
+}
+
+.material-symbols-outlined {
+  font-size: 22px;
+}
