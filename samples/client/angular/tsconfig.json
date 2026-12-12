@@ -31,9 +31,6 @@
       "path": "./projects/lib/tsconfig.lib.json"
     },
     {
-      "path": "./projects/lib/tsconfig.spec.json"
-    },
-    {
       "path": "./projects/restaurant/tsconfig.app.json"
     },
     {

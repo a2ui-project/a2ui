@@ -30,30 +30,68 @@ For backward compatibility with prior protocol versions, version-specific subpat
 
 ## Basic Setup
 
-Configure the renderer in your `app.config.ts` using the `A2UI_RENDERER_CONFIG` injection token:
+Configure the renderer in your `app.config.ts` with `provideA2UI`:
 
 ```typescript
 import {ApplicationConfig} from '@angular/core';
-import {A2UI_RENDERER_CONFIG, A2uiRendererService, BasicCatalog} from '@a2ui/angular';
+import {BasicCatalog, provideA2UI} from '@a2ui/angular';
 
 export const appConfig: ApplicationConfig = {
   providers: [
-    {
-      provide: A2UI_RENDERER_CONFIG,
-      useValue: {
-        catalogs: [new BasicCatalog()],
-        processorOptions: {
-          outboundListener: message => {
-            console.log('Outbound message:', message);
-          },
-          unifiedOutbound: true,
+    provideA2UI({
+      catalogs: [new BasicCatalog()],
+      processorOptions: {
+        outboundListener: message => {
+          console.log('Outbound message:', message);
         },
+        unifiedOutbound: true,
       },
-    },
-    A2uiRendererService,
+    }),
   ],
 };
 ```
+
+`provideA2UI` provides the `A2UI_RENDERER_CONFIG` injection token, which you can also provide yourself. `A2uiRendererService` is provided in root, so it needs no provider entry.
+
+The v1.0 basic catalog's components are universal Web Components. `useUniversalComponents`, which defaults to `true`, mounts them as Custom Elements. Set it to `false` only to render the entries that have both a Web Component and a native Angular component, such as the v0.9 basic catalog's, as Angular components. With `false`, the v1.0 basic catalog's components render nothing.
+
+### Custom components
+
+A v1.0 custom component is an Angular component that extends `CatalogComponent`, paired with its API through `createComponentImplementation`. Add it to the basic catalog with `extraComponents`:
+
+```typescript
+import {Component} from '@angular/core';
+import {
+  BasicCatalogBase,
+  CatalogComponent,
+  createComponentImplementation,
+  provideA2UI,
+} from '@a2ui/angular';
+import {ComponentApi} from '@a2ui/web_core';
+import {DynamicStringSchema} from '@a2ui/web_core/v1_0';
+import {z} from 'zod';
+
+const BadgeApi = {
+  name: 'Badge',
+  schema: z.object({label: DynamicStringSchema}),
+} satisfies ComponentApi;
+
+@Component({
+  selector: 'app-badge',
+  template: `<span class="badge">{{ props().label?.value() }}</span>`,
+})
+export class BadgeComponent extends CatalogComponent<typeof BadgeApi> {}
+
+export const a2uiProviders = provideA2UI({
+  catalogs: [
+    new BasicCatalogBase({
+      extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)],
+    }),
+  ],
+});
+```
+
+With dependency injection, provide the same options through `BASIC_CATALOG_OPTIONS` and inject `BasicCatalog`.
 
 ## Usage
 
@@ -127,7 +165,7 @@ export class EmailFieldComponent extends CatalogComponent<typeof EmailFieldApi> 
 The `A2uiRendererService` is the heart of the Angular renderer. It bridges the A2UI `MessageProcessor` to Angular's reactive system.
 
 - **`processMessages(messages: Message[])`**: Ingest messages from the agent to update the UI surfaces.
-- **`surfaceGroup()`**: Returns the `SurfaceGroupModel` containing the current state of all surfaces.
+- **`surfaceGroup`**: A read-only property holding the `SurfaceGroupModel` with the current state of all surfaces.
 
 ## Basic Catalog Components
 
