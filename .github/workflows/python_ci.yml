@@ -127,6 +127,8 @@ jobs:
         env:
           A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
         run: uv run pytest
+      - name: Validate agent integration A2A routing
+        run: uv run pytest docs/scripts/test_agent_integration_a2a.py
       - name: Verify Core Conformance Manifest
         run: |
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
