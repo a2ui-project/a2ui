@@ -67,12 +67,13 @@ export class VideoComponent extends BasicCatalogComponent<typeof VideoApi> {
     const p = this.props() as unknown as Record<string, BoundProperty<string | undefined>>;
     const rawPosterUrl = p['posterUrl']?.value();
     const surface = this.surface();
+    const componentId = this.optionalComponentId();
     if (typeof rawPosterUrl === 'string' && rawPosterUrl) {
       const checked = this.isBoundUrlProperty('posterUrl')
         ? this.checkedMediaUrl(rawPosterUrl)
         : surface?.sanitizeUrl(rawPosterUrl, 'media', {
             componentType: 'Video',
-            componentId: this.componentId(),
+            componentId,
             propertyName: 'posterUrl',
           });
       if (checked) return checked;
@@ -82,7 +83,7 @@ export class VideoComponent extends BasicCatalogComponent<typeof VideoApi> {
     return (
       surface?.sanitizeUrl(poster, 'media', {
         componentType: 'Video',
-        componentId: this.componentId(),
+        componentId,
         propertyName: 'poster',
       }) ?? null
     );
@@ -90,7 +91,8 @@ export class VideoComponent extends BasicCatalogComponent<typeof VideoApi> {
 
   private isBoundUrlProperty(propertyName: string): boolean {
     const surface = this.surface();
-    const model = surface?.componentsModel.get(this.componentId());
+    const componentId = this.optionalComponentId();
+    const model = componentId ? surface?.componentsModel.get(componentId) : undefined;
     const catalog = model?.catalog;
     if (!surface || !model || !catalog) return false;
     const hasMapEntry = (map: typeof BASIC_CATALOG_URL_PROPERTIES | undefined) =>

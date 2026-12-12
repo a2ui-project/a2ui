@@ -49,6 +49,18 @@ export abstract class BasicCatalogComponent<
   });
 
   /**
+   * Reads `componentId()` when the host provided it, or `undefined` if the
+   * required input has not been set (e.g. in isolated component unit tests).
+   */
+  protected optionalComponentId(): string | undefined {
+    try {
+      return this.componentId();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * Runs the URL baseline on a media URL prop before the component loads it.
    * Keeps the baseline in force for catalogs whose schema doesn't mark the
    * property, while returning an allowed or rewritten URL unchanged.

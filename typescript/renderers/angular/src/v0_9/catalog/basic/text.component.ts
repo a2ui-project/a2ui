@@ -166,7 +166,7 @@ export class TextComponent extends BasicCatalogComponent<typeof TextApi> {
       }
       const text = this.text();
       const surface = this.surface();
-      const componentId = this.componentId();
+      const componentId = this.optionalComponentId();
       const requestId = ++this.renderRequestId;
       const sanitizeUrl = (url: string, context: UrlContext) =>
         surface
