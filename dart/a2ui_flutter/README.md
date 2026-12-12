@@ -222,10 +222,31 @@ Models often write Markdown in Text. To render it, wrap the surface in an
 
 ```dart
 A2uiMarkdown(
-  builder: (context, markdown, style) => MarkdownBody(data: markdown),
+  builder: (context, markdown, style, sanitizeUrl) => MarkdownBody(
+    data: markdown,
+    onTapLink: (text, href, title) {
+      final String? url =
+          href == null ? null : sanitizeUrl(href, UrlContext.navigation);
+      final Uri? uri = url == null ? null : Uri.tryParse(url);
+      if (uri != null && (uri.hasScheme || !uri.toString().startsWith('//'))) {
+        launchUrl(uri).ignore();
+      }
+    },
+    imageBuilder: (uri, title, alt) {
+      final String? src = sanitizeUrl('$uri', UrlContext.media);
+      final Widget altText = Text(alt ?? '');
+      return src == null
+          ? altText
+          : A2uiMediaImage(src, errorBuilder: (_, _, _) => altText);
+    },
+  ),
   child: A2uiSurface(surface: surface),
 );
 ```
+
+Pass link targets and image sources through `sanitizeUrl` as shown. Without
+an `imageBuilder`, `flutter_markdown_plus` loads every image itself, from any
+host and even from local files, without asking the URL security policy.
 
 A Text that no `A2uiMarkdown` renders, which includes every heading and
 caption Text, renders simple Markdown itself: emphasis, strong text,
@@ -427,9 +448,31 @@ Not supported yet:
 `launchUrl`: `basicCatalog(openUrl: launchUrl)`. On v1.0 it runs only from an
 action, which the basic components run only from a tap, such as a Button's.
 On v0.9 a bound `openUrl` call runs
-whenever it resolves, so with a callback the agent can open an `http`,
-`https`, `mailto` or `tel` URL without the user acting. Pass one only for an
-agent you trust.
+whenever it resolves, so with a callback the agent can open any URL the URL
+security policy allows without the user acting. Pass one only for an agent
+you trust.
+
+The URL security policy set with `MessageProcessor`'s `urlSecurityPolicy`
+decides which URLs `Image`, `Video`, `AudioPlayer`, `openUrl` and Markdown
+links and images may use. By default it allows `http` and `https` URLs with a
+host, raster image, audio and video `data:` URLs as media, `mailto:` and
+`tel:` links, and relative URLs, and blocks everything else, including hosts
+a parser could read differently. Limit the hosts for agents you don't
+control:
+
+```dart
+final processor = MessageProcessor(
+  catalogs: [basicCatalog(openUrl: launchUrl)],
+  urlSecurityPolicy: AllowlistUrlSecurityPolicy(
+    media: ['cdn.example.com'],
+    navigation: ['*.example.com'],
+  ),
+);
+```
+
+An `A2uiMarkdown` builder gets a sanitizer as its fourth argument and should
+pass every link target and image source through it before opening or loading
+it.
 
 ## Protocol v0.9
 
