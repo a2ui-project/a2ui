@@ -84,6 +84,48 @@ that:
   each subplot of a faceted chart from its data (`autosize: pad`);
 - rewrites temporal axes formatted with `%b` but no `%Y` to `%b %Y`.
 
+### URL security policy
+
+Resource URLs in a spec (`data.url`, image marks as `media`, and the `href`
+channel as `navigation`) go through a Vega loader that applies the surface's URL
+security policy (`urlSecurityPolicy` on the `MessageProcessor`) before Vega
+fetches or opens them. A blocked URL is never requested or opened, and a URL
+the policy rewrites (for example through a media proxy) is used in place of the
+original. The built-in baseline checks always apply, so protocol-relative URLs
+(`//host/data.csv`), SVG `data:` images, and `data:` URLs that aren't images,
+audio or video are blocked even without a policy. A standalone element with no component context
+applies only the baseline checks.
+
+CSS `url(...)` and `image-set(...)` references written outside the loader (such
+as `cursor` signals or SVG `fill`/`stroke` attributes) are scrubbed from the
+chart DOM, keeping only same-document `#id` paint references for Vega gradients
+and clip paths. Global cursor updates on `document.body` are disabled.
+Parameter bindings keep only `'scales'`, `'legend'`, legend bindings, and input
+bindings with a known `input` type (`checkbox`, `radio`, `select`, `range`,
+`text`, `number`, `color`, `date`, `time`, `datetime-local`, `month`, `week`,
+`search`, `email`, `url`, or `tel`). An input binding keeps only `input`, `name`,
+`options`, `labels`, `min`, `max`, `step`, `debounce`, `placeholder`, and
+`autocomplete`, since Vega copies other keys (such as `onfocus` or `src`) onto
+the generated `<input>` as attributes. Any other binding, including one with an
+external `element` target, is removed. This applies to every binding in the spec
+(`params`, `signals`, `config`, and the deprecated `selection`) and again to the
+compiled Vega spec, through a `patch` embed option. Hosts should still include
+an `img-src` Content Security Policy as defense in depth.
+
+Tooltip images (the `image` field of an object tooltip, which `vega-tooltip`
+renders as an `<img>` without going through the loader) are checked as `media`
+too: a blocked image is left out of the tooltip. The chart also removes
+`usermeta.embedOptions` from the spec, so a spec can't change the embed options,
+for example to turn on the actions menu.
+
+The loader, the tooltip options, and the binding patch are passed to the embed
+function as `options.loader`, `options.tooltip`, and `options.patch`. A custom
+embed function must pass all three on to `vega-embed` for the policy to apply.
+
+A renderer that runs Vega in another frame cannot receive these functions. It
+must apply the policy inside the frame or call back to the host for each
+`loader.sanitize` and `loader.load` request.
+
 ### Custom embed function
 
 `A2uiVegaChartElement.defaultEmbedFn` is the function used to render; it
