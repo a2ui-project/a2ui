@@ -188,18 +188,25 @@ export class ComponentBinder {
       ? '@checks'
       : 'checks';
 
-    for (const key of Object.keys(props)) {
-      const value = props[key];
-      bound[key] = this.bindProperty(key, value, context, cleanups, nestedUrls);
+    try {
+      for (const key of Object.keys(props)) {
+        const value = props[key];
+        bound[key] = this.bindProperty(key, value, context, cleanups, nestedUrls);
 
-      // Below v1.0 a component's check rules are `checks`; from v1.0 the
-      // processor stores them under `@checks`, while any bare `checks` entry
-      // is an ordinary custom component property.
-      if (key === checksKey) {
-        const checkProps = this.bindChecks(value, context, cleanups);
-        bound['isValid'] = checkProps.isValid;
-        bound['validationErrors'] = checkProps.validationErrors;
+        // Below v1.0 a component's check rules are `checks`; from v1.0 the
+        // processor stores them under `@checks`, while any bare `checks` entry
+        // is an ordinary custom component property.
+        if (key === checksKey) {
+          const checkProps = this.bindChecks(value, context, cleanups);
+          bound['isValid'] = checkProps.isValid;
+          bound['validationErrors'] = checkProps.validationErrors;
+        }
       }
+    } catch (err) {
+      for (const cleanup of cleanups) {
+        cleanup();
+      }
+      throw err;
     }
 
     if (cleanups.length > 0) {
@@ -220,8 +227,9 @@ export class ComponentBinder {
     const isBoundPath =
       value && typeof value === 'object' && 'path' in value && !('componentId' in value);
 
-    const urlContext = urlContextOfProperty(context, key);
-    if (!urlContext && !['child', 'trigger', 'content', 'children'].includes(key)) {
+    const urlAnnotation = urlContextOfProperty(context, key);
+    const urlContext = urlAnnotation === 'none' ? undefined : urlAnnotation;
+    if (urlAnnotation === undefined && !['child', 'trigger', 'content', 'children'].includes(key)) {
       const nestedSignal = nestedUrls.signalFor(key);
       if (nestedSignal) {
         return {
@@ -274,13 +282,16 @@ export class ComponentBinder {
     context: ComponentContext,
   ) {
     assertAngularSignal(valueSignal);
-    return computed(() => {
-      const url = valueSignal();
-      if (url === undefined || url === null) return url;
-      return typeof url === 'string'
-        ? context.sanitizeUrl(url, urlContext, {propertyName: key})
+    const filter = (value: unknown, propertyName: string): unknown => {
+      if (value === undefined || value === null) return value;
+      if (Array.isArray(value)) {
+        return value.map(item => filter(item, `${propertyName}[]`));
+      }
+      return typeof value === 'string'
+        ? context.sanitizeUrl(value, urlContext, {propertyName})
         : undefined;
-    });
+    };
+    return computed(() => filter(valueSignal(), key));
   }
 
   private createChildListSignal(
@@ -492,7 +503,10 @@ function hasUrlContextInBehavior(node: BehaviorNode | undefined): boolean {
  * host's `UrlSecurityPolicy.urlProperties`, then the schema's mark (see `mediaUrl()`), then the
  * built-in list for the basic catalogs.
  */
-function urlContextOfProperty(context: ComponentContext, key: string): UrlContext | undefined {
+function urlContextOfProperty(
+  context: ComponentContext,
+  key: string,
+): UrlContext | 'none' | undefined {
   const {catalog, type} = context.componentModel;
   if (!catalog) return undefined;
   const lookup = (map: UrlPropertyMap | undefined) => {
@@ -510,7 +524,7 @@ function urlContextOfProperty(context: ComponentContext, key: string): UrlContex
     lookup(context.dataContext.surface?.urlSecurityPolicy?.urlProperties) ??
     schemaContext ??
     lookup(BASIC_CATALOG_URL_PROPERTIES);
-  return annotation === 'none' ? undefined : annotation;
+  return annotation;
 }
 
 function toChild(node: ComponentNode): Child {

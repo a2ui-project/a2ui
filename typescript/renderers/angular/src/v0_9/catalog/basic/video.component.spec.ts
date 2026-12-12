@@ -34,6 +34,7 @@ describe('VideoComponent', () => {
             id: 'mock-catalog',
             components: new Map(),
           },
+          sanitizeUrl: (url: string) => (/^https?:\/\//.test(url) ? url : undefined),
         }),
       },
     };
@@ -86,5 +87,17 @@ describe('VideoComponent', () => {
     fixture.detectChanges();
     const video = fixture.nativeElement.querySelector('video') as HTMLVideoElement;
     expect(video.getAttribute('poster')).toBe('https://example.com/poster.jpg');
+  });
+
+  it('should drop blocked video and poster URLs', () => {
+    setComponentProps(fixture, {
+      url: createBoundProperty('javascript:alert(1)'),
+      posterUrl: createBoundProperty('javascript:alert(2)'),
+      poster: createBoundProperty('data:image/svg+xml,<svg/>'),
+    } as any);
+    fixture.detectChanges();
+    const video = fixture.nativeElement.querySelector('video') as HTMLVideoElement;
+    expect(video.getAttribute('src')).toBeNull();
+    expect(video.getAttribute('poster')).toBeNull();
   });
 });

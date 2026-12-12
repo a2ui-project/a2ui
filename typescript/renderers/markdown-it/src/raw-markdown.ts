@@ -190,7 +190,9 @@ export class MarkdownItRenderer {
   render(
     value: string,
     tagClassMap?: MarkdownRendererTagClassMap,
-    sanitizeUrl: MarkdownUrlSanitizer = baselineSanitizer,
+    sanitizeUrl: MarkdownUrlSanitizer = this.baselinePolicy === BASELINE_POLICY
+      ? baselineSanitizer
+      : (url, context) => this.baselinePolicy.sanitizeUrl(url, context) ?? undefined,
   ) {
     const env: RenderEnv = {tagClassMap, sanitizeUrl, openLinks: []};
     return this.markdownIt.render(value, env);

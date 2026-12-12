@@ -240,8 +240,11 @@ export function registerMarkdownHostRenderer(): () => void {
   }
   setMarkdownRenderer(renderMarkdownHost);
   return () => {
-    if (--hostRendererUsers === 0 && getMarkdownRenderer() === renderMarkdownHost) {
-      setMarkdownRenderer(rendererBeforeHosts);
+    if (--hostRendererUsers === 0) {
+      pendingUrlCheckers.clear();
+      if (getMarkdownRenderer() === renderMarkdownHost) {
+        setMarkdownRenderer(rendererBeforeHosts);
+      }
     }
   };
 }

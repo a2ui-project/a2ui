@@ -113,6 +113,8 @@ describe('0.8 Media Components URL Scheme Validation', () => {
       '/\t/evil.example.com/resource',
       'http:evil.example.com/resource',
       'https:evil.example.com/resource',
+      'data:image/svg+xml,<svg/>',
+      ' https://example.com/resource.png ',
     ];
 
     const imgEl = document.createElement('a2ui-image') as Image;

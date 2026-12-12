@@ -78,10 +78,13 @@ type DynamicSchemaValueToRaw<Input> = Exclude<Input, DataBindingType | FunctionC
  * The resolved value of a property. A property marked as a URL (see `mediaUrl()`) may resolve
  * to `undefined`, since the URL security policy may block its value.
  */
-type ResolvedValue<Input> =
-  undefined extends ResolveA2uiProp<Input>
-    ? DynamicSchemaValueToRaw<Input> | undefined
-    : DynamicSchemaValueToRaw<Input>;
+type ResolvedValue<Input> = 0 extends 1 & Input
+  ? Input
+  : [ResolveA2uiProp<Input>] extends [string | null | undefined]
+    ? ResolveA2uiProp<Input>
+    : undefined extends ResolveA2uiProp<Input>
+      ? DynamicSchemaValueToRaw<Input> | undefined
+      : DynamicSchemaValueToRaw<Input>;
 
 type InferredInterfaceToProps<InferredSchema> = {
   [K in keyof InferredSchema]: K extends 'children'

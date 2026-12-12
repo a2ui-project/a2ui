@@ -278,4 +278,28 @@ describe('createMarkdownRenderer', () => {
     const html = await render('[a](https://example.com)', {tagClassMap: {a: ['link']}});
     assert.match(html, /<a href="https:\/\/example\.com" class="link">a<\/a>/);
   });
+
+  it('allows opted-in allowedMediaDataTypes with and without a sanitizer', async () => {
+    const svg = 'data:image/svg+xml;base64,PHN2Zz4=';
+    const render = createMarkdownRenderer({
+      allowImages: true,
+      allowedMediaDataTypes: ['image/svg+xml'],
+    });
+    const htmlDefault = await render(`![logo](${svg})`);
+    assert.match(htmlDefault, /<img src="data:image\/svg\+xml;base64,PHN2Zz4=" alt="logo">/);
+
+    const htmlWithSanitizer = await render(`![logo](${svg})`, {
+      sanitizeUrl: url => url,
+    });
+    assert.match(htmlWithSanitizer, /<img src="data:image\/svg\+xml;base64,PHN2Zz4=" alt="logo">/);
+  });
+
+  it('re-checks sanitizer output against the baseline policy', async () => {
+    const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
+    const html = await render('[click](https://ok.example) ![pic](https://ok.example/a.png)', {
+      sanitizeUrl: () => 'javascript:alert(1)',
+    });
+    assert.doesNotMatch(html, /<a\b|<img\b|javascript:/);
+    assert.match(html, /<p>click pic<\/p>/);
+  });
 });
