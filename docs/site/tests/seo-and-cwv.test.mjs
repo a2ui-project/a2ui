@@ -477,11 +477,11 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
     assert.equal(extractMetaRefreshTarget(stubHtml), expectedTarget);
   }
 
-  // get-help.astro CWV checks: 16 sized consultant logos, preload="none" videos, preloaded first poster, trailing slash
+  // get-help.astro CWV checks: 18 sized consultant logos, preload="none" videos, preloaded first poster, trailing slash
   const getHelpHtml = fs.readFileSync(path.join(distDir, 'get-help/index.html'), 'utf8');
   const logoTags =
     getHelpHtml.match(/<img\b[^>]*\bclass="[^"]*\bc-agency-logo\b[^"]*"[^>]*>/g) || [];
-  assert.equal(logoTags.length, 16, 'Expected 16 consultant logo <img> tags');
+  assert.equal(logoTags.length, 18, 'Expected 18 consultant logo <img> tags');
   for (const tag of logoTags) {
     assert.match(tag, /\bwidth="\d+"/, `Consultant logo missing width: ${tag}`);
     assert.match(tag, /\bheight="\d+"/, `Consultant logo missing height: ${tag}`);
