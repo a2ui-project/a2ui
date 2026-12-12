@@ -8,7 +8,9 @@ skill does the work this document describes.
 ## Glossary
 
 **A2UI complexity**: in this process, the number of lines of code added to the
-text-only prototype to enable A2UI.
+text-only prototype to enable A2UI: the difference in lines of non-test source
+between the generated example and the `text_only` package in the same
+language, without blank lines, comments, configuration and lockfiles.
 
 ## Deliverables
 

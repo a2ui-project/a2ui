@@ -53,10 +53,12 @@ const argv = process.argv.slice(2);
 const split = argv.indexOf('--');
 const own = split === -1 ? argv : argv.slice(0, split);
 const scenarioArgs = split === -1 ? [] : argv.slice(split + 1);
-// An option with no value after it, or followed by another flag, is unset.
+// An option given without a value is a mistake, not a request for the default.
 const option = name => {
+  if (!own.includes(name)) return null;
   const value = own[own.indexOf(name) + 1];
-  return own.includes(name) && value !== undefined && !value.startsWith('--') ? value : null;
+  if (value === undefined || value.startsWith('--')) throw new Error(USAGE);
+  return value;
 };
 
 const [url, out] = own;
@@ -92,12 +94,20 @@ fs.rmSync(recordDir, {recursive: true, force: true});
 fs.mkdirSync(recordDir, {recursive: true});
 
 const browser = await chromium.launch();
-const context = await browser.newContext({
-  viewport: size,
-  deviceScaleFactor: 1,
-  recordVideo: {dir: recordDir, size},
-});
-const page = await context.newPage();
+let context;
+let page;
+try {
+  context = await browser.newContext({
+    viewport: size,
+    deviceScaleFactor: 1,
+    recordVideo: {dir: recordDir, size},
+  });
+  page = await context.newPage();
+} catch (error) {
+  await browser.close();
+  fs.rmSync(recordDir, {recursive: true, force: true});
+  throw error;
+}
 
 const beat = (ms = 1200) => new Promise(r => setTimeout(r, ms));
 const note = m => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
@@ -174,11 +184,21 @@ try {
   failure = error;
 }
 
-// Keeps the video of a failed run too: it shows where the run stopped.
-const video = await page.video().path();
-await context.close();
-await browser.close();
-fs.renameSync(video, out);
-fs.rmSync(recordDir, {recursive: true, force: true});
-note(`saved ${out}`);
+// Keeps the video of a failed run too: it shows where the run stopped. The
+// browser closes and the recording folder goes whatever fails here, and the
+// scenario's own failure is the one reported.
+let video = null;
+try {
+  video = await page.video()?.path();
+  await context.close();
+} catch (error) {
+  failure ??= error;
+} finally {
+  await browser.close().catch(() => {});
+  if (video && fs.existsSync(video)) {
+    fs.renameSync(video, out);
+    note(`saved ${out}`);
+  }
+  fs.rmSync(recordDir, {recursive: true, force: true});
+}
 if (failure) throw failure;

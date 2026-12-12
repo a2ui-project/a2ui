@@ -24,6 +24,9 @@ From [pkgs/text_only](pkgs/text_only):
 flutter run -d chrome --dart-define=GEMINI_API_KEY=$GEMINI_API_KEY
 ```
 
+A web build made with `--dart-define` holds the API key in plain text. Use it
+locally only: never deploy or commit `build/web`.
+
 On macOS, `flutter run -d macos` also reads `GEMINI_API_KEY` from the
 environment.
 

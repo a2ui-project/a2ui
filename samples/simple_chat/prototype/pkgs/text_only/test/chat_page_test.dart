@@ -12,11 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_ui/shared_ui.dart';
-
 import 'package:text_only/chat_page.dart';
 
 import 'fake_assistant.dart';

@@ -24,7 +24,7 @@ class ChatPage extends StatefulWidget {
   final Assistant assistant;
 
   static const String firstPrompt =
-      "Hi, I am looking for a dishwasher. I am overwhelmed with choices and "
+      'Hi, I am looking for a dishwasher. I am overwhelmed with choices and '
       "don't know where to start.";
 
   @override

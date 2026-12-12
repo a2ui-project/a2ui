@@ -8,6 +8,8 @@ logic behind them.
 - `joinContinuation`: appends a resumed answer to the text it continues.
 - `loadGeminiApiKey`: reads `GEMINI_API_KEY` from `--dart-define`, or from the
   environment outside the browser.
+- `openLink`: opens a web link from a Markdown answer with the platform's
+  default handler, and logs and drops any other link.
 
 ## Components
 

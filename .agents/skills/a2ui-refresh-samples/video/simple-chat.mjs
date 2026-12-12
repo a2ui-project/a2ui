@@ -88,7 +88,9 @@ export default async function simpleChat({
   await beat(2500);
 
   note('sends the default prompt');
-  const seen = new Set(await options());
+  // Options are told apart by position, not by label, so a later turn can
+  // offer "Yes" again. Only the ones after those already seen are new.
+  let seenCount = (await options()).length;
   await press('Send');
   await waitForAnswer();
 
@@ -98,8 +100,10 @@ export default async function simpleChat({
   let pressedAny = false;
   let typedNextToOptions = false;
   for (let turn = 0; turn < 8; turn++) {
-    const offered = (await options()).filter(o => !seen.has(o));
-    offered.forEach(o => seen.add(o));
+    const all = await options();
+    // When the app removes the options of earlier turns, all of them are new.
+    const offered = all.length >= seenCount ? all.slice(seenCount) : all;
+    seenCount = all.length;
     if (offered.some(o => LANDING.test(o))) {
       note(`the assistant recommends, offering ${JSON.stringify(offered)}`);
       break;
@@ -136,12 +140,18 @@ export default async function simpleChat({
     if (rule?.pause) {
       await button('Pause').waitFor({timeout: 30000});
       await beat(2500);
-      note('pauses the answer');
-      await press('Pause');
-      await beat(2000);
-      note(`adds "${rule.pause}" and resumes`);
-      await type(rule.pause);
-      await press('Send and resume');
+      if ((await button('Pause').count()) === 0) {
+        // The answer finished before the pause: the context goes as a message.
+        note(`warning: the answer finished too fast to pause; sends "${rule.pause}"`);
+        await send(rule.pause);
+      } else {
+        note('pauses the answer');
+        await press('Pause');
+        await beat(2000);
+        note(`adds "${rule.pause}" and resumes`);
+        await type(rule.pause);
+        await press('Send and resume');
+      }
     }
     await waitForAnswer();
   }

@@ -40,7 +40,7 @@ in a later commit.
 1. License headers: `scripts/fix_licenses.py` adds the headers that the
    presubmit lint requires, and `--check` lists the files that lack one. It
    needs Python 3.10 or newer.
-2. Formatting: `scripts/fix_format.sh --write`.
+2. Formatting: `scripts/fix_format.sh`, which writes the fixes.
 3. Each Flutter package: `flutter analyze` and `flutter test`.
 
 ## Videos

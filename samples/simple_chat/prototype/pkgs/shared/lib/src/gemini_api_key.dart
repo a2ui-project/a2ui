@@ -21,7 +21,7 @@ import 'package:flutter/foundation.dart';
 ///
 /// Returns an empty string when neither has it.
 String loadGeminiApiKey() {
-  const String defined = String.fromEnvironment('GEMINI_API_KEY');
+  const defined = String.fromEnvironment('GEMINI_API_KEY');
   if (defined.isNotEmpty || kIsWeb) return defined;
   return Platform.environment['GEMINI_API_KEY'] ?? '';
 }

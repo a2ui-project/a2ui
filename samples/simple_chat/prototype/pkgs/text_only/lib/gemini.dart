@@ -91,7 +91,7 @@ class GeminiAssistant implements Assistant {
           if (payload.isEmpty || payload == '[DONE]') continue;
           final json = jsonDecode(payload) as Map<String, Object?>;
           checkFailure(json);
-          for (final part in _parts(json)) {
+          for (final Map<String, Object?> part in _parts(json)) {
             final text = part['text'] as String?;
             if (text == null || text.isEmpty) continue;
             controller.add((text: text, isThought: part['thought'] == true));
@@ -133,11 +133,12 @@ class GeminiAssistant implements Assistant {
   }
 
   static List<Map<String, Object?>> _parts(Map<String, Object?> json) {
-    final candidates = json['candidates'] as List<Object?>? ?? const [];
+    final List<Object?> candidates =
+        json['candidates'] as List<Object?>? ?? const [];
     if (candidates.isEmpty) return const [];
     final candidate = candidates.first as Map<String, Object?>;
     final content = candidate['content'] as Map<String, Object?>?;
-    final parts = content?['parts'] as List<Object?>? ?? const [];
+    final List<Object?> parts = content?['parts'] as List<Object?>? ?? const [];
     return parts.cast<Map<String, Object?>>();
   }
 
@@ -148,7 +149,7 @@ class GeminiAssistant implements Assistant {
   @visibleForTesting
   static List<Map<String, Object?>> contentsOf(List<ChatMessage> history) {
     final List<(Role, String)> turns = [];
-    for (final ChatMessage message in history) {
+    for (final message in history) {
       if (message.text.isEmpty) continue;
       turns.add((message.role, message.text));
       if (message.interrupted) {

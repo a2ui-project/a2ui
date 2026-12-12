@@ -40,7 +40,7 @@ Future<String> loadSystemPrompt() async {
         ..sort();
 
   final List<String> documents = [];
-  for (final path in [
+  for (final String path in [
     _Assets.chatBlueprint,
     _Assets.knowledge,
     ...productsIn(_Assets.landingPages),

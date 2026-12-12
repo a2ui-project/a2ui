@@ -54,7 +54,7 @@ void main() {
   });
 
   test('alternates user and model turns', () {
-    final contents = GeminiAssistant.contentsOf([
+    final List<Map<String, Object?>> contents = GeminiAssistant.contentsOf([
       ChatMessage.user('hi'),
       ChatMessage.model()..text = 'Hello',
       ChatMessage.user('a dishwasher'),
@@ -64,7 +64,7 @@ void main() {
   });
 
   test('asks to continue an answer paused with nothing added', () {
-    final contents = GeminiAssistant.contentsOf([
+    final List<Map<String, Object?>> contents = GeminiAssistant.contentsOf([
       ChatMessage.user('hi'),
       ChatMessage.model()
         ..text = 'Hel'
@@ -76,7 +76,7 @@ void main() {
   });
 
   test('merges added context into one turn after a note', () {
-    final contents = GeminiAssistant.contentsOf([
+    final List<Map<String, Object?>> contents = GeminiAssistant.contentsOf([
       ChatMessage.user('hi'),
       ChatMessage.model()
         ..text = 'Hel'
@@ -93,7 +93,7 @@ void main() {
   });
 
   group('answer', () {
-    final List<ChatMessage> history = [ChatMessage.user('Hi')];
+    final history = <ChatMessage>[ChatMessage.user('Hi')];
 
     GeminiAssistant withResponse(int status, String body) => GeminiAssistant(
       apiKey: 'key',
