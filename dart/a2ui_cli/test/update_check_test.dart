@@ -1,0 +1,527 @@
+// Copyright 2024 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:a2ui_cli/src/update_check.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+typedef _SeenRequest = ({
+  String method,
+  Uri uri,
+  Map<String, List<String>> headers,
+});
+
+/// The JSON body GitHub returns for a list of tag names.
+String _tagList(List<String> tags) => jsonEncode([
+  for (final String tag in tags)
+    {
+      'ref': 'refs/tags/$tag',
+      'node_id': 'REF_$tag',
+      'object': {'sha': '0' * 40, 'type': 'commit'},
+    },
+]);
+
+Future<void> _reply(
+  HttpRequest request, {
+  int status = HttpStatus.ok,
+  required String body,
+}) async {
+  request.response
+    ..statusCode = status
+    ..headers.contentType = ContentType.json
+    ..write(body);
+  await request.response.close();
+}
+
+void main() {
+  group('detectInstallMethod', () {
+    test('a binary compiled with a version define is a release binary', () {
+      expect(
+        detectInstallMethod(
+          isReleaseBinary: true,
+          script: Uri.file('/home/me/.local/bin/a2ui'),
+          resolvedExecutable: '/home/me/.local/bin/a2ui',
+        ),
+        InstallMethod.releaseBinary,
+      );
+    });
+
+    test('a snapshot under global_packages was activated with pub', () {
+      expect(
+        detectInstallMethod(
+          isReleaseBinary: false,
+          script: Uri.file(
+            '/home/me/.pub-cache/global_packages/a2ui_cli/bin/a2ui.dart-3.13.5.snapshot',
+          ),
+          resolvedExecutable: '/opt/dart-sdk/bin/dart',
+        ),
+        InstallMethod.pubGlobalActivate,
+      );
+    });
+
+    test('a hosted app bundle was installed with dart install', () {
+      for (final executable in [
+        '/home/me/.local/state/Dart/install/app-bundles/a2ui_cli/hosted/0.6.0/bundle/bin/a2ui',
+        r'C:\Users\me\AppData\Local\Dart\install\app-bundles\a2ui_cli\hosted\0.6.0\bundle\bin\a2ui.exe',
+      ]) {
+        expect(
+          detectInstallMethod(
+            isReleaseBinary: false,
+            script: Uri.file('/unused'),
+            resolvedExecutable: executable,
+          ),
+          InstallMethod.dartInstall,
+          reason: executable,
+        );
+      }
+    });
+
+    test('a source checkout is unknown', () {
+      expect(
+        detectInstallMethod(
+          isReleaseBinary: false,
+          script: Uri.file('/src/a2ui/dart/a2ui_cli/bin/a2ui.dart'),
+          resolvedExecutable: '/opt/dart-sdk/bin/dart',
+        ),
+        InstallMethod.unknown,
+      );
+    });
+  });
+
+  test('updateCommandFor names the command for each install method', () {
+    const scripts =
+        'https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public';
+    expect(
+      updateCommandFor(InstallMethod.releaseBinary, isWindows: false),
+      'curl -fsSL $scripts/install_cli.sh | sh',
+    );
+    expect(
+      updateCommandFor(InstallMethod.releaseBinary, isWindows: true),
+      'irm $scripts/install_cli.ps1 | iex',
+    );
+    expect(
+      updateCommandFor(InstallMethod.dartInstall, isWindows: false),
+      'dart install a2ui_cli',
+    );
+    expect(
+      updateCommandFor(InstallMethod.pubGlobalActivate, isWindows: true),
+      'dart pub global activate a2ui_cli',
+    );
+    expect(updateCommandFor(InstallMethod.unknown, isWindows: false), isNull);
+  });
+
+  test('updateCommandFor passes a custom install directory to the script', () {
+    const scripts =
+        'https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public';
+    expect(
+      updateCommandFor(
+        InstallMethod.releaseBinary,
+        isWindows: false,
+        installDirectory: "/opt/it's here/bin",
+      ),
+      'curl -fsSL $scripts/install_cli.sh | '
+      r"A2UI_INSTALL_DIR='/opt/it'\''s here/bin' sh",
+    );
+    expect(
+      updateCommandFor(
+        InstallMethod.releaseBinary,
+        isWindows: true,
+        installDirectory: r"D:\Dev Tools\o'brien",
+      ),
+      r"$env:A2UI_INSTALL_DIR = 'D:\Dev Tools\o''brien'; "
+      'irm $scripts/install_cli.ps1 | iex',
+    );
+    expect(
+      updateCommandFor(
+        InstallMethod.dartInstall,
+        isWindows: false,
+        installDirectory: '/opt/bin',
+      ),
+      'dart install a2ui_cli',
+    );
+  });
+
+  group('customInstallDirectory', () {
+    test("is null in the install script's default directory", () {
+      expect(
+        customInstallDirectory('/home/me/.local/bin/a2ui', {
+          'HOME': '/home/me',
+        }, isWindows: false),
+        isNull,
+      );
+      expect(
+        customInstallDirectory('/home/me/bin/a2ui', {
+          'HOME': '/home/me',
+          'XDG_BIN_HOME': '/home/me/bin/',
+        }, isWindows: false),
+        isNull,
+      );
+      expect(
+        customInstallDirectory(
+          r'c:\users\me\appdata\local\programs\a2ui\bin\a2ui.exe',
+          {'LOCALAPPDATA': r'C:\Users\Me\AppData\Local'},
+          isWindows: true,
+        ),
+        isNull,
+      );
+    });
+
+    test('is the directory of the executable anywhere else', () {
+      expect(
+        customInstallDirectory('/opt/tools/a2ui', {
+          'HOME': '/home/me',
+        }, isWindows: false),
+        '/opt/tools',
+      );
+      expect(
+        customInstallDirectory('/home/me/.local/bin/a2ui', {
+          'HOME': '/home/me',
+          'XDG_BIN_HOME': '/home/me/bin',
+        }, isWindows: false),
+        '/home/me/.local/bin',
+      );
+      expect(
+        customInstallDirectory('/opt/tools/a2ui', {}, isWindows: false),
+        '/opt/tools',
+      );
+      expect(
+        customInstallDirectory(r'D:\tools\a2ui.exe', {
+          'LOCALAPPDATA': r'C:\Users\Me\AppData\Local',
+        }, isWindows: true),
+        r'D:\tools',
+      );
+    });
+
+    test('follows links in the default directory', () {
+      final Directory temp = Directory.systemTemp.createTempSync(
+        'a2ui_install_dir_test',
+      );
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final binDirectory = Directory(p.join(temp.path, 'real', '.local', 'bin'))
+        ..createSync(recursive: true);
+      final link = Link(p.join(temp.path, 'home'))
+        ..createSync(p.join(temp.path, 'real'));
+
+      expect(
+        customInstallDirectory(
+          p.join(binDirectory.resolveSymbolicLinksSync(), 'a2ui'),
+          {'HOME': link.path},
+          isWindows: false,
+        ),
+        isNull,
+      );
+    }, skip: Platform.isWindows ? 'needs symbolic links' : null);
+  });
+
+  group('UpdateCheck', () {
+    late Directory home;
+    late HttpServer server;
+    late List<_SeenRequest> seen;
+    late Future<void> Function(HttpRequest request) respond;
+    late DateTime now;
+
+    File stateFile() =>
+        File(p.join(home.path, '.a2ui', 'cache', 'update_check.json'));
+
+    Map<String, Object?> readState() =>
+        jsonDecode(stateFile().readAsStringSync()) as Map<String, Object?>;
+
+    UpdateCheck newCheck({
+      String currentVersion = '0.6.0',
+      InstallMethod installMethod = InstallMethod.releaseBinary,
+      String? installDirectory,
+      Map<String, String>? environment,
+      bool stderrHasTerminal = true,
+      bool isWindows = false,
+      Duration timeout = const Duration(seconds: 10),
+    }) => UpdateCheck(
+      currentVersion: currentVersion,
+      installMethod: installMethod,
+      installDirectory: installDirectory,
+      environment: environment ?? {'HOME': home.path},
+      stderrHasTerminal: stderrHasTerminal,
+      isWindows: isWindows,
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/tags'),
+      timeout: timeout,
+      clock: () => now,
+    );
+
+    Future<String?> run(UpdateCheck check) {
+      check.start();
+      return check.finish();
+    }
+
+    setUp(() async {
+      home = Directory.systemTemp.createTempSync('a2ui_update_check_test');
+      now = DateTime.utc(2026, 12, 10, 12);
+      seen = [];
+      respond = (request) =>
+          _reply(request, body: _tagList(['cli-v0.6.0', 'cli-v0.7.0']));
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((HttpRequest request) async {
+        final headers = <String, List<String>>{};
+        request.headers.forEach((String name, List<String> values) {
+          headers[name] = values;
+        });
+        seen.add((method: request.method, uri: request.uri, headers: headers));
+        await respond(request);
+      });
+    });
+
+    tearDown(() async {
+      await server.close(force: true);
+      home.deleteSync(recursive: true);
+    });
+
+    test('returns a notice when a newer release exists', () async {
+      expect(
+        await run(newCheck()),
+        '\n'
+        'A2UI CLI update available: 0.6.0 \u2192 0.7.0\n'
+        'To update, run:\n'
+        '  curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | sh\n'
+        'To turn off this check, set A2UI_NO_UPDATE_CHECK=1.',
+      );
+      expect(seen, hasLength(1));
+      expect(readState(), {
+        'last_checked': '2026-12-10T12:00:00.000Z',
+        'latest_version': '0.7.0',
+        'last_notified': '2026-12-10T12:00:00.000Z',
+      });
+    });
+
+    test('the request names no version, platform or user', () async {
+      await run(newCheck());
+
+      final _SeenRequest request = seen.single;
+      expect(request.method, 'GET');
+      expect(request.uri.path, '/tags');
+      expect(request.uri.query, isEmpty);
+      expect(request.headers['user-agent'], ['a2ui-cli']);
+      expect(request.headers['accept'], ['application/vnd.github+json']);
+      expect(
+        request.headers.keys.toSet().difference({
+          'user-agent',
+          'accept',
+          'accept-encoding',
+          'content-length',
+          'host',
+        }),
+        isEmpty,
+      );
+    });
+
+    test('names the Windows command and state directory on Windows', () async {
+      final String? notice = await run(
+        newCheck(environment: {'APPDATA': home.path}, isWindows: true),
+      );
+
+      expect(notice, contains('install_cli.ps1 | iex'));
+      expect(
+        File(p.join(home.path, 'a2ui', 'cache', 'update_check.json'))
+            .existsSync(),
+        isTrue,
+      );
+    });
+
+    test('names the install directory of a binary outside the default '
+        'directory', () async {
+      expect(
+        await run(newCheck(installDirectory: '/opt/tools')),
+        contains("install_cli.sh | A2UI_INSTALL_DIR='/opt/tools' sh\n"),
+      );
+    });
+
+    test('picks the highest release among the refs', () async {
+      respond = (request) => _reply(
+        request,
+        body: jsonEncode([
+          ...jsonDecode(
+            _tagList([
+              'cli-v0.9.0',
+              'cli-v0.10.0',
+              'cli-v0.11.0-rc.1',
+              'cli-vnext',
+              'v9.9.9',
+            ]),
+          ) as List<Object?>,
+          'not an object',
+          {'ref': 7},
+        ]),
+      );
+
+      expect(await run(newCheck()), contains('0.6.0 \u2192 0.10.0\n'));
+    });
+
+    test('returns nothing when no release is newer', () async {
+      expect(await run(newCheck(currentVersion: '0.7.0')), isNull);
+      expect(seen, hasLength(1));
+      expect(readState(), {
+        'last_checked': '2026-12-10T12:00:00.000Z',
+        'latest_version': '0.7.0',
+      });
+    });
+
+    test('asks and notifies at most once a day', () async {
+      expect(await run(newCheck()), isNotNull);
+
+      now = now.add(const Duration(hours: 23, minutes: 59));
+      expect(await run(newCheck()), isNull);
+      expect(seen, hasLength(1));
+
+      now = now.add(const Duration(minutes: 1));
+      expect(await run(newCheck()), isNotNull);
+      expect(seen, hasLength(2));
+    });
+
+    test('repeats the notice from the saved release when a later request '
+        'fails', () async {
+      expect(await run(newCheck()), isNotNull);
+
+      now = now.add(const Duration(days: 1));
+      respond = (request) => _reply(
+        request,
+        status: HttpStatus.internalServerError,
+        body: _tagList(['cli-v0.9.0']),
+      );
+      expect(await run(newCheck()), contains('0.6.0 \u2192 0.7.0\n'));
+      expect(seen, hasLength(2));
+    });
+
+    test('does not repeat a failed request within a day', () async {
+      respond = (request) => _reply(
+        request,
+        status: HttpStatus.forbidden,
+        body: '{"message":"API rate limit exceeded"}',
+      );
+      expect(await run(newCheck()), isNull);
+
+      now = now.add(const Duration(hours: 1));
+      expect(await run(newCheck()), isNull);
+      expect(seen, hasLength(1));
+    });
+
+    test('gives up when the server does not answer in time', () async {
+      respond = (request) => Completer<void>().future;
+
+      final Future<String?> result = run(
+        newCheck(timeout: const Duration(milliseconds: 200)),
+      );
+
+      expect(await result.timeout(const Duration(seconds: 10)), isNull);
+      expect(seen, hasLength(1));
+    });
+
+    test('ignores a response that is not a tag list', () async {
+      for (final body in ['not json', '{"message":"nope"}', '[1, "x"]']) {
+        respond = (request) => _reply(request, body: body);
+        expect(await run(newCheck()), isNull, reason: body);
+        now = now.add(const Duration(days: 1));
+      }
+      expect(seen, hasLength(3));
+    });
+
+    test('asks again when the saved time is in the future', () async {
+      stateFile()
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('{"last_checked":"2030-01-01T00:00:00.000Z"}');
+
+      expect(await run(newCheck()), isNotNull);
+      expect(seen, hasLength(1));
+    });
+
+    test('treats an unreadable state file as no state', () async {
+      stateFile()
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('{{{');
+
+      expect(await run(newCheck()), isNotNull);
+      expect(seen, hasLength(1));
+    });
+
+    test('sends nothing when the state file cannot be written', () async {
+      // A file where the cache directory should be makes every write fail.
+      File(p.join(home.path, '.a2ui', 'cache')).createSync(recursive: true);
+
+      final UpdateCheck check = newCheck();
+      expect(check.isEnabled, isTrue);
+      expect(await run(check), isNull);
+      expect(seen, isEmpty);
+    });
+
+    test('finish returns nothing when start was not called', () async {
+      expect(await newCheck().finish(), isNull);
+      expect(seen, isEmpty);
+    });
+
+    group('is off and sends nothing', () {
+      Future<void> expectOff(UpdateCheck check) async {
+        expect(check.isEnabled, isFalse);
+        expect(await run(check), isNull);
+        expect(seen, isEmpty);
+        expect(Directory(p.join(home.path, '.a2ui')).existsSync(), isFalse);
+      }
+
+      test('when A2UI_NO_UPDATE_CHECK is set', () async {
+        await expectOff(
+          newCheck(
+            environment: {'HOME': home.path, 'A2UI_NO_UPDATE_CHECK': '1'},
+          ),
+        );
+      });
+
+      test('when CI is set', () async {
+        await expectOff(
+          newCheck(environment: {'HOME': home.path, 'CI': 'true'}),
+        );
+      });
+
+      test('when standard error is not a terminal', () async {
+        await expectOff(newCheck(stderrHasTerminal: false));
+      });
+
+      test('when the install method is unknown', () async {
+        await expectOff(newCheck(installMethod: InstallMethod.unknown));
+      });
+
+      test('when the running version is a pre-release', () async {
+        await expectOff(newCheck(currentVersion: '0.7.0-dev.1'));
+      });
+
+      test('when the home directory is unset or missing', () async {
+        await expectOff(newCheck(environment: {}));
+        await expectOff(
+          newCheck(environment: {'HOME': p.join(home.path, 'missing')}),
+        );
+      });
+    });
+
+    test('stays on when the variables are set to 0 or false', () {
+      expect(
+        newCheck(
+          environment: {
+            'HOME': home.path,
+            'A2UI_NO_UPDATE_CHECK': '0',
+            'CI': 'false',
+          },
+        ).isEnabled,
+        isTrue,
+      );
+    });
+  });
+}
