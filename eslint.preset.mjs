@@ -91,7 +91,9 @@ export default [
       '**/.angular/**',
       '.wireit/**',
       '**/*.d.ts',
-      '**/generated/**',
+      // ANTLR output only. Sample apps under a "generated" directory are
+      // hand-written and are linted like any other source.
+      '**/inference-formats/express/generated/**',
       '**/generated.ts',
     ],
   },

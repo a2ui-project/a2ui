@@ -50,7 +50,11 @@ IGNORE_PATTERNS = [
     "**/.playwright/**",
     "**/next-env.d.ts",
     "**/.dart_tool/**",
-    "**/generated/**",
+    # Only the ANTLR output is excluded. It is not hand-edited and carries no
+    # license header. Sample apps that happen to live under a directory named
+    # "generated" are hand-written and are checked like any other source.
+    "**/inference_formats/express/generated/**",
+    "**/inference-formats/express/generated/**",
     "**/third_party/**",
     "eval/bin/transcrypt",
     "eval/datasets/*.yaml",
