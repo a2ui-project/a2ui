@@ -18,7 +18,7 @@ A [decision model](/concepts/glossary/#decision-model) answers a batch of typed 
 
 ## The five decisions
 
-Each decision is optional and independent, and each has its own class in the package. Delegate only the decisions your use case needs. The strategies stack: each one you add takes one more decision from the LLM, in any combination. Fallback is built into the package: when the decision model is not confident, the turn can fall back to Express, where the LLM writes the layout as it does without a decision model (see [When the decision model is not sure](#when-the-decision-model-is-not-sure)). `DecisionFormat` composes the strategies too, but it does not run all of them: by default it asks no pruning questions, does not act on the gate, and takes one path per turn. If none of them fits, you can still [ask your own questions](#ask-a-question) with `ask()`.
+Each decision is optional and independent, and each has its own class in the package. Delegate only the decisions your use case needs: the strategies stack in any combination, and each one you add takes one more decision from the LLM. When the decision model is not confident, the turn can fall back to Express, where the LLM writes the layout as it does without a decision model.
 
 | Decision            | The question                                             | SDK class                                  | What changes                                                                                          |
 | :------------------ | :------------------------------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
@@ -45,6 +45,18 @@ What each step of the diagram means:
 
 Each decision is optional. The steps stack them in order to show the full picture, but you can delegate any one of them on its own. At every step, a turn the decision model is not sure about can fall back to Express.
 
+## Choose a strategy
+
+Start from the situation you are in. Each strategy works on its own, and you can combine them.
+
+| Your situation                                                                                | Strategy                                                               | Section                                                                                       |
+| :-------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| The LLM writes screens, and you want it to skip turns that need none or read fewer components | `DecisionCascadeRouter`                                                | [Route turns with DecisionCascadeRouter](#route-turns-with-decisioncascaderouter)             |
+| You have screen layouts you want reused instead of rewritten each turn                        | `DecisionFormat` (template selection, optional components and binding) | [Compose strategies with DecisionFormat](#compose-strategies-with-decisionformat)             |
+| Your agent answers only in plain text, and you want cards next to its replies                 | `ProseSurfaceUpgrader`                                                 | [Add cards to a plain-text agent](#add-cards-to-a-plain-text-agent-with-prosesurfaceupgrader) |
+| A form needs a check that takes judgment, such as "is this agenda about the launch?"          | A decision predicate                                                   | [Check form input with a decision predicate](#check-form-input-with-a-decision-predicate)     |
+| None of these: you want to ask your own questions                                             | `ask()`                                                                | [Connect a decision model](#connect-a-decision-model)                                         |
+
 ## Install
 
 #### Python
@@ -52,6 +64,8 @@ Each decision is optional. The steps stack them in order to show the full pictur
 ```bash
 pip install a2ui-agent-experimental
 ```
+
+The package depends only on `a2ui-core` and `a2ui-agent-sdk`. Its entry points emit a `UserWarning` when used. Set `A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS=1` to silence it.
 
 #### TypeScript
 
@@ -61,13 +75,13 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-The package depends only on `a2ui-core` and `a2ui-agent-sdk`. Its entry points emit a `UserWarning` when used. Set `A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS=1` to silence it.
+## Connect a decision model
 
-## Ask a question
-
-`ask()` sends one batch of questions and returns one answer per question. `MockDecisionModel` runs offline on a keyword heuristic, which is enough to wire your code and tests.
+Every strategy needs a decision model: something that takes a batch of questions and returns a probability for each possible answer. The examples on this page run offline on a mock decision model. To use a real one, you write a small function that sends each batch to your decision model service. Both are shown below, each asking two questions in one call.
 
 #### Python
+
+`ask()` sends one batch and returns one answer per question. `MockDecisionModel` answers on a keyword heuristic, which is enough to wire your code and tests:
 
 ```python
 import asyncio
@@ -95,7 +109,60 @@ needs_screen: 0.5
 card: ('order_details', 0.9482491478153083)
 ```
 
-The mock has no opinion on the yes-or-no question, which is why it reports 0.5. A real decision model returns a calibrated probability for every answer.
+The mock has no opinion on the yes-or-no question, which is why it reports 0.5.
+
+A real decision model is any async callable that takes a `DecisionBatch` and returns one `DecisionAnswer` per question. The package ships no network client, so you write the call to your model service. For each question, send its `prompt` and its `candidates()` (`yes` and `no` for a yes-or-no question, the options plus `none` for a choice), then wrap the probabilities you get back with `answer_from_distribution()`, which normalizes them for each question kind:
+
+```python
+import asyncio
+from collections.abc import Sequence
+
+from a2ui.experimental.decision import (
+    DecisionAnswer,
+    DecisionBatch,
+    DecisionDistribution,
+    answer_from_distribution,
+    ask,
+    choice,
+    yes_no,
+)
+
+async def score_candidates(
+    request: str | None, prompt: str, candidates: Sequence[str]
+) -> dict[str, float]:
+    # Replace this with a call to your decision model service.
+    return {candidate: 1 / len(candidates) for candidate in candidates}
+
+async def my_decision_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+    scores = await asyncio.gather(
+        *(score_candidates(batch.state, q.prompt, q.candidates()) for q in batch.questions)
+    )
+    return [
+        answer_from_distribution(question, DecisionDistribution(probabilities))
+        for question, probabilities in zip(batch.questions, scores)
+    ]
+
+async def main() -> None:
+    answers = await ask(
+        my_decision_model,
+        "Where is my order A-1042?",
+        needs_screen=yes_no("Does this request need a screen?"),
+        card=choice("Which card fits the request?", ["order_details", "refund_form"]),
+    )
+    print("needs_screen:", answers["needs_screen"].yes)
+    print("card:", answers["card"].top())
+
+asyncio.run(main())
+```
+
+```text title="Output"
+needs_screen: 0.5
+card: ('order_details', 0.3333333333333333)
+```
+
+The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`. Pass `my_decision_model` anywhere this page passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question.
+
+The A2UI repository has HTTP adapters for Google's `gemini-decision-1` and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service.
 
 #### TypeScript
 
@@ -107,7 +174,7 @@ Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-exp
 
 ## Route turns with DecisionCascadeRouter
 
-`DecisionCascadeRouter` asks one batch before the LLM runs: a gate question (`gate:needs_ui`), a tier question (`route:tier`), a `route:template` question when you register templates, and one `prune:*` question per component.
+The router runs before the LLM and asks one batch of questions: does this turn need a screen, which tier fits it, which registered template fits it (when you register templates), and which components it needs. It returns the tier and the catalogs to prompt with. The LLM still writes the screen in Express, with less to read. On a text-only turn it reads no catalog at all. If no template is a confident match, the router returns a catalog tier instead, so the LLM writes the layout as it would without a decision model.
 
 #### Python
 
@@ -133,7 +200,12 @@ asyncio.run(main())
 pruned_catalog 20
 ```
 
-For the Basic catalog this batch has 20 questions (one gate, one tier and 18 pruning questions; this example registers no templates) and goes out in one call.
+For the Basic catalog this batch has 20 questions (`gate:needs_ui`, `route:tier` and 18 `prune:*` questions; this example registers no templates, so there is no `route:template` question) and goes out in one call.
+
+- `decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with.
+- If no template reaches `template_min_confidence` (0.70 by default), the router returns the next-ranked catalog tier.
+- Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session.
+- To skip pruning, for example with a small catalog, set `config=CascadeConfig(max_questions=...)` below the batch size. The router leaves out the `prune:*` questions and returns `full_catalog` instead of `pruned_catalog`.
 
 #### TypeScript
 
@@ -143,11 +215,11 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-`decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with. If no template reaches `template_min_confidence` (0.70 by default), the router returns the next-ranked catalog tier instead, so the LLM writes Express for that turn. Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session. To skip pruning, for example with a small catalog, set `config=CascadeConfig(max_questions=...)` below the batch size: the router leaves out the `prune:*` questions and returns `full_catalog` instead of `pruned_catalog`.
-
 ## Compose strategies with DecisionFormat
 
-`DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM writes a `DecisionBlock`: what to show and what the user can do, with no component names. The decision model then picks a layout and binds the values.
+`DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM no longer writes components. It writes a small JSON block, the `DecisionBlock`, with what to show and what the user can do. The decision model then picks a template, decides its optional components and binds the values. The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
+
+It does not run every strategy on every turn. It asks no pruning questions by default, because the LLM reads no catalog, and it does not act on the gate, because the LLM already chose to write a block. Each turn takes one path, described in [When the decision model is not sure](#when-the-decision-model-is-not-sure).
 
 #### Python
 
@@ -199,6 +271,16 @@ message: updateDataModel
 
 That block took two decision calls.
 
+- `BASIC_CATALOG_PRESET` supplies layouts for the [Basic catalog](/specification/v1.0-basic-catalog-implementation-guide/). For your own catalog, pass your own `presets`, `templates` or `macros`. Without any, `DecisionFormat` binds the payload directly onto catalog components.
+- `default_cascade_config()` sets `max_questions=2` and `needs_ui_threshold=0.0`. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
+- `SynthesisResult.tier` reports which path a turn took. Switch paths off in `DecisionFormatConfig` with `enable_direct_catalog_binding`, `enable_cache` and `fallback_to_express`, and set the thresholds there too.
+- For the Express fallback, the block carries a `fallbackDsl` field (compiled because `fallback_to_express` is on by default), or you pass `fallback_fn`. The default prompt rules do not ask the LLM for `fallbackDsl`, so add it to your prompt if you want that path. With neither, a turn whose template the decision model is not sure about still renders the closest template and sets `SynthesisResult.degraded`.
+
+> **Note**
+  `A2uiRequestProcessor.parse_response()` calls the parser synchronously, which raises
+  `RuntimeError` inside a running event loop such as ADK, A2A or FastAPI. In those, take the parser
+  from `fmt.create_parser()` and await `parse_response_async()` as shown above.
+
 #### TypeScript
 
 Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
@@ -207,26 +289,15 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-`DecisionFormat` does not run every strategy on every turn:
+### When the decision model is not sure
 
-- It asks no pruning questions by default, because the LLM reads no catalog, and it does not act on the gate, because the LLM already chose to write a block. `default_cascade_config()` sets `max_questions=2` and `needs_ui_threshold=0.0`. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
-- Each turn takes one path, reported in `SynthesisResult.tier`: a template with its optional components, direct binding onto catalog components, the cached layout, or a fallback.
-- You can switch paths off in `DecisionFormatConfig` with `enable_direct_catalog_binding`, `enable_cache` and `fallback_to_express`.
+For each `DecisionBlock`, `DecisionFormat` tries a fixed sequence of paths and stops at the first one that produces a surface:
 
-The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
-
-`BASIC_CATALOG_PRESET` supplies layouts for the [Basic catalog](/specification/v1.0-basic-catalog-implementation-guide/). For your own catalog, pass your own `presets`, `templates` or `macros`. Without any, `DecisionFormat` binds the payload directly onto catalog components.
-
-> **Note**
-  `A2uiRequestProcessor.parse_response()` calls the parser synchronously, which raises
-  `RuntimeError` inside a running event loop such as ADK, A2A or FastAPI. In those, take the parser
-  from `fmt.create_parser()` and await `parse_response_async()` as shown above.
-
-## When the decision model is not sure
-
-For each `DecisionBlock`, `DecisionFormat` tries a fixed sequence of paths and stops at the first one that produces a surface. A block that sets `delete` removes the surface. A block whose payload has the same shape as the previous turn's reuses the cached layout and sends only the data. Otherwise the first decision call routes the turn and picks a template. If a preset or template wins, a second call answers its gates, variants and slot bindings together. If none fits, the payload is bound directly onto catalog components, and if that fails too, the turn falls back to Express or to your own generator.
-
-The Express fallback runs when the block carries a `fallbackDsl` field with an Express snippet (`fallback_to_express` is on by default) or when you pass `fallback_fn`. The default prompt rules do not ask the LLM for `fallbackDsl`, so add it to your prompt if you want that path. With neither, a turn whose template the decision model is not sure about still renders the closest template and sets `SynthesisResult.degraded`.
+1. A block that sets `delete` removes the surface.
+2. A block whose payload has the same shape as the previous turn's reuses the cached layout and sends only the data.
+3. The first decision call routes the turn and picks a template. If a preset or template wins, a second call answers its optional components and slot bindings together.
+4. If no template fits, the payload is bound directly onto catalog components.
+5. If that fails too, the turn falls back to Express, or to a generator you supply.
 
 ```mermaid
 sequenceDiagram
@@ -250,101 +321,102 @@ sequenceDiagram
     Agent->>Renderer: Standard A2UI v1.0 messages
 ```
 
-Every answer carries a probability, and you set the thresholds in `DecisionFormatConfig`. `SynthesisResult.tier` reports which path ran:
+Every answer carries a probability, and each path has a threshold. The result reports which path ran:
 
-| Tier value                                         | What ran                                                             |
-| :------------------------------------------------- | :------------------------------------------------------------------- |
-| `template`                                         | A preset or template was selected and bound.                         |
-| `direct_binding`                                   | The payload was bound directly onto catalog components.              |
-| `fallback_dsl`                                     | The block's `fallback_dsl` was compiled with Express.                |
-| `fallback_full_catalog`, `fallback_pruned_catalog` | Your `fallback_fn` generated the screen, usually by calling the LLM. |
-| `cached`                                           | The payload had the same shape as before, so only the data was sent. |
-| `delete`                                           | The block removed the surface.                                       |
+| Path                                               | What ran                                                              |
+| :------------------------------------------------- | :-------------------------------------------------------------------- |
+| `template`                                         | A preset or template was selected and bound.                          |
+| `direct_binding`                                   | The payload was bound directly onto catalog components.               |
+| `fallback_dsl`                                     | The block's `fallbackDsl` Express snippet was compiled.               |
+| `fallback_full_catalog`, `fallback_pruned_catalog` | Your fallback generator wrote the screen, usually by calling the LLM. |
+| `cached`                                           | The payload had the same shape as before, so only the data was sent.  |
+| `delete`                                           | The block removed the surface.                                        |
 
-A turn that falls back costs what it costs with Express today. The decision path does not have to cover every request to be worth adding.
+A turn that falls back costs the same as an Express turn. The decision path does not have to cover every request to be worth adding.
 
-## The prose and rpc strategies
+## Add cards to a plain-text agent with ProseSurfaceUpgrader
 
-Two more strategies in the package, `prose` and `rpc`, do not replace a decision inside the generation.
+The upgrader runs after an agent that only writes plain text has replied, so the agent's prompt does not change. One decision call asks two questions: does the reply hold concrete record values (`gate:has_structured_content`), and which registered card template fits (`select:template`)? An extractor then copies each field the template needs out of the reply. If any check fails, the upgrader abstains and the user sees the text alone. It never invents a value: every required field must appear in the reply.
 
-### Upgrade a plain-text reply with ProseSurfaceUpgrader
-
-`ProseSurfaceUpgrader` runs after a plain-text agent has replied, so the agent's prompt does not change. One decision batch asks `gate:has_structured_content` and `select:template`. A `FieldExtractor` then fills each `TypedFieldSpec` of the chosen `ProseTemplateSpec` from the reply. If any check fails, `upgrade()` abstains and the user sees the text alone. The diagram below shows the three outcomes of `upgrade()`; the probabilities are illustrative, and the reasons are the ones the package returns. See the [Card Dealer sample](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer).
+The diagram shows the three outcomes. The probabilities are illustrative; the reasons are the ones the package returns.
 
 What each outcome in the diagram means:
 
-- **Surface created:** `gate:has_structured_content` passes and `select:template` picks `order_details`. The extractor finds `/orderId`, `/status` and `/estimatedDelivery` in the reply. `upgrade()` returns `createSurface` and `updateDataModel`, and the user sees a card under the text.
-- **Abstained at the gate:** the reply is general guidance with no record values. The gate answer is below `gate_threshold`, so `upgrade()` abstains with the reason `structured-content gate 0.040 below gate_threshold 0.500`. The extractor never runs.
-- **Abstained on a missing field:** both questions pass, but the reply never gives the order number, which the template requires. `upgrade()` abstains with `missing field '/orderId'` instead of inventing a value.
-
-In every case the text reply reaches the user unchanged. The card is added only when every check passes.
-
-### Validate form input over RPC with build_predicate_agent_functions
-
-`build_predicate_agent_functions` turns each `NamedPredicateSpec` into an `AgentFunction` that a form can call from [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server, the renderer sends only the value, and a `SessionRateLimiter` caps calls per session. The function's schema accepts only a string `value`, so if you validate a surface whose check binds `{"@path": ...}`, declare the function with a schema that also accepts a path, as the Typeahead sample does. The diagram below shows the `callAgentFunction` and `agentFunctionResponse` messages for each of the three responses. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
-
-What each response in the diagram means:
-
-- **`value: true`:** the renderer sends `callAgentFunction` for `agenda_on_topic` with the field's value. The agent checks the length and the session's rate limit, asks `predicate:agenda_on_topic`, and replies with `agentFunctionResponse` carrying `value: true`. The check passes.
-- **`value: false`:** the same call for an off-topic agenda gets `value: false`. The field shows the check's message, and a button with the same check is disabled.
-- **`RATE_LIMITED` error:** the session has made more calls than the limit allows (10 per minute by default), so `SessionRateLimiter` refuses the call before the decision model runs, and the reply carries an error with the code `RATE_LIMITED`.
-
-The question itself never leaves the server: the renderer only ever sends the value and gets back true, false or an error.
-
-## Connect your own decision model
-
-A decision model is any async callable that takes a `DecisionBatch` and returns one `DecisionAnswer` per question. The package ships no network client, so you write the call to your model service. For each question, send its `prompt` and its `candidates()` (`yes` and `no` for a yes-or-no question, the options plus `none` for a choice), then wrap the probabilities you get back with `answer_from_distribution()`, which normalizes them for each question kind.
+- **Surface created:** both questions pass and the template is `order_details`. The extractor finds `/orderId`, `/status` and `/estimatedDelivery` in the reply. The result holds `createSurface` and `updateDataModel` messages, and the user sees a card under the text.
+- **Abstained at the gate:** the reply is general guidance with no record values. The gate answer is below the threshold, so the upgrader abstains with the reason `structured-content gate 0.040 below gate_threshold 0.500`. The extractor never runs.
+- **Abstained on a missing field:** both questions pass, but the reply never gives the order number, which the template requires. The upgrader abstains with `missing field '/orderId'`.
 
 #### Python
 
+Register a `ProseTemplateSpec` for each card: an Express surface plus a `TypedFieldSpec` for each value it shows. Then pass each reply to `upgrade()`:
+
 ```python
 import asyncio
-from collections.abc import Sequence
 
-from a2ui.experimental.decision import (
-    DecisionAnswer,
-    DecisionBatch,
-    DecisionDistribution,
-    answer_from_distribution,
-    ask,
-    choice,
-    yes_no,
+from a2ui.agent import to_message_dicts
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.experimental.decision import ExpressSurfaceSpec, MockDecisionModel
+from a2ui.experimental.decision.prose import (
+    DeterministicMockExtractor,
+    FieldType,
+    ProseSurfaceUpgrader,
+    ProseTemplateSpec,
+    TypedFieldSpec,
 )
 
-async def score_candidates(
-    request: str | None, prompt: str, candidates: Sequence[str]
-) -> dict[str, float]:
-    # Replace this with a call to your decision model service.
-    return {candidate: 1 / len(candidates) for candidate in candidates}
-
-async def my_decision_model(batch: DecisionBatch) -> list[DecisionAnswer]:
-    scores = await asyncio.gather(
-        *(score_candidates(batch.state, q.prompt, q.candidates()) for q in batch.questions)
-    )
-    return [
-        answer_from_distribution(question, DecisionDistribution(probabilities))
-        for question, probabilities in zip(batch.questions, scores)
-    ]
+ORDER_CARD = ProseTemplateSpec(
+    id="order_details",
+    description="The status of one order: its number, status and delivery date.",
+    surface=ExpressSurfaceSpec(
+        id="order_details",
+        description="Order status card",
+        dsl="root = Card(Column([Text($/orderId), Text($/status), Text($/estimatedDelivery)]))",
+    ),
+    fields=(
+        TypedFieldSpec("/orderId", FieldType.TEXT, "The order number"),
+        TypedFieldSpec("/status", FieldType.TEXT, "The order status"),
+        TypedFieldSpec("/estimatedDelivery", FieldType.TEXT, "The delivery date"),
+    ),
+)
 
 async def main() -> None:
-    answers = await ask(
-        my_decision_model,
-        "Where is my order A-1042?",
-        needs_screen=yes_no("Does this request need a screen?"),
-        card=choice("Which card fits the request?", ["order_details", "refund_form"]),
+    upgrader = ProseSurfaceUpgrader(
+        # Replace both mocks with your decision model and field extractor.
+        MockDecisionModel(
+            scripted_answers={
+                "gate:has_structured_content": 0.93,
+                "select:template": ("order_details", 0.88),
+            }
+        ),
+        DeterministicMockExtractor(
+            {"/orderId": "A-1042", "/status": "shipped", "/estimatedDelivery": "Dec 14"}
+        ),
+        transport_catalogs=[BasicCatalog("v1.0")],
+        templates=[ORDER_CARD],
     )
-    print("needs_screen:", answers["needs_screen"].yes)
-    print("card:", answers["card"].top())
+    # The plain-text reply your agent already sends.
+    reply = "Your order A-1042 shipped on Dec 9 and should arrive on Dec 14."
+    result = await upgrader.upgrade(reply, surface_id="order")
+    print("abstained:", result.abstained)
+    print("template:", result.template_id)
+    print("data:", dict(result.extracted_data))
+    for message in to_message_dicts(result.messages):
+        print("message:", next(k for k in message if k != "version"))
 
 asyncio.run(main())
 ```
 
 ```text title="Output"
-needs_screen: 0.5
-card: ('order_details', 0.3333333333333333)
+abstained: False
+template: order_details
+data: {'orderId': 'A-1042', 'status': 'shipped', 'estimatedDelivery': 'Dec 14'}
+message: createSurface
+message: updateDataModel
 ```
 
-The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`.
+- Send `result.messages` to the renderer next to the text reply. When `result.abstained` is true, `result.reason` says which check stopped it, and there are no messages.
+- For a real extractor, `StructuredOutputExtractor` wraps any async structured-output call `(prompt, response_schema, timeout_seconds) -> dict`, so you can use the LLM client you already have.
+- `gate_threshold` (0.5) and `min_template_confidence` (0.65) are constructor arguments. `ExtractionThresholds` sets how confident and grounded each field must be.
 
 #### TypeScript
 
@@ -354,9 +426,142 @@ Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-age
 
 Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
-Pass `my_decision_model` anywhere this guide passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question: the latency figures below are per batch.
+See it running in the [Card Dealer sample](#card-dealer-add-cards-to-a-plain-text-agent).
 
-The A2UI repository has HTTP adapters for Google's `gemini-decision-1` and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service.
+## Check form input with a decision predicate
+
+Some form checks need judgment, such as "is this meeting agenda about the product launch?" A decision predicate answers one such yes-or-no question on the agent. The component declares a [check](/concepts/actions-and-functions/) that calls a function by name. The renderer has no local implementation, so it sends a `callAgentFunction` message with the field's value, and the agent answers with `agentFunctionResponse`: `true`, `false` or an error. The question text stays on your server, and a per-session rate limit stops a busy form from running up your model bill.
+
+The diagram shows the three possible responses. The probabilities are illustrative; the message shapes, error codes and texts are the protocol's and the package's own.
+
+What each response in the diagram means:
+
+- **`value: true`:** the renderer sends `callAgentFunction` for `agenda_on_topic` with the field's value. The agent checks the length and the session's rate limit, asks `predicate:agenda_on_topic`, and replies with `value: true`. The check passes.
+- **`value: false`:** the same call for an off-topic agenda gets `value: false`. The field shows the check's message, and a button with the same check is disabled.
+- **`RATE_LIMITED` error:** the session has made more calls than the limit allows (10 per minute by default), so the agent refuses the call before the decision model runs.
+
+#### Python
+
+Describe each predicate with a `NamedPredicateSpec`, turn the specs into agent functions with `build_predicate_agent_functions`, attach them to your catalog, and serve calls through `RendererToAgentMessageProcessor`:
+
+```python
+import asyncio
+import json
+
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.experimental.decision import MockDecisionModel
+from a2ui.experimental.decision.rpc import (
+    NamedPredicateSpec,
+    SessionRateLimiter,
+    build_predicate_agent_functions,
+)
+from a2ui.rpc import RendererToAgentMessageProcessor
+
+AGENDA_ON_TOPIC = NamedPredicateSpec(
+    name="agenda_on_topic",
+    question_prompt="Is this meeting agenda about the product launch?",
+)
+rate_limiter = SessionRateLimiter()  # Share one limiter across requests.
+
+async def main() -> None:
+    functions = build_predicate_agent_functions(
+        # Replace the mock with your decision model.
+        MockDecisionModel(scripted_answers={"predicate:agenda_on_topic": 0.91}),
+        [AGENDA_ON_TOPIC],
+        session_id="session-123",  # The verified session of this request.
+        rate_limiter=rate_limiter,
+    )
+    catalog = BasicCatalog("v1.0").copy_with(agent_functions=functions)
+    processor = RendererToAgentMessageProcessor([catalog])
+
+    # What the renderer sends when the field's check runs.
+    message = {
+        "version": "1.0",
+        "callAgentFunction": {
+            "surfaceId": "meeting",
+            "functionCallId": "chk_7",
+            "callFunction": {
+                "@call": "agenda_on_topic",
+                "catalogId": catalog.catalog_id,
+                "args": {"value": "Launch review: timeline, owners, go or no-go"},
+            },
+        },
+    }
+    result = await processor.process_message(message)
+    for reply in result.replies:
+        print(json.dumps(reply.model_dump(by_alias=True, exclude_unset=True)))
+
+asyncio.run(main())
+```
+
+```text title="Output"
+{"version": "1.0", "agentFunctionResponse": {"functionCallId": "chk_7", "value": true}}
+```
+
+- The answer is `true` when P(yes) is at least 0.5.
+- Key the rate limiter on the verified session of the request, never on a `surfaceId` from the renderer. `SessionRateLimiter` allows 10 calls per 60 seconds by default. A refused call returns the error code `RATE_LIMITED`, and a decision model failure returns `EXECUTION_ERROR` with a fixed message, so no details leak.
+- The function's schema accepts only a string `value`. If a surface you validate binds the check's argument with `{"@path": ...}`, declare the function with a schema that also accepts a path, as the Typeahead sample does.
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+See it running in the [Typeahead sample](#typeahead-build-a-screen-while-the-user-types).
+
+## Samples
+
+Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. The recordings below were captured on `gemini-decision-1`. The trace panel on the right of each recording lists every decision call with its question id and probability.
+
+### Typeahead: build a screen while the user types
+
+[Typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) assembles a meeting card from what the user types, with no LLM call until it needs the Express fallback. It combines `DecisionCascadeRouter`, `ToolPointerBinder`, `GatedTemplateEvaluator` a decision predicate, and the Express fallback.
+
+What happens in the recording:
+
+1. **`Schedule a meeting`:** the router answers `gate:needs_ui` yes and `route:template` with the `meeting` template, so the card appears with empty fields.
+2. **`…with Priya Tuesday at 3pm for 30 min on video`:** the template is locked, so later keystrokes skip the router. `ToolPointerBinder` fills each slot (`bind:…:who`, `…:day`, `…:time`, `…:length`) and `GatedTemplateEvaluator` answers `gate:video_row` yes, which shows the video row.
+3. **Agenda `Team offsite ideas`, then `Launch checklist review`:** the `TextField` check calls `agenda_on_topic` on the server. The first agenda gets `false` and keeps **Send invite** disabled. The second gets `true` and enables it.
+4. **`What is the baggage fee?`:** the router answers `gate:needs_ui` no. The card is removed and the reply stays text.
+5. **`Split a $120 dinner bill between 4 friends`:** no template fits, so the router keeps 10 of the 18 Basic catalog components (`prune:*`). An LLM then writes the screen in Express with that smaller catalog.
+
+Where each strategy is in the code:
+
+| Strategy                                                               | File                                                                                                                              |
+| :--------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| Router, templates and the predicate definition                         | [`server/surfaces.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/surfaces.py)                       |
+| `DecisionCascadeRouter`, `ToolPointerBinder`, `GatedTemplateEvaluator` | [`server/pipeline.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/pipeline.py)                       |
+| `build_predicate_agent_functions` and the function endpoint            | [`server/rpc_validation.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/rpc_validation.py)           |
+| Express fallback                                                       | [`server/fallback.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/fallback.py)                       |
+| Lit client and trace panel                                             | [`client/src/typeahead-shell.ts`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/client/src/typeahead-shell.ts) |
+
+### Card Dealer: add cards to a plain-text agent
+
+[Card Dealer](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer) keeps an existing chat agent's prompt unchanged and runs `ProseSurfaceUpgrader` after each reply.
+
+What happens in the recording:
+
+1. **Live Chat, `Where is my order ORD-8492?`:** the agent replies in text. `gate:has_structured_content` passes, `select:template` picks `order_details`, and the extractor grounds each field in the reply, so an order card appears under the text.
+2. **Live Chat, `How should I debug high CPU on Linux?`:** the reply is advice, not a record. The gate answer is below `gate_threshold`, so `upgrade()` abstains and the reply stays text.
+3. **Direct Prose:** pasted replies go through the same upgrader. An order reply gets the `order_details` card, and a ski resort reply gets the `resort_status` card.
+
+Where each part is in the code:
+
+| Part                                                       | File                                                                                                              |
+| :--------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| `ProseSurfaceUpgrader` setup and the call after each reply | [`server/upgrader.py`](https://github.com/a2ui-project/labs/blob/main/samples/card-dealer/server/upgrader.py)     |
+| `ProseTemplateSpec` and `TypedFieldSpec` for each card     | [`server/templates.py`](https://github.com/a2ui-project/labs/blob/main/samples/card-dealer/server/templates.py)   |
+| `FieldExtractor` implementations                           | [`server/extractors.py`](https://github.com/a2ui-project/labs/blob/main/samples/card-dealer/server/extractors.py) |
+| The unmodified plain-text agent                            | [`server/chat_agent.py`](https://github.com/a2ui-project/labs/blob/main/samples/card-dealer/server/chat_agent.py) |
+
+Each sample's README lists its prerequisites, the `./run.sh` launcher and the inputs used in the recording.
+
+### Decision playground
+
+The [decision playground](https://github.com/a2ui-project/a2ui/tree/main/samples/agent/adk/decision_playground) in the A2UI repository runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
 
 ## Measured latency
 
@@ -370,14 +575,6 @@ The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/ty
 These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network.
 
 The [A2UI evaluation framework](https://github.com/a2ui-project/a2ui/tree/main/eval) also has a `decision` strategy that runs `DecisionFormat` on the project's datasets next to Express, for maintainers comparing the two formats.
-
-## Samples
-
-- [Typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) builds a meeting card as you type, with a trace panel that shows every decision, its probability and the batch latency. It uses the router, the binder, gated templates and a predicate.
-- [Card Dealer](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer) upgrades a plain-text agent's replies into cards with the prose upgrader.
-- The [decision playground](https://github.com/a2ui-project/a2ui/tree/main/samples/agent/adk/decision_playground) in the A2UI repository runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
-
-Typeahead and Card Dealer start without an API key on a keyword stand-in and switch to a real decision model with `DECISION_BACKEND`. Each sample's README has a recording of it running.
 
 ## Where it stops
 
