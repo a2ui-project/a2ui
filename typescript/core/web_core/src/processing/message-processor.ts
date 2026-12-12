@@ -1218,44 +1218,65 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   }
 
   /**
-   * Passes the basic catalog theme's `iconUrl` through the URL security
-   * policy. A blocked URL is removed from the theme and returned for
-   * reporting, and a rewritten one (for example, through a media proxy)
-   * replaces the original.
+   * Passes marked URL properties on a surface theme (and `iconUrl` on basic
+   * catalogs) through the URL security policy. Blocked URLs are removed from
+   * the theme and returned for reporting; rewritten URLs replace the original.
    *
    * @param theme The validated theme.
    * @param catalog The surface's default catalog.
    * @param surfaceId The surface's identifier.
    */
-  private sanitizeThemeIconUrl(
+  private sanitizeThemeUrls(
     theme: unknown,
     catalog: Catalog<T> | undefined,
     surfaceId: string,
-  ): {theme: unknown; blockedIconUrl?: string} {
-    if (!catalog || !isRecord(theme)) return {theme};
+  ): {
+    theme: unknown;
+    blockedUrls: Array<{
+      url: string;
+      context: 'media' | 'navigation' | 'embed';
+      propertyName: string;
+    }>;
+  } {
+    if (!catalog || !isRecord(theme)) return {theme, blockedUrls: []};
     const themeShape =
       catalog.themeSchema instanceof z.ZodObject
         ? (catalog.themeSchema.shape as Record<string, z.ZodTypeAny>)
         : undefined;
-    const markedContext = themeShape?.['iconUrl'] ? urlContextOf(themeShape['iconUrl']) : undefined;
-    const context =
-      markedContext === 'none'
-        ? undefined
-        : (markedContext ?? (BASIC_CATALOG_IDS.has(catalog.id) ? 'media' : undefined));
-    if (!context) return {theme};
-    const iconUrl = theme['iconUrl'];
-    if (typeof iconUrl !== 'string') return {theme};
-    const allowed = applyUrlSecurityPolicy(this.urlSecurityPolicy, iconUrl, context, {
-      surfaceId,
-      catalogId: catalog.id,
-      propertyName: 'theme.iconUrl',
-    });
-    if (allowed === iconUrl) return {theme};
-    if (allowed === undefined) {
-      const {iconUrl: _iconUrl, ...rest} = theme;
-      return {theme: rest, blockedIconUrl: iconUrl};
+    const keys = new Set<string>(Object.keys(themeShape ?? {}));
+    if (BASIC_CATALOG_IDS.has(catalog.id)) keys.add('iconUrl');
+    let nextTheme: Record<string, unknown> | undefined;
+    const blockedUrls: Array<{
+      url: string;
+      context: 'media' | 'navigation' | 'embed';
+      propertyName: string;
+    }> = [];
+    for (const key of keys) {
+      const markedContext = themeShape?.[key] ? urlContextOf(themeShape[key]) : undefined;
+      const context =
+        markedContext === 'none'
+          ? undefined
+          : (markedContext ??
+            (key === 'iconUrl' && BASIC_CATALOG_IDS.has(catalog.id) ? 'media' : undefined));
+      if (!context) continue;
+      const rawUrl = theme[key];
+      if (typeof rawUrl !== 'string') continue;
+      const propertyName = `theme.${key}`;
+      const allowed = applyUrlSecurityPolicy(this.urlSecurityPolicy, rawUrl, context, {
+        surfaceId,
+        catalogId: catalog.id,
+        propertyName,
+      });
+      if (allowed === rawUrl) continue;
+      nextTheme ??= {...theme};
+      if (allowed === undefined) {
+        delete nextTheme[key];
+        blockedUrls.push({url: rawUrl, context, propertyName});
+      } else {
+        nextTheme[key] = allowed;
+      }
     }
-    return {theme: {...theme, iconUrl: allowed}};
+    return {theme: nextTheme ?? theme, blockedUrls};
   }
 
   private validateSurfaceTheme(
@@ -1331,7 +1352,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     }
 
     const validatedTheme = this.validateSurfaceTheme(theme, catalog, surfaceId);
-    const {theme: surfaceTheme, blockedIconUrl} = this.sanitizeThemeIconUrl(
+    const {theme: surfaceTheme, blockedUrls} = this.sanitizeThemeUrls(
       validatedTheme,
       catalog,
       surfaceId,
@@ -1378,12 +1399,12 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
             );
     }
     this.model.addSurface(surface);
-    if (blockedIconUrl !== undefined) {
-      // Reports the blocked URL on the new surface's warning stream without
+    for (const blocked of blockedUrls) {
+      // Reports each blocked URL on the new surface's warning stream without
       // asking the policy again.
-      reportBlockedSurfaceUrl(surface, blockedIconUrl, 'media', {
+      reportBlockedSurfaceUrl(surface, blocked.url, blocked.context, {
         catalogId: catalog?.id,
-        propertyName: 'theme.iconUrl',
+        propertyName: blocked.propertyName,
       });
     }
 

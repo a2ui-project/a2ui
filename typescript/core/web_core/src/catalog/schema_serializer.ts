@@ -284,11 +284,22 @@ function rewriteRefMarkers(
  * `x-a2ui-url-context` beside the schema's other keywords.
  */
 const withUrlContextKeyword: PostProcessCallback = (jsonSchema, def) => {
-  const urlContext =
-    (def as {a2uiUrlContext?: unknown; a2uiUrlContextInDocument?: boolean})
-      .a2uiUrlContextInDocument === false
-      ? undefined
-      : (def as {a2uiUrlContext?: unknown}).a2uiUrlContext;
+  const readContext = (d: unknown): unknown => {
+    if (!d || typeof d !== 'object') return undefined;
+    const u = d as {
+      a2uiUrlContext?: unknown;
+      a2uiUrlContextInDocument?: boolean;
+      typeName?: string;
+      innerType?: {_def?: unknown};
+    };
+    if (u.a2uiUrlContextInDocument === false) return undefined;
+    if (u.a2uiUrlContext !== undefined) return u.a2uiUrlContext;
+    if (u.typeName === 'ZodNullable' && u.innerType?._def) {
+      return readContext(u.innerType._def);
+    }
+    return undefined;
+  };
+  const urlContext = readContext(def);
   return jsonSchema && urlContext !== undefined
     ? {...jsonSchema, [URL_CONTEXT_KEYWORD]: urlContext}
     : jsonSchema;

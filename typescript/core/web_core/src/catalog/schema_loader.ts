@@ -440,7 +440,11 @@ function convertPropertyToZod(
 /** Keywords whose value is a map from names or patterns to schemas. */
 const SCHEMA_MAP_KEYWORDS = new Set(['properties', '$defs', 'definitions', 'dependentSchemas']);
 /** Keywords whose schemas apply to keys the binder doesn't know by name. */
-const UNNAMED_PROPERTY_KEYWORDS = new Set(['unevaluatedProperties', 'patternProperties']);
+const UNNAMED_PROPERTY_KEYWORDS = new Set([
+  'unevaluatedProperties',
+  'patternProperties',
+  'prefixItems',
+]);
 /** Keywords whose value is data, not a schema. */
 const DATA_KEYWORDS = new Set(['const', 'enum', 'default', 'examples']);
 
