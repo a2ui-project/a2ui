@@ -297,10 +297,10 @@ Object? formatTemplate(Object? template, DataContext dataContext) {
 /// `navigation` and hands the allowed URL to the context's open-URL handler,
 /// or to [onOpen] when the context has none.
 ///
-/// A missing or empty [url] does nothing. Throws [A2uiUrlBlockedError] when
-/// the policy blocks [url], and [A2uiExpressionError] when there is no
-/// handler to open it with. Returns the handler's future, if it returns one,
-/// and otherwise null.
+/// Throws [A2uiExpressionError] when [url] is missing or not a string, or when
+/// there is no handler to open it with, and [A2uiUrlBlockedError] when the
+/// policy blocks [url] (including empty strings). Returns the handler's future,
+/// if it returns one, and otherwise null.
 Future<void>? openUrl(
   Object? url,
   DataContext context,

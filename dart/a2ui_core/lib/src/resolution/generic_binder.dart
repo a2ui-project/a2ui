@@ -591,9 +591,9 @@ class GenericBinder {
   /// again, which keeps a rewritten URL (such as a proxy URL) from being
   /// checked against the allowlist a second time.
   ///
-  /// Returns the URL to use, or null when it is blocked or not a string. A
-  /// list, such as a binding that resolves to several URLs, is checked item
-  /// by item.
+  /// Returns the URL to use, null when a string is blocked, or [value]
+  /// unchanged when it is not a string. A list, such as a binding that resolves
+  /// to several URLs, is checked item by item.
   Object? _filterUrl(Object? value, List<String> path, UrlContext urlContext) {
     if (value is List) {
       return [

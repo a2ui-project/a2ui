@@ -116,9 +116,6 @@ class DataContext {
   /// is known.
   final UrlSanitizer? _quietUrlCheck;
 
-  /// Opens the URLs `openUrl` was allowed to open, in place of the callback
-  /// the basic catalog was built with. A context bound to a surface takes
-
   /// The context this one was derived from, or null for a root context.
   final DataContext? parent;
 

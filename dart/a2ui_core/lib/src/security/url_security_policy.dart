@@ -258,10 +258,6 @@ final RegExp _dataMediaTypeWithSep = RegExp(
   r'^data:([a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+)[;,]',
   caseSensitive: false,
 );
-final RegExp _dataMediaType = RegExp(
-  r'^data:([a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+)',
-  caseSensitive: false,
-);
 
 bool _isAllowedDataMediaUrl(String url, List<String> allowedMediaDataTypes) {
   if (!url.contains(',')) return false;

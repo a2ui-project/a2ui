@@ -156,7 +156,8 @@ void bindSurface(SurfaceModel<ComponentApi> surface) {
 A URL security policy decides which URLs components and functions may load,
 open, or embed. Set one on the processor; every surface it creates uses it.
 Without one, `PermissiveUrlSecurityPolicy` applies a built-in baseline that
-blocks script schemes, unlisted `data:` URLs, and URLs a parser could read as
+blocks script schemes, non-media `data:` URLs (and `data:image/svg+xml` unless
+opted in via `allowedMediaDataTypes`), and URLs a parser could read as
 a different host. The baseline still allows any `http(s)` host, so configure an
 `AllowlistUrlSecurityPolicy` (which defaults to HTTPS-only and blocks relative
 URLs and omitted contexts unless opted in) when limiting outbound hosts:
@@ -175,7 +176,9 @@ final processor = MessageProcessor(
 The resolver checks the basic catalog's media props (`Image.url`, `Video.url`,
 `Video.posterUrl`, `AudioPlayer.url`) and any custom prop marked with
 `UrlSchema.media()`, `UrlSchema.navigation()`, or `UrlSchema.embed()`; a
-blocked value resolves to null and is reported as a `URL_BLOCKED` warning. Code
+blocked prop value resolves to null and is reported as a `URL_BLOCKED` warning
+on `SurfaceModel.onWarning`, while a blocked `openUrl` call throws
+`A2uiUrlBlockedError` and emits `URL_BLOCKED` on `SurfaceModel.onError`. Code
 that builds its own URL calls `sanitizeUrl` on the `ComponentContext` or
 `DataContext` it already has:
 

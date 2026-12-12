@@ -232,7 +232,7 @@ void main() {
       }
       expect(
         applyUrlSecurityPolicy(
-          PermissiveUrlSecurityPolicy(),
+          const PermissiveUrlSecurityPolicy(),
           'https://a..b/x.png',
           UrlContext.media,
         ),
@@ -240,7 +240,7 @@ void main() {
       );
       expect(
         applyUrlSecurityPolicy(
-          PermissiveUrlSecurityPolicy(),
+          const PermissiveUrlSecurityPolicy(),
           '\u00a0javascript:alert(1)',
           UrlContext.navigation,
         ),
@@ -248,7 +248,7 @@ void main() {
       );
       expect(
         applyUrlSecurityPolicy(
-          PermissiveUrlSecurityPolicy(),
+          const PermissiveUrlSecurityPolicy(),
           'data:image/png;base64',
           UrlContext.media,
         ),
@@ -869,7 +869,7 @@ void main() {
             'p': {'@path': '/list'},
           }),
         );
-        expect(unwrap(_props(surface, 'g')['p']), [null, good, null]);
+        expect(unwrap(_props(surface, 'g')['p']), [null, good, 3]);
         await _flush();
         expect(warnings.single.details, containsPair('propertyName', 'p[]'));
       });

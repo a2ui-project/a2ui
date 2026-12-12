@@ -988,7 +988,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
         } else if (key == 'patternProperties') {
           if (value is! Map) continue;
           for (final MapEntry<Object?, Object?> named in value.entries) {
-            visitSchema(named.value, '$childPath/${named.key}', true);
+            visitSchema(named.value, '$childPath/${named.key}', underMapValues);
           }
         } else {
           visitSchema(
@@ -1191,7 +1191,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
         writesFunctionUnion: functionUnion,
       ),
     );
-    if (basicCatalogIds.contains(catalogId)) {
+    if (basicCatalogIds.contains(catalog.id)) {
       markBasicComponentUrls(components);
     }
     // Flattening each component checks its definition now, rather than when
