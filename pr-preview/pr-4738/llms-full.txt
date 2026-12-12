@@ -9455,7 +9455,7 @@ That block took two decision calls.
 - `BASIC_CATALOG_PRESET` supplies layouts for the [Basic catalog](/specification/v1.0-basic-catalog-implementation-guide/). For your own catalog, pass your own `presets`, `templates` or `macros`. Without any, `DecisionFormat` binds the payload directly onto catalog components.
 - `default_cascade_config()` sets `max_questions=2` and `needs_ui_threshold=0.0`. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
 - `SynthesisResult.tier` reports which path a turn took. Switch paths off in `DecisionFormatConfig` with `enable_direct_catalog_binding`, `enable_cache` and `fallback_to_express`, and set the thresholds there too.
-- For the Express fallback, the block carries a `fallbackDsl` field (compiled because `fallback_to_express` is on by default), or you pass `fallback_fn`. The default prompt rules do not ask the LLM for `fallbackDsl`, so add it to your prompt if you want that path. With neither, a turn whose template the decision model is not sure about still renders the closest template and sets `SynthesisResult.degraded`.
+- For the Express fallback, the block carries a `fallbackDsl` field (compiled because `fallback_to_express` is on by default), or you pass `fallback_fn`. The default prompt rules do not ask the LLM for `fallbackDsl`, so add it to your prompt if you want that path. With neither, a turn whose template the decision model is not sure about still renders the closest template and sets `SynthesisResult.degraded`. If no path produces a surface, parsing raises `A2uiCompilationError`.
 
 > **Note**
   `A2uiRequestProcessor.parse_response()` calls the parser synchronously, which raises
@@ -9472,46 +9472,49 @@ Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-exp
 
 ### When the decision model is not sure
 
-For each `DecisionBlock`, `DecisionFormat` tries a fixed sequence of paths and stops at the first one that produces a surface:
+For each `DecisionBlock`, `DecisionFormat` takes one path and makes at most two decision calls:
 
-1. A block that sets `delete` removes the surface.
-2. A block whose payload has the same shape as the previous turn's reuses the cached layout and sends only the data.
-3. The first decision call routes the turn and picks a template. If a preset or template wins, a second call answers its optional components and slot bindings together.
-4. If no template fits, the payload is bound directly onto catalog components.
-5. If that fails too, the turn falls back to Express, or to a generator you supply.
+1. A block that sets `delete` removes the surface, with no decision call.
+2. If the payload has the same shape as the last turn on this surface, and that turn was a confident template match, the cached layout is reused: only `updateDataModel` is sent, with no decision call.
+3. With presets or templates registered, call 1 routes the turn: which template fits, and whether it covers the request. Then:
+   - **A template fits:** call 2 answers its optional components and slot bindings.
+   - **The request needs components no preset covers:** call 2 binds the payload directly onto catalog components.
+   - **No template is a confident match:** the turn falls back (step 5). If you configured no fallback, call 2 still fills the closest template, and the result is marked degraded.
+4. With no presets or templates, one decision call binds the payload directly onto catalog components. If that fails, the turn falls back.
+5. The fallback compiles the block's `fallbackDsl` Express snippet if it has one, or else calls a fallback generator you supply, usually the LLM. With neither, no surface is produced and the call raises an error.
 
 ```mermaid
-sequenceDiagram
-    participant Agent as Agent server
-    participant LLM
-    participant Format as DecisionFormat
-    participant Model as Decision model
-    participant Renderer
-    Agent->>LLM: Prompt with the DecisionBlock rules
-    LLM-->>Agent: Reply text and a DecisionBlock
-    Agent->>Format: Parse the reply
-    Format->>Model: Call 1: route the turn and pick a template
-    Model-->>Format: Answers with probabilities
-    alt A preset or template wins
-        Format->>Model: Call 2: gates, variants and slot bindings
-        Model-->>Format: Answers with probabilities
-    else No template fits
-        Format->>Format: Bind directly onto catalog components, or fall back
-    end
-    Format-->>Agent: createSurface, updateComponents, updateDataModel
-    Agent->>Renderer: Standard A2UI v1.0 messages
+flowchart TD
+    block["DecisionBlock from the LLM"] --> del{"delete set?"}
+    del -- yes --> D["deleteSurface<br/>no decision call"]
+    del -- no --> cache{"Same payload shape as the last<br/>confident template turn?"}
+    cache -- yes --> C["cached: updateDataModel only<br/>no decision call"]
+    cache -- no --> reg{"Presets or templates<br/>registered?"}
+    reg -- yes --> c1["Call 1: route the turn<br/>and pick a template"]
+    c1 -- "a template fits" --> c2["Call 2: optional components<br/>and slot bindings"]
+    c2 --> T["template"]
+    c1 -- "needs components<br/>no preset covers" --> bind
+    c1 -- "not a confident match" --> fb{"Fallback<br/>configured?"}
+    fb -- no --> deg["Call 2 on the closest template<br/>template, marked degraded"]
+    fb -- yes --> fall
+    reg -- no --> bind["Bind the payload onto<br/>catalog components<br/>(one decision call)"]
+    bind -- bound --> DB["direct_binding"]
+    bind -- failed --> fall{"Fallback"}
+    fall -- "block has fallbackDsl" --> X["fallback_dsl:<br/>Express compiles the snippet"]
+    fall -- "fallback generator" --> F["fallback_full_catalog or<br/>fallback_pruned_catalog"]
+    fall -- neither --> E["Error: no surface"]
 ```
 
-Every answer carries a probability, and each path has a threshold. The result reports which path ran:
+Every answer carries a probability, and each step has a threshold. The result reports which path ran:
 
-| Path                                               | What ran                                                              |
-| :------------------------------------------------- | :-------------------------------------------------------------------- |
-| `template`                                         | A preset or template was selected and bound.                          |
-| `direct_binding`                                   | The payload was bound directly onto catalog components.               |
-| `fallback_dsl`                                     | The block's `fallbackDsl` Express snippet was compiled.               |
-| `fallback_full_catalog`, `fallback_pruned_catalog` | Your fallback generator wrote the screen, usually by calling the LLM. |
-| `cached`                                           | The payload had the same shape as before, so only the data was sent.  |
-| `delete`                                           | The block removed the surface.                                        |
+| Path                                               | What ran                                                                                        | Messages                                               |
+| :------------------------------------------------- | :---------------------------------------------------------------------------------------------- | :----------------------------------------------------- |
+| `template`                                         | A preset or template was selected and bound. Marked degraded when it was not a confident match. | `createSurface`, `updateComponents`, `updateDataModel` |
+| `direct_binding`                                   | The payload was bound directly onto catalog components.                                         | `createSurface`, `updateComponents`, `updateDataModel` |
+| `cached`                                           | The payload had the same shape as the last confident turn, so only the data was sent.           | `updateDataModel`                                      |
+| `fallback_dsl`                                     | The block's `fallbackDsl` Express snippet was compiled.                                         | `createSurface` with the components inline             |
+| `fallback_full_catalog`, `fallback_pruned_catalog` | Your fallback generator wrote the screen, usually by calling the LLM.                           | Whatever your generator returns                        |
+| `delete`                                           | The block removed the surface.                                                                  | `deleteSurface`                                        |
 
 A turn that falls back costs the same as an Express turn. The decision path does not have to cover every request to be worth adding.
 
