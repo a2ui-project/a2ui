@@ -36,6 +36,9 @@ public final class DataContext {
   /// A reference to the function handler to evaluate dynamic function calls.
   public weak var functionHandler: FunctionHandler?
 
+  /// The handler's URL security policy, kept for when the handler is gone.
+  private let urlSecurityPolicy: any URLSecurityPolicy
+
   /// The number of function calls evaluated that have no value: calls routed to the agent that
   /// are still awaiting its response or failed, and calls that failed with a reported error.
   ///
@@ -84,6 +87,7 @@ public final class DataContext {
     self.dataModel = dataModel
     self.path = path
     self.functionHandler = functionHandler
+    self.urlSecurityPolicy = functionHandler.urlSecurityPolicy
     self.protocolVersion = protocolVersion
     self.index = index
     self.isUserActivated = isUserActivated
@@ -137,6 +141,46 @@ public final class DataContext {
 
   public nonisolated static func unescapeObjectKey(_ key: String) -> String {
     key.hasPrefix("@@") ? String(key.dropFirst()) : key
+  }
+
+  /// Checks a URL that a function or component is about to open, load, or embed against the
+  /// surface's URL security policy.
+  ///
+  /// Function implementations call it on the `DataContext` they receive. A blocked URL is
+  /// reported once as a ``URLBlockedWarning`` on the surface. The context holds its
+  /// ``functionHandler`` weakly; once the handler is gone (for example, a function checks a URL
+  /// later, after its surface was deleted), the policy the handler had still applies, but blocked
+  /// URLs are no longer reported.
+  ///
+  /// ```swift
+  /// func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
+  ///   let info = URLCheckInfo(functionName: "share")
+  ///   guard let url = context.sanitizeURL(target, context: .navigation, info: info) else {
+  ///     throw URLBlockedError("The URL security policy blocked the URL.", functionName: "share")
+  ///   }
+  ///   // ...
+  /// }
+  /// ```
+  ///
+  /// - Parameters:
+  ///   - url: The URL to check.
+  ///   - context: How the URL is used.
+  ///   - info: Where the URL comes from, such as the function name.
+  ///   - reportsBlockedURL: Whether a blocked URL is reported as a ``URLBlockedWarning``. Pass
+  ///     `false` when the caller reports it another way, such as by throwing
+  ///     ``URLBlockedError``, so it isn't reported twice.
+  /// - Returns: The URL to use, possibly rewritten, or `nil` when it is blocked.
+  public func sanitizeURL(
+    _ url: String,
+    context: URLContext,
+    info: URLCheckInfo? = nil,
+    reportsBlockedURL: Bool = true
+  ) -> String? {
+    guard let functionHandler else {
+      return URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
+    }
+    return functionHandler.sanitizeURL(
+      url, context: context, info: info, reportsBlockedURL: reportsBlockedURL)
   }
 
   /// Resolves a dynamic value to its current literal `JSONValue`.

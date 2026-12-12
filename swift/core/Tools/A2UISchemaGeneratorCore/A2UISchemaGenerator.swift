@@ -766,8 +766,10 @@ package enum A2UISchemaGenerator {
         continue
       }
 
-      let v09Schema = buildV09ComponentSchema(v091Def, localDefs: v091Defs)
-      let v10Schema = buildV10ComponentSchema(v10Def, localDefs: v10Defs)
+      let v09Schema = markURLProperties(
+        buildV09ComponentSchema(v091Def, localDefs: v091Defs), componentName: compName)
+      let v10Schema = markURLProperties(
+        buildV10ComponentSchema(v10Def, localDefs: v10Defs), componentName: compName)
 
       let rawPropertyName = compName.prefix(1).lowercased() + compName.dropFirst()
       let propName = try validateIdentifier(
@@ -820,6 +822,47 @@ package enum A2UISchemaGenerator {
     }
 
     return sections.joined(separator: "\n\n") + "\n"
+  }
+
+  /// The URL properties of the basic catalog components, which the published catalogs don't
+  /// mark yet. Keep in sync with `BasicCatalogURLProperties` in `A2UICore`.
+  private static let basicCatalogURLProperties: [String: [String: String]] = [
+    "Image": ["url": "media"],
+    "Video": ["url": "media", "posterUrl": "media"],
+    "AudioPlayer": ["url": "media"],
+  ]
+
+  /// Marks a component's URL properties with `x-a2ui-url-context`, so the marks travel with the
+  /// component into catalogs with other IDs, such as one made with `derive`.
+  private static func markURLProperties(
+    _ schema: [String: Any],
+    componentName: String
+  ) -> [String: Any] {
+    guard let urlProperties = basicCatalogURLProperties[componentName] else { return schema }
+    func mark(_ properties: [String: Any]) -> [String: Any] {
+      var properties = properties
+      for (name, context) in urlProperties {
+        if var property = properties[name] as? [String: Any] {
+          property["x-a2ui-url-context"] = context
+          properties[name] = property
+        }
+      }
+      return properties
+    }
+    var result = schema
+    if let properties = result["properties"] as? [String: Any] {
+      result["properties"] = mark(properties)
+    }
+    if let allOf = result["allOf"] as? [[String: Any]] {
+      result["allOf"] = allOf.map { item -> [String: Any] in
+        var item = item
+        if let properties = item["properties"] as? [String: Any] {
+          item["properties"] = mark(properties)
+        }
+        return item
+      }
+    }
+    return result
   }
 
   private static func buildV09ComponentSchema(
