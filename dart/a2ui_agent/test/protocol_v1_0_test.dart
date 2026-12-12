@@ -614,7 +614,7 @@ void main() {
             '{"id": "a", "component": "Column", "children": ["root"]}',
           ),
           throwsA(
-            isA<A2uiIntegrityError>().having(
+            isA<A2uiRecursionError>().having(
               (e) => e.message,
               'message',
               contains('Circular reference'),
