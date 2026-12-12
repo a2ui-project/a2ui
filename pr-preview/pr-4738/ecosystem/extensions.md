@@ -10,9 +10,21 @@ Extensions run on the agent side. They produce standard A2UI [messages](/concept
 
 ## Extensions
 
-| Extension                                                                      | Maintainer | SDK    | Status       | What it adds                                                                                                                                                                      |
-| :----------------------------------------------------------------------------- | :--------- | :----- | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/) | A2UI team  | Python | Experimental | Strategies for building screens with decision models, including the `DecisionFormat` inference format. See [How to Use Decision Models with A2UI](/guides/decision-models/). |
+The TypeScript, Python and Dart Agent SDKs each expose inference formats, catalog transformers, catalog providers and message validation, so an extension can target any of them.
+
+#### Python
+
+| Extension                                                                      | Maintainer | Status       | What it adds                                                                                                                                                                      |
+| :----------------------------------------------------------------------------- | :--------- | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/) | A2UI team  | Experimental | Strategies for building screens with decision models, including the `DecisionFormat` inference format. See [How to Use Decision Models with A2UI](/guides/decision-models/). |
+
+#### TypeScript
+
+No extensions for the TypeScript Agent SDK are listed yet. To build one, see [How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/).
+
+#### Dart
+
+No extensions for the Dart Agent SDK are listed yet. To build one, see [How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/).
 
 > **Note**
   An extension marked Experimental can change or be removed in any release. Check its changelog
@@ -20,11 +32,11 @@ Extensions run on the agent side. They produce standard A2UI [messages](/concept
 
 ## Build an extension
 
-[How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/) documents each extension point and how to package a standalone extension. `a2ui-agent-experimental` is one worked example: its `DecisionFormat` subclasses the SDK's `InferenceFormat`, `Parser` and `PromptGenerator`, and its other strategies validate their output with `RendererState` and `validate_payload`.
+[How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/) documents each extension point and how to package a standalone extension. `a2ui-agent-experimental` is one worked example: its `a2ui.experimental.decision.format` subpackage implements `InferenceFormat` with `DecisionFormat`, `Parser` with `DecisionParser`, and `PromptGenerator` with `DecisionPromptGenerator`, and its other strategies validate their output with `RendererState` and `validate_payload`.
 
 ## List your extension
 
-Open a pull request against [`a2ui-project/a2ui`](https://github.com/a2ui-project/a2ui) that adds one row to the table above. An extension qualifies when it meets all of the following:
+Open a pull request against [`a2ui-project/a2ui`](https://github.com/a2ui-project/a2ui) that adds one row for your extension under its SDK's tab above. An extension qualifies when it meets all of the following:
 
 - It depends only on the public entry points of the Core SDK and the Agent SDK.
 - Its README states which A2UI protocol versions and which Agent SDK versions it supports.

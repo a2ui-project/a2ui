@@ -10,12 +10,15 @@ A [decision model](/concepts/glossary/#decision-model) answers a batch of typed 
 
 > **Note**
   Everything in `a2ui-agent-experimental` can change or be removed in any release. It is a Python
-  package, and its `DecisionFormat` supports v1.0 catalogs only. The A2UI messages it produces are
-  standard v1.0 messages, so renderers need no changes.
+  package; the TypeScript and Dart Agent SDKs have no decision-model support yet. `DecisionFormat`,
+  `ToolPointerBinder`, `GatedTemplateEvaluator` and `ProseSurfaceUpgrader` accept only v1.0 catalogs
+  and raise an error for earlier versions, and the predicate agent functions answer v1.0
+  `callAgentFunction` calls. `DecisionCascadeRouter` also accepts v0.9 and v0.9.1 catalogs. The A2UI
+  messages the package produces are standard messages, so renderers need no changes.
 
 ## The five decisions
 
-Each decision is optional and independent, and each has its own class in the package. Hand over only the decisions your use case needs, in any combination. `DecisionFormat` composes the strategies too, but it does not run all of them: by default it leaves the gate and pruning off, and each turn takes only the path it needs. If none of them fits, you can still [ask your own questions](#ask-a-question) with `ask()`.
+Each decision is optional and independent, and each has its own class in the package. Hand over only the decisions your use case needs, in any combination. `DecisionFormat` composes the strategies too, but it does not run all of them: by default it asks no pruning questions, does not act on the gate, and takes one path per turn. If none of them fits, you can still [ask your own questions](#ask-a-question) with `ask()`.
 
 | Decision    | The question                         | Hand it over with                          | What changes                                                                                          |
 | :---------- | :----------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
@@ -28,21 +31,31 @@ Each decision is optional and independent, and each has its own class in the pac
 
 The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
 
-The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Select any decision to hand it to a decision model, or pick a setup named after the class that does the work. The router setups show that you can skip a decision: without registered templates the router asks no template question, and with a small catalog it asks no pruning questions. The tokens of each handed-over decision change color, and the panels below the code say what changes and which class does it. The `DecisionFormat` setup replaces the Express block with the `DecisionBlock` the LLM writes, and marks the gate and pruning as not used. Once a template is in play, the "not sure" button shows what happens when an answer falls below your threshold.
-
-<DecisionDelegation />
+The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Select any decision to hand it to a decision model, or pick a setup named after the class that does the work. The router setups show that you can skip a decision: without registered templates the router asks no template question, and with a small catalog it asks no pruning questions. The tokens of each handed-over decision change color, and the panels below the code say what changes and which class does it. The `DecisionFormat` setup replaces the Express block with the `DecisionBlock` the LLM writes, and shows that it does not act on the gate and asks no pruning questions. Once a template is in play, the "not sure" button shows what happens when an answer falls below your threshold.
 
 ## Install
+
+#### Python
 
 ```bash
 pip install a2ui-agent-experimental
 ```
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
 The package depends only on `a2ui-core` and `a2ui-agent-sdk`. Its entry points emit a `UserWarning` when used. Set `A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS=1` to silence it.
 
 ## Ask a question
 
 `ask()` sends one batch of questions and returns one answer per question. `MockDecisionModel` runs offline on a keyword heuristic, which is enough to wire your code and tests.
+
+#### Python
 
 ```python
 import asyncio
@@ -70,11 +83,21 @@ needs_screen: 0.5
 card: ('order_details', 0.9482491478153083)
 ```
 
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
 The mock has no opinion on the yes-or-no question, which is why it reports 0.5. A real decision model returns a calibrated probability for every answer.
 
 ## Hand over the gate and pruning
 
 `DecisionCascadeRouter` asks one batch before the LLM runs: a gate question (`gate:needs_ui`), a tier question (`route:tier`), a `route:template` question when you register templates, and one `prune:*` question per component.
+
+#### Python
 
 ```python
 import asyncio
@@ -98,11 +121,21 @@ asyncio.run(main())
 pruned_catalog 20
 ```
 
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
 For the Basic catalog the batch has 20 questions (one gate, one tier and 18 pruning questions; this example registers no templates) and goes out in one call. `decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with. Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session. To skip pruning, for example with a small catalog, set `config=CascadeConfig(max_questions=...)` below the batch size: the router leaves out the `prune:*` questions and returns `full_catalog` instead of `pruned_catalog`.
 
 ## Hand over the layout with DecisionFormat
 
 `DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM writes a `DecisionBlock`: what to show and what the user can do, with no component names. The decision model then picks a layout and binds the values.
+
+#### Python
 
 ```python
 import asyncio
@@ -149,6 +182,14 @@ message: createSurface
 message: updateComponents
 message: updateDataModel
 ```
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
 That block took two decision calls. `DecisionFormat` does not run every strategy on every turn:
 
@@ -212,17 +253,15 @@ Two more strategies in the package do not replace a decision inside the generati
 
 `ProseSurfaceUpgrader` runs after a plain-text agent has replied, so the agent's prompt does not change. One decision batch asks `gate:has_structured_content` and `select:template`. A `FieldExtractor` then fills each `TypedFieldSpec` of the chosen `ProseTemplateSpec` from the reply. If any check fails, `upgrade()` abstains and the user sees the text alone. The diagram below runs three replies through it; the probabilities are illustrative, and the reasons are the ones the package returns. See the [Card Dealer sample](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer).
 
-<ProseUpgrade />
-
 ### Answer a form check on the server
 
 `build_predicate_agent_functions` turns each `NamedPredicateSpec` into an `AgentFunction` that a form can call from [`@checks`](/concepts/actions-and-functions/), such as "is this agenda about the launch?" The question text stays on your server, the renderer sends only the value, and a `SessionRateLimiter` caps calls per session. The function's schema accepts only a string `value`, so if you validate a surface whose check binds `{"@path": ...}`, declare the function with a schema that also accepts a path, as the Typeahead sample does. The diagram below shows the `callAgentFunction` and `agentFunctionResponse` messages for three inputs. See the [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead).
 
-<PredicateCheck />
-
 ## Connect your own decision model
 
 A decision model is any async callable that takes a `DecisionBatch` and returns one `DecisionAnswer` per question. The package ships no network client, so you write the call to your model service. For each question, send its `prompt` and its `candidates()` (`yes` and `no` for a yes-or-no question, the options plus `none` for a choice), then wrap the probabilities you get back with `answer_from_distribution()`, which normalizes them for each question kind.
+
+#### Python
 
 ```python
 import asyncio
@@ -270,6 +309,14 @@ asyncio.run(main())
 needs_screen: 0.5
 card: ('order_details', 0.3333333333333333)
 ```
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
 
 The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`. Pass `my_decision_model` anywhere this guide passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question: the latency figures below are per batch.
 

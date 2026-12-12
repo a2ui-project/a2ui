@@ -10,8 +10,6 @@ Shipping a gen-UI agent involves five stages that repeat. You build components, 
 
 The diagram below shows that loop. Select a stage to see what is available today and what is planned for it. The A2UI CLI is at the center because we plan for it to cover every stage, so you or your coding agent can run the whole loop from a terminal.
 
-<RoadmapLoop />
-
 :::note[Plans can change]
 This page describes where we are investing. Priorities and scope may change as we learn from the community.
 :::
