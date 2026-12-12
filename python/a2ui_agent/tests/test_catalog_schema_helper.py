@@ -333,3 +333,80 @@ def test_custom_properties_named_after_envelope_mixins_are_ordinary(
     assert envelope_helper.get_custom_envelope_properties("Custom") == frozenset(
         {"metadata", "accessibility", "checks", "catalogId"}
     )
+
+
+def test_inline_id_and_required_checks_parity_with_core():
+    """Verifies CatalogSchemaHelper matches a2ui_core mixin vs custom envelope classification."""
+    catalog = Catalog.from_json({
+        "catalogId": "parity",
+        "protocolVersion": "1.0",
+        "components": {
+            # Non-string catalogId alongside inline id must stay custom.
+            "NonStringCatalogIdWithId": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "component": {"const": "NonStringCatalogIdWithId"},
+                    "catalogId": {"type": "integer"},
+                    "accessibility": {
+                        "$ref": "common_types.json#/$defs/AccessibilityAttributes"
+                    },
+                },
+                "required": ["id", "component"],
+            },
+            # Bare catalogId with spec description but no inline id must stay custom.
+            "SpecDescCatalogIdNoId": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "SpecDescCatalogIdNoId"},
+                    "catalogId": {
+                        "type": "string",
+                        "description": (
+                            "The catalog ID for this component, overriding any"
+                            " surface-level default catalogId."
+                        ),
+                    },
+                    "accessibility": {
+                        "$ref": "common_types.json#/$defs/AccessibilityAttributes"
+                    },
+                },
+                "required": ["component"],
+            },
+            # Required bare checks (including via enclosing allOf required) is custom, not Checkable.
+            "RequiredChecks": {
+                "type": "object",
+                "allOf": [{
+                    "properties": {
+                        "component": {"const": "RequiredChecks"},
+                        "label": {"type": "string"},
+                        "checks": {
+                            "type": "array",
+                            "items": {"$ref": "common_types.json#/$defs/CheckRule"},
+                        },
+                    }
+                }],
+                "required": ["component", "label", "checks"],
+            },
+        },
+    })
+    helper = CatalogSchemaHelper(catalog)
+
+    assert helper.get_custom_envelope_properties(
+        "NonStringCatalogIdWithId"
+    ) == frozenset({"catalogId"})
+    assert helper.get_component_properties("NonStringCatalogIdWithId") == ["catalogId"]
+
+    assert helper.get_custom_envelope_properties("SpecDescCatalogIdNoId") == frozenset(
+        {"catalogId", "accessibility"}
+    )
+    assert helper.get_component_properties("SpecDescCatalogIdNoId") == [
+        "catalogId",
+        "accessibility",
+    ]
+
+    assert not helper.is_checkable("RequiredChecks")
+    assert helper.get_custom_envelope_properties("RequiredChecks") == frozenset(
+        {"checks"}
+    )
+    assert helper.has_custom_check_rules("RequiredChecks")
+    assert helper.get_component_properties("RequiredChecks") == ["label", "checks"]
