@@ -520,14 +520,21 @@ describe('toWebComponent', () => {
       component: TestNoInjectorComponent,
     });
 
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-no-injector', catalog);
+    surface.componentsModel.addComponent(
+      new ComponentModel('comp-no-injector', 'NoInjectorTest', {}, catalog),
+    );
+
     registerUniversalElement(impl);
     const el = document.createElement(impl.tagName) as AngularWcHost;
+    el.context = new ComponentContext(surface, 'comp-no-injector', '/');
     // Exceptions thrown from custom element reactions do not propagate to `appendChild`, so the
     // callback is invoked directly.
     expect(() => el.connectedCallback()).toThrowError(/no Angular Injector available/);
   });
 
-  it('throws on connect when no context is set', () => {
+  it('mounts nothing on connect while neither node nor context is set', () => {
     @Component({
       selector: 'test-no-context-wc',
       template: '<span>No context</span>',
@@ -544,7 +551,8 @@ describe('toWebComponent', () => {
     registerUniversalElement(impl);
     const el = document.createElement(impl.tagName) as AngularWcHost;
     el.injector = injector;
-    expect(() => el.connectedCallback()).toThrowError(/'context' must be set/);
+    expect(() => el.connectedCallback()).not.toThrow();
+    expect(el.childElementCount).toBe(0);
   });
 
   it('throws on connect when the catalog entry has no Angular component', () => {
@@ -616,6 +624,34 @@ describe('toWebComponent', () => {
     expect(el.node).toBeUndefined();
     expect(el.context).toBe(rootNode.context!);
     expect(el.querySelector('.test-text')!.textContent).toBe('Updated Node');
+
+    document.body.removeChild(el);
+    resolver.dispose();
+  });
+
+  it('mounts when el.node is assigned after the element is connected', () => {
+    // `@a2ui/react` assigns `node` in the element's ref callback, after React has inserted it.
+    TestBed.inject(ComponentBinder);
+    const impl = createUniversalImplementation(
+      {name: 'LateNodeTest', schema: z.object({text: DynamicStringSchema})},
+      TestBindContextComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-late-node-wc', catalog);
+    surface.dataModel.set('/text', 'Late Node');
+    surface.componentsModel.addComponent(
+      new ComponentModel('root', 'LateNodeTest', {text: {path: '/text'}}, catalog),
+    );
+    const resolver = new NodeResolver(surface, catalog);
+    const rootNode = getValue(resolver.rootNode)!;
+
+    registerUniversalElement(impl);
+    const el = document.createElement(impl.tagName) as AngularWcHost;
+    el.injector = injector;
+    document.body.appendChild(el);
+    el.node = rootNode;
+
+    expect(el.querySelector('.test-text')?.textContent).toBe('Late Node');
 
     document.body.removeChild(el);
     resolver.dispose();
