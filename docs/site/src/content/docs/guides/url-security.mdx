@@ -28,6 +28,8 @@ import {AllowlistUrlSecurityPolicy} from '@a2ui/web_core';
 import {type ActionPayload, MessageProcessor, basicCatalog} from '@a2ui/web_core/v1_0';
 
 export class AgentSession {
+  constructor(private readonly sendToAgent: (message: unknown) => Promise<void> | void) {}
+
   readonly processor = new MessageProcessor<LitComponentApi>(
     [basicCatalog],
     (action: ActionPayload) => void this.sendToAgent({version: '1.0', action}),
@@ -51,6 +53,8 @@ import {AllowlistUrlSecurityPolicy} from '@a2ui/web_core';
 import {type ActionPayload, MessageProcessor, basicCatalog} from '@a2ui/web_core/v1_0';
 
 export class AgentSession {
+  constructor(private readonly sendToAgent: (message: unknown) => Promise<void> | void) {}
+
   readonly processor = new MessageProcessor<ReactCatalogComponent>(
     [basicCatalog],
     (action: ActionPayload) => void this.sendToAgent({version: '1.0', action}),
@@ -146,7 +150,7 @@ When you write a standalone `catalog.json` (see [How to Define a Catalog](../def
 }
 ```
 
-The allowed values are `media`, `navigation`, `embed`, and `none`. Use `none` on a property whose name looks like a URL but whose value isn't one, such as a `urlLabel` text, so tools that look for unmarked URL properties skip it. Any other value, such as `"Media"`, makes loading the catalog fail, so a typo can't leave a property unchecked. Marks other than `none` under `patternProperties` or `unevaluatedProperties` fail at load time too; declare URL properties by name or under `additionalProperties` instead, or configure top-level properties through `urlProperties`.
+The allowed values are `media`, `navigation`, `embed`, and `none`. Use `none` on a property whose name looks like a URL but whose value isn't one, such as a `urlLabel` text, so tools that look for unmarked URL properties skip it. Any other value, such as `"Media"`, makes loading the catalog fail, so a typo can't leave a property unchecked. Marks other than `none` under `patternProperties`, `unevaluatedProperties`, or `prefixItems` fail at load time too; declare URL properties by name or under `additionalProperties` instead, or configure top-level properties through `urlProperties`.
 
 The keyword belongs to the catalog, not to the messages an agent sends. Agents never send it, and their payloads don't change. JSON Schema validators ignore keywords that start with `x-`, so an SDK that doesn't support the policy still accepts the catalog; it just doesn't check that property.
 
@@ -267,7 +271,8 @@ The `rewrite` option takes a hook per context that changes a URL after the host 
 new AllowlistUrlSecurityPolicy({
   media: ['cdn.example.com', '*.googleusercontent.com'],
   rewrite: {
-    media: url => `https://proxy.example.com/?u=${encodeURIComponent(url)}`,
+    media: url =>
+      /^https?:\/\//i.test(url) ? `https://proxy.example.com/?u=${encodeURIComponent(url)}` : url,
   },
 });
 ```
@@ -293,10 +298,12 @@ class MapTilePolicy implements UrlSecurityPolicy {
   sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | null | undefined {
     // Enforce the base allowlist for every component first.
     const allowed = this.base.sanitizeUrl(url, context, info);
-    if (!allowed || !/^https:\/\//i.test(allowed)) return undefined;
-    // Further restrict MapTile to the tile server.
+    if (!allowed) return undefined;
+    // Further restrict MapTile to the tile server over HTTPS.
     if (info?.componentType === 'MapTile') {
-      return new URL(allowed).hostname === 'tiles.example.com' ? allowed : undefined;
+      if (!/^https:\/\//i.test(allowed)) return undefined;
+      const host = new URL(allowed).hostname.replace(/\.$/, '');
+      return host === 'tiles.example.com' ? allowed : undefined;
     }
     return allowed;
   }
@@ -307,13 +314,13 @@ The URLs your policy sees have already passed the baseline, and the baseline che
 
 ### Customize openUrl on the catalog
 
-By default, `openUrl` opens an allowed URL in a new browser tab. Hosts needing custom navigation behavior (such as a confirmation dialog or an in-app browser) can override the `openUrl` function on the catalog, calling `context.sanitizeUrl(url, 'navigation', {functionName: 'openUrl'})` before navigating.
+By default, `openUrl` opens an allowed URL in a new browser tab. Hosts needing custom navigation behavior (such as a confirmation dialog or an in-app browser) can override the `openUrl` function on the catalog, checking the URL with `applyUrlSecurityPolicy(context.surface.urlSecurityPolicy, url, 'navigation', {functionName: 'openUrl', surfaceId: context.surface.id})` and throwing `A2uiUrlBlockedError` when it returns `undefined` so blocked calls are reported on `SurfaceModel.onError` without emitting a duplicate warning on `SurfaceModel.onWarning`.
 
 `openUrl` still requires a user action, whatever the policy allows.
 
-### Allow links and images in Markdown
+### Check links and images in Markdown
 
-`Text` passes the surface's `sanitizeUrl` callback to the configured `MarkdownRenderer` so Markdown link targets can be checked as `navigation` and image sources as `media`. Custom `MarkdownRenderer` implementations must enforce `options.sanitizeUrl` (stripping links and images by default or dropping any URL for which `sanitizeUrl` returns `undefined`). Built-in policy-aware Markdown rendering in `@a2ui/markdown-it` is tracked in [#4045](https://github.com/a2ui-project/a2ui/issues/4045).
+`Text` passes the surface's `sanitizeUrl` callback to the configured `MarkdownRenderer` so Markdown link targets can be checked as `navigation` and image sources as `media`. Custom `MarkdownRenderer` implementations must enforce `options.sanitizeUrl` (stripping links and images by default or dropping any URL for which `sanitizeUrl` returns `undefined`). Note that `@a2ui/markdown-it`'s current `renderMarkdown` does not yet filter Markdown URLs; built-in policy-aware Markdown rendering in `@a2ui/markdown-it` is tracked in [#4045](https://github.com/a2ui-project/a2ui/issues/4045).
 
 ### Mark URL properties of catalogs you can't edit
 
