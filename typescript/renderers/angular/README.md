@@ -53,7 +53,7 @@ export const appConfig: ApplicationConfig = {
 
 `provideA2UI` provides the `A2UI_RENDERER_CONFIG` injection token, which you can also provide yourself. `A2uiRendererService` is provided in root, so it needs no provider entry.
 
-The v1.0 basic catalog's components are universal Web Components. `useUniversalComponents`, which defaults to `true`, mounts them as Custom Elements. Set it to `false` only to render the entries that have both a Web Component and a native Angular component, such as the v0.9 basic catalog's, as Angular components. With `false`, the v1.0 basic catalog's components render nothing.
+The v1.0 basic catalog's components are universal Web Components. `useUniversalComponents`, which defaults to `true`, mounts them as Custom Elements. Set it to `false` only to render the entries that have both a Web Component and a native Angular component, such as those in the v0.9 basic catalog, as Angular components. With `false`, the v1.0 basic catalog's components render nothing.
 
 ### Custom components
 
@@ -78,6 +78,7 @@ const BadgeApi = {
 
 @Component({
   selector: 'app-badge',
+  standalone: true,
   template: `<span class="badge">{{ props().label?.value() }}</span>`,
 })
 export class BadgeComponent extends CatalogComponent<typeof BadgeApi> {}
