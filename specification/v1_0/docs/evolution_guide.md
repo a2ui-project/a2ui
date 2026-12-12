@@ -169,7 +169,7 @@ This section outlines the steps required to migrate existing applications and co
 - Formalize the `functions` property in catalog definitions as a JSON object map keyed by function name.
 - Remove the `$defs/theme` catalog definition and the `primaryColor` field.
 - Ensure all generated catalog entity names conform to UAX #31 identifier rules.
-- Rename component IDs that are not UAX #31 identifiers, such as `user-card`, to ones that are, such as `user_card` or `userCard`, and update every reference to them (`Child`, `ChildList`, and a template's `componentId`).
+- Rename component IDs that are not UAX #31 identifiers, such as `user-card`, to ones that are, such as `user_card` or `userCard`, and update every property that references them: any property of type `Child` or `ChildList`, such as `child`, `children`, or `Modal`'s `trigger` and `content`, and a template's `componentId`.
 - Do not include `allowedCallers` or `returnType` properties in wire-level `FunctionCall` payloads. Set static `allowedCallers`, `returnType`, and optional `requiresUserActivation` metadata in catalog function definitions where needed.
 - Update `Video`, `TextField`, and `Slider` components to support optional `posterUrl`, `placeholder`, and `steps` properties, and migrate any `TextField.validationRegexp` usage to `@checks` with the `regex` validation function. Update `openUrl` functions to specify `"requiresUserActivation": true`.
 - Set `value` on every `TextField`, usually a binding such as `{"@path": "/form/email"}`. The path does not have to exist in the data model yet: the renderer creates it when the user types.
