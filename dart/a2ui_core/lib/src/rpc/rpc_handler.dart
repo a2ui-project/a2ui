@@ -273,8 +273,10 @@ class RpcHandler {
   /// `error.code` is [RpcErrorCode.invalidFunctionCall] when the catalog or
   /// function is missing, the catalog's protocol version does not match the
   /// message's, [context] does not allow the call, or the arguments fail the
-  /// function's schema; [RpcErrorCode.executionError] when the function
-  /// throws; and [RpcErrorCode.disposed] after [dispose].
+  /// function's schema; the code of an [A2uiRpcError] the function throws,
+  /// including a custom one from [A2uiRpcError.custom];
+  /// [RpcErrorCode.executionError] when it throws anything else; and
+  /// [RpcErrorCode.disposed] after [dispose].
   Future<RendererFunctionResponseMessage> handleCallRendererFunction(
     CallRendererFunctionMessage message, {
     SurfaceModel<ComponentApi>? surface,
@@ -288,10 +290,7 @@ class RpcHandler {
     } on A2uiRpcError catch (error) {
       response = A2uiFunctionResponse.error(
         functionCallId,
-        A2uiFunctionResponseError(
-          code: error.rpcCode.wireValue,
-          message: error.message,
-        ),
+        A2uiFunctionResponseError(code: error.code, message: error.message),
       );
     } catch (error) {
       final String errorMessage = error is A2uiError
