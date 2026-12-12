@@ -321,9 +321,7 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
                     "type": "object",
                     "properties": {
                         "byName": {
-                            "patternProperties": {
-                                "^x": {"$ref": "#/$defs/MediaUrl"}
-                            }
+                            "patternProperties": {"^x": {"$ref": "#/$defs/MediaUrl"}}
                         }
                     },
                 },

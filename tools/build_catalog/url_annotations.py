@@ -316,9 +316,7 @@ def find_url_annotation_problems(catalog: dict[str, Any]) -> list[str]:
             if not is_map and key in _DATA_KEYWORDS:
                 continue
             if not is_map and key in _UNSUPPORTED_URL_KEYWORDS:
-                if _contains_url_mark(
-                    child, catalog, 0, key == "patternProperties"
-                ):
+                if _contains_url_mark(child, catalog, 0, key == "patternProperties"):
                     report(
                         f"{label}.{key}",
                         f"{label}.{key}: {URL_CONTEXT_KEYWORD} is not supported under"
