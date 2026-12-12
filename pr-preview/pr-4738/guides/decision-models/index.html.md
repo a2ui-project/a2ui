@@ -74,6 +74,8 @@ Start from the situation you are in. Each strategy works on its own, and you can
 | A form needs a check that takes judgment, such as "is this agenda about the launch?"          | [A decision predicate](#check-form-input-with-a-decision-predicate)                                                    | After the screen is shown, when the user edits a field        |
 | None of these: you want to ask your own questions                                             | [`ask()`](#connect-a-decision-model)                                                                                   | Whenever your code calls it                                   |
 
+Decision models only choose among the templates, cards, fields and questions you described in advance, and those descriptions are all the decision model reads, so write them as carefully as a catalog. For open-ended requests that need a screen no template covers, keep Express, or keep the Express fallback on.
+
 The sequence below places each strategy in one turn. Every `opt` block is optional: a turn runs only the strategies you added.
 
 ```mermaid
@@ -667,12 +669,6 @@ The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/ty
 These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network.
 
 The [A2UI evaluation framework](https://github.com/a2ui-project/a2ui/tree/main/eval) also has a `decision` strategy that runs `DecisionFormat` on the project's datasets next to Express, for maintainers comparing the two formats.
-
-## Where it stops
-
-- Decision models choose among things you described in advance. For open-ended requests that need a component no template covers, keep Express, or keep the Express fallback on.
-- The descriptions you write for templates, cards, fields and conditions are what the decision model reads. Write them with the same care as a catalog.
-- The package is Python only.
 
 ## Related pages
 
