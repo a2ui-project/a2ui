@@ -14,15 +14,8 @@
  * limitations under the License.
  */
 
-import {
-  EnvironmentProviders,
-  Inject,
-  Injectable,
-  InjectionToken,
-  makeEnvironmentProviders,
-  Optional,
-} from '@angular/core';
-import {A2UI_RENDERER_CONFIG, type RendererConfiguration} from './core/a2ui-renderer.service';
+import {EnvironmentProviders, Inject, Injectable, InjectionToken, Optional} from '@angular/core';
+import {provideA2Ui, type RendererConfiguration} from './core/a2ui-renderer.service';
 import {
   AngularCatalog,
   type AngularComponentImplementation,
@@ -54,6 +47,7 @@ import {
   A2uiDateTimeInput,
 } from '@a2ui/web_core/catalogs/basic/v1';
 import {FunctionImplementation} from '@a2ui/web_core';
+import type {WebComponentImplementation} from '@a2ui/web_core/universal';
 import {z} from 'zod';
 
 /**
@@ -101,14 +95,16 @@ export interface BasicCatalogOptions {
    * Optional overrides for individual components in the catalog.
    */
   components?: Partial<{
-    [K in keyof typeof DEFAULT_COMPONENT_IMPLEMENTATIONS]: AngularComponentImplementation;
+    [K in keyof typeof DEFAULT_COMPONENT_IMPLEMENTATIONS]:
+      | AngularComponentImplementation
+      | WebComponentImplementation;
   }>;
 
   /**
    * Optional additional components to include in the catalog beyond
    * the standard basic catalog components.
    */
-  extraComponents?: AngularComponentImplementation[];
+  extraComponents?: Array<AngularComponentImplementation | WebComponentImplementation>;
 
   /**
    * An optional set of function implementations to use instead of the defaults.
@@ -142,16 +138,10 @@ export class BasicCatalogBase extends AngularCatalog {
     const functions = options.functions ?? createBasicCatalogFunctions({locale: options.locale});
 
     const overrides = options.components ?? {};
-    const components: AngularComponentImplementation[] = [
+    const components: Array<AngularComponentImplementation | WebComponentImplementation> = [
       ...Object.entries(DEFAULT_COMPONENT_IMPLEMENTATIONS).map(([key, defaultValue]) => {
-        const impl = (overrides as any)[key] ?? defaultValue;
-        const result: Record<string, any> = {name: impl.name || defaultValue.name || key};
-        for (const prop of Object.keys(impl)) {
-          if (prop !== 'name') {
-            result[prop] = (impl as any)[prop];
-          }
-        }
-        return result as AngularComponentImplementation;
+        const impl = overrides[key] ?? defaultValue;
+        return impl.name ? impl : {...impl, name: defaultValue.name || key};
       }),
       ...(options.extraComponents ?? []),
     ];
@@ -177,7 +167,7 @@ export class BasicCatalog extends BasicCatalogBase {
 }
 
 /**
- * Provides the A2UI v1.0 renderer configuration, defaulting `useUniversalComponents` to `true`.
+ * Provides the A2UI v1.0 renderer configuration.
  *
  * @param configOrFactory The configuration or a factory function that returns the configuration.
  * @return The providers for the A2UI renderer.
@@ -185,19 +175,5 @@ export class BasicCatalog extends BasicCatalogBase {
 export function provideA2UI(
   configOrFactory: RendererConfiguration | (() => RendererConfiguration),
 ): EnvironmentProviders {
-  return makeEnvironmentProviders([
-    {
-      provide: A2UI_RENDERER_CONFIG,
-      ...(typeof configOrFactory === 'function'
-        ? {
-            useFactory: () => {
-              const cfg = configOrFactory();
-              return {useUniversalComponents: true, ...cfg};
-            },
-          }
-        : {
-            useValue: {useUniversalComponents: true, ...configOrFactory},
-          }),
-    },
-  ]);
+  return provideA2Ui(configOrFactory);
 }

@@ -62,6 +62,6 @@ The exported `myBadgeComponent` can be registered directly:
 
 - **In Lit**: `new Catalog('my-catalog', '0.9', [...basicCatalog.components.values(), myBadgeComponent], BASIC_FUNCTIONS)`
 - **In React**: `new Catalog('my-catalog', '0.9', [...basicCatalog.components.values(), myBadgeComponent], BASIC_FUNCTIONS)`
-- **In Angular**: `new AngularCatalog('my-catalog', '0.9', [...BASIC_COMPONENTS, myBadgeComponent], BASIC_FUNCTIONS)` with `useUniversalComponents: true` in `A2UI_RENDERER_CONFIG`
+- **In Angular**: `new AngularCatalog('my-catalog', '0.9', [...BASIC_COMPONENTS, myBadgeComponent], BASIC_FUNCTIONS)`
 
 For the full developer guide and advanced patterns (nested children, user actions, two-way data binding), see [Authoring Universal Components](../../../../../../docs/site/src/content/docs/guides/authoring-universal-components.mdx).

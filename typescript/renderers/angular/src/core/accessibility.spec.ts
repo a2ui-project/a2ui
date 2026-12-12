@@ -83,7 +83,6 @@ describe('host accessibility', () => {
           provide: A2uiRendererService,
           useValue: {
             surfaceGroup: {getSurface: () => surface},
-            useUniversalComponents: false,
           },
         },
       ],

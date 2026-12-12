@@ -34,7 +34,9 @@ import {
   bindHostAccessibility,
   createAccessibilityTargets,
 } from '@a2ui/web_core/universal';
+import {isAngularComponentImplementation} from './is_angular_component_implementation';
 import type {AngularCatalog, AngularComponentImplementation} from './types';
+import {UniversalOnlyComponent} from './universal_only.component';
 
 import {A2UI_ACCESSIBILITY_TARGETS} from '../core/accessibility';
 import {ComponentBinder} from '../core/component-binder.service';
@@ -209,11 +211,11 @@ export class AngularWcHost extends HTMLElement {
       // The catalog entry that owns this element pairs it with the Angular component to mount.
       const entry = node
         ? (node.impl as AngularComponentImplementation | undefined)
-        : ((context!.componentModel.catalog as AngularCatalog).components.get(
+        : (context!.componentModel.catalog as AngularCatalog).components.get(
             context!.componentModel.type,
-          ) as AngularComponentImplementation | undefined);
+          );
       const type = node?.type ?? context!.componentModel.type;
-      if (typeof entry?.component !== 'function') {
+      if (!isAngularComponentImplementation(entry) || entry.component === UniversalOnlyComponent) {
         throw new Error(
           `Cannot instantiate Web Component '${this.tagName.toLowerCase()}': catalog entry ` +
             `'${type}' has no Angular component.`,

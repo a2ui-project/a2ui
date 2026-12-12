@@ -61,23 +61,3 @@ export {
   BASIC_CATALOG_OPTIONS,
   BasicCatalog,
 } from './catalog/basic/basic-catalog';
-
-// Basic Catalog Components
-export {TextComponent} from './catalog/basic/text.component';
-export {RowComponent} from './catalog/basic/row.component';
-export {ColumnComponent} from './catalog/basic/column.component';
-export {ButtonComponent} from './catalog/basic/button.component';
-export {TextFieldComponent} from './catalog/basic/text-field.component';
-export {ImageComponent} from './catalog/basic/image.component';
-export {IconComponent} from './catalog/basic/icon.component';
-export {VideoComponent} from './catalog/basic/video.component';
-export {AudioPlayerComponent} from './catalog/basic/audio-player.component';
-export {ListComponent} from './catalog/basic/list.component';
-export {CardComponent} from './catalog/basic/card.component';
-export {TabsComponent} from './catalog/basic/tabs.component';
-export {ModalComponent} from './catalog/basic/modal.component';
-export {DividerComponent} from './catalog/basic/divider.component';
-export {CheckBoxComponent} from './catalog/basic/check-box.component';
-export {ChoicePickerComponent} from './catalog/basic/choice-picker.component';
-export {SliderComponent} from './catalog/basic/slider.component';
-export {DateTimeInputComponent} from './catalog/basic/date-time-input.component';

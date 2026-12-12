@@ -69,7 +69,6 @@ describe('SurfaceComponent', () => {
       surfaceGroup: {
         getSurface: jasmine.createSpy('getSurface').and.returnValue(surface),
       },
-      useUniversalComponents: false,
     };
 
     fixture = TestBed.createComponent(SurfaceComponent);

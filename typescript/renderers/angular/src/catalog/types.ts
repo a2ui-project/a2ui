@@ -19,7 +19,12 @@ import {Catalog, ComponentApi, ComponentContext, FunctionImplementation} from '@
 import {WebComponentImplementation, isWebComponentImplementation} from '@a2ui/web_core/universal';
 import {z} from 'zod';
 import {CatalogComponentInstance} from '../core/catalog_component_instance';
-import {componentApiFields, toWebComponent} from './to_web_component';
+import {isAngularComponentImplementation} from './is_angular_component_implementation';
+import {
+  componentApiFields,
+  isAngularWcHostImplementation,
+  toWebComponent,
+} from './to_web_component';
 import {UniversalOnlyComponent} from './universal_only.component';
 
 /**
@@ -49,10 +54,9 @@ export interface AngularComponentImplementation extends ComponentApi {
    *
    * Lets hosts decorate elements they do not own (for example, to add analytics attributes)
    * without subclassing them. It runs for every universal element the renderers create, whatever
-   * its base class, and only universal elements trigger it, so it applies only when
-   * `RendererConfiguration.useUniversalComponents` is enabled. A custom container that is not an
-   * `A2uiLitElement` and creates child elements by hand reports each child by calling
-   * `dispatchA2uiElementConnected` from `@a2ui/web_core/universal` after inserting it.
+   * its base class. A custom container that is not an `A2uiLitElement` and creates child elements
+   * by hand reports each child by calling `dispatchA2uiElementConnected` from
+   * `@a2ui/web_core/universal` after inserting it.
    */
   readonly onElementConnected?: (
     element: HTMLElement,
@@ -66,13 +70,11 @@ export interface AngularComponentImplementation extends ComponentApi {
  * A2UI protocol types.
  *
  * Accepts native Angular components (`AngularComponentImplementation`) and
- * universal Web Components (`WebComponentImplementation`). Web Component
- * entries render only when `RendererConfiguration.useUniversalComponents`
- * is enabled.
+ * universal Web Components (`WebComponentImplementation`).
  *
  * Catalogs are used by the {@link MessageProcessor} to resolve component
  * definitions and by {@link ComponentHostComponent} to instantiate the
- * correct Angular components.
+ * matching Angular component or universal Web Component.
  */
 export class AngularCatalog extends Catalog<AngularComponentImplementation> {
   constructor(
@@ -139,15 +141,18 @@ function toAngularComponentImplementation(
   entry: AngularComponentImplementation | WebComponentImplementation,
 ): AngularComponentImplementation {
   if (!isAngularComponentImplementation(entry)) {
-    // Workaround, needed only while 1P apps migrate to `useUniversalComponents: true`: until
-    // then every catalog entry must carry an Angular component, so Web Component-only entries
-    // get a placeholder that reports the missing flag instead of rendering.
+    // Attach the placeholder Angular component so every catalog entry satisfies
+    // `AngularComponentImplementation`; `ComponentHostComponent` mounts universal
+    // entries directly as Custom Elements without instantiating `UniversalOnlyComponent`.
     return {...entry, component: UniversalOnlyComponent};
   }
-  if (!isWebComponentImplementation(entry)) {
-    // Attach a lazy Web Component wrapper to plain `{...api, component}` entries so universal
-    // container elements (`a2ui-basic-column`, `a2ui-card`, etc.) can resolve them by `tagName`
-    // via `renderA2uiNode` without requiring callers to wrap with `createComponentImplementation`.
+  if (entry.component !== UniversalOnlyComponent && !isAngularWcHostImplementation(entry)) {
+    // Attach a lazy Web Component wrapper to plain `{...api, component}` entries (and replace
+    // any foreign universal `tagName`/`element` carried over from spreading a
+    // `WebComponentImplementation` or `BASIC_COMPONENTS` entry like
+    // `{...A2uiText, component: CustomText}`) so universal container elements
+    // (`a2ui-basic-column`, `a2ui-card`, etc.) resolve them to `AngularWcHost` via
+    // `renderA2uiNode` without requiring callers to wrap with `createComponentImplementation`.
     // The fields are added to the entry itself so callers keep entry identity (for example
     // `catalog.components.get('X') === X_IMPL`); only non-extensible entries are copied.
     const webComponent = toWebComponent(entry);
@@ -158,29 +163,14 @@ function toAngularComponentImplementation(
 }
 
 /**
- * Duck-types a catalog entry as an {@link AngularComponentImplementation}
- * (`typeof api.component === 'function'`), so catalogs built from plain object
- * literals are recognized without class inheritance or brand symbols.
- */
-function isAngularComponentImplementation(api: unknown): api is AngularComponentImplementation {
-  return (
-    typeof api === 'object' &&
-    api !== null &&
-    'component' in api &&
-    typeof (api as {component?: unknown}).component === 'function'
-  );
-}
-
-/**
  * Creates a catalog entry for an Angular component that can be rendered both natively and as a
  * universal Web Component.
  *
  * The entry also carries a Custom Element (`tagName`, `element`): the one of `componentApi` when
  * it is a `WebComponentImplementation` (for example a `@a2ui/web_core` basic catalog component),
  * otherwise `component` wrapped with {@link toWebComponent}. Universal container components render
- * the entry by tag in both cases. When `RendererConfiguration.useUniversalComponents` is enabled,
- * `ComponentHostComponent` mounts the Custom Element for entries backed by a universal Web
- * Component (`componentApi`), and mounts `component` directly via `NgComponentOutlet` for entries
+ * the entry by tag in both cases. `ComponentHostComponent` mounts the Custom Element directly for
+ * universal Web Component entries, and mounts `component` via `NgComponentOutlet` for entries
  * wrapped with {@link toWebComponent}.
  *
  * @param componentApi The ComponentApi or WebComponentImplementation defining the schema and name.
