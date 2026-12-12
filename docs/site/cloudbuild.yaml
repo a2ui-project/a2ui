@@ -1,0 +1,47 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Builds docs/site and deploys it to Firebase Hosting in a2ui-org-prod.
+# Runs in Cloud Build (GitHub trigger on push to main) because the /community
+# GCP folder blocks service account keys and GitHub Workload Identity Federation.
+# Substitutions:
+#   _CHANNEL: "live" for production; any other value deploys a preview channel.
+substitutions:
+  _CHANNEL: live
+steps:
+  - id: build
+    name: node:22
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        npm --prefix docs/site ci
+        npm --prefix docs/site run build
+  - id: deploy
+    name: node:22
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        # firebase-tools is pinned in docs/site/package.json and installed by `npm ci` above.
+        if [ "$_CHANNEL" = "live" ]; then
+          npx --prefix docs/site firebase deploy --only hosting --config docs/site/firebase.hosting.json --project a2ui-org-prod --non-interactive
+        else
+          npx --prefix docs/site firebase hosting:channel:deploy "$_CHANNEL" --config docs/site/firebase.hosting.json --project a2ui-org-prod --expires 7d --non-interactive
+        fi
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1800s
