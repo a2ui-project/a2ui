@@ -782,8 +782,12 @@ class CatalogSchemaHelper:
     def _resolve_at(self, schema: Any, prop: str | None) -> dict[str, Any] | None:
         """Resolves the schema at a property, or at the array items when `prop` is None."""
         visited: set[int] = set()
+        # `additionalProperties` only covers what nothing declares, so it waits
+        # until `$ref` and the combinators have been searched.
+        additional: dict[str, Any] | None = None
 
         def _resolve(s: Any, in_common_types: bool) -> dict[str, Any] | None:
+            nonlocal additional
             if not isinstance(s, dict) or id(s) in visited:
                 return None
             visited.add(id(s))
@@ -797,9 +801,9 @@ class CatalogSchemaHelper:
                 declared = props.get(prop) if isinstance(props, dict) else None
                 if isinstance(declared, dict):
                     return declared
-                additional = s.get("additionalProperties")
-                if isinstance(additional, dict):
-                    return additional
+                more = s.get("additionalProperties")
+                if additional is None and isinstance(more, dict):
+                    additional = more
 
             ref = s.get("$ref")
             if isinstance(ref, str):
@@ -830,4 +834,5 @@ class CatalogSchemaHelper:
 
             return None
 
-        return _resolve(schema, False)
+        found = _resolve(schema, False)
+        return additional if found is None else found

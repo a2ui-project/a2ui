@@ -164,6 +164,9 @@ class CatalogSchemaHelper {
     final Map<Object?, Object?>? defs = defsObj is Map ? defsObj : null;
     // A definition may refer to itself, so each is followed once.
     final visitedRefs = <String>{};
+    // `additionalProperties` only covers what nothing declares, so it waits
+    // until `$ref` and the combinators have been searched.
+    Map<String, Object?>? additional;
 
     Map<String, Object?>? resolve(Map<String, Object?>? s) {
       if (s == null) return null;
@@ -176,7 +179,7 @@ class CatalogSchemaHelper {
           return found.cast<String, Object?>();
         }
         if (s['additionalProperties'] case final Map<Object?, Object?> more) {
-          return more.cast<String, Object?>();
+          additional ??= more.cast<String, Object?>();
         }
       }
       if (_refName(s) case final String ref when visitedRefs.add(ref)) {
@@ -192,7 +195,7 @@ class CatalogSchemaHelper {
       return null;
     }
 
-    return resolve(schema);
+    return resolve(schema) ?? additional;
   }
 
   /// The component's own description, if its schema has one.
