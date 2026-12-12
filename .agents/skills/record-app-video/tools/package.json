@@ -1,0 +1,10 @@
+{
+  "name": "record-app-video",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Records a web app going through a scenario.",
+  "dependencies": {
+    "playwright": "~1.63.0"
+  }
+}
