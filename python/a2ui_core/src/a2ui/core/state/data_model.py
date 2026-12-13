@@ -14,6 +14,7 @@
 
 import copy
 import re
+import sys
 from typing import Any, Callable, Final
 from ..common.events import Subscription, batch
 from ..exceptions import A2uiDataError
@@ -24,6 +25,9 @@ NUMERIC_PATTERN = re.compile(r"^(?:0|[1-9][0-9]*)\Z")
 # Maximum supported array index during path traversal and setting to prevent OOM/DoS.
 MAX_ARRAY_INDEX: Final[int] = 10_000
 
+# Upper bound on decimal digits for any valid in-memory Python list index.
+_MAX_LIST_INDEX_DIGITS: Final[int] = len(str(sys.maxsize))
+
 # Keys forbidden in path resolution to prevent prototype pollution vulnerabilities.
 FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
     {"__proto__", "constructor", "prototype"}
@@ -32,7 +36,7 @@ FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
 
 def _try_parse_list_index(token: str, list_len: int) -> int | None:
     """Parses a numeric array index within ``[0, list_len)``, or returns None."""
-    if len(token) > len(str(list_len)) or not NUMERIC_PATTERN.fullmatch(token):
+    if len(token) > _MAX_LIST_INDEX_DIGITS or not NUMERIC_PATTERN.fullmatch(token):
         return None
     idx = int(token)
     return idx if idx < list_len else None
