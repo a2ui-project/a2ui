@@ -156,10 +156,9 @@ export class RestaurantExecutor implements AgentExecutor {
    * Generates one attempt's reply and returns its A2A parts.
    *
    * Each reply shows new UI, so it is checked on its own, against a new renderer state. When
-   * the client streams a Direct JSON reply, `openStream` checks each message before it is
-   * published, and closing the stream checks the end of the reply. Otherwise, and for
-   * Express, which does not stream, `parseResponse` checks the whole reply, and its parts
-   * are published at once.
+   * the client streams the reply, in Express or Direct JSON, `openStream` checks each message
+   * before it is published, and closing the stream checks the end of the reply. Otherwise
+   * `parseResponse` checks the whole reply, and its parts are published at once.
    */
   private async answer(
     turn: TurnInput,
