@@ -10,8 +10,6 @@ Components reference locations inside the data model using [RFC 6901 JSON Pointe
 
 The following diagram shows how a surface data model and component bindings produce a rendered UI. On the left, the surface data model stores reservation state in JSON, and component definitions bind to paths such as `/reservation/destination` and `/reservation/guestEmail`. On the right, an application window renders the resulting interface: a heading displaying the destination, an editable text field bound two-way to the guest email, and a confirmation button.
 
-<DataBindingAnatomy />
-
 ---
 
 ## Populating the data model
@@ -229,8 +227,6 @@ The following example populates a `/guests` list in the data model and renders e
 ```
 
 The following diagram shows how the `/guests` array and the `guestRow` template expand into a rendered list UI. On the left, the `/guests` array holds two objects and `guestRow` binds its text to the local path `"name"`. On the right, an application window renders two list items resolved from `/guests/0/name` and `/guests/1/name`.
-
-<CollectionScopeDiagram />
 
 ---
 
