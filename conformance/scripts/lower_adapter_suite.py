@@ -65,6 +65,8 @@ COMPONENT_RESERVED_KEYS = {
     "@accessibility": "accessibility",
 }
 
+V10_ONLY_ACCESSIBILITY_KEYS = frozenset({"live", "hidden"})
+
 V09_BASIC_CATALOG_ID = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
 V10_BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 
@@ -155,6 +157,88 @@ def _build_validator() -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(server_to_client_schema, registry=registry)
 
 
+def _strip_v10_accessibility_from_step(step: dict[str, Any]) -> bool:
+    """Removes v1.0-only accessibility fields (`live`, `hidden`) from a lowered step.
+
+    Components whose accessibility object only carried v1.0-only fields are
+    pruned along with parent `children` references and their corresponding
+    `expectAccessibilityTree` entries so the lowered v0.9 fixture stays
+    topologically valid.
+
+    Returns True if any v1.0-only accessibility fields were removed.
+    """
+    stripped = False
+    removed_component_ids: set[str] = set()
+
+    for msg in step.get("messages", []):
+        update_components = msg.get("updateComponents")
+        if not isinstance(update_components, dict):
+            continue
+        components = update_components.get("components")
+        if not isinstance(components, list):
+            continue
+        for comp in components:
+            if not isinstance(comp, dict):
+                continue
+            a11y = comp.get("accessibility")
+            if not isinstance(a11y, dict):
+                continue
+            v10_keys = [k for k in a11y if k in V10_ONLY_ACCESSIBILITY_KEYS]
+            if not v10_keys:
+                continue
+            stripped = True
+            for k in v10_keys:
+                del a11y[k]
+            if not a11y:
+                del comp["accessibility"]
+                comp_id = comp.get("id")
+                if isinstance(comp_id, str):
+                    removed_component_ids.add(comp_id)
+
+    if removed_component_ids:
+        for msg in step.get("messages", []):
+            update_components = msg.get("updateComponents")
+            if not isinstance(update_components, dict):
+                continue
+            components = update_components.get("components")
+            if not isinstance(components, list):
+                continue
+            update_components["components"] = [
+                comp
+                for comp in components
+                if not (
+                    isinstance(comp, dict) and comp.get("id") in removed_component_ids
+                )
+            ]
+            for comp in update_components["components"]:
+                if isinstance(comp, dict) and isinstance(comp.get("children"), list):
+                    comp["children"] = [
+                        child_id
+                        for child_id in comp["children"]
+                        if child_id not in removed_component_ids
+                    ]
+
+    expect_tree = step.get("expectAccessibilityTree")
+    if isinstance(expect_tree, dict):
+        for comp_id in list(expect_tree.keys()):
+            if comp_id in removed_component_ids:
+                del expect_tree[comp_id]
+                stripped = True
+                continue
+            fields = expect_tree[comp_id]
+            if not isinstance(fields, dict):
+                continue
+            v10_keys = [k for k in fields if k in V10_ONLY_ACCESSIBILITY_KEYS]
+            if v10_keys:
+                stripped = True
+                for k in v10_keys:
+                    del fields[k]
+                if not fields:
+                    del expect_tree[comp_id]
+
+    return stripped
+
+
 def lower_case(case: dict[str, Any]) -> dict[str, Any] | None:
     """Lowers a single v1.0 adapter conformance case to v0.9."""
     name = case.get("name", "")
@@ -211,6 +295,14 @@ def lower_case(case: dict[str, Any]) -> dict[str, Any] | None:
                         ob_c["version"] = "v0.9"
                     lowered_ob.append(ob_c)
                 step["expectOutbound"] = lowered_ob
+
+            if _strip_v10_accessibility_from_step(step):
+                desc = lowered.get("description")
+                if isinstance(desc, str):
+                    lowered["description"] = desc.replace(
+                        "(label, description, live, hidden)",
+                        "(label, description)",
+                    )
 
     return lowered
 

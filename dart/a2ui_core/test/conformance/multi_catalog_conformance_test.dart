@@ -28,7 +28,7 @@ const Map<String, Set<String>> _knownKeys = {
   },
   'args:select_catalog': {'catalogs', 'components', 'functionCall', 'surface'},
   'surface:select_catalog': {'defaultCatalogId', 'id', 'supportedCatalogIds'},
-  'functionCall:select_catalog': {'args', 'call', 'catalogId'},
+  'functionCall:select_catalog': {'@call', 'args', 'call', 'catalogId'},
 };
 
 /// Runs the shared `conformance/core/multi_catalog.yaml` suite against
@@ -108,7 +108,8 @@ void _runSelectCatalogCase(Map<String, Object?> testCase) {
           as String? ??
       '1.0';
   final functionCall = args['functionCall'] as Map<String, Object?>?;
-  final functionName = functionCall?['call'] as String?;
+  final functionName =
+      (functionCall?['@call'] ?? functionCall?['call']) as String?;
   final selections = <String>[];
 
   Catalog<ComponentApi, FunctionImplementation> catalogFor(

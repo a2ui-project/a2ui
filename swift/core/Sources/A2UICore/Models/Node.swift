@@ -679,6 +679,7 @@ extension Node {
       ?? string(for: "title")
       ?? string(for: "text")
       ?? string(for: "label")
+      ?? child(for: "child")?.accessibilityAttributes?.label
 
     if inferredLabel == nil && explicit == nil {
       return nil

@@ -318,6 +318,14 @@ struct NodeTests {
     #expect(node.accessibilityAttributes?.label == "Hello")
   }
 
+  @Test func accessibilityAttributesInferLabelFromChildNode() {
+    let labelNode = Node(id: "btn_label", type: "Text", properties: ["text": "Submit Form"])
+    let buttonNode = Node(id: "btn", type: "Button", properties: ["child": labelNode])
+
+    #expect(buttonNode.explicitAccessibilityAttributes == nil)
+    #expect(buttonNode.accessibilityAttributes?.label == "Submit Form")
+  }
+
   @Test func explicitAccessibilityAttributesReadResolvedDictionary() {
     let node = Node(
       id: "b",
