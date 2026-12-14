@@ -426,7 +426,7 @@ The v1.0 basic catalog adds `TextField.placeholder`, `Video.posterUrl`, and `Sli
 2. **Construct a separate `Catalog` entry set per protocol version**:
    - Pair each shared component implementation with that version's `ComponentApi` (component name and version-specific schema).
    - Register the Core SDK's basic catalog `FunctionImplementation`s for that protocol version alongside the components, since Core evaluates every function call in props and actions.
-   - Export the v1.0 catalog from the primary catalog entrypoint (with `protocolVersion: 'v1.0'`) and the v0.9 catalog from the `./v0_9` subpath (with `protocolVersion: 'v0.9'`).
+   - Export the v1.0 catalog from the primary catalog entrypoint (with `protocolVersion: '1.0'`) and the v0.9 catalog from the `./v0_9` subpath (with `protocolVersion: 'v0.9'`).
 
 Follow the Basic Catalog Implementation Guide for each catalog version: [v1.0](../../catalogs/basic/v1/basic_catalog_implementation_guide.md) and [v0.9.1](../../catalogs/basic/v0_9_1/basic_catalog_implementation_guide.md).
 

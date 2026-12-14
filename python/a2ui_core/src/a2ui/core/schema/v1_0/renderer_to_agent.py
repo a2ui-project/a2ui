@@ -14,8 +14,9 @@
 
 # Auto-generated. Do not edit manually.
 from __future__ import annotations
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, ConfigDict
+from .._json_schema import SpecAllOf
 from .common_types import StrictBaseModel, CallId, Extensions, FunctionCall, FunctionResponse
 from .constants import PROTOCOL_VERSION, PROTOCOL_VERSION_TYPE
 
@@ -106,7 +107,20 @@ class CallAgentFunction(StrictBaseModel):
             " ID into the return response."
         ),
     )
-    call_function: FunctionCall = Field(
+    call_function: Annotated[
+        FunctionCall,
+        SpecAllOf({
+            "type": "object",
+            "properties": {
+                "@call": {
+                    "type": "string",
+                    "pattern": "^[^@]",
+                    "description": "The name of the function to invoke on the agent.",
+                }
+            },
+            "required": ["@call"],
+        }),
+    ] = Field(
         ...,
         alias="callFunction",
         description=(

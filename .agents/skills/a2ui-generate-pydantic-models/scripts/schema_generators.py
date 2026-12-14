@@ -1580,6 +1580,7 @@ def generate_renderer_to_agent(
 ) -> str:
     """Generates renderer_to_agent.py / client_to_server.py content."""
     codegen = PydanticCodegen(version)
+    codegen.preserve_allof = True
     is_modern = is_modern_terminology(version, a2r_name)
     props = r2a_data.get("properties", {})
     common_def_names = (
@@ -1805,6 +1806,19 @@ def generate_renderer_to_agent(
             "A2uiClientMessageList",
             "A2uiClientMessageListWrapper",
         ])
+
+    if codegen.used_helpers:
+        helper_import = (
+            f"from .._json_schema import {', '.join(sorted(codegen.used_helpers))}\n"
+        )
+        r2a_blocks[0] = (
+            f"{FILE_HEADER}\n"
+            "from typing import Annotated, Any, Literal\n"
+            "from pydantic import BaseModel, Field, ConfigDict\n"
+            + helper_import
+            + r2a_imports
+            + "from .constants import PROTOCOL_VERSION, PROTOCOL_VERSION_TYPE"
+        )
 
     return "\n\n\n".join(b.strip() for b in r2a_blocks if b.strip()) + "\n"
 
