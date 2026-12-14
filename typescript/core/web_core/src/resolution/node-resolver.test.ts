@@ -41,6 +41,7 @@ import {
   ChildListSchema,
   ComponentIdSchema,
   DynamicStringSchema,
+  DynamicValueSchema,
 } from '../v0_9/schema/common-types.js';
 import {effect, getValue, peekValue, setValue, Signal} from '../reactivity/signals.js';
 import {ComponentNode, NodeProps, PLACEHOLDER_TYPE, isComponentNode} from './component-node.js';
@@ -71,6 +72,10 @@ const TabsApi = {
     items: z.array(z.object({title: z.string(), child: ComponentIdSchema})).optional(),
   }),
 };
+const BoxApi = {
+  name: 'Box',
+  schema: z.object({value: DynamicValueSchema.optional()}),
+};
 
 const ShoutApi = {
   name: 'shout',
@@ -82,7 +87,7 @@ function makeCatalog() {
   return new Catalog<ComponentApi>(
     'node-test-catalog',
     '0.9',
-    [TextApi, ButtonApi, CardApi, ColumnApi, TabsApi],
+    [TextApi, ButtonApi, CardApi, ColumnApi, TabsApi, BoxApi],
     [createFunctionImplementation(ShoutApi, args => String(args.value).toUpperCase())],
   );
 }
@@ -758,13 +763,13 @@ describe('NodeResolver malformed and unusual payloads', () => {
     const first = new Map([['k', 1]]);
     const second = new Map([['k', 2]]);
     surface.dataModel.set('/blob', {wrapper: first});
-    add(surface, 'root', 'Text', {text: {path: '/blob'}});
+    add(surface, 'root', 'Box', {value: {path: '/blob'}});
     const root = getValue(resolver.rootNode);
     assert.ok(root);
-    assert.strictEqual((bound(root, 'text') as {wrapper: unknown}).wrapper, first);
+    assert.strictEqual((bound(root, 'value') as {wrapper: unknown}).wrapper, first);
 
     surface.dataModel.set('/blob', {wrapper: second});
-    assert.strictEqual((bound(root, 'text') as {wrapper: unknown}).wrapper, second);
+    assert.strictEqual((bound(root, 'value') as {wrapper: unknown}).wrapper, second);
     resolver.dispose();
   });
 

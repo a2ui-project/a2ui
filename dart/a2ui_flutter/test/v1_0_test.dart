@@ -924,13 +924,13 @@ void main() {
     String fieldText(WidgetTester tester) =>
         tester.widget<TextField>(find.byType(TextField)).controller!.text;
 
-    testWidgets('TextField is empty when the bound value is a list', (
+    testWidgets('TextField renders a bound list as compact JSON', (
       tester,
     ) async {
       await pumpTextField(tester, <Object?>[]);
 
       expect(tester.takeException(), isNull);
-      expect(fieldText(tester), isEmpty);
+      expect(fieldText(tester), '[]');
     });
 
     testWidgets('TextField shows a bound number as text', (tester) async {
@@ -948,16 +948,13 @@ void main() {
       dataModel: {'date': value},
     );
 
-    testWidgets('DateTimeInput is empty when the bound value is a list', (
+    testWidgets('DateTimeInput renders a bound list without throwing', (
       tester,
     ) async {
       await pumpDateTimeInput(tester, <Object?>[]);
 
       expect(tester.takeException(), isNull);
-      expect(
-        tester.widget<InputDecorator>(find.byType(InputDecorator)).isEmpty,
-        isTrue,
-      );
+      expect(find.byType(InputDecorator), findsOneWidget);
     });
 
     testWidgets('DateTimeInput renders a bound number', (tester) async {
@@ -967,7 +964,7 @@ void main() {
       expect(find.byType(InputDecorator), findsOneWidget);
     });
 
-    testWidgets('Tabs shows an empty title when the bound title is a list', (
+    testWidgets('Tabs renders a bound list title as compact JSON', (
       tester,
     ) async {
       await _pump(
@@ -986,7 +983,7 @@ void main() {
       );
 
       expect(tester.takeException(), isNull);
-      expect(tester.widget<Tab>(find.byType(Tab)).text, isEmpty);
+      expect(tester.widget<Tab>(find.byType(Tab)).text, '[]');
       expect(find.text('Inbox'), findsOneWidget);
     });
 
