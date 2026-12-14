@@ -465,6 +465,13 @@ function isBooleanOrNullishOption(option: z.ZodTypeAny): boolean {
   });
 }
 
+function isStringOrNullishOption(option: z.ZodTypeAny): boolean {
+  return somePipelineLeaf(option, leaf => {
+    const typeName = leaf?._def?.typeName as string | undefined;
+    return typeName === 'ZodString' || typeName === 'ZodNull' || typeName === 'ZodUndefined';
+  });
+}
+
 function flattenUnionOptions(
   unionOptions: readonly z.ZodTypeAny[],
   visited = new Set<z.ZodTypeAny>(),
@@ -514,6 +521,13 @@ function hasBooleanLeaf(option: z.ZodTypeAny): boolean {
   );
 }
 
+function hasStringLeaf(option: z.ZodTypeAny): boolean {
+  return somePipelineLeaf(
+    option,
+    leaf => (leaf?._def?.typeName as string | undefined) === 'ZodString',
+  );
+}
+
 function matchUnionBehavior(
   unionOptions: z.ZodTypeAny[],
   options?: ChildRefAnalysisOptions,
@@ -540,9 +554,9 @@ function matchUnionBehavior(
     });
     const hasStringSource =
       dynamicOptions.some(opt => getRefDefName(opt) === 'DynamicString') ||
-      (literalOptions.length > 0 &&
-        literalOptions.every(opt => unwrapZodField(opt).schema._def?.typeName === 'ZodString'));
-    const isString = !hasNonStringDynamic && hasStringSource;
+      literalOptions.some(hasStringLeaf);
+    const isString =
+      !hasNonStringDynamic && hasStringSource && literalOptions.every(isStringOrNullishOption);
     return isString ? {type: 'DYNAMIC', isString: true} : {type: 'DYNAMIC'};
   }
   if (

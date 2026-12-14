@@ -3000,3 +3000,134 @@ describe('GenericBinder @accessibility mirror', () => {
     assert.ok('@checks' in componentBehavior.shape);
   });
 });
+
+describe('GenericBinder DynamicString coercion', () => {
+  it('classifies nullable string unions as isString and leaves mixed unions uncoerced', () => {
+    assert.deepStrictEqual(
+      scrapeSchemaBehavior(z.union([z.string(), z.null(), DataBindingSchema])),
+      {type: 'DYNAMIC', isString: true},
+    );
+    assert.deepStrictEqual(scrapeSchemaBehavior(z.union([CommonSchemas.DynamicString, z.null()])), {
+      type: 'DYNAMIC',
+      isString: true,
+    });
+    assert.deepStrictEqual(
+      scrapeSchemaBehavior(z.union([CommonSchemas.DynamicString, z.number()])),
+      {type: 'DYNAMIC'},
+    );
+    assert.deepStrictEqual(
+      scrapeSchemaBehavior(z.union([CommonSchemas.DynamicString, CommonSchemas.DynamicNumber])),
+      {type: 'DYNAMIC'},
+    );
+    assert.deepStrictEqual(
+      scrapeSchemaBehavior(z.union([CommonSchemas.DynamicNumber, CommonSchemas.DynamicString])),
+      {type: 'DYNAMIC'},
+    );
+    assert.deepStrictEqual(
+      scrapeSchemaBehavior(z.intersection(CommonSchemas.DynamicValue, CommonSchemas.DynamicString)),
+      {type: 'DYNAMIC', isString: true},
+    );
+  });
+
+  it('coerces bound primitives and edge-case numbers while preserving null, objects, and arrays', async () => {
+    const catalog = new Catalog('coercion-test', '1.0', [], []);
+    const surface = new SurfaceModel('s1', catalog);
+    const schema = z.object({
+      text: CommonSchemas.DynamicString,
+      nullableText: z.union([z.string(), z.null(), DataBindingSchema]).optional(),
+      mixedWithLiteral: z.union([CommonSchemas.DynamicString, z.number()]).optional(),
+      mixedWithDynamicNumber: z
+        .union([CommonSchemas.DynamicString, CommonSchemas.DynamicNumber])
+        .optional(),
+    });
+
+    surface.dataModel.set('/val', true);
+    surface.dataModel.set('/nullableVal', 42);
+    surface.dataModel.set('/mixedLit', 7);
+    surface.dataModel.set('/mixedDyn', 99);
+    surface.dataModel.set('/a11yLabel', false);
+    surface.dataModel.set('/a11yDesc', 123);
+
+    const comp = new ComponentModel(
+      'c1',
+      'Probe',
+      {
+        text: {'@path': '/val'},
+        nullableText: {'@path': '/nullableVal'},
+        mixedWithLiteral: {'@path': '/mixedLit'},
+        mixedWithDynamicNumber: {'@path': '/mixedDyn'},
+        '@accessibility': {
+          label: {'@path': '/a11yLabel'},
+          description: {'@path': '/a11yDesc'},
+        },
+      },
+      catalog,
+    );
+    surface.componentsModel.addComponent(comp);
+
+    const binder = new GenericBinder<Record<string, unknown>>(
+      new ComponentContext(surface, 'c1'),
+      schema,
+    );
+    const sub = binder.subscribe(() => {});
+
+    assert.strictEqual(binder.snapshot.text, 'true');
+    assert.strictEqual(binder.snapshot.nullableText, '42');
+    assert.strictEqual(binder.snapshot.mixedWithLiteral, 7);
+    assert.strictEqual(binder.snapshot.mixedWithDynamicNumber, 99);
+    assert.strictEqual(
+      (binder.snapshot['@accessibility'] as {label?: unknown; description?: unknown}).label,
+      'false',
+    );
+    assert.strictEqual(
+      (binder.snapshot['@accessibility'] as {label?: unknown; description?: unknown}).description,
+      '123',
+    );
+
+    const cases: Array<[unknown, unknown]> = [
+      [false, 'false'],
+      [0, '0'],
+      [-0, '0'],
+      [1.0, '1'],
+      [-42, '-42'],
+      [3.14, '3.14'],
+      [Number.NaN, 'NaN'],
+      [Number.POSITIVE_INFINITY, 'Infinity'],
+      [Number.NEGATIVE_INFINITY, '-Infinity'],
+      [1e19, '10000000000000000000'],
+      [1e21, '1e+21'],
+      [1e25, '1e+25'],
+      [-1e25, '-1e+25'],
+      [null, null],
+      [undefined, undefined],
+      [{nested: 1}, {nested: 1}],
+      [
+        [1, 2],
+        [1, 2],
+      ],
+    ];
+
+    for (const [input, expected] of cases) {
+      surface.dataModel.set('/val', input, input === null);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.deepStrictEqual(binder.snapshot.text, expected);
+    }
+
+    // Reactive update on @accessibility label/description
+    surface.dataModel.set('/a11yLabel', 404);
+    surface.dataModel.set('/a11yDesc', true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.strictEqual(
+      (binder.snapshot['@accessibility'] as {label?: unknown; description?: unknown}).label,
+      '404',
+    );
+    assert.strictEqual(
+      (binder.snapshot['@accessibility'] as {label?: unknown; description?: unknown}).description,
+      'true',
+    );
+
+    sub.unsubscribe();
+    binder.dispose();
+    surface.dispose();
+  });
+});

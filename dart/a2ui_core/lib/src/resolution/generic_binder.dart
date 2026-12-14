@@ -54,8 +54,10 @@ class BehaviorNode {
 
 Object? _coerceDynamicString(Object? value) {
   if (value is bool) return value ? 'true' : 'false';
-  if (value is double && value == value.truncateToDouble()) {
-    return value.toInt().toString();
+  if (value is double) {
+    if (value == 0) return '0';
+    final s = value.toString();
+    return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
   }
   if (value is num) return value.toString();
   return value;
@@ -596,10 +598,24 @@ class GenericBinder {
     if (_schemaReader.referencesType(schemasToInspect, 'Action')) {
       return BehaviorNode(Behavior.action);
     }
+    final bool atLeastV10 = context.dataContext.atLeastV10;
+    final List<Map<String, Object?>> unionBranches = _collectUnionBranches(
+      schema,
+    );
     if (_schemaReader.referencesType(schemasToInspect, 'DynamicBoolean')) {
       return BehaviorNode(Behavior.dynamic, isBoolean: true);
     }
-    if (_schemaReader.referencesType(schemasToInspect, 'DynamicString')) {
+    if (_schemaReader.referencesType(schemasToInspect, 'DynamicString') &&
+        !const [
+          'DynamicValue',
+          'DynamicNumber',
+          'DynamicStringList',
+        ].any((type) => _schemaReader.referencesType(schemasToInspect, type)) &&
+        !unionBranches.any(
+          (b) =>
+              !_isDynamicBranch(b, atLeastV10: atLeastV10) &&
+              _schemaReader.schemas(b).any(_isNonStringLiteralType),
+        )) {
       return BehaviorNode(Behavior.dynamic, isString: true);
     }
     if (const [
@@ -616,10 +632,6 @@ class GenericBinder {
       return BehaviorNode(Behavior.action);
     }
 
-    final bool atLeastV10 = context.dataContext.atLeastV10;
-    final List<Map<String, Object?>> unionBranches = _collectUnionBranches(
-      schema,
-    );
     if (unionBranches.any((b) => _isDynamicBranch(b, atLeastV10: atLeastV10))) {
       final bool hasBoolBranch = unionBranches.any(
         (b) =>
@@ -634,19 +646,12 @@ class GenericBinder {
       final bool hasStringBranch = unionBranches.any(
         (b) =>
             !_isDynamicBranch(b, atLeastV10: atLeastV10) &&
-            _schemaReader.schemas(b).any((s) => s['type'] == 'string'),
+            _schemaReader.schemas(b).any(_isStringLiteralType),
       );
       final bool hasNonStringLiteral = unionBranches.any(
         (b) =>
             !_isDynamicBranch(b, atLeastV10: atLeastV10) &&
-            _schemaReader
-                .schemas(b)
-                .any(
-                  (s) =>
-                      s['type'] is String &&
-                      s['type'] != 'string' &&
-                      s['type'] != 'null',
-                ),
+            _schemaReader.schemas(b).any(_isNonStringLiteralType),
       );
       return BehaviorNode(
         Behavior.dynamic,
@@ -771,8 +776,8 @@ class GenericBinder {
     final accessibilityNode = BehaviorNode(
       Behavior.object,
       shape: {
-        'label': BehaviorNode(Behavior.dynamic),
-        'description': BehaviorNode(Behavior.dynamic),
+        'label': BehaviorNode(Behavior.dynamic, isString: true),
+        'description': BehaviorNode(Behavior.dynamic, isString: true),
         'hidden': BehaviorNode(Behavior.dynamic, isBoolean: true),
       },
     );
@@ -914,6 +919,20 @@ Object? _snapshotBindingValue(Object? value) {
 bool _isNonBooleanLiteralType(Map<String, Object?> schema) {
   final Object? type = schema['type'];
   return type is String && type != 'boolean' && type != 'null';
+}
+
+bool _isStringLiteralType(Map<String, Object?> schema) {
+  final Object? type = schema['type'];
+  return type == 'string' || (type is List && type.contains('string'));
+}
+
+bool _isNonStringLiteralType(Map<String, Object?> schema) {
+  final Object? type = schema['type'];
+  if (type is String) return type != 'string' && type != 'null';
+  if (type is List) {
+    return type.any((t) => t != 'string' && t != 'null');
+  }
+  return false;
 }
 
 /// Whether [schema] declares `event` or `functionCall` as its only property,

@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from functools import cache
+import math
 from typing import Any, Callable, Final
 
 from ..common import Subscription
@@ -59,9 +60,17 @@ class BehaviorNode:
 def _coerce_dynamic_string(value: Any) -> Any:
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    if isinstance(value, (int, float)):
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "-Infinity" if value < 0 else "Infinity"
+        if value == 0:
+            return "0"
+        if value.is_integer() and abs(value) < 1e21:
+            return str(int(value))
+        return str(value)
+    if isinstance(value, int):
         return str(value)
     return value
 
@@ -141,8 +150,8 @@ _SPECIAL_BEHAVIORS: Final[frozenset[BehaviorType]] = frozenset({
 _ACCESSIBILITY_BEHAVIOR: Final[BehaviorNode] = BehaviorNode(
     BehaviorType.OBJECT,
     shape={
-        "label": BehaviorNode(BehaviorType.DYNAMIC),
-        "description": BehaviorNode(BehaviorType.DYNAMIC),
+        "label": BehaviorNode(BehaviorType.DYNAMIC, is_string=True),
+        "description": BehaviorNode(BehaviorType.DYNAMIC, is_string=True),
         "live": BehaviorNode(BehaviorType.STATIC),
         "hidden": BehaviorNode(BehaviorType.DYNAMIC, is_boolean=True),
     },
@@ -206,8 +215,22 @@ def _classify_all_of(
                 merged_shape["@checks"] = BehaviorNode(BehaviorType.CHECKABLE)
                 if first_special is None:
                     first_special = BehaviorNode(BehaviorType.CHECKABLE)
-            elif node.type in _SPECIAL_BEHAVIORS and first_special is None:
-                first_special = node
+            elif node.type in _SPECIAL_BEHAVIORS:
+                if first_special is None:
+                    first_special = node
+                elif (
+                    first_special.type == BehaviorType.DYNAMIC
+                    and node.type == BehaviorType.DYNAMIC
+                ):
+                    is_boolean = first_special.is_boolean or node.is_boolean
+                    is_string = not is_boolean and (
+                        first_special.is_string or node.is_string
+                    )
+                    first_special = BehaviorNode(
+                        BehaviorType.DYNAMIC,
+                        is_boolean=is_boolean,
+                        is_string=is_string,
+                    )
     own_props = schema.get("properties")
     if isinstance(own_props, dict):
         found_object = True
@@ -226,6 +249,34 @@ def _classify_all_of(
     return first_special
 
 
+def _is_neutral_dynamic_branch(localized_branch: dict[str, Any]) -> bool:
+    return is_ref(localized_branch, "DataBinding") or is_function_call_branch(
+        localized_branch
+    )
+
+
+def _is_boolean_literal_branch(branch: dict[str, Any]) -> bool:
+    branch_type = branch.get("type")
+    if branch_type == "boolean":
+        return True
+    if isinstance(branch_type, list):
+        return "boolean" in branch_type and all(
+            t in ("boolean", "null") for t in branch_type
+        )
+    return False
+
+
+def _is_string_literal_branch(branch: dict[str, Any]) -> bool:
+    branch_type = branch.get("type")
+    if branch_type == "string":
+        return True
+    if isinstance(branch_type, list):
+        return "string" in branch_type and all(
+            t in ("string", "null") for t in branch_type
+        )
+    return False
+
+
 def _classify_combiners(
     schema: dict[str, Any], defs: Mapping[str, Any]
 ) -> BehaviorNode | None:
@@ -235,38 +286,57 @@ def _classify_combiners(
     branches = (one_of if isinstance(one_of, list) else []) + (
         any_of if isinstance(any_of, list) else []
     )
-    localized_branches = _localize_branch_refs(branches)
-    literal_branches = [
-        branch
-        for branch in localized_branches
-        if isinstance(branch, dict)
-        and not is_ref(branch, "DataBinding")
-        and not is_function_call_branch(branch)
-        and branch.get("type") != "null"
-    ]
-    is_boolean_union = bool(literal_branches) and all(
-        branch.get("type") == "boolean" for branch in literal_branches
-    )
-    is_string_union = bool(literal_branches) and all(
-        branch.get("type") == "string" for branch in literal_branches
-    )
+    dynamic_branches: list[tuple[dict[str, Any], BehaviorNode]] = []
+    non_null_literals: list[dict[str, Any]] = []
     for branch in branches:
-        if isinstance(branch, dict):
-            node = classify_schema_behavior(branch, defs)
-            if node.type in _SPECIAL_BEHAVIORS:
-                if (
-                    node.type == BehaviorType.DYNAMIC
-                    and is_boolean_union
-                    and not node.is_boolean
-                ):
-                    return BehaviorNode(BehaviorType.DYNAMIC, is_boolean=True)
-                if (
-                    node.type == BehaviorType.DYNAMIC
-                    and is_string_union
-                    and not node.is_string
-                ):
-                    return BehaviorNode(BehaviorType.DYNAMIC, is_string=True)
+        if not isinstance(branch, dict):
+            continue
+        node = classify_schema_behavior(branch, defs)
+        if node.type in _SPECIAL_BEHAVIORS:
+            if node.type != BehaviorType.DYNAMIC:
                 return node
+            dynamic_branches.append((_localize_branch_refs(branch), node))
+        elif branch.get("type") != "null":
+            non_null_literals.append(branch)
+
+    if dynamic_branches:
+        has_boolean_dynamic = any(n.is_boolean for _, n in dynamic_branches)
+        has_non_boolean_dynamic = any(
+            not n.is_boolean and not _is_neutral_dynamic_branch(loc)
+            for loc, n in dynamic_branches
+        )
+        has_boolean_literal = any(
+            _is_boolean_literal_branch(b) for b in non_null_literals
+        )
+        all_literals_boolean = all(
+            _is_boolean_literal_branch(b) for b in non_null_literals
+        )
+        if (
+            not has_non_boolean_dynamic
+            and (has_boolean_dynamic or has_boolean_literal)
+            and all_literals_boolean
+        ):
+            return BehaviorNode(BehaviorType.DYNAMIC, is_boolean=True)
+
+        has_string_dynamic = any(n.is_string for _, n in dynamic_branches)
+        has_non_string_dynamic = any(
+            not n.is_string and not _is_neutral_dynamic_branch(loc)
+            for loc, n in dynamic_branches
+        )
+        has_string_literal = any(
+            _is_string_literal_branch(b) for b in non_null_literals
+        )
+        all_literals_string = all(
+            _is_string_literal_branch(b) for b in non_null_literals
+        )
+        if (
+            not has_non_string_dynamic
+            and (has_string_dynamic or has_string_literal)
+            and all_literals_string
+        ):
+            return BehaviorNode(BehaviorType.DYNAMIC, is_string=True)
+
+        return BehaviorNode(BehaviorType.DYNAMIC)
 
     all_of = schema.get("allOf")
     if isinstance(all_of, list):
@@ -412,12 +482,12 @@ def _classify_value_fallback(
             k: _classify_value_fallback(k, v, at_least_v10=at_least_v10)
             for k, v in val.items()
         }
-        if (
-            key in ("@accessibility", "accessibility")
-            and "hidden" in shape
-            and shape["hidden"].type == BehaviorType.DYNAMIC
-        ):
-            shape["hidden"] = BehaviorNode(BehaviorType.DYNAMIC, is_boolean=True)
+        if key in ("@accessibility", "accessibility"):
+            if "hidden" in shape and shape["hidden"].type == BehaviorType.DYNAMIC:
+                shape["hidden"] = BehaviorNode(BehaviorType.DYNAMIC, is_boolean=True)
+            for str_key in ("label", "description"):
+                if str_key in shape and shape[str_key].type == BehaviorType.DYNAMIC:
+                    shape[str_key] = BehaviorNode(BehaviorType.DYNAMIC, is_string=True)
         return BehaviorNode(BehaviorType.OBJECT, shape=shape)
 
     if isinstance(val, list):
@@ -722,12 +792,12 @@ class GenericBinder:
         is_boolean: bool = False,
         is_string: bool = False,
     ) -> Any:
-        if is_boolean:
-            coerce = coerce_dynamic_boolean
-        elif is_string:
-            coerce = _coerce_dynamic_string
-        else:
-            coerce = lambda v: v
+        def coerce(val: Any) -> Any:
+            if is_boolean:
+                return coerce_dynamic_boolean(val)
+            if is_string:
+                return _coerce_dynamic_string(val)
+            return val
 
         def on_change(new_val: Any) -> None:
             self._update_deep_value(path, coerce(new_val))
