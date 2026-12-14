@@ -53,6 +53,17 @@ class BehaviorNode:
     shape: dict[str, BehaviorNode] | None = None
     element: BehaviorNode | None = None
     is_boolean: bool = False
+    is_string: bool = False
+
+
+def _coerce_dynamic_string(value: Any) -> Any:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, (int, float)):
+        return str(value)
+    return value
 
 
 CHECKABLE_REF_NAMES: Final[frozenset[str]] = frozenset({"Checkable", "CheckRule"})
@@ -236,6 +247,9 @@ def _classify_combiners(
     is_boolean_union = bool(literal_branches) and all(
         branch.get("type") == "boolean" for branch in literal_branches
     )
+    is_string_union = bool(literal_branches) and all(
+        branch.get("type") == "string" for branch in literal_branches
+    )
     for branch in branches:
         if isinstance(branch, dict):
             node = classify_schema_behavior(branch, defs)
@@ -246,6 +260,12 @@ def _classify_combiners(
                     and not node.is_boolean
                 ):
                     return BehaviorNode(BehaviorType.DYNAMIC, is_boolean=True)
+                if (
+                    node.type == BehaviorType.DYNAMIC
+                    and is_string_union
+                    and not node.is_string
+                ):
+                    return BehaviorNode(BehaviorType.DYNAMIC, is_string=True)
                 return node
 
     all_of = schema.get("allOf")
@@ -319,13 +339,17 @@ def classify_schema_behavior(
             return BehaviorNode(BehaviorType.STRUCTURAL)
         if ref_name in _dynamic_ref_names():
             return BehaviorNode(
-                BehaviorType.DYNAMIC, is_boolean=(ref_name == "DynamicBoolean")
+                BehaviorType.DYNAMIC,
+                is_boolean=(ref_name == "DynamicBoolean"),
+                is_string=(ref_name == "DynamicString"),
             )
         # A catalog-defined dynamic def (e.g. `DynamicDate`) is recognized by
         # the shape of the def it references.
         if "$defs/" in ref and _is_dynamic_def(defs.get(ref_name)):
             return BehaviorNode(
-                BehaviorType.DYNAMIC, is_boolean=(ref_name == "DynamicBoolean")
+                BehaviorType.DYNAMIC,
+                is_boolean=(ref_name == "DynamicBoolean"),
+                is_string=(ref_name == "DynamicString"),
             )
 
     combiner = _classify_combiners(schema, defs)
@@ -576,7 +600,11 @@ class GenericBinder:
 
         if behavior.type == BehaviorType.DYNAMIC:
             return self._bind_dynamic_value(
-                value, path, is_sync, is_boolean=behavior.is_boolean
+                value,
+                path,
+                is_sync,
+                is_boolean=behavior.is_boolean,
+                is_string=behavior.is_string,
             )
 
         if behavior.type == BehaviorType.ACTION:
@@ -692,8 +720,14 @@ class GenericBinder:
         is_sync: bool,
         *,
         is_boolean: bool = False,
+        is_string: bool = False,
     ) -> Any:
-        coerce = coerce_dynamic_boolean if is_boolean else (lambda v: v)
+        if is_boolean:
+            coerce = coerce_dynamic_boolean
+        elif is_string:
+            coerce = _coerce_dynamic_string
+        else:
+            coerce = lambda v: v
 
         def on_change(new_val: Any) -> None:
             self._update_deep_value(path, coerce(new_val))

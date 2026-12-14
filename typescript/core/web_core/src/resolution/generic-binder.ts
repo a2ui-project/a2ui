@@ -84,13 +84,23 @@ interface CheckRuleResult {
  * - OBJECT / ARRAY: Recursive traversal nodes for complex nested schemas.
  */
 export type BehaviorNode =
-  | {type: 'DYNAMIC'; isBoolean?: boolean}
+  | {type: 'DYNAMIC'; isBoolean?: boolean; isString?: boolean}
   | {type: 'ACTION'}
   | {type: 'STRUCTURAL'}
   | {type: 'CHECKABLE'}
   | {type: 'STATIC'}
   | {type: 'OBJECT'; shape: Record<string, BehaviorNode>; catchall?: BehaviorNode}
   | {type: 'ARRAY'; element: BehaviorNode; templateFallback?: boolean};
+
+function coerceDynamicString(value: unknown): unknown {
+  if (typeof value === 'boolean') {
+    return value ? 'true' : 'false';
+  }
+  if (typeof value === 'number') {
+    return String(value);
+  }
+  return value;
+}
 
 type ObjectBehaviorNode = Extract<BehaviorNode, {type: 'OBJECT'}>;
 
@@ -523,7 +533,17 @@ function matchUnionBehavior(
       ) || literalOptions.some(hasBooleanLeaf);
     const isBoolean =
       !hasNonBooleanDynamic && hasBooleanSource && literalOptions.every(isBooleanOrNullishOption);
-    return isBoolean ? {type: 'DYNAMIC', isBoolean: true} : {type: 'DYNAMIC'};
+    if (isBoolean) return {type: 'DYNAMIC', isBoolean: true};
+    const hasNonStringDynamic = dynamicOptions.some(opt => {
+      const refDef = getRefDefName(opt);
+      return refDef.startsWith('Dynamic') && refDef !== 'DynamicString';
+    });
+    const hasStringSource =
+      dynamicOptions.some(opt => getRefDefName(opt) === 'DynamicString') ||
+      (literalOptions.length > 0 &&
+        literalOptions.every(opt => unwrapZodField(opt).schema._def?.typeName === 'ZodString'));
+    const isString = !hasNonStringDynamic && hasStringSource;
+    return isString ? {type: 'DYNAMIC', isString: true} : {type: 'DYNAMIC'};
   }
   if (
     flatOptions.some(opt => isChildListOption(opt, options)) ||
@@ -608,9 +628,13 @@ function mergeIntersectedBehaviors(left: BehaviorNode, right: BehaviorNode): Beh
       : {type: 'ARRAY', element};
   }
   if (left.type === 'DYNAMIC' && right.type === 'DYNAMIC') {
-    return left.isBoolean || right.isBoolean
-      ? {type: 'DYNAMIC', isBoolean: true}
-      : {type: 'DYNAMIC'};
+    if (left.isBoolean || right.isBoolean) {
+      return {type: 'DYNAMIC', isBoolean: true};
+    }
+    if (left.isString || right.isString) {
+      return {type: 'DYNAMIC', isString: true};
+    }
+    return {type: 'DYNAMIC'};
   }
   if (!hasActiveBehavior(left) && hasActiveBehavior(right)) {
     return right;
@@ -633,9 +657,13 @@ function mergeUnionPropertyBehaviors(left: BehaviorNode, right: BehaviorNode): B
         : {type: 'ARRAY', element};
     }
     if (left.type === 'DYNAMIC' && right.type === 'DYNAMIC') {
-      return left.isBoolean && right.isBoolean
-        ? {type: 'DYNAMIC', isBoolean: true}
-        : {type: 'DYNAMIC'};
+      if (left.isBoolean && right.isBoolean) {
+        return {type: 'DYNAMIC', isBoolean: true};
+      }
+      if (left.isString && right.isString) {
+        return {type: 'DYNAMIC', isString: true};
+      }
+      return {type: 'DYNAMIC'};
     }
     return left === CHILD_REF_STATIC_NODE || right === CHILD_REF_STATIC_NODE
       ? CHILD_REF_STATIC_NODE
@@ -950,9 +978,13 @@ function getFieldBehavior(
   const typeName = current._def.typeName as string;
 
   if (isDynamicDef(defName, typeName)) {
-    return isDynamicBooleanSchema(type) || defName === 'DynamicBoolean'
-      ? {type: 'DYNAMIC', isBoolean: true}
-      : {type: 'DYNAMIC'};
+    if (isDynamicBooleanSchema(type) || defName === 'DynamicBoolean') {
+      return {type: 'DYNAMIC', isBoolean: true};
+    }
+    if (defName === 'DynamicString') {
+      return {type: 'DYNAMIC', isString: true};
+    }
+    return {type: 'DYNAMIC'};
   }
 
   if (typeName === 'ZodPipeline') {
@@ -1361,8 +1393,13 @@ export class GenericBinder<T> {
     path: string[],
     isSync: boolean,
     isBoolean?: boolean,
+    isString?: boolean,
   ): unknown {
-    const coerce = isBoolean ? coerceDynamicBoolean : (v: unknown) => v;
+    const coerce = isBoolean
+      ? coerceDynamicBoolean
+      : isString
+        ? coerceDynamicString
+        : (v: unknown) => v;
     const bound = this.context.dataContext.subscribeDynamicValue(value, newVal => {
       this.updateDeepValue(path, coerce(newVal));
       this.notify();
@@ -1792,7 +1829,7 @@ export class GenericBinder<T> {
 
     switch (behavior.type) {
       case 'DYNAMIC':
-        return this.bindDynamicValue(value, path, isSync, behavior.isBoolean);
+        return this.bindDynamicValue(value, path, isSync, behavior.isBoolean, behavior.isString);
 
       case 'ACTION':
         if (typeof value !== 'object' || Array.isArray(value)) return value;

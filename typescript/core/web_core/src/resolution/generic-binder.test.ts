@@ -816,6 +816,7 @@ describe('GenericBinder Checkable Trait', () => {
         scrapeSchemaBehavior(z.unknown().describe('REF:#/$defs/DynamicString')),
         {
           type: 'DYNAMIC',
+          isString: true,
         },
       );
       assert.deepStrictEqual(
@@ -1322,7 +1323,10 @@ describe('GenericBinder Checkable Trait', () => {
 
     // ZodBranded
     const brandedDynamic = z.string().describe('REF:#/$defs/DynamicString').brand<'CustomBrand'>();
-    assert.deepStrictEqual(scrapeSchemaBehavior(brandedDynamic), {type: 'DYNAMIC'});
+    assert.deepStrictEqual(scrapeSchemaBehavior(brandedDynamic), {
+      type: 'DYNAMIC',
+      isString: true,
+    });
 
     // ZodLazy
     const lazyAction = z.lazy(() => z.unknown().describe('REF:#/$defs/Action'));
@@ -1352,7 +1356,10 @@ describe('GenericBinder Checkable Trait', () => {
         path: z.string(),
       }),
     ]);
-    assert.deepStrictEqual(scrapeSchemaBehavior(unionWithDynamicPath), {type: 'DYNAMIC'});
+    assert.deepStrictEqual(scrapeSchemaBehavior(unionWithDynamicPath), {
+      type: 'DYNAMIC',
+      isString: true,
+    });
 
     // Union with plain object without path or ComponentId -> STATIC
     const unionWithPlainObject = z.union([
@@ -2047,7 +2054,7 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     const scrapedObj = scrapeSchemaBehavior(RecObject);
     assert.strictEqual(scrapedObj.type, 'OBJECT');
     if (scrapedObj.type === 'OBJECT') {
-      assert.deepStrictEqual(scrapedObj.shape.label, {type: 'DYNAMIC'});
+      assert.deepStrictEqual(scrapedObj.shape.label, {type: 'DYNAMIC', isString: true});
       assert.deepStrictEqual(scrapedObj.shape.next, {type: 'STATIC'});
     }
 
@@ -2306,15 +2313,18 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     assert.strictEqual(scrapedCatchall.type, 'OBJECT');
     if (scrapedCatchall.type === 'OBJECT') {
       assert.deepStrictEqual(scrapedCatchall.shape.staticKey, {type: 'STATIC'});
-      assert.deepStrictEqual(scrapedCatchall.shape.chainedDynamic, {type: 'DYNAMIC'});
-      assert.deepStrictEqual(scrapedCatchall.catchall, {type: 'DYNAMIC'});
+      assert.deepStrictEqual(scrapedCatchall.shape.chainedDynamic, {
+        type: 'DYNAMIC',
+        isString: true,
+      });
+      assert.deepStrictEqual(scrapedCatchall.catchall, {type: 'DYNAMIC', isString: true});
     }
 
     const scrapedComposite = scrapeSchemaBehavior(compositeCatchallSchema);
     assert.strictEqual(scrapedComposite.type, 'OBJECT');
     if (scrapedComposite.type === 'OBJECT') {
-      assert.deepStrictEqual(scrapedComposite.shape.id, {type: 'DYNAMIC'});
-      assert.deepStrictEqual(scrapedComposite.catchall, {type: 'DYNAMIC'});
+      assert.deepStrictEqual(scrapedComposite.shape.id, {type: 'DYNAMIC', isString: true});
+      assert.deepStrictEqual(scrapedComposite.catchall, {type: 'DYNAMIC', isString: true});
     }
     const scrapedCompositeReversed = scrapeSchemaBehavior(
       z.record(CommonSchemas.DynamicString).and(z.object({id: z.string()}).passthrough()),
@@ -2812,7 +2822,10 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       if (scraped.type === 'OBJECT') {
         assert.deepStrictEqual(scraped.shape.fixed, {type: 'ACTION'});
         assert.deepStrictEqual(scraped.shape.child, {type: 'STATIC'});
-        assert.deepStrictEqual(scraped.catchall, {type: 'DYNAMIC'});
+        assert.deepStrictEqual(
+          scraped.catchall,
+          idx < 2 ? {type: 'DYNAMIC', isString: true} : {type: 'DYNAMIC'},
+        );
       }
 
       const cid = `c-catchall-and-${idx}`;

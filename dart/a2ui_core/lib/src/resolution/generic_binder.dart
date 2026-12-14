@@ -41,8 +41,24 @@ class BehaviorNode {
   final Map<String, BehaviorNode>? shape;
   final BehaviorNode? element;
   final bool isBoolean;
+  final bool isString;
 
-  BehaviorNode(this.type, {this.shape, this.element, this.isBoolean = false});
+  BehaviorNode(
+    this.type, {
+    this.shape,
+    this.element,
+    this.isBoolean = false,
+    this.isString = false,
+  });
+}
+
+Object? _coerceDynamicString(Object? value) {
+  if (value is bool) return value ? 'true' : 'false';
+  if (value is double && value == value.truncateToDouble()) {
+    return value.toInt().toString();
+  }
+  if (value is num) return value.toString();
+  return value;
 }
 
 /// An unresolved child reference and the data scope it would render against.
@@ -220,6 +236,8 @@ class GenericBinder {
         ResolvedBinding<Object?> wrap(Object? current) {
           final Object? coerced = behavior.isBoolean
               ? coerceDynamicBoolean(current)
+              : behavior.isString
+              ? _coerceDynamicString(current)
               : current;
           final Object? snapshot = _snapshotBindingValue(coerced);
           return boundPath == null
@@ -581,9 +599,11 @@ class GenericBinder {
     if (_schemaReader.referencesType(schemasToInspect, 'DynamicBoolean')) {
       return BehaviorNode(Behavior.dynamic, isBoolean: true);
     }
+    if (_schemaReader.referencesType(schemasToInspect, 'DynamicString')) {
+      return BehaviorNode(Behavior.dynamic, isString: true);
+    }
     if (const [
       'DynamicValue',
-      'DynamicString',
       'DynamicNumber',
       'DynamicStringList',
     ].any((type) => _schemaReader.referencesType(schemasToInspect, type))) {
@@ -611,9 +631,27 @@ class GenericBinder {
             !_isDynamicBranch(b, atLeastV10: atLeastV10) &&
             _schemaReader.schemas(b).any(_isNonBooleanLiteralType),
       );
+      final bool hasStringBranch = unionBranches.any(
+        (b) =>
+            !_isDynamicBranch(b, atLeastV10: atLeastV10) &&
+            _schemaReader.schemas(b).any((s) => s['type'] == 'string'),
+      );
+      final bool hasNonStringLiteral = unionBranches.any(
+        (b) =>
+            !_isDynamicBranch(b, atLeastV10: atLeastV10) &&
+            _schemaReader
+                .schemas(b)
+                .any(
+                  (s) =>
+                      s['type'] is String &&
+                      s['type'] != 'string' &&
+                      s['type'] != 'null',
+                ),
+      );
       return BehaviorNode(
         Behavior.dynamic,
         isBoolean: hasBoolBranch && !hasNonBoolLiteral,
+        isString: !hasBoolBranch && hasStringBranch && !hasNonStringLiteral,
       );
     }
 
