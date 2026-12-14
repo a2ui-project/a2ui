@@ -27,6 +27,7 @@ import {
 } from '../../../helpers/conformance-catalogs.js';
 import {compileSurfaces, surface, text} from '../../../helpers/express.js';
 import {A2uiCatalogError} from '../../../../src/errors.js';
+import {ExpressFormat} from '../../../../src/inference-formats/express/format.js';
 import {ExpressPromptGenerator} from '../../../../src/inference-formats/express/prompt-generator.js';
 import {CatalogSchemaHelper} from '../../../../src/inference-formats/express/schema-helper.js';
 
@@ -1542,6 +1543,32 @@ describe('ExpressPromptGenerator', () => {
       ]).generateCatalogInstructions(basicCatalogV10);
       expect(customInstructions).toContain('• CustomOverride()');
       expect(customInstructions).not.toContain('## Common Component Properties');
+    });
+
+    it('documents default surfaceId and interpolates custom surfaceId in base rules', () => {
+      const defaultRules = new ExpressFormat([basicCatalogV10]).promptGenerator.generateBaseRules();
+      expect(defaultRules).toContain(
+        'Omit the argument (`deleteSurface()`) to delete the default `"main"` surface:',
+      );
+      expect(defaultRules).toContain('(omitting `surface(...)` defaults to `"main"`)');
+
+      const customRules = new ExpressFormat([basicCatalogV10], {
+        surfaceId: 'sidebar',
+      }).promptGenerator.generateBaseRules();
+      expect(customRules).toContain(
+        'Omit the argument (`deleteSurface()`) to delete the default `"sidebar"` surface:',
+      );
+      expect(customRules).toContain('(omitting `surface(...)` defaults to `"sidebar"`)');
+      expect(customRules).not.toContain('`"main"`');
+
+      for (const allowed of [['createSurface'], ['updateComponents'], ['updateDataModel']]) {
+        const filtered = new ExpressFormat([basicCatalogV10], {
+          surfaceId: 'sidebar',
+          allowedMessages: allowed,
+        }).promptGenerator.generateBaseRules();
+        expect(filtered).toContain('(omitting `surface(...)` defaults to `"sidebar"`)');
+        expect(filtered).not.toContain('`"main"`');
+      }
     });
   });
 });

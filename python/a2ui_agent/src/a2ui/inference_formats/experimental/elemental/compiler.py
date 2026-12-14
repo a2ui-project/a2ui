@@ -766,7 +766,21 @@ class ElementalCompiler:
         call_count = 0
         for op in operations:
             if op.tag == f"{TAG_PREFIX}delete-surface":
-                surf_id = op.attrs.get("surface-id") or surface_id
+                unknown_attrs = [k for k in op.attrs if k != "surface-id"]
+                if unknown_attrs:
+                    raise ValueError(
+                        f"<{TAG_PREFIX}delete-surface> only accepts 'surface-id',"
+                        f" got: {unknown_attrs}."
+                    )
+                if "surface-id" in op.attrs:
+                    surf_id = (op.attrs["surface-id"] or "").strip()
+                    if not surf_id:
+                        raise ValueError(
+                            f"<{TAG_PREFIX}delete-surface> attribute 'surface-id'"
+                            " must be a non-empty string."
+                        )
+                else:
+                    surf_id = surface_id
                 messages.append(
                     self._envelope({SurfaceOperation.DELETE: {"surfaceId": surf_id}})
                 )

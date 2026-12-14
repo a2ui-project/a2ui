@@ -1222,6 +1222,60 @@ class TestExpressPromptGenerator(unittest.TestCase):
         self.assertNotIn("## Common Component Properties", undoc_instructions)
         self.assertEqual(undoc_instructions.count("  - size: Font size in px."), 2)
 
+    def test_default_surface_id_rules_and_custom_surface_id(self):
+        default_gen = ExpressFormat([self.catalog]).prompt_generator
+        base = default_gen.generate_base_rules()
+        self.assertIn(
+            'Omit the argument (`deleteSurface()`) to delete the default `"main"`'
+            " surface:",
+            base,
+        )
+        self.assertIn('(omitting `surface(...)` defaults to `"main"`)', base)
+
+        for allowed in (
+            ["createSurface"],
+            ["updateComponents"],
+            ["updateDataModel"],
+        ):
+            with self.subTest(allowed=allowed):
+                filtered = default_gen.generate_base_rules(allowed_messages=allowed)
+                self.assertIn(
+                    '(omitting `surface(...)` defaults to `"main"`)', filtered
+                )
+
+        delete_only = default_gen.generate_base_rules(
+            allowed_messages=["deleteSurface"]
+        )
+        self.assertIn(
+            'Omit the argument (`deleteSurface()`) to delete the default `"main"`'
+            " surface:",
+            delete_only,
+        )
+
+        custom_gen = ExpressFormat(
+            [self.catalog], surface_id="sidebar"
+        ).prompt_generator
+        custom_base = custom_gen.generate_base_rules()
+        self.assertIn(
+            'Omit the argument (`deleteSurface()`) to delete the default `"sidebar"`'
+            " surface:",
+            custom_base,
+        )
+        self.assertIn('(omitting `surface(...)` defaults to `"sidebar"`)', custom_base)
+        self.assertNotIn('`"main"`', custom_base)
+
+        for allowed in (
+            ["createSurface"],
+            ["updateComponents"],
+            ["updateDataModel"],
+        ):
+            with self.subTest(custom_allowed=allowed):
+                filtered = custom_gen.generate_base_rules(allowed_messages=allowed)
+                self.assertIn(
+                    '(omitting `surface(...)` defaults to `"sidebar"`)', filtered
+                )
+                self.assertNotIn('`"main"`', filtered)
+
 
 if __name__ == "__main__":
     unittest.main()

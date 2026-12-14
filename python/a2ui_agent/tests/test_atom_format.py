@@ -1080,7 +1080,19 @@ def test_parameterless_delete_surface_and_default_surface_prompt(
 ) -> None:
     fmt = AtomFormat([basic])
     rules = fmt.prompt_generator.generate_base_rules()
-    assert '"main"' in rules
-    assert "(deleteSurface)" in rules
+    assert 'default ID "main"' in rules
+    assert '(deleteSurface) to delete the default "main" surface.' in rules
     msgs = to_message_dicts(fmt.create_parser().compile("(deleteSurface)"))
     assert msgs == [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}]
+
+    custom_fmt = AtomFormat([basic], surface_id="sidebar")
+    custom_rules = custom_fmt.prompt_generator.generate_base_rules()
+    assert 'default ID "sidebar"' in custom_rules
+    assert '(deleteSurface) to delete the default "sidebar" surface.' in custom_rules
+    assert '"main"' not in custom_rules
+    custom_msgs = to_message_dicts(
+        custom_fmt.create_parser().compile("(deleteSurface)")
+    )
+    assert custom_msgs == [
+        {"version": "1.0", "deleteSurface": {"surfaceId": "sidebar"}}
+    ]

@@ -1622,9 +1622,25 @@ class ExpressCompiler:
                     )
                     units.append(current_scope)
                 elif name == _DELETE_SURFACE_STATEMENT:
-                    target = (
-                        _string_call_arg(parsed_val, 0, "surfaceId", name) or surface_id
-                    )
+                    unknown_kwargs = [k for k in parsed_val.kwargs if k != "surfaceId"]
+                    if (
+                        unknown_kwargs
+                        or len(parsed_val.args) > 1
+                        or (parsed_val.args and "surfaceId" in parsed_val.kwargs)
+                    ):
+                        raise ExpressValidationError(
+                            "deleteSurface() accepts at most one 'surfaceId' argument."
+                        )
+                    has_arg = bool(parsed_val.args) or "surfaceId" in parsed_val.kwargs
+                    if has_arg:
+                        target = _string_call_arg(parsed_val, 0, "surfaceId", name)
+                        if not target or not target.strip():
+                            raise ExpressValidationError(
+                                "deleteSurface() argument 'surfaceId' must be a"
+                                " non-empty string."
+                            )
+                    else:
+                        target = surface_id
                     units.append(_DeleteSurface(target))
                 else:
                     units.append(_StandaloneCall(parsed_val, current_scope))

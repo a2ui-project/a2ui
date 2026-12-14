@@ -161,6 +161,8 @@ _EXPRESS_RULES_PRE_V1_0 = (
     f"{_EXPRESS_RULES_PREFIX}\n\n{_EVENT_RULE_PRE_V1_0}\n\n{_EXPRESS_RULES_SUFFIX}"
 ).replace("\r\n", "\n")
 
+_DEFAULT_SURFACE_ID = "main"
+
 # Rule 15's example line. `generate_base_rules` replaces its placeholder name
 # with a component the active catalogs define.
 _ROOT_EXAMPLE_LINE = "root = ComponentA(...)"
@@ -719,6 +721,7 @@ class ExpressPromptGenerator(PromptGenerator):
         examples: Sequence[Sequence[AgentToRendererMessage]] | None = None,
         allowed_messages: Sequence[str] | None = None,
         *,
+        surface_id: str = _DEFAULT_SURFACE_ID,
         version: str | None = None,
     ):
         from .decompiler import ExpressDecompiler
@@ -733,6 +736,7 @@ class ExpressPromptGenerator(PromptGenerator):
         self._allowed_messages = (
             list(allowed_messages) if allowed_messages is not None else None
         )
+        self._surface_id = surface_id
         self._version = version or catalogs_protocol_version(checked)
         self._helpers = build_catalog_helpers(self._catalogs, self._version)
         self._decompiler = ExpressDecompiler(self._catalogs, version=self._version)
@@ -772,6 +776,11 @@ class ExpressPromptGenerator(PromptGenerator):
         root_component = _example_root_component(self.catalogs)
         if root_component is not None:
             base = base.replace(_ROOT_EXAMPLE_LINE, f"root = {root_component}(...)")
+        if self._surface_id != _DEFAULT_SURFACE_ID:
+            base = base.replace(
+                f'`"{_DEFAULT_SURFACE_ID}"`',
+                f"`{json.dumps(self._surface_id)}`",
+            )
         allowed_set = set(effective_allowed) if effective_allowed is not None else None
 
         def allows(*messages: str) -> bool:

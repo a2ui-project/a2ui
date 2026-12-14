@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import json
 from typing import Any, Literal
 
 from a2ui.core import CatalogApi
@@ -33,7 +34,9 @@ from a2ui.utils import validate_payload
 
 from .decompiler import AtomDecompiler
 
-ATOM_RULES = r"""Output the user interface using compact A2UI Atom S-Expression notation.
+_DEFAULT_SURFACE_ID = "main"
+
+_ATOM_RULES_TEMPLATE = r"""Output the user interface using compact A2UI Atom S-Expression notation.
 You MUST surround the entire A2UI Atom block with sentinel tags `<a2ui>` and `</a2ui>`. Do NOT output raw JSON messages.
 
 ## Grammar Rules
@@ -70,10 +73,10 @@ You MUST surround the entire A2UI Atom block with sentinel tags `<a2ui>` and `</
    - Actions use (Event "action_name" :param1 $/value). Interactive controls with action attributes MUST provide an action expression, e.g., (ActionComponent :child (ChildComponent "Text") :action (Event "click_action")).
 
 9. Surfaces & Standalone Operations:
-   - A block normally creates the surface with the default ID "main". To name it or set surface options, start with (surface "surface_id").
+   - A block normally creates the surface with the default ID [DEFAULT_SURFACE_ID]. To name it or set surface options, start with (surface "surface_id").
    - Update existing components: start with (updateComponents "surface_id"), then give each changed component with its `:id`.
    - Update data: (updateDataModel "surface_id" :path "/path" :value "new value"). Omit :path to replace the whole data model.
-   - Delete surface: (deleteSurface "surface_id"), or (deleteSurface) to delete the default "main" surface.
+   - Delete surface: (deleteSurface "surface_id"), or (deleteSurface) to delete the default [DEFAULT_SURFACE_ID] surface.
    - Call a client function: (callFunction "function_name" :arg1 "value1")
 
 10. Syntax Structure Examples (Abstract Grammar):
@@ -97,6 +100,10 @@ You MUST surround the entire A2UI Atom block with sentinel tags `<a2ui>` and `</
    - Do NOT invent CSS or style attributes (e.g. style, padding, margin, backgroundColor, color, fontSize, size, minHeight, borderRadius, spacing, align, justify).
    - Output minimal properties required to satisfy the user request.
 """
+
+ATOM_RULES = _ATOM_RULES_TEMPLATE.replace(
+    "[DEFAULT_SURFACE_ID]", json.dumps(_DEFAULT_SURFACE_ID)
+)
 
 
 def _get_schema_enum(prop_schema: Any) -> list[Any] | None:
@@ -128,6 +135,8 @@ class AtomPromptGenerator(PromptGenerator):
         catalogs: Sequence[CatalogApi],
         examples: Sequence[Sequence[Any]] | None = None,
         allowed_messages: Sequence[str] | None = None,
+        *,
+        surface_id: str = _DEFAULT_SURFACE_ID,
     ):
         """Initializes the Atom prompt generator.
 
@@ -137,9 +146,11 @@ class AtomPromptGenerator(PromptGenerator):
             allowed_messages: Accepted so every format's prompt generator takes
                 the same arguments. Atom doesn't filter its rules by message
                 type, so the value is not used.
+            surface_id: The default surface ID documented in the prompt rules.
         """
         self._catalogs = list(check_mixed_catalogs(catalogs))
         self._examples = [list(t) for t in examples] if examples is not None else None
+        self._surface_id = surface_id
         self.schema_helpers: dict[str, CatalogSchemaHelper] = build_catalog_helpers(
             self._catalogs
         )
@@ -163,7 +174,9 @@ class AtomPromptGenerator(PromptGenerator):
         Standalone function calls (`callRendererFunction`) exist from protocol
         v1.0 on, so the rule for them is omitted for earlier catalogs.
         """
-        rules = ATOM_RULES
+        rules = _ATOM_RULES_TEMPLATE.replace(
+            "[DEFAULT_SURFACE_ID]", json.dumps(self._surface_id)
+        )
         if not self._at_least_v10():
             rules = "".join(
                 line
