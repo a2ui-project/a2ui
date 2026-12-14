@@ -112,10 +112,13 @@ const filteredNoindexHeadEntries = userHeadEntries.filter(item => {
       {
         docJsonLd && (
           <>
-            <script type="application/ld+json" set:html={JSON.stringify(docJsonLd.techArticle)} />
             <script
               type="application/ld+json"
-              set:html={JSON.stringify(docJsonLd.breadcrumbList)}
+              set:html={JSON.stringify(docJsonLd.techArticle).replace(/</g, '\\u003c')}
+            />
+            <script
+              type="application/ld+json"
+              set:html={JSON.stringify(docJsonLd.breadcrumbList).replace(/</g, '\\u003c')}
             />
           </>
         )

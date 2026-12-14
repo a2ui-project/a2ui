@@ -171,7 +171,7 @@ export function injectSitemapLastmod(sitemapXml, lastmodByUrl) {
     lastmodByUrl instanceof Map ? lastmodByUrl : new Map(Object.entries(lastmodByUrl || {}));
   let updatedCount = 0;
   const xml = sitemapXml.replace(
-    /<url><loc>([^<]+)<\/loc>(?:<lastmod>[^<]*<\/lastmod>)?/g,
+    /<url>\s*<loc>\s*([^<\s]+)\s*<\/loc>(?:\s*<lastmod>[^<]*<\/lastmod>)?/g,
     (match, loc) => {
       const lastmod = lookup.get(loc);
       if (!lastmod) return match;
@@ -204,7 +204,9 @@ function extractFrontmatterSlug(raw) {
 
 function extractIncludePaths(raw, repoRoot) {
   const included = [];
-  for (const match of raw.matchAll(/^[ \t]*--8<--\s+"([^":]+)(?::[^"]*)?"[ \t]*$/gm)) {
+  for (const match of raw.matchAll(
+    /^[ \t]*--8(?:<|&lt;|&#60;|&#x3c;)--\s+"([^":]+)(?::[^"]*)?"[ \t]*$/gim,
+  )) {
     const abs = path.resolve(repoRoot, match[1]);
     if (abs.startsWith(repoRoot + path.sep) && fs.existsSync(abs)) {
       included.push(abs);

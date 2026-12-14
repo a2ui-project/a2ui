@@ -50,6 +50,7 @@ export function buildRobotsTxt({site = DEFAULT_SITE_ORIGIN, base = ''} = {}) {
   return [
     'User-agent: Googlebot',
     'Allow: /',
+    'Allow: /specification/extensions/a2a/docs/a2ui_extension_specification.md$',
     'Disallow: /pr-preview/',
     'Disallow: /*.md$',
     'Disallow: /llms-full.txt',

@@ -15,6 +15,7 @@
  */
 
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +27,7 @@ import {
   extractMetaRefreshTarget,
   injectSitemapLastmod,
   isMetaRefreshHtml,
+  resolvePageLastmodMap,
   runPostbuildSeo,
   sanitizeRedirectStubHtml,
 } from '../scripts/postbuild-seo.mjs';
@@ -61,6 +63,7 @@ test('buildRobotsTxt emits root allow/disallow/sitemap directives and blocks sub
     [
       'User-agent: Googlebot',
       'Allow: /',
+      'Allow: /specification/extensions/a2a/docs/a2ui_extension_specification.md$',
       'Disallow: /pr-preview/',
       'Disallow: /*.md$',
       'Disallow: /llms-full.txt',
@@ -79,6 +82,7 @@ test('buildRobotsTxt emits root allow/disallow/sitemap directives and blocks sub
     [
       'User-agent: Googlebot',
       'Allow: /',
+      'Allow: /specification/extensions/a2a/docs/a2ui_extension_specification.md$',
       'Disallow: /pr-preview/',
       'Disallow: /*.md$',
       'Disallow: /llms-full.txt',
@@ -125,17 +129,108 @@ test('buildDocJsonLd emits TechArticle and BreadcrumbList payloads for Starlight
   ]);
 });
 
-test('injectSitemapLastmod adds and replaces <lastmod> entries for matching URLs', () => {
-  const sitemapXml =
-    '<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>https://a2ui.org/</loc></url><url><loc>https://a2ui.org/quickstart/</loc></url></urlset>';
+test('injectSitemapLastmod adds and replaces <lastmod> entries including pretty-printed XML', () => {
+  const sitemapXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset>',
+    '  <url>',
+    '    <loc>https://a2ui.org/</loc>',
+    '    <lastmod>2025-01-01T00:00:00Z</lastmod>',
+    '  </url>',
+    '  <url><loc>https://a2ui.org/quickstart/</loc></url>',
+    '  <url><loc>https://a2ui.org/roadmap/</loc></url>',
+    '</urlset>',
+  ].join('\n');
   const {xml, updatedCount} = injectSitemapLastmod(sitemapXml, {
     'https://a2ui.org/': '2026-12-10T00:00:00Z',
+    'https://a2ui.org/quickstart/': '2026-12-11T00:00:00Z',
   });
-  assert.equal(updatedCount, 1);
+  assert.equal(updatedCount, 2);
   assert.ok(
-    xml.includes('<url><loc>https://a2ui.org/</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>'),
+    xml.includes('<url><loc>https://a2ui.org/</loc><lastmod>2026-12-10T00:00:00Z</lastmod>'),
   );
-  assert.ok(xml.includes('<url><loc>https://a2ui.org/quickstart/</loc></url>'));
+  assert.equal(xml.includes('2025-01-01T00:00:00Z'), false);
+  assert.ok(
+    xml.includes(
+      '<url><loc>https://a2ui.org/quickstart/</loc><lastmod>2026-12-11T00:00:00Z</lastmod></url>',
+    ),
+  );
+  assert.ok(xml.includes('<url><loc>https://a2ui.org/roadmap/</loc></url>'));
+});
+
+test('resolvePageLastmodMap resolves custom pages, frontmatter slugs, and literal/escaped includes', t => {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'postbuild-lastmod-repo-'));
+  t.after(() => fs.rmSync(repoDir, {recursive: true, force: true}));
+
+  const siteDir = path.join(repoDir, 'docs/site');
+  fs.mkdirSync(path.join(siteDir, 'src/pages'), {recursive: true});
+  fs.mkdirSync(path.join(siteDir, 'src/content/docs/specification'), {recursive: true});
+  fs.mkdirSync(path.join(repoDir, 'specification/v1_0/docs'), {recursive: true});
+  fs.mkdirSync(path.join(repoDir, 'catalogs/basic/v1'), {recursive: true});
+
+  const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  const git = (args, extraEnv = {}) =>
+    execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+      cwd: repoDir,
+      env: {...gitEnv, ...extraEnv},
+      stdio: 'pipe',
+    });
+
+  git(['init']);
+  fs.writeFileSync(path.join(siteDir, 'src/pages/index.astro'), '<html></html>');
+  fs.writeFileSync(
+    path.join(siteDir, 'src/content/docs/specification/v1.0-schemas.mdx'),
+    '---\ntitle: Schemas\nslug: specification/v1.0/schemas\n---\n',
+  );
+  fs.writeFileSync(
+    path.join(siteDir, 'src/content/docs/specification/v1.0-a2ui.md'),
+    '---\ntitle: Spec\n---\n--8<-- "specification/v1_0/docs/a2ui_protocol.md"\n',
+  );
+  fs.writeFileSync(
+    path.join(siteDir, 'src/content/docs/specification/v1.0-basic-catalog.mdx'),
+    '---\ntitle: Catalog\n---\n--8&lt;-- "catalogs/basic/v1/guide.md"\n',
+  );
+  fs.writeFileSync(path.join(repoDir, 'specification/v1_0/docs/a2ui_protocol.md'), '# Spec v1\n');
+  fs.writeFileSync(path.join(repoDir, 'catalogs/basic/v1/guide.md'), '# Guide v1\n');
+
+  git(['add', '.']);
+  git(['commit', '-m', 'initial'], {
+    GIT_AUTHOR_DATE: '2026-11-01T10:00:00Z',
+    GIT_COMMITTER_DATE: '2026-11-01T10:00:00Z',
+  });
+
+  // Update only the included files in a later commit; lastmod should reflect the newer commit.
+  fs.writeFileSync(path.join(repoDir, 'specification/v1_0/docs/a2ui_protocol.md'), '# Spec v2\n');
+  fs.writeFileSync(path.join(repoDir, 'catalogs/basic/v1/guide.md'), '# Guide v2\n');
+  git(['add', '.']);
+  git(['commit', '-m', 'update includes'], {
+    GIT_AUTHOR_DATE: '2026-12-12T15:30:00Z',
+    GIT_COMMITTER_DATE: '2026-12-12T15:30:00Z',
+  });
+
+  const lastmodMap = resolvePageLastmodMap({
+    siteRoot: siteDir,
+    repoRoot: repoDir,
+    siteOrigin: 'https://a2ui.org',
+  });
+  assert.equal(lastmodMap.get('https://a2ui.org/'), '2026-11-01T10:00:00Z');
+  assert.equal(
+    lastmodMap.get('https://a2ui.org/specification/v1.0/schemas/'),
+    '2026-11-01T10:00:00Z',
+  );
+  assert.equal(lastmodMap.get('https://a2ui.org/specification/v1.0-a2ui/'), '2026-12-12T15:30:00Z');
+  assert.equal(
+    lastmodMap.get('https://a2ui.org/specification/v1.0-basic-catalog/'),
+    '2026-12-12T15:30:00Z',
+  );
 });
 
 test('sanitizeRedirectStubHtml strips noindex and #fragments on root builds and drops canonicals on ASTRO_BASE builds', () => {
@@ -555,6 +650,10 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
     [
       'specification/v0_9/docs/a2ui_custom_functions/index.html',
       '/concepts/actions-and-functions/',
+    ],
+    [
+      'specification/extensions/a2a/docs/a2ui_extension_specification.md/index.html',
+      '/specification/v1.0-a2ui-extension-specification/',
     ],
     ['concepts/index.html', '/concepts/overview/'],
     ['guides/index.html', '/guides/client-integration/'],
