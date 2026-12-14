@@ -306,18 +306,23 @@ def extract_metrics(
         val_schema = None
         val_quality = None
         if isinstance(s_scores, dict):
-            a2ui_sc = s_scores.get("a2ui_scorer")
-            if isinstance(a2ui_sc, dict):
-                val_schema = a2ui_sc.get("value")
-            qa_sc = s_scores.get("measured_model_graded_qa")
+            s1_sc = s_scores.get("stage1_schema_scorer") or s_scores.get("a2ui_scorer")
+            if isinstance(s1_sc, dict):
+                val_schema = s1_sc.get("value")
+            qa_sc = s_scores.get("stage3_rubric_judge") or s_scores.get(
+                "measured_model_graded_qa"
+            )
             if isinstance(qa_sc, dict):
                 val_quality = qa_sc.get("value")
         elif isinstance(s_scores, list):
             for sc in s_scores:
                 if isinstance(sc, dict):
-                    if sc.get("name") == "a2ui_scorer":
+                    if sc.get("name") in ("stage1_schema_scorer", "a2ui_scorer"):
                         val_schema = sc.get("value")
-                    elif sc.get("name") == "measured_model_graded_qa":
+                    elif sc.get("name") in (
+                        "stage3_rubric_judge",
+                        "measured_model_graded_qa",
+                    ):
                         val_quality = sc.get("value")
 
         if val_schema is not None:
@@ -326,7 +331,7 @@ def extract_metrics(
                 schema_passes += 1
         if val_quality is not None:
             total_quality += 1
-            if val_quality == "C":
+            if val_quality in ("C", 1.0):
                 quality_passes += 1
 
     schema_acc = (schema_passes / total_schema) if total_schema > 0 else None

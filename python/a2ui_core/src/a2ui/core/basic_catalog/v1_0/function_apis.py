@@ -79,7 +79,9 @@ class LengthArgs(StrictBaseModel):
             drop=("additionalProperties",),
         ),
     )
-    value: DynamicString = Field(...)
+    value: str | list[Any] | DataBinding | FunctionCall = Field(
+        ..., description="The string or array whose length to check."
+    )
     min: Annotated[int, Field(ge=0)] | None = Field(
         default=None, description="The minimum allowed length."
     )
@@ -92,7 +94,7 @@ class LengthApi(FunctionApi):
     name = "length"
     schema = LengthArgs
     return_type = "validationResult"
-    description = "Checks string length constraints."
+    description = "Checks string or array length constraints."
 
 
 class NumericArgs(StrictBaseModel):
