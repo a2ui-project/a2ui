@@ -29,7 +29,7 @@ Every strategy is optional, yet they compose: delegate one decision on its own, 
 | Data binding        | Which value goes in which slot?      | `ToolPointerBinder`                        | Each slot gets a path into the [data model](/concepts/data-binding/). The LLM retypes no values.                                                                 |
 | Composed            | All five                             | `DecisionCascadeRouter` + `DecisionFormat` | The router makes decisions 1 and 2 before the LLM is called. `DecisionFormat` makes decisions 3 to 5 from a small JSON block the LLM writes with no components in it. |
 
-The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
+The content of the screen (the data, the labels and the actions) stays with the LLM in every setup. With a [macro](/guides/macros/), the LLM can write only the parameters, such as an order ID, and your server code fetches the data and fills in the components.
 
 The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to stack one more strategy at a time: earlier steps stay checked and the strategy each step adds is shown in green. The order is only for the walkthrough, so you can also select any decision by itself. The panel below the diagram says what changes and which class does it.
 
@@ -59,7 +59,7 @@ What each step of the diagram means:
 - **+ Template selection:** with templates registered, the router also asks `route:template`. The chosen template fixes the layout, so the LLM no longer arranges components.
 - **+ Optional components:** `GatedTemplateEvaluator` asks one yes-or-no question for each optional component of the template, such as the "Running late" line.
 - **+ Data binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
-- **`DecisionCascadeRouter` + `DecisionFormat`:** the router asks `gate:needs_ui` and the `prune:*` questions before the LLM is called. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs. On the other turns the LLM writes only a `DecisionBlock` with the content, and `DecisionFormat` picks the template, its optional components and the bindings. Select decision 1 or 2 in this step to see `DecisionFormat` on its own.
+- **`DecisionCascadeRouter` + `DecisionFormat`:** the router asks `gate:needs_ui` and the `prune:*` questions before the LLM is called. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs. On the other turns the LLM writes only a `DecisionBlock` with the content, and `DecisionFormat` picks the template, its optional components and the bindings.
 
 The steps add the strategies in order only to show the full picture. At every step, a turn the decision model is not sure about can fall back to Express.
 
