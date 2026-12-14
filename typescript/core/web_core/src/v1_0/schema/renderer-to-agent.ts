@@ -17,12 +17,7 @@
 // AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
 // Generated from specification/v1.0/json/ via src/v1_0/scripts/generate-schemas.mjs
 import {z} from 'zod';
-import {
-  CallIdSchema,
-  ExtensionsSchema,
-  FunctionCallSchema,
-  FunctionResponseSchema,
-} from './common-types.js';
+import {CallIdSchema, ExtensionsSchema, FunctionResponseSchema} from './common-types.js';
 
 export const ActionMessageSchema = z
   .object({
@@ -40,14 +35,16 @@ export const ActionMessageSchema = z
             "An optional human-readable string describing the action performed by the user, taken from the component's action.event.userMessage property after resolving bindings.",
           )
           .optional(),
-        'surfaceId': z
-          .string()
-          .describe(
-            "The id of the surface where the event originated. It must be globally unique for the renderer's lifetime.",
-          ),
+        'surfaceId': z.string().describe('The id of the surface where the event originated.'),
         'sourceComponentId': z
           .string()
           .describe('The id of the component that triggered the event.'),
+        'catalogId': z
+          .string()
+          .describe(
+            'Optional identifier of the catalog that owns the source component, included when it differs from the surface default catalog.',
+          )
+          .optional(),
         'timestamp': z
           .string()
           .datetime({offset: true})
@@ -63,6 +60,7 @@ export const ActionMessageSchema = z
           .describe('Optional renderer-side metadata to send back to the agent with the action.')
           .optional(),
       })
+      .strict()
       .describe('Reports a user-initiated action from a component.'),
   })
   .strict();
@@ -75,7 +73,25 @@ export const CallAgentFunctionMessageSchema = z
       .object({
         'surfaceId': z.string().describe('The surface ID where the call originated.'),
         'functionCallId': CallIdSchema,
-        'callFunction': FunctionCallSchema,
+        'callFunction': z
+          .object({
+            '@call': z
+              .any()
+              .refine(
+                value => !z.any().safeParse(value).success,
+                'Invalid input: Should NOT be valid against schema',
+              )
+              .describe('The name of the function to invoke on the agent.'),
+            'catalogId': z.string().describe('The resolved catalog ID for this function call.'),
+            'args': z
+              .record(z.string(), z.any())
+              .describe('Resolved JSON-serializable argument values for the function call.')
+              .optional(),
+          })
+          .strict()
+          .describe(
+            'The resolved agent function invocation. Reserved @-prefixed system functions MUST NOT be routed to the agent, and catalogId MUST be set to the resolved catalog.',
+          ),
       })
       .strict()
       .describe('Signals the agent to execute a function remotely on behalf of the renderer.'),

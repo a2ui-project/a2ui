@@ -36,7 +36,7 @@ The major differences between version 1.0 and 0.9 (including 0.9.1) are:
 
 - **Bidirectional Function Calls**: Supports explicit, typed function invocation messages (`callRendererFunction`, `callAgentFunction`, `rendererFunctionResponse`, and `agentFunctionResponse`) verified against runtime catalog definitions.
 - **Single-Message UI Instantiation**: Allows initial component trees and data models to be embedded directly within `createSurface`, enabling complete UI composition in a single payload.
-- **Decoupled Branding**: Removes rigid theme properties (removing hardcoded brand colors) to defer visual styling entirely to the target framework's native theme. A v1.0 `createSurface` that carries `theme` is invalid.
+- **Decoupled Branding**: Removes rigid theme properties (removing hardcoded brand colors) to defer visual styling entirely to the target framework's native theme. A v1.0 `createSurface` that carries `theme` is invalid in strict validation mode; in relaxed mode, renderers drop the unrecognized `theme` property without error.
 - **Enhanced Catalog Schemas**: Refactors function definitions into object maps for direct O(1) lookups and supports standard JSON Schema metadata fields (`$schema`, `$id`) on inline catalogs.
 - **Strict Identifier & Context Standards**: Enforces Unicode (UAX #31) naming rules across all catalog entities and reserves the `@` namespace for universal system context evaluations (such as `@index`).
 
@@ -175,13 +175,13 @@ The envelope defines several message types, and every message streamed by the ag
 
 This message signals the renderer to create a new surface and begin rendering it. A surface must be created before any `updateComponents` or `updateDataModel` messages can be sent to it. While typically achieved by the agent sending a `createSurface` message, an agent may skip this if it knows of a preexisting surface that it has permission to modify. Once a surface is created, its `surfaceId` and default `catalogId` (if provided) are fixed; to reconfigure them, the surface must be deleted and recreated.
 
-It is a state integrity error (`code: "INTEGRITY_ERROR"`) to try to create a surface with a `surfaceId` that already exists without first deleting it via `deleteSurface`; `surfaceId` must be globally unique for the renderer's lifetime. Orchestrators with subagents are empowered to manage surface IDs as needed to prevent conflicts (e.g., prefixing the subagent's name to the `surfaceId` or requiring subagents to use UUIDs).
+It is a state integrity error (`code: "INTEGRITY_ERROR"`) to try to create a surface with a `surfaceId` that is already active without first deleting it via `deleteSurface`. A `surfaceId` MUST be unique among currently active surfaces, and MAY be reused after the previous surface with that ID has been deleted via `deleteSurface`. Orchestrators with subagents are empowered to manage surface IDs as needed to prevent conflicts (e.g., prefixing the subagent's name to the `surfaceId` or requiring subagents to use UUIDs).
 
 The `createSurface` message implicitly instantiates the canonical `Surface` container component (`common_types.json#/$defs/Surface`). The `Surface` component always has `"child": "root"` and cannot be modified using `updateComponents`. To render the component tree, one of the components sent to the surface MUST have `"id": "root"`, which mounts as the child of `Surface`.
 
 **Properties:**
 
-- `surfaceId` (string, required): The unique identifier for the UI surface to be rendered. This must be globally unique for the renderer's lifetime.
+- `surfaceId` (string, required): The unique identifier for the UI surface to be rendered. This must be unique among currently active surfaces and may be reused after `deleteSurface`.
 - `catalogId` (string, optional): A string that uniquely identifies the default catalog (components and functions) used for this surface. Note that `catalogId` is a string identifier, not a resolvable URI; while it is conventionally formatted as a URI (e.g., `https://mycompany.com/1.0/somecatalog`) to avoid naming collisions across organizations, it does not need to point to any deployed resource or downloadable file. Components and function calls on this surface that do not explicitly specify their own `@catalogId` (for components) or `catalogId` (for function calls) will use this surface-level default `catalogId`.
 - `sendDataModel` (boolean, optional): If true, the renderer will send the full data model of this surface in the metadata of every message sent to the agent (via the Transport's metadata mechanism). This ensures the surface owner receives the full current state of the UI alongside the user's action or query. Defaults to false.
 - `components` (array, optional): A list containing UI components for the surface, allowing the renderer to build and populate the UI tree immediately on surface creation. Conforms to the `ComponentsList` schema.
@@ -224,7 +224,7 @@ This message provides a flat list of UI components to add or update within a spe
 
 **Properties:**
 
-- `surfaceId` (string, required): The unique identifier for the UI surface to be updated. This must be globally unique for the renderer's lifetime.
+- `surfaceId` (string, required): The unique identifier for the UI surface to be updated. This must match an active surface ID.
 - `components` (array, required): A list of component objects. The components are provided as a flat list, and their relationships are defined by ID references in an adjacency list.
 
 **Example:**
@@ -261,7 +261,7 @@ This message is used to send or update the data that populates the UI components
 
 **Properties:**
 
-- `surfaceId` (string, required): The unique identifier for the UI surface this data model update applies to. This must be globally unique for the renderer's lifetime.
+- `surfaceId` (string, required): The unique identifier for the UI surface this data model update applies to. This must match an active surface ID.
 - `path` (string, optional): A JSON Pointer to the location in the data model to update. Defaults to `/`.
 - `value` (any, required): The new value for the specified path. To delete the key/value at `path`, set `value` explicitly to `null`.
 
@@ -280,11 +280,11 @@ This message is used to send or update the data that populates the UI components
 
 ### `deleteSurface`
 
-This message instructs the renderer to remove a surface and all its associated components and data from the UI.
+This message instructs the renderer to remove a surface and all its associated components and data from the UI. Deleting an unknown or already-deleted `surfaceId` is a no-op and MUST NOT emit an error. After a surface is deleted, its `surfaceId` may be reused in a subsequent `createSurface` message.
 
 **Properties:**
 
-- `surfaceId` (string, required): The unique identifier for the UI surface to be deleted. This must be globally unique for the renderer's lifetime.
+- `surfaceId` (string, required): The unique identifier for the UI surface to be deleted.
 
 **Example:**
 
@@ -324,9 +324,9 @@ This message is sent by the agent to execute a function registered on the render
 Execution boundary verification (`"rendererOnly"`, `"agentOnly"`, or `"rendererOrAgent"`) and user activation checks (`requiresUserActivation`) are enforced at runtime by the renderer application:
 
 - When a renderer receives a `callRendererFunction` message, it determines the function's execution boundary (`allowedCallers`) and activation policy (`requiresUserActivation`) at runtime from the active catalog definition.
-- If the requested function is configured in the catalog as `"rendererOnly"`, requires an active user gesture (`requiresUserActivation: true`) when none is present, fails argument schema validation, or is not registered at all, the renderer MUST immediately reject the call and return a `rendererFunctionResponse` message containing an `error` object with `code: "INVALID_FUNCTION_CALL"`. The renderer MUST also reject the call with `code: "INVALID_FUNCTION_CALL"` if any nested `@call` or `${...}` template function evaluated while resolving `callFunction.args` or executing the requested function is configured as `"rendererOnly"` or requires an active user gesture (`requiresUserActivation: true`) when none is present. Static `@call` objects nested in `callFunction.args` MUST be checked before any argument expression executes (failing closed with `code: "EXECUTION_ERROR"` if argument nesting exceeds the renderer's maximum evaluation depth), whereas `${...}` template expressions and values read via `@path` check these boundaries when evaluated.
-- Note that `catalog_definition.json` requires functions declaring `requiresUserActivation: true` (such as `openUrl`) to set `allowedCallers: "rendererOnly"`, preventing agent-initiated remote invocation. Within the renderer, functions with `requiresUserActivation: true` MUST only execute when triggered by an active user gesture (such as a component `Action`). If referenced in a passive property binding or `CheckRule.condition`, the renderer MUST block execution and report a local evaluation error (`code: "EXPRESSION_ERROR"`).
-- Functions marked as `"agentOnly"` or `"rendererOrAgent"` are authorized for agent invocation via `callRendererFunction` (as the outer `callFunction` target, as nested `@call` objects inside `callFunction.args`, and in `${...}` template expressions evaluated during the request). Functions configured as `"agentOnly"` CANNOT be bound to UI component properties or executed by renderer UI actions; they are restricted exclusively to agent-initiated `callRendererFunction` execution.
+- If the requested function is configured in the catalog as `"rendererOnly"`, fails argument schema validation, or is not registered at all, the renderer MUST immediately reject the call and return a `rendererFunctionResponse` message containing an `error` object with `code: "INVALID_FUNCTION_CALL"`. The renderer MUST also reject the call with `code: "INVALID_FUNCTION_CALL"` if any nested `@call` or `${...}` template function evaluated while resolving `callFunction.args` or executing the requested function is configured as `"rendererOnly"`. Static `@call` objects nested in `callFunction.args` MUST be checked before any argument expression executes (failing closed with `code: "EXECUTION_ERROR"` if argument nesting exceeds the renderer's maximum evaluation depth, default `50` for general structural/data-model traversal and `100` for nested expression evaluation), whereas `${...}` template expressions and values read via `@path` check these boundaries when evaluated.
+- Note that `catalog_definition.json` requires functions declaring `requiresUserActivation: true` (such as `openUrl`) to set `allowedCallers: "rendererOnly"`, which prevents agent-initiated remote invocation via `callRendererFunction` (any catalog declaring `requiresUserActivation: true` with `allowedCallers` other than `"rendererOnly"` is rejected at catalog load time). Within the renderer, functions with `requiresUserActivation: true` MUST only execute when triggered by an active user gesture (such as a component `Action`). If referenced in a passive property binding or `CheckRule.condition`, the renderer MUST block execution and report a local evaluation error (`code: "EXPRESSION_ERROR"`).
+- Functions marked as `"agentOnly"` or `"rendererOrAgent"` are authorized for agent invocation via `callRendererFunction` (as the outer `callFunction` target, as nested `@call` objects inside `callFunction.args`, and in `${...}` template expressions evaluated during the request). Functions configured as `"agentOnly"` CANNOT be bound to UI component properties, `CheckRule.condition` expressions, or renderer UI actions; renderers enforce this both at message validation time (`code: "VALIDATION_FAILED"`) for static references and at runtime (`code: "EXPRESSION_ERROR"`) for dynamic references such as `${...}` interpolations or values resolved via `@path`.
 
 **Example:**
 
@@ -383,7 +383,7 @@ This message is streamed by the agent to return the execution result or error of
 
 - `agentFunctionResponse` (object, required):
   - `functionCallId` (string, required): The unique invocation ID matching the initiating `callAgentFunction` call.
-  - `value` (any, optional): The returned execution value of the function call.
+  - `value` (any, optional): The returned execution value of the function call. Functions whose `returnType` is `"void"` MUST return `"value": null` on success so the response satisfies the `value`-or-`error` contract.
   - `error` (object, optional): An error object containing `code` (string) and `message` (string) describing execution failure.
 
 The payload MUST include either `value` or `error`.
@@ -510,7 +510,7 @@ This structure is designed to be both flexible and strictly validated. Component
 
 #### Mixable catalogs and component resolution logic
 
-Renderers can support components and functions from multiple catalogs simultaneously within a single surface (mixable catalogs). When a renderer advertises `supportedCatalogIds` in its capabilities, components from any of those catalogs can be combined in the same UI tree. The set of available catalogs for a surface includes both `supportedCatalogIds` and the `catalogId` of any inline catalog declared in `inlineCatalogs` (when supported by the agent). All catalog IDs specified at the component (`@catalogId`) and function-call (`catalogId`) levels and at the surface-level (`catalogId`) must refer to catalogs which use the same A2UI specification version.
+Renderers can support components and functions from multiple catalogs simultaneously within a single surface (mixable catalogs). When a renderer advertises `supportedCatalogIds` in its capabilities, components from any of those catalogs can be combined in the same UI tree. The set of available catalogs for a surface includes both `supportedCatalogIds` and the `catalogId` of any inline catalog declared in `inlineCatalogs` (when supported by the agent). When a renderer registers an additional catalog dynamically (for example via `addCatalog`), that catalog also becomes available to all currently active surfaces whose protocol version is compatible with the newly registered catalog. All catalog IDs specified at the component (`@catalogId`) and function-call (`catalogId`) levels and at the surface-level (`catalogId`) must refer to catalogs which use the same A2UI specification version.
 
 When resolving a component (or function call), the renderer evaluates catalog identity using the following strict resolution order:
 
@@ -529,7 +529,7 @@ JSON Schema cannot tell which component properties hold visible text labels or a
 
 **Catalog and renderer implementations MUST:**
 
-- **Plumb Accessibility Attributes**: Map all relevant A2UI `AccessibilityAttributes` (`label`, `description`, `live`, `hidden` under `@accessibility`) to the underlying UI framework's accessibility APIs (e.g., WAI-ARIA `aria-label`, `aria-describedby`, `aria-live`, and `aria-hidden` for web renderers; `Semantics` properties for Flutter; `AccessibilityNodeInfo` / `accessibilityLabel` for Android and iOS renderers).
+- **Plumb Accessibility Attributes**: Map all relevant A2UI `AccessibilityAttributes` (`label`, `description`, `live`, `hidden` under `@accessibility`) to the underlying UI framework's accessibility APIs (e.g., WAI-ARIA `aria-label`, `aria-description` or `aria-describedby`, `aria-live`, and `aria-hidden` for web renderers; `Semantics` properties for Flutter; `AccessibilityNodeInfo` / `accessibilityLabel` for Android and iOS renderers).
 - **Infer Default Semantics**: Use component types and non-accessibility properties (such as visible titles or text labels) to configure accessibility defaults automatically. When explicit `AccessibilityAttributes` (e.g., `label` or `description`) are provided, they MUST override inferred visual defaults. For example, a button component with a title of `"Submit"` and an explicit `@accessibility.label` of `"Send Form"` must be announced by assistive technologies as `"Send Form"`.
 
 ### The component catalog
@@ -726,7 +726,7 @@ Below is an annotated, fully compliant `catalog.json` schema template (written i
         },
       },
       "required": ["@call", "args"],
-      "unevaluatedProperties": false,
+      "additionalProperties": false,
     },
   },
 
@@ -919,6 +919,7 @@ Data bindings in A2UI are defined using **JSON Pointers** ([RFC 6901]). How a po
 By default, all components operate in the **Root Scope**.
 
 - Paths starting with `/` (e.g., `/user/profile/name`) are **Absolute Paths**. They always resolve from the root of the Data Model, regardless of where the component is nested in the UI tree.
+- **Path normalization**: Renderers normalize JSON Pointers by collapsing consecutive slashes (e.g., `//user//name` -> `/user/name`), stripping trailing slashes on non-root paths (e.g., `/user/` -> `/user`), and treating `""` or `.` in relative context as the current scope path (or root `/` when at the root scope). While `createSurface.dataModel` and `renderer_data_model.json` represent the wire root as a JSON object, `updateDataModel` at root `/` may replace the in-memory data model root with any JSON value (including primitives or arrays).
 
 #### Collection scopes (relative paths)
 
@@ -1137,7 +1138,10 @@ To allow validation functions (`required`, `email`, `regex`, `length`, `numeric`
 2. **`boolean` → `ValidationResult` in `CheckRule.condition`**:
    - When a `CheckRule.condition` evaluates to `true`, the renderer coerces it to `{"valid": true}`.
    - When a `CheckRule.condition` evaluates to `false`, the renderer coerces it to `{"valid": false, "message": <CheckRule.message>, "severity": "error"}`.
-   - When a `CheckRule.condition` evaluates to a `ValidationResult` with `valid: false`, `CheckRule.message` is used as a fallback if `ValidationResult.message` is omitted, and `severity` defaults to `"error"` if omitted.
+   - When a `CheckRule.condition` evaluates to a `ValidationResult` with `valid: false`:
+     - If the `CheckRule.condition` is a `FunctionCall` and `CheckRule.message` is provided, `CheckRule.message` overrides `ValidationResult.message`; otherwise `ValidationResult.message` is used.
+     - If the `CheckRule.condition` is a `DataBinding` (`@path`), `ValidationResult.message` takes precedence when present, and `CheckRule.message` is used as a fallback if `ValidationResult.message` is omitted.
+     - In all cases, `severity` defaults to `"error"` if omitted.
 3. **Any value → `boolean` in `DynamicBoolean`**:
    - This coercion applies wherever a `DynamicBoolean` is resolved, including component properties typed `DynamicBoolean` and `DynamicBoolean` function arguments (`and`, `or`, `not`, and any catalog function whose argument schema references `DynamicBoolean`), before the function runs:
 
@@ -1375,7 +1379,11 @@ The `@index` function returns the 0-based index of the current item when renderi
 
 #### `@index` scope restriction
 
-The `@index` function MUST ONLY be available when evaluating template items within a list rendering context (Collection Scope). When an expression evaluator encounters `@index()`, it inspects the active Evaluation Context chain starting from the current scope and walking upward. If one or more Collection Scopes are present (such as in nested list templates), `@index` resolves to the **innermost** enclosing template's 0-based iteration index. If called outside of template iteration (e.g., directly in the Root Scope), the renderer MUST treat it as an error or evaluate it as invalid.
+The `@index` function MUST ONLY be available when evaluating template items within a list rendering context (Collection Scope). When an expression evaluator encounters `@index()`, it inspects the active Evaluation Context chain starting from the current scope and walking upward. If one or more Collection Scopes are present (such as in nested list templates), `@index` resolves to the **innermost** enclosing template's 0-based iteration index. If called outside of template iteration (e.g., directly in the Root Scope), the error category depends on the evaluation phase:
+
+- Static `{"@call": "@index"}` in a non-template component fails message validation with `code: "VALIDATION_FAILED"`.
+- Dynamic `${@index()}` interpolated inside `formatString` (or resolved via `@path`) fails at runtime with `code: "EXPRESSION_ERROR"`.
+- Direct or nested `@index` inside `callRendererFunction` fails with `code: "EXECUTION_ERROR"` in `rendererFunctionResponse.error`.
 
 #### `@index` arguments
 
@@ -1448,6 +1456,7 @@ This message is sent when a user interacts with a component that has an agent ac
 - `name` (string, required): The name of the action.
 - `surfaceId` (string, required): The unique ID of the surface where the event originated.
 - `sourceComponentId` (string, required): The ID of the component that triggered the interaction.
+- `catalogId` (string, optional): The catalog ID of the component that triggered the interaction, emitted when the source component belongs to a catalog other than the surface's default catalog.
 - `timestamp` (string, required): An ISO 8601 timestamp representing when the event occurred.
 - `userMessage` (string, optional): A human-readable message describing the action performed by the user, resolved from `action.event.userMessage`.
 - `context` (object, required): A JSON object containing the key-value pairs of the action's context parameters, after resolving all dynamic data bindings.
@@ -1521,7 +1530,7 @@ This message is sent by the renderer to return the execution result or error of 
 
 - `rendererFunctionResponse` (object, required):
   - `functionCallId` (string, required): The unique invocation ID matching the initiating `callRendererFunction` call.
-  - `value` (any, optional): The returned execution value of the function call.
+  - `value` (any, optional): The returned execution value of the function call. Functions whose `returnType` is `"void"` MUST return `"value": null` on success so the response satisfies the `value`-or-`error` contract.
   - `error` (object, optional): An error object containing `code` (string) and `message` (string) describing execution failure.
 
 The payload MUST include either `value` or `error`.
@@ -1559,10 +1568,23 @@ This message is sent by the renderer to report surface-level validation/integrit
 
 **Properties:**
 
-- `code` (string, required): The machine-readable error code (e.g., `"VALIDATION_FAILED"`, `"INTEGRITY_ERROR"`, `"INVALID_FUNCTION_CALL"`).
+- `code` (string, required): The machine-readable error code. Standard wire error codes are:
+  - `"VALIDATION_FAILED"`: Incoming message or component payload failed schema or structural validation (includes `path`).
+  - `"UNALLOWED_PARENT"` / `"UNALLOWED_CHILD"`: Component hierarchy violated catalog parent/child constraints (includes `path`).
+  - `"INTEGRITY_ERROR"`: State integrity violation (for example, creating a duplicate active surface ID or updating an unknown surface).
+  - `"CATALOG_NOT_FOUND"`: Message-level or surface-level catalog lookup failed (for example, `createSurface` or `updateComponents` references an unregistered `catalogId`).
+  - `"CATALOG_ERROR"`: Runtime expression-level catalog resolution error (for example, a function call cannot resolve its catalog during expression evaluation).
+  - `"EXPRESSION_ERROR"`: Expression parsing, binding, or runtime evaluation error (including routed agent function failures and `requiresUserActivation` or `agentOnly` runtime boundary violations).
+  - `"EXECUTION_ERROR"`: Local renderer function execution failure during an action or `callRendererFunction`.
+  - `"INVALID_FUNCTION_CALL"`: Malformed or unauthorized `callRendererFunction` request (for example, `allowedCallers: "rendererOnly"`, unknown function, unknown catalog, or invalid arguments).
+  - `"UNKNOWN_FUNCTION"`: Agent-side `agentFunctionResponse.error` code when the agent does not recognize the requested function.
+  - `"RECURSION_LIMIT_EXCEEDED"`: Structural traversal depth (default `50`) or expression nesting depth (default `100`) exceeded.
+  - `"DATA_ERROR"`: Invalid data model path or data mutation error.
+  - `"INVALID_ACTION"`: Malformed or unresolvable action dispatch.
+  - `"INVALID_RESERVED_KEY"`: Unrecognized or misplaced `@`-prefixed reserved key in a component or `DynamicValue` object.
 - `message` (string, required): A short, human-readable description of the error.
-- `surfaceId` (string, optional): The unique ID of the surface where the error occurred. This field is mutually exclusive with `functionCallId`.
-- `functionCallId` (string, optional): The unique ID of the function invocation that failed. This field is mutually exclusive with `surfaceId` and is used when reporting function invocation errors outside a `rendererFunctionResponse`.
+- `surfaceId` (string, optional): The unique ID of the surface where the error occurred, or `""` (empty string) as a sentinel for envelope-level errors that are not associated with a specific surface. This field is mutually exclusive with `functionCallId` on the wire.
+- `functionCallId` (string, optional): The unique ID of the function invocation that failed. This field is mutually exclusive with `surfaceId` on the wire and is used when reporting function invocation errors outside a `rendererFunctionResponse`.
 
 **Example (Function Invocation Error):**
 

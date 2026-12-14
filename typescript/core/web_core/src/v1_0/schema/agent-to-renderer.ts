@@ -33,7 +33,7 @@ export const CreateSurfaceMessageSchema = z
         'surfaceId': z
           .string()
           .describe(
-            "The unique identifier for the UI surface to be rendered. It must be globally unique for the renderer's lifetime.",
+            'The unique identifier for the UI surface to be rendered. It must be unique among active surfaces on the renderer.',
           ),
         'catalogId': z
           .string()
@@ -60,7 +60,7 @@ export const CreateSurfaceMessageSchema = z
       })
       .strict()
       .describe(
-        "Signals the renderer to create a new surface and begin rendering it. Creating a surface implicitly instantiates the canonical 'Surface' container component ('common_types.json#/$defs/Surface') with 'child': 'root'. It is an error to try to create a surface with an existing ID without first deleting it; surfaceId MUST be globally unique for the renderer's lifetime. The component tree and initial data model may be provided inline via 'components' and 'dataModel', or sent later in 'updateComponents' and/or 'updateDataModel' messages for the same surfaceId.",
+        "Signals the renderer to create a new surface and begin rendering it. Creating a surface implicitly instantiates the canonical 'Surface' container component ('common_types.json#/$defs/Surface') with 'child': 'root'. It is an error to create a surface with a surfaceId that is currently active without first deleting it; a surfaceId may be reused after deleteSurface. The component tree and initial data model may be provided inline via 'components' and 'dataModel', or sent later in 'updateComponents' and/or 'updateDataModel' messages for the same surfaceId.",
       ),
   })
   .strict();

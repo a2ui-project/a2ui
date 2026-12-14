@@ -22,7 +22,8 @@
           }
         }
       },
-      "required": ["supportedCatalogIds"]
+      "required": ["supportedCatalogIds"],
+      "additionalProperties": false
     }
   },
   "required": ["1.0"]

@@ -232,13 +232,13 @@ export const FormatDateApi = {
 };
 
 /**
- * Returns a localized string based on the Common Locale Data Repository (CLDR) plural category of the count (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.
+ * Returns a localized string based on the count. Explicit 'zero' (when value is 0) and 'two' (when value is 2) arguments take precedence when provided; otherwise resolves the Common Locale Data Repository (CLDR) plural category (zero, one, two, few, many, other). Requires an 'other' fallback.
  */
 export const PluralizeApi = {
   name: 'pluralize' as const,
   returnType: 'string' as const,
   description:
-    "Returns a localized string based on the Common Locale Data Repository (CLDR) plural category of the count (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.",
+    "Returns a localized string based on the count. Explicit 'zero' (when value is 0) and 'two' (when value is 2) arguments take precedence when provided; otherwise resolves the Common Locale Data Repository (CLDR) plural category (zero, one, two, few, many, other). Requires an 'other' fallback.",
   schema: spec(
     z
       .object({

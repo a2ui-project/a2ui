@@ -33,5 +33,6 @@ export const V10RendererCapabilitiesSchema = z
       )
       .optional(),
   })
+  .strict()
   .describe('The capabilities structure for version 1.0 of the A2UI protocol.');
 export type V10RendererCapabilities = z.infer<typeof V10RendererCapabilitiesSchema>;
