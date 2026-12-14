@@ -18,6 +18,7 @@ import JSONSchema
 public final class OrFunction: FunctionImplementation, Sendable {
   public let api = FunctionAPI(
     name: "or",
+    description: "Performs a logical OR operation on a list of boolean values.",
     returnType: .boolean,
     schema: try! Schema(
       instance: """

@@ -14,6 +14,8 @@
 
 import A2UICore
 import Foundation
+import JSONSchema
+import OrderedJSON
 
 /// Provides pre-configured Basic Catalog instances containing all 18 standard components
 /// and basic client-side functions across supported A2UI specification versions.
@@ -56,22 +58,38 @@ public enum BasicCatalog: Sendable {
   ) -> AnyCatalog {
     switch version {
     case .v09, .v091:
-      return Catalog(
-        id: catalogURI(version: version),
-        protocolVersion: version,
-        components: V09BasicCatalog.components,
-        functions: V09BasicFunctions.makeFunctions(locale: locale, openURLHandler: openURLHandler),
-        themeSchema: V09BasicCatalog.themeSchema
+      let functions = V09BasicFunctions.makeFunctions(
+        locale: locale,
+        openURLHandler: openURLHandler
       )
+      return makeCatalog(version: version).withRuntimeFunctions(functions)
     case .v10:
-      return Catalog(
-        id: catalogURI(version: version),
-        protocolVersion: version,
-        components: V10BasicCatalog.components,
-        functions: V10BasicFunctions.makeFunctions(locale: locale, openURLHandler: openURLHandler),
-        themeSchema: nil
+      let functions = V10BasicFunctions.makeFunctions(
+        locale: locale,
+        openURLHandler: openURLHandler
       )
+      return V10BasicCatalog.catalog.withRuntimeFunctions(functions)
     }
+  }
+
+  /// Builds a Basic Catalog instance combining compiled runtime component schemas with the
+  /// canonical published document metadata, authored schemas, and live function bodies.
+  package static func buildCatalog(
+    id: String,
+    version: A2UIProtocolVersion,
+    document: JSONValue,
+    runtimeComponents: [AnyComponentAPI],
+    functions: [any FunctionImplementation],
+    themeSchema: Schema?
+  ) -> AnyCatalog {
+    try! CatalogJSONParser.parseWithPrecompiledRuntime(
+      document,
+      id: id,
+      protocolVersion: version.rawValue,
+      runtimeComponents: runtimeComponents,
+      runtimeFunctions: functions,
+      themeSchema: themeSchema
+    )
   }
 
   /// All supported standard Basic Catalog instances.

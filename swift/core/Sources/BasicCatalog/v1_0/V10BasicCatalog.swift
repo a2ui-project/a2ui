@@ -29,10 +29,11 @@ public enum V10BasicCatalog: Sendable {
     V10BasicFunctions.allFunctions
 
   /// Pre-configured Basic Catalog instance for A2UI Protocol v1.0.
-  public static let catalog = Catalog(
+  public static let catalog = BasicCatalog.buildCatalog(
     id: catalogURI,
-    protocolVersion: .v10,
-    components: components,
+    version: .v10,
+    document: BasicCatalogDocuments.v10Document,
+    runtimeComponents: components,
     functions: functions,
     themeSchema: nil
   )

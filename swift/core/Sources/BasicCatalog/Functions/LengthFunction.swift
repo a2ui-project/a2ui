@@ -23,6 +23,7 @@ public final class LengthFunction: FunctionImplementation, Sendable {
     self.returnValidationResult = returnValidationResult
     self.api = FunctionAPI(
       name: "length",
+      description: "Checks string length constraints.",
       returnType: returnValidationResult ? .validationResult : .boolean,
       schema: try! Schema(
         instance: """

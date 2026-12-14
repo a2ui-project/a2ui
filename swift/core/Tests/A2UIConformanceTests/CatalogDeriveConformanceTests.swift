@@ -13,17 +13,11 @@
 // limitations under the License.
 
 import A2UICore
-import A2UIJSON
-import Foundation
-import JSONSchema
 import OrderedJSON
 import Testing
 
 /// Runs the `derive` cases of the shared `conformance/core/catalog.yaml` suite.
 struct CatalogDeriveConformanceTests {
-  /// Catalog document keys a Swift ``Catalog`` has no property for, so it never carries them.
-  private static let keysWithoutProperty: Set<String> = ["$id", "title", "description"]
-
   private static let knownCaseKeys: Set<String> = [
     "action",
     "args",
@@ -55,11 +49,6 @@ struct CatalogDeriveConformanceTests {
     "message",
   ]
 
-  private static let context = Context(
-    dialect: .draft2020_12,
-    remoteSchema: A2UICommonSchema.allSchemas
-  )
-
   @Test(arguments: ConformanceTestHelper.cases("core/catalog.yaml", action: "derive"))
   func catalogDeriveConformance(_ conformanceCase: ConformanceCase) throws {
     try ConformanceManifest.run(conformanceCase) {
@@ -86,11 +75,12 @@ struct CatalogDeriveConformanceTests {
       )
     }
     let catalogID = try #require(args?["catalogId"]?.stringValue, "\(name): no catalogId")
+    let sourceVersion = source.protocolVersion ?? "v0.9"
     let components = try args?["components"]?.arrayValue.map { entries in
-      try entries.map(componentEntry)
+      try entries.map { try componentEntry($0, protocolVersion: sourceVersion) }
     }
     let functions = try args?["functions"]?.arrayValue.map { entries in
-      try entries.map(functionEntry)
+      try entries.map { try functionEntry($0, protocolVersion: sourceVersion) }
     }
     let instructions = args?["instructions"]?.stringValue
 
@@ -125,6 +115,7 @@ struct CatalogDeriveConformanceTests {
       functions: functions,
       instructions: instructions
     )
+    let document = derived.toJSON()
     let expect = try #require(testCase["expect"], "\(name): no expect")
     if let expectObj = expect.objectValue {
       try ConformanceTestHelper.assertKnownKeys(
@@ -136,48 +127,50 @@ struct CatalogDeriveConformanceTests {
     }
     if let expectedID = expect["catalogId"]?.stringValue {
       #expect(derived.id == expectedID, "\(name)")
+      #expect(document["catalogId"]?.stringValue == expectedID, "\(name)")
     }
     if let expectedVersion = expect["protocolVersion"]?.stringValue {
       #expect(derived.protocolVersion == expectedVersion, "\(name)")
+      #expect(document["protocolVersion"]?.stringValue == expectedVersion, "\(name)")
     }
     if let expectedComponents = expect["components"] {
-      try checkComponents(of: derived, against: expectedComponents, name: name)
+      try checkComponents(
+        of: derived,
+        document: document,
+        against: expectedComponents,
+        name: name
+      )
     }
-    if let expectedFunctions = expect["functions"]?.arrayValue {
-      // A v1.0 catalog always holds `@index`, which no catalog file lists.
-      let names = Set(derived.functions.keys).subtracting(["@index"])
-      #expect(names == Set(expectedFunctions.compactMap(\.stringValue)), "\(name)")
+    if let expectedFunctions = expect["functions"] {
+      try checkFunctions(
+        of: derived,
+        document: document,
+        against: expectedFunctions,
+        name: name
+      )
     }
     if let expectedTheme = expect["theme"] {
-      #expect(derived.themeSchema == (try schema(expectedTheme)), "\(name)")
+      let writtenTheme = document["theme"] ?? document["$defs"]?["theme"] ?? .null
+      let diffs = ConformanceTestHelper.jsonDifferences(writtenTheme, expected: expectedTheme)
+      #expect(diffs.isEmpty, "\(name) theme:\n\(diffs.joined(separator: "\n"))")
     }
     if let expectedInstructions = expect["instructions"] {
-      let instructions = try #require(expectedInstructions.stringValue, "\(name): bad instructions")
-      #expect(derived.instructions == instructions, "\(name)")
+      let expectedText = try #require(expectedInstructions.stringValue, "\(name): bad instructions")
+      #expect(derived.instructions == expectedText, "\(name)")
+      #expect(document["instructions"]?.stringValue == expectedText, "\(name)")
     }
     if let absentKeys = expect["absentKeys"] {
       let keys = try #require(absentKeys.arrayValue, "\(name): bad absentKeys")
       for key in keys {
-        try checkAbsent(try #require(key.stringValue, "\(name): bad absentKeys"), in: derived)
+        let keyName = try #require(key.stringValue, "\(name): bad absentKeys")
+        #expect(document[keyName] == nil, "\(name): expected '\(keyName)' absent in toJSON()")
       }
     }
   }
 
-  /// Checks that `catalog` does not carry the catalog document key `key`.
-  private func checkAbsent(_ key: String, in catalog: AnyCatalog) throws {
-    switch key {
-    case "instructions":
-      #expect(catalog.instructions == nil, "expected no instructions")
-    case _ where Self.keysWithoutProperty.contains(key):
-      break
-    default:
-      throw UnknownConformanceKeyError("catalog.yaml derive absentKeys has unknown key '\(key)'")
-    }
-  }
-
-  /// Checks a list of component names, or a map of component names to their schemas.
   private func checkComponents(
     of catalog: AnyCatalog,
+    document: JSONValue,
     against expected: JSONValue,
     name: String
   ) throws {
@@ -188,14 +181,37 @@ struct CatalogDeriveConformanceTests {
     let schemas = try #require(expected.objectValue, "\(name): bad components")
     #expect(Set(catalog.components.keys) == Set(schemas.keys), "\(name)")
     for (componentName, expectedSchema) in schemas {
+      let actualSchema = document["components"]?[componentName] ?? .null
+      let diffs = ConformanceTestHelper.jsonDifferences(actualSchema, expected: expectedSchema)
       #expect(
-        catalog.components[componentName]?.schema == (try schema(expectedSchema)),
-        "\(name): \(componentName)"
+        diffs.isEmpty,
+        "\(name) \(componentName):\n\(diffs.joined(separator: "\n"))"
       )
     }
   }
 
-  /// The catalog a case derives from: the file at `catalogPath`, or the inline `catalog`.
+  private func checkFunctions(
+    of catalog: AnyCatalog,
+    document: JSONValue,
+    against expected: JSONValue,
+    name: String
+  ) throws {
+    // A v1.0 catalog holds synthetic `@index`, which catalog documents do not list.
+    let actualNames = Set(catalog.functions.keys).subtracting(["@index"])
+    if let names = expected.arrayValue {
+      #expect(actualNames == Set(names.compactMap(\.stringValue)), "\(name)")
+      return
+    }
+    let schemas = try #require(expected.objectValue, "\(name): bad functions")
+    #expect(actualNames == Set(schemas.keys), "\(name)")
+    for (funcName, expectedSchema) in schemas {
+      let actualSchema = document["functions"]?[funcName] ?? .null
+      let diffs = ConformanceTestHelper.jsonDifferences(actualSchema, expected: expectedSchema)
+      #expect(diffs.isEmpty, "\(name) \(funcName):\n\(diffs.joined(separator: "\n"))")
+    }
+  }
+
+  /// The catalog a case derives from, loaded via `Catalog.fromJSON`.
   private func sourceCatalog(of testCase: JSONValue) throws -> AnyCatalog {
     let document =
       if let path = testCase["catalogPath"]?.stringValue {
@@ -203,38 +219,41 @@ struct CatalogDeriveConformanceTests {
       } else {
         try #require(testCase["catalog"], "case has no catalog")
       }
-    let components = try (document["components"]?.objectValue ?? [:]).map {
-      AnyComponentAPI(name: $0.key, schema: try schema($0.value))
-    }
-    let functions = try (document["functions"]?.objectValue ?? [:]).map {
-      try function(named: $0.key, definition: $0.value)
-    }
-    return Catalog(
-      id: try #require(document["catalogId"]?.stringValue, "catalog has no catalogId"),
-      protocolVersion: document["protocolVersion"]?.stringValue,
-      components: components,
-      functions: functions,
-      themeSchema: try document["theme"].map(schema),
-      instructions: document["instructions"]?.stringValue
-    )
+    return try Catalog.fromJSON(document)
   }
 
-  /// A component of `args.components`: a name, or a map from a new component's name to its
-  /// schema.
-  private func componentEntry(_ value: JSONValue) throws -> DerivedCatalogEntry<AnyComponentAPI> {
+  private func componentEntry(
+    _ value: JSONValue,
+    protocolVersion: String
+  ) throws -> DerivedCatalogEntry<AnyComponentAPI> {
     if let name = value.stringValue { return .keep(name) }
     let (name, definition) = try onlyEntry(of: value)
-    return .add(AnyComponentAPI(name: name, schema: try schema(definition)))
+    let holder = try Catalog.fromJSON(
+      .object([
+        "catalogId": .string("conformance:derive-entries"),
+        "protocolVersion": .string(protocolVersion),
+        "components": .object([name: definition]),
+      ])
+    )
+    let component = try #require(holder.components[name])
+    return .add(component)
   }
 
-  /// A function of `args.functions`: a name, or a map from a new function's name to its
-  /// definition.
   private func functionEntry(
-    _ value: JSONValue
+    _ value: JSONValue,
+    protocolVersion: String
   ) throws -> DerivedCatalogEntry<any FunctionImplementation> {
     if let name = value.stringValue { return .keep(name) }
     let (name, definition) = try onlyEntry(of: value)
-    return .add(try function(named: name, definition: definition))
+    let holder = try Catalog.fromJSON(
+      .object([
+        "catalogId": .string("conformance:derive-entries"),
+        "protocolVersion": .string(protocolVersion),
+        "functions": .object([name: definition]),
+      ])
+    )
+    let fn = try #require(holder.functions[name])
+    return .add(fn)
   }
 
   private func onlyEntry(of value: JSONValue) throws -> (String, JSONValue) {
@@ -242,25 +261,5 @@ struct CatalogDeriveConformanceTests {
     try #require(object.count == 1, "a new entry must be a map with one key")
     let entry = try #require(object.elements.first)
     return (entry.key, entry.value)
-  }
-
-  /// A function from its catalog definition, whose `args` property is its arguments schema.
-  private func function(
-    named name: String,
-    definition: JSONValue
-  ) throws -> any FunctionImplementation {
-    let properties = definition["properties"]
-    let returnType =
-      properties?["returnType"]?["const"]?.stringValue.flatMap(FunctionReturnType.init) ?? .any
-    let api = FunctionAPI(
-      name: name,
-      returnType: returnType,
-      schema: try schema(properties?["args"] ?? .object([:]))
-    )
-    return ConformanceFunctionImplementation(api: api)
-  }
-
-  private func schema(_ value: JSONValue) throws -> Schema {
-    try Schema(rawSchema: value, context: Self.context)
   }
 }

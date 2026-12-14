@@ -19,6 +19,7 @@ import JSONSchema
 public final class FormatCurrencyFunction: FunctionImplementation, Sendable {
   public let api = FunctionAPI(
     name: "formatCurrency",
+    description: "Formats a number as a currency string.",
     returnType: .string,
     schema: try! Schema(
       instance: """

@@ -34,7 +34,7 @@ public enum V09BasicFunctions: Sendable {
       FormatCurrencyFunction(locale: locale),
       FormatDateFunction(),
       FormatNumberFunction(locale: locale),
-      FormatStringFunction(),
+      FormatStringFunction(usesRendererTerminology: false),
       LengthFunction(returnValidationResult: false),
       NotFunction(),
       NumericFunction(returnValidationResult: false),

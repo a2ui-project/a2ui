@@ -26,6 +26,7 @@ public final class NumericFunction: FunctionImplementation, StringNumericValueAc
     self.returnValidationResult = returnValidationResult
     self.api = FunctionAPI(
       name: "numeric",
+      description: "Checks numeric range constraints.",
       returnType: returnValidationResult ? .validationResult : .boolean,
       schema: try! Schema(
         instance: """

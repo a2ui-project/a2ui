@@ -51,7 +51,12 @@ public struct AnyComponentAPI: ComponentAPI, Sendable, Equatable {
 
   /// The compiled JSON Schema used for validation and capability
   /// generation.
-  public var schema: Schema
+  public var schema: Schema {
+    didSet {
+      guard schema != oldValue else { return }
+      authoredSchema = nil
+    }
+  }
 
   /// Allowed parent component names. If nil, any parent is allowed.
   public var allowedParents: [String]?
@@ -61,6 +66,9 @@ public struct AnyComponentAPI: ComponentAPI, Sendable, Equatable {
 
   /// Optional component metadata.
   public var metadata: [String: JSONValue]?
+
+  /// Original component definition JSON preserved when parsed from a catalog document.
+  package var authoredSchema: JSONValue?
 
   public init(
     name: String,
@@ -74,5 +82,30 @@ public struct AnyComponentAPI: ComponentAPI, Sendable, Equatable {
     self.allowedParents = allowedParents
     self.allowedChildren = allowedChildren
     self.metadata = metadata
+    self.authoredSchema = nil
+  }
+
+  package init(
+    name: String,
+    schema: Schema,
+    allowedParents: [String]? = nil,
+    allowedChildren: [String]? = nil,
+    metadata: [String: JSONValue]? = nil,
+    authoredSchema: JSONValue?
+  ) {
+    self.name = name
+    self.schema = schema
+    self.allowedParents = allowedParents
+    self.allowedChildren = allowedChildren
+    self.metadata = metadata
+    self.authoredSchema = authoredSchema
+  }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.name == rhs.name
+      && lhs.schema == rhs.schema
+      && lhs.allowedParents == rhs.allowedParents
+      && lhs.allowedChildren == rhs.allowedChildren
+      && lhs.metadata == rhs.metadata
   }
 }

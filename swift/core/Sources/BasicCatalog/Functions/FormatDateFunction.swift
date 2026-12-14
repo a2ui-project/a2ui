@@ -19,6 +19,7 @@ import JSONSchema
 public final class FormatDateFunction: FunctionImplementation, Sendable {
   public let api = FunctionAPI(
     name: "formatDate",
+    description: "Formats a timestamp into a string using a pattern.",
     returnType: .string,
     schema: try! Schema(
       instance: """

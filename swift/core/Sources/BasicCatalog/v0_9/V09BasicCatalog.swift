@@ -47,28 +47,36 @@ public enum V09BasicCatalog: Sendable {
       """
   )
 
-  /// All 18 standard component APIs for A2UI Protocol v0.9 and v0.9.1.
+  /// All 18 standard component APIs for A2UI Protocol v0.9.1.
   public static let components: [AnyComponentAPI] =
     V09BasicCatalogComponents.allComponents
+
+  /// All 18 standard component APIs for A2UI Protocol v0.9 (including `List.listStyle`).
+  package static let v09Components: [AnyComponentAPI] =
+    V09BasicCatalogComponents.allComponents.map { component in
+      component.name == "List" ? V09BasicCatalogComponents.v09List : component
+    }
 
   /// Standard function implementations for A2UI Protocol v0.9 and v0.9.1.
   public static let functions: [any FunctionImplementation] =
     V09BasicFunctions.allFunctions
 
   /// Pre-configured Basic Catalog instance for A2UI Protocol v0.9.
-  public static let catalog = Catalog(
+  public static let catalog = BasicCatalog.buildCatalog(
     id: catalogURI,
-    protocolVersion: .v09,
-    components: components,
+    version: .v09,
+    document: BasicCatalogDocuments.v09Document,
+    runtimeComponents: v09Components,
     functions: functions,
     themeSchema: themeSchema
   )
 
   /// Pre-configured Basic Catalog instance for A2UI Protocol v0.9.1.
-  public static let v091Catalog = Catalog(
+  public static let v091Catalog = BasicCatalog.buildCatalog(
     id: v091CatalogURI,
-    protocolVersion: .v091,
-    components: components,
+    version: .v091,
+    document: BasicCatalogDocuments.v091Document,
+    runtimeComponents: components,
     functions: functions,
     themeSchema: themeSchema
   )

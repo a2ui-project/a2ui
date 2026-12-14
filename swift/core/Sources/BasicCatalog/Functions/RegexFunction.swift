@@ -24,6 +24,7 @@ public final class RegexFunction: FunctionImplementation, Sendable {
     self.returnValidationResult = returnValidationResult
     self.api = FunctionAPI(
       name: "regex",
+      description: "Checks that the value matches a regular expression string.",
       returnType: returnValidationResult ? .validationResult : .boolean,
       schema: try! Schema(
         instance: """
