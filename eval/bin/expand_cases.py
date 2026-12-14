@@ -17,9 +17,9 @@
 
 Usage (from the `eval/` directory):
 
-    uv run ./bin/expand_cases.py --input datasets/core_v1_0.yaml \\
+    uv run ./bin/expand_cases.py --input datasets/cuj_v1_0.yaml \\
         --output datasets/expanded_v1_0.yaml \\
-        --mutations multi_catalog,pruned,stateful_update [--names a,b] [--dry-run]
+        --mutations multi_catalog,pruned,stateful_update,mutated_catalog [--names a,b] [--dry-run]
 
 No model is called. For each input sample and each requested mutation a new
 entry named `<name>__<mutation>` is produced:
@@ -34,6 +34,9 @@ entry named `<name>__<mutation>` is produced:
 * `stateful_update`: `initial_state` seeds a surface with a heading, a
   follow-up user turn asks for an incremental update, and `allowed_messages`
   limits the answer to `updateComponents`/`updateDataModel`.
+* `mutated_catalog`: re-targets a non-stateful, single-catalog v1.0 sample onto
+  the deterministic anti-memorization catalog (`datasets/catalogs/mutated_basic_v1.json`)
+  and strips unmutated basic-catalog `examples`.
 
 Output files must live under `eval/datasets/` (encrypted by transcrypt); the
 tool refuses to write a YAML file anywhere else inside the repository.
@@ -251,10 +254,96 @@ def mutate_stateful_update(
     return derived
 
 
+MUTATED_CATALOG_REL_PATH = "eval/datasets/catalogs/mutated_basic_v1.json"
+MUTATED_CATALOG_ID = (
+    "https://a2ui.org/specification/v1_0/catalogs/mutated_basic/catalog.json"
+)
+MUTATED_PROP_ALIASES: dict[str, str] = {
+    "text": "content",
+    "label": "caption",
+    "url": "src",
+}
+MUTATED_DROPPED_OPTIONAL_PROPS: set[str] = {"usageHint", "weight", "variant"}
+
+
+def build_mutated_catalog_schema(base_catalog: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically mutates a catalog schema by aliasing properties and dropping styling props."""
+    mutated = copy.deepcopy(base_catalog)
+    if "$id" in mutated:
+        mutated["$id"] = MUTATED_CATALOG_ID
+    if "catalogId" in mutated:
+        mutated["catalogId"] = MUTATED_CATALOG_ID
+    if "instructions" in mutated:
+        mutated["instructions"] = (
+            "Follow the exact component property names defined in this catalog"
+            " schema (note aliased names such as `content`, `caption`, and"
+            " `src`, and omit optional styling properties not present in the"
+            " schema)."
+        )
+
+    components = mutated.get("components")
+    if isinstance(components, dict):
+        for comp_schema in components.values():
+            if not isinstance(comp_schema, dict):
+                continue
+            _mutate_component_schema(comp_schema)
+    return mutated
+
+
+def _mutate_component_schema(schema: dict[str, Any]) -> None:
+    """Aliases property names and drops optional styling properties recursively."""
+    if not isinstance(schema, dict):
+        return
+    for key in ("allOf", "anyOf", "oneOf"):
+        if key in schema and isinstance(schema[key], list):
+            for sub in schema[key]:
+                _mutate_component_schema(sub)
+    if "not" in schema and isinstance(schema["not"], dict):
+        _mutate_component_schema(schema["not"])
+    if "items" in schema and isinstance(schema["items"], dict):
+        _mutate_component_schema(schema["items"])
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return
+    required = list(schema.get("required") or [])
+    new_props: dict[str, Any] = {}
+    for prop_name, prop_def in props.items():
+        if isinstance(prop_def, dict):
+            _mutate_component_schema(prop_def)
+        if prop_name in MUTATED_DROPPED_OPTIONAL_PROPS and prop_name not in required:
+            continue
+        aliased = MUTATED_PROP_ALIASES.get(prop_name, prop_name)
+        new_props[aliased] = prop_def
+    schema["properties"] = new_props
+    if required:
+        schema["required"] = [MUTATED_PROP_ALIASES.get(r, r) for r in required]
+
+
+def mutate_mutated_catalog(
+    sample: dict[str, Any], version_dir: str
+) -> dict[str, Any] | None:
+    """Re-targets a single-catalog, non-stateful v1.0 sample onto mutated basic."""
+    if version_dir != "v1_0":
+        return None
+    if sample.get("initial_state") or len(sample.get("catalogs") or []) > 1:
+        return None
+    derived = _derive(sample, "mutated_catalog", "mutated_catalog")
+    derived.pop("examples", None)
+    primary = _primary_catalog_spec(sample)
+    primary["path"] = MUTATED_CATALOG_REL_PATH
+    primary.pop("examples", None)
+    _with_catalogs(derived, [primary])
+    if "assertions" in sample and sample["assertions"]:
+        derived["assertions"] = dict(sample["assertions"])
+        derived["assertions"]["catalog_ids"] = [MUTATED_CATALOG_ID]
+    return derived
+
+
 MUTATIONS: dict[str, Mutation] = {
     "multi_catalog": mutate_multi_catalog,
     "pruned": mutate_pruned,
     "stateful_update": mutate_stateful_update,
+    "mutated_catalog": mutate_mutated_catalog,
 }
 
 

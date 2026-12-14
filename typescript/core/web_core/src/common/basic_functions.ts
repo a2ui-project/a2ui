@@ -21,9 +21,14 @@
  * factory functions consumed by all version-specific basic catalog definitions.
  */
 
+import {z} from 'zod';
 import {ExpressionParser} from '../expressions/expression_parser.js';
 import {computed, isSignal, getValue, Signal} from '../reactivity/signals.js';
-import {createFunctionImplementation, FunctionImplementation} from '../catalog/types.js';
+import {
+  createFunctionImplementation,
+  FunctionImplementation,
+  registerRuntimeArgumentSchema,
+} from '../catalog/types.js';
 import {coerceDynamicBoolean} from '../catalog/validation_result_coercion.js';
 import {A2uiExpressionError} from '../errors.js';
 import {DataContext} from '../resolution/data-context.js';
@@ -192,10 +197,82 @@ export function validateLength(val: unknown, min?: number, max?: number): Valida
   };
 }
 
+const DECIMAL_NUMBER_REGEX = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+
+/**
+ * Parses a numeric value from a number or decimal numeric string.
+ *
+ * Blank or whitespace-only strings, non-decimal numeric literals (such as
+ * `0x10`, `0b10`, `0o10`, or `1_000`), `null`, `undefined`, and non-numeric
+ * values return `NaN` rather than coercing to `0`.
+ */
+export function parseNumericValue(val: unknown): number {
+  if (typeof val === 'number') return val;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    return DECIMAL_NUMBER_REGEX.test(trimmed) ? Number(trimmed) : Number.NaN;
+  }
+  return Number.NaN;
+}
+
+/**
+ * Attaches a runtime-only argument schema to `impl` whose `value` property
+ * also accepts a `string`, `null`, or `undefined` (for values bound from
+ * `TextField(variant: "number")` or unset/null data bindings), leaving
+ * `impl.schema` unchanged for static wire validation and `Catalog.toJson()`.
+ */
+export function withStringValue(impl: FunctionImplementation): FunctionImplementation {
+  const effects: z.ZodEffectsDef['effect'][] = [];
+  let inner: z.ZodTypeAny = impl.schema;
+  while (inner instanceof z.ZodEffects) {
+    effects.push(inner._def.effect);
+    inner = inner._def.schema;
+  }
+  if (!(inner instanceof z.ZodObject) || !('value' in inner.shape)) {
+    return impl;
+  }
+  const valueSchema = inner.shape['value'] as z.ZodTypeAny;
+  let widenedValue: z.ZodTypeAny = z.union([valueSchema, z.string(), z.null(), z.undefined()]);
+  if (valueSchema.description !== undefined) {
+    widenedValue = widenedValue.describe(valueSchema.description);
+  }
+  const baseObj = z.object({...inner.shape, value: widenedValue});
+  let widened: z.ZodTypeAny =
+    inner._def.unknownKeys === 'strict'
+      ? baseObj.strict()
+      : inner._def.unknownKeys === 'passthrough'
+        ? baseObj.passthrough()
+        : baseObj;
+  if (inner.description !== undefined) {
+    widened = widened.describe(inner.description);
+  }
+  if (!valueSchema.isOptional()) {
+    widened = widened.superRefine((args, ctx) => {
+      if (!Object.hasOwn(args as Record<string, unknown>, 'value')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['value'],
+          message: 'Required',
+        });
+      }
+    });
+  }
+  for (let i = effects.length - 1; i >= 0; i--) {
+    widened = new z.ZodEffects({
+      schema: widened,
+      typeName: z.ZodFirstPartyTypeKind.ZodEffects,
+      effect: effects[i],
+    });
+  }
+  registerRuntimeArgumentSchema(impl, widened);
+  return impl;
+}
+
 /** Validates that a numeric value falls within an optional range. */
 export function validateNumeric(val: unknown, min?: number, max?: number): ValidationResult {
-  const num = Number(val);
-  if (isNaN(num)) {
+  const num = parseNumericValue(val);
+  if (!Number.isFinite(num)) {
     return {valid: false, message: 'Value must be a valid number.'};
   }
   let isValid = true;
@@ -530,27 +607,29 @@ export function executeFormatString(
 
 /** Formats a number with configured precision and grouping. */
 export function executeFormatNumber(
-  value: number,
+  value: unknown,
   decimals?: number,
   grouping?: boolean,
   locale: string = DEFAULT_LOCALE,
 ): string {
-  if (isNaN(value)) return '';
-  return getNumberFormat(locale, decimals, grouping).format(value);
+  const num = parseNumericValue(value);
+  if (!Number.isFinite(num)) return '';
+  return getNumberFormat(locale, decimals, grouping).format(num);
 }
 
 /** Formats a number as currency. */
 export function executeFormatCurrency(
-  value: number,
+  value: unknown,
   currencyInput: string,
   decimals: number = 2,
   grouping?: boolean,
   locale: string = DEFAULT_LOCALE,
 ): string {
-  if (isNaN(value)) return '';
+  const num = parseNumericValue(value);
+  if (!Number.isFinite(num)) return '';
   const currency = String(currencyInput).toUpperCase();
   try {
-    return getCurrencyFormat(locale, currency, decimals, grouping).format(value);
+    return getCurrencyFormat(locale, currency, decimals, grouping).format(num);
   } catch {
     // Intl throws only for a malformed code, meaning one that is not three
     // ASCII letters. A well-formed but unassigned code such as `XYZ` does
@@ -561,7 +640,7 @@ export function executeFormatCurrency(
     // same layout by formatting a placeholder currency as a code and
     // substituting, which keeps the two engines byte-identical.
     return getCurrencyCodeFormat(locale, decimals, grouping)
-      .formatToParts(value)
+      .formatToParts(num)
       .map(part => (part.type === 'currency' ? currency : part.value))
       .join('');
   }
@@ -630,15 +709,17 @@ export function executeFormatDate(
 
 /** Selects the appropriate plural form for a quantity. */
 export function executePluralize(
-  value: number,
+  value: unknown,
   forms: Record<string, unknown>,
   locale: string = DEFAULT_LOCALE,
 ): string {
+  const num = parseNumericValue(value);
   let category: string;
-  if (value === 0 && forms['zero'] !== undefined) category = 'zero';
-  else if (value === 1 && forms['one'] !== undefined) category = 'one';
-  else if (value === 2 && forms['two'] !== undefined) category = 'two';
-  else category = getPluralRules(locale).select(value);
+  if (num === 0 && forms['zero'] !== undefined) category = 'zero';
+  else if (num === 1 && forms['one'] !== undefined) category = 'one';
+  else if (num === 2 && forms['two'] !== undefined) category = 'two';
+  else if (!Number.isFinite(num)) category = 'other';
+  else category = getPluralRules(locale).select(num);
 
   return String(forms[category] ?? forms['other'] ?? '');
 }
@@ -716,8 +797,10 @@ export function createFormatNumberImplementation(
   locale?: string,
 ): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
-  return createFunctionImplementation(api, args =>
-    executeFormatNumber(args.value, args.decimals, args.grouping, resolvedLocale),
+  return withStringValue(
+    createFunctionImplementation(api, args =>
+      executeFormatNumber(args.value, args.decimals, args.grouping, resolvedLocale),
+    ),
   );
 }
 
@@ -726,13 +809,15 @@ export function createFormatCurrencyImplementation(
   locale?: string,
 ): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
-  return createFunctionImplementation(api, args =>
-    executeFormatCurrency(
-      args.value,
-      args.currency,
-      args.decimals ?? 2,
-      args.grouping,
-      resolvedLocale,
+  return withStringValue(
+    createFunctionImplementation(api, args =>
+      executeFormatCurrency(
+        args.value,
+        args.currency,
+        args.decimals ?? 2,
+        args.grouping,
+        resolvedLocale,
+      ),
     ),
   );
 }
@@ -746,8 +831,10 @@ export function createFormatDateImplementation(api: any, locale?: string): Funct
 
 export function createPluralizeImplementation(api: any, locale?: string): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
-  return createFunctionImplementation(api, args =>
-    executePluralize(args.value, args as Record<string, unknown>, resolvedLocale),
+  return withStringValue(
+    createFunctionImplementation(api, args =>
+      executePluralize(args.value, args as Record<string, unknown>, resolvedLocale),
+    ),
   );
 }
 

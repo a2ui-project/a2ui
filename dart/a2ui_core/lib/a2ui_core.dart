@@ -88,6 +88,7 @@ export 'src/resolution/data_context.dart'
         dataContextWithoutAgentCalls,
         disposeSurfaceAgentCalls,
         isInvalidFunctionCallError,
+        registerStringNumericArgs,
         unwrapSignalError;
 export 'src/resolution/generic_binder.dart';
 export 'src/resolution/node_resolver.dart';

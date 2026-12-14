@@ -43,12 +43,21 @@ from a2ui.builder.v0_9 import (
     ComponentRef,
     ComponentTree,
     DataBinding,
+    DynamicBoolean,
     DynamicChildList,
+    DynamicNumber,
+    DynamicString,
+    DynamicStringList,
+    DynamicValue,
     FunctionCall,
     IdAllocator,
     OPEN_ENUM,
+    OPEN_ENUM_CONTEXT,
     flatten_component_tree,
 )
+
+
+CATALOG_ID = "minimal_catalog"
 
 
 # =============================================================================
@@ -64,10 +73,21 @@ class Heading(ComponentBuilderNode):
 
 
 # =============================================================================
+# Catalog Registry
+# =============================================================================
+
+CATALOG_COMPONENTS: dict[str, type[ComponentBuilderNode]] = {
+    "Heading": Heading,
+}
+
+
+# =============================================================================
 # Exports
 # =============================================================================
 
 __all__ = [
+    "CATALOG_ID",
+    "CATALOG_COMPONENTS",
     "Heading",
     "AccessibilityAttributes",
     "Action",
@@ -80,8 +100,15 @@ __all__ = [
     "ComponentRef",
     "ComponentTree",
     "DataBinding",
+    "DynamicBoolean",
     "DynamicChildList",
+    "DynamicNumber",
+    "DynamicString",
+    "DynamicStringList",
+    "DynamicValue",
     "FunctionCall",
     "IdAllocator",
+    "OPEN_ENUM",
+    "OPEN_ENUM_CONTEXT",
     "flatten_component_tree",
 ]

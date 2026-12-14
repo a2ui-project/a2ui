@@ -128,8 +128,11 @@ package on pub.dev that depends on `genui`:
    release you cannot install, relax the pin only to run the checks, then
    restore it everywhere it is recorded.
 2. Keep the package's name and public class names. Keep its API shape where
-   the new SDK allows, and list each breaking change in its `CHANGELOG.md`
-   under an `Unreleased` heading; leave the version number to the maintainer.
+   the new SDK allows, and document each breaking change clearly (under an
+   `Unreleased` heading in `CHANGELOG.md` if that repository maintains
+   per-PR changelogs, or in a `!` title and `BREAKING CHANGE:` PR description if
+   it generates changelogs at release time); leave the version number to the
+   maintainer.
 3. Update the README, examples and agent instructions that show the old
    SDK's API, so they do not teach code that no longer compiles.
 4. Commit only the migration:

@@ -1038,4 +1038,566 @@ struct PayloadValidatorTests {
     }
     #expect(returnTypeError.details.map(\.path) == ["text/returnType"])
   }
+
+  @Test func validateComponentEnforcesAccessibilityFromExternalRef() throws {
+    let base: JSONValue = [
+      "type": "object",
+      "properties": [
+        "accessibility": [
+          "type": "object",
+          "properties": [
+            "label": ["type": "string", "const": "Required label"]
+          ],
+        ]
+      ],
+    ]
+    let customStringBase: JSONValue = [
+      "type": "object",
+      "properties": [
+        "accessibility": ["type": "string", "const": "compact"]
+      ],
+    ]
+    var remotes = A2UICommonSchema.allSchemas
+    remotes["https://example.com/base.json"] = base
+    remotes["https://example.com/custom_string_base.json"] = customStringBase
+
+    let openSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "allOf": [{"$ref": "https://example.com/base.json"}],
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "Text"}
+          },
+          "required": ["id", "component"]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+    let closedSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "allOf": [{"$ref": "https://example.com/base.json"}],
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "ClosedText"}
+          },
+          "required": ["id", "component"],
+          "unevaluatedProperties": false
+        }
+        """,
+      remoteSchemas: remotes
+    )
+    let customStringSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "allOf": [{"$ref": "https://example.com/custom_string_base.json"}],
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "CompactText"}
+          },
+          "required": ["id", "component"]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    let catalog = Catalog(
+      id: "https://example.com/catalog.json",
+      protocolVersion: "0.9.1",
+      components: [
+        AnyComponentAPI(name: "Text", schema: openSchema),
+        AnyComponentAPI(name: "ClosedText", schema: closedSchema),
+        AnyComponentAPI(name: "CompactText", schema: customStringSchema),
+      ]
+    )
+    let validator = PayloadValidator(catalog: catalog)
+
+    for componentName in ["Text", "ClosedText"] {
+      try validator.validateComponent([
+        "id": .string("a"),
+        "component": .string(componentName),
+        "accessibility": .object(["label": .string("Required label")]),
+      ])
+
+      let error = try #require(throws: A2UIValidationError.self) {
+        try validator.validateComponent([
+          "id": .string("a"),
+          "component": .string(componentName),
+          "accessibility": .object(["label": .string("Wrong label")]),
+        ])
+      }
+      #expect(error.details.map(\.path).contains("accessibility/label"))
+    }
+
+    try validator.validateComponent([
+      "id": .string("c"),
+      "component": .string("CompactText"),
+      "accessibility": .string("compact"),
+    ])
+    let compactError = try #require(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("c"),
+        "component": .string("CompactText"),
+        "accessibility": .string("wide"),
+      ])
+    }
+    #expect(compactError.details.map(\.path).contains("accessibility"))
+    #expect(!compactError.message.contains("AccessibilityAttributes"))
+  }
+
+  @Test func validateComponentChecksUndeclaredAccessibilityOnPreV10Schemas() throws {
+    let closedSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "ClosedBox"}
+          },
+          "required": ["id", "component"],
+          "additionalProperties": false
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let unevaluatedSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "UnevaluatedBox"}
+          },
+          "required": ["id", "component"],
+          "unevaluatedProperties": false
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let openSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "OpenBox"}
+          },
+          "required": ["id", "component"]
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let catalog = Catalog(
+      id: "https://example.com/pre-v10.json",
+      protocolVersion: "0.9.1",
+      components: [
+        AnyComponentAPI(name: "ClosedBox", schema: closedSchema),
+        AnyComponentAPI(name: "UnevaluatedBox", schema: unevaluatedSchema),
+        AnyComponentAPI(name: "OpenBox", schema: openSchema),
+      ]
+    )
+    let validator = PayloadValidator(catalog: catalog)
+
+    for componentName in ["ClosedBox", "UnevaluatedBox", "OpenBox"] {
+      try validator.validateComponent([
+        "id": .string("box-1"),
+        "component": .string(componentName),
+        "accessibility": .object(["label": .object(["path": .string("/title")])]),
+      ])
+
+      let error = try #require(throws: A2UIValidationError.self) {
+        try validator.validateComponent([
+          "id": .string("box-1"),
+          "component": .string(componentName),
+          "accessibility": .object(["label": .integer(123)]),
+        ])
+      }
+      #expect(error.details.map(\.path).contains("accessibility/label"))
+    }
+
+    let lenientValidator = PayloadValidator(
+      catalog: catalog,
+      config: ValidationConfig(allowUnknownElements: true, protocolVersion: .v09)
+    )
+    for componentName in ["ClosedBox", "UnevaluatedBox"] {
+      try lenientValidator.validateComponent([
+        "id": .string("box-2"),
+        "component": .string(componentName),
+        "accessibility": .object(["label": .object(["path": .string("/title")])]),
+        "unknownExtra": .integer(1),
+      ])
+
+      let error = try #require(throws: A2UIValidationError.self) {
+        try lenientValidator.validateComponent([
+          "id": .string("box-2"),
+          "component": .string(componentName),
+          "accessibility": .object(["label": .integer(123)]),
+          "unknownExtra": .integer(1),
+        ])
+      }
+      #expect(error.details.map(\.path).contains("accessibility/label"))
+    }
+  }
+
+  @Test func validateComponentEnforcesClosedSchemaAccessibilityEdgeCases() throws {
+    var remotes = A2UICommonSchema.allSchemas
+    remotes["https://example.com/dependent_base.json"] = [
+      "type": "object",
+      "properties": [
+        "role": ["type": "string"],
+        "accessibility": [
+          "type": "object",
+          "properties": ["label": ["type": "string"]],
+        ],
+      ],
+      "dependentRequired": ["accessibility": ["role"]],
+    ]
+    remotes["https://example.com/custom_string_required_text.json"] = [
+      "type": "object",
+      "properties": [
+        "text": ["type": "string"],
+        "accessibility": ["type": "string", "const": "compact"],
+      ],
+      "required": ["text"],
+    ]
+
+    let dependentSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "allOf": [{"$ref": "https://example.com/dependent_base.json"}],
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "DependentText"}
+          },
+          "required": ["id", "component"],
+          "unevaluatedProperties": false
+        }
+        """,
+      remoteSchemas: remotes
+    )
+    let forbiddenByNotSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "NoA11yBox"}
+          },
+          "required": ["id", "component"],
+          "not": {"required": ["accessibility"]},
+          "additionalProperties": false
+        }
+        """,
+      remoteSchemas: remotes
+    )
+    let siblingRequiredSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "allOf": [{"$ref": "https://example.com/custom_string_required_text.json"}],
+          "properties": {
+            "id": {"type": "string"},
+            "component": {"const": "StrictCompactText"}
+          },
+          "required": ["id", "component"],
+          "unevaluatedProperties": false
+        }
+        """,
+      remoteSchemas: remotes
+    )
+    let unionSchema = try Schema(
+      instance: """
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "UnionBox"},
+                "kind": {"const": "a"}
+              },
+              "required": ["id", "component", "kind"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "UnionBox"},
+                "kind": {"const": "b"}
+              },
+              "required": ["id", "component", "kind"],
+              "additionalProperties": false
+            }
+          ]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    let catalog = Catalog(
+      id: "https://example.com/closed-edge-cases.json",
+      protocolVersion: "0.9.1",
+      components: [
+        AnyComponentAPI(name: "DependentText", schema: dependentSchema),
+        AnyComponentAPI(name: "NoA11yBox", schema: forbiddenByNotSchema),
+        AnyComponentAPI(name: "StrictCompactText", schema: siblingRequiredSchema),
+        AnyComponentAPI(name: "UnionBox", schema: unionSchema),
+      ]
+    )
+    let validator = PayloadValidator(catalog: catalog)
+
+    // 1a. External $ref dependentRequired must not be bypassed under unevaluatedProperties: false.
+    try validator.validateComponent([
+      "id": .string("d1"),
+      "component": .string("DependentText"),
+      "role": .string("button"),
+      "accessibility": .object(["label": .string("Save")]),
+    ])
+    #expect(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("d1"),
+        "component": .string("DependentText"),
+        "accessibility": .object(["label": .string("Save")]),
+      ])
+    }
+
+    // 1b. Local `not: { required: ["accessibility"] }` must not be bypassed under
+    // `additionalProperties: false`.
+    try validator.validateComponent([
+      "id": .string("n1"),
+      "component": .string("NoA11yBox"),
+    ])
+    #expect(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("n1"),
+        "component": .string("NoA11yBox"),
+        "accessibility": .object(["label": .string("Hidden")]),
+      ])
+    }
+
+    // 2. Failing sibling constraint in an external $ref with custom `accessibility` under
+    // `unevaluatedProperties: false` must report missing `text`, not `AccessibilityAttributes`.
+    try validator.validateComponent([
+      "id": .string("s1"),
+      "component": .string("StrictCompactText"),
+      "text": .string("Hello"),
+      "accessibility": .string("compact"),
+    ])
+    let siblingError = try #require(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("s1"),
+        "component": .string("StrictCompactText"),
+        "accessibility": .string("compact"),
+      ])
+    }
+    #expect(siblingError.details.map(\.path).contains("text"))
+    #expect(!siblingError.message.contains("AccessibilityAttributes"))
+
+    // 3. Closed `anyOf` branches without `accessibility` still fall back to
+    // `AccessibilityAttributes` when a branch fails solely on unknown `accessibility`.
+    try validator.validateComponent([
+      "id": .string("u1"),
+      "component": .string("UnionBox"),
+      "kind": .string("a"),
+      "accessibility": .object(["label": .string("Allowed")]),
+    ])
+    let unionA11yError = try #require(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("u1"),
+        "component": .string("UnionBox"),
+        "kind": .string("a"),
+        "accessibility": .object(["label": .integer(123)]),
+      ])
+    }
+    #expect(unionA11yError.details.map(\.path).contains("accessibility/label"))
+    #expect(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("u1"),
+        "component": .string("UnionBox"),
+        "kind": .string("c"),
+        "accessibility": .object(["label": .string("Allowed")]),
+      ])
+    }
+  }
+
+  @Test func validateComponentHandlesUnionAccessibilityBranchEdgeCases() throws {
+    var remotes = A2UICommonSchema.allSchemas
+    remotes["https://example.com/custom_string_a11y.json"] = [
+      "type": "object",
+      "properties": [
+        "accessibility": ["type": "string", "const": "compact"]
+      ],
+    ]
+
+    // Branch 0 matches kind "a" with a custom string accessibility from an external $ref;
+    // branch 1 matches kind "b" with additionalProperties: false and no accessibility property.
+    let mixedUnionSchema = try Schema(
+      instance: """
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "allOf": [{"$ref": "https://example.com/custom_string_a11y.json"}],
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MixedUnion"},
+                "kind": {"const": "a"}
+              },
+              "required": ["id", "component", "kind"],
+              "unevaluatedProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MixedUnion"},
+                "kind": {"const": "b"}
+              },
+              "required": ["id", "component", "kind"],
+              "additionalProperties": false
+            }
+          ]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    // Branches 0 and 1 both match via required: ["accessibility"] (without declaring
+    // properties.accessibility), while branch 2 fails solely on unknown accessibility.
+    let multiMatchLastClosedOneOf = try Schema(
+      instance: """
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchA"}
+              },
+              "required": ["id", "component", "accessibility"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchA"}
+              },
+              "required": ["id", "component", "accessibility"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchA"}
+              },
+              "required": ["id", "component"],
+              "additionalProperties": false
+            }
+          ]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    // Same multi-match scenario with the closed failing branch first (index 0) so
+    // errorsByBranch has no index gap and relies on schema branch count detection.
+    let multiMatchFirstClosedOneOf = try Schema(
+      instance: """
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchB"}
+              },
+              "required": ["id", "component"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchB"}
+              },
+              "required": ["id", "component", "accessibility"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "component": {"const": "MultiMatchB"}
+              },
+              "required": ["id", "component", "accessibility"]
+            }
+          ]
+        }
+        """,
+      remoteSchemas: remotes
+    )
+
+    let catalog = Catalog(
+      id: "https://example.com/union-edge-cases.json",
+      protocolVersion: "0.9.1",
+      components: [
+        AnyComponentAPI(name: "MixedUnion", schema: mixedUnionSchema),
+        AnyComponentAPI(name: "MultiMatchA", schema: multiMatchLastClosedOneOf),
+        AnyComponentAPI(name: "MultiMatchB", schema: multiMatchFirstClosedOneOf),
+      ]
+    )
+    let validator = PayloadValidator(catalog: catalog)
+
+    // 1. Unrelated branch 0 failing on both /kind and /accessibility must not veto fallback on
+    // branch 1 (kind: "b"), which failed solely on unknown accessibility.
+    try validator.validateComponent([
+      "id": .string("m1"),
+      "component": .string("MixedUnion"),
+      "kind": .string("b"),
+      "accessibility": .object(["label": .string("Allowed")]),
+    ])
+    let badFallbackA11y = try #require(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("m1"),
+        "component": .string("MixedUnion"),
+        "kind": .string("b"),
+        "accessibility": .object(["label": .integer(123)]),
+      ])
+    }
+    #expect(badFallbackA11y.details.map(\.path).contains("accessibility/label"))
+
+    // Matching branch 0 (kind: "a") still enforces its external $ref string accessibility schema.
+    try validator.validateComponent([
+      "id": .string("m2"),
+      "component": .string("MixedUnion"),
+      "kind": .string("a"),
+      "accessibility": .string("compact"),
+    ])
+    let badBranch0A11y = try #require(throws: A2UIValidationError.self) {
+      try validator.validateComponent([
+        "id": .string("m2"),
+        "component": .string("MixedUnion"),
+        "kind": .string("a"),
+        "accessibility": .object(["label": .string("Wrong type")]),
+      ])
+    }
+    #expect(!badBranch0A11y.message.contains("AccessibilityAttributes"))
+
+    // 2. oneOf multi-match (validCount == 2) must not strip accessibility and falsely match the
+    // third closed branch.
+    for componentName in ["MultiMatchA", "MultiMatchB"] {
+      #expect(throws: A2UIValidationError.self) {
+        try validator.validateComponent([
+          "id": .string("o1"),
+          "component": .string(componentName),
+          "accessibility": .object(["label": .string("Allowed")]),
+        ])
+      }
+    }
+  }
 }

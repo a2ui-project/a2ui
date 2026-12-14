@@ -25,6 +25,7 @@
 
 import {
   A2uiSandboxMessageType,
+  ERROR_NOTIFICATION,
   PROXY_READY_NOTIFICATION,
   RESOURCE_READY_NOTIFICATION,
   type SandboxCsp,
@@ -141,6 +142,76 @@ export function listenForSandboxProxyReady(options: SandboxProxyReadyListenerOpt
       isSandboxProxyReadyMessage(event.data, protocol)
     ) {
       onReady();
+    }
+  };
+  target.addEventListener('message', listener);
+  return () => {
+    target.removeEventListener('message', listener);
+  };
+}
+
+/** An error the proxy reports to the host, such as `inner_frame_navigated` (`SandboxErrorCode`). */
+export interface SandboxError {
+  readonly code: string;
+  readonly message: string;
+}
+
+/**
+ * Reads the error report of the given protocol: the `a2ui_sandbox_error` envelope, or the MCP
+ * JSON-RPC `ui/notifications/sandbox-error` notification. Returns null for any other message. The
+ * proxy drops these reserved control framings when posted by the inner frame so only the proxy
+ * itself can report them.
+ */
+export function readSandboxError(data: unknown, protocol: SandboxProtocol): SandboxError | null {
+  if (!isRecord(data)) {
+    return null;
+  }
+  const report =
+    protocol === 'mcp'
+      ? data['method'] === ERROR_NOTIFICATION
+        ? data['params']
+        : null
+      : data['type'] === A2uiSandboxMessageType.SandboxError
+        ? data
+        : null;
+  if (!isRecord(report) || typeof report['code'] !== 'string' || report['code'].trim() === '') {
+    return null;
+  }
+  const code = report['code'];
+  const rawMessage = report['message'];
+  return {
+    code,
+    message: typeof rawMessage === 'string' && rawMessage.trim() !== '' ? rawMessage : code,
+  };
+}
+
+/** Inputs of {@link listenForSandboxError}. */
+export interface SandboxErrorListenerOptions {
+  /** The frame that loads the proxy page. */
+  readonly frame: HTMLIFrameElement;
+  /** Origin the proxy page is served from. */
+  readonly sandboxOrigin: string;
+  readonly protocol: SandboxProtocol;
+  /** Called with each error the proxy reports. */
+  readonly onError: (error: SandboxError) => void;
+  /** Where the events arrive; defaults to `window`. */
+  readonly target?: MessageListenerTarget;
+}
+
+/**
+ * Calls `onError` whenever the proxy in `frame` reports an error. Returns a function that removes
+ * the listener.
+ */
+export function listenForSandboxError(options: SandboxErrorListenerOptions): () => void {
+  const {frame, sandboxOrigin, protocol, onError} = options;
+  const target: MessageListenerTarget = options.target ?? window;
+  const listener = (event: Event) => {
+    if (!(event instanceof MessageEvent) || !isMessageFromFrame(event, frame, sandboxOrigin)) {
+      return;
+    }
+    const error = readSandboxError(event.data, protocol);
+    if (error) {
+      onError(error);
     }
   };
   target.addEventListener('message', listener);

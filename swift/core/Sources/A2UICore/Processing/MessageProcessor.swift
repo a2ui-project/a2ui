@@ -43,7 +43,16 @@ public final class MessageProcessor: ObservableObject {
   public var agentFunctionTimeoutSeconds: TimeInterval = 30.0
 
   /// The validation configuration controlling strictness.
+  ///
+  /// A processing call that passes its own `validationConfig` uses that one instead, for that
+  /// call only.
   public let validationConfig: ValidationConfig
+
+  /// The catalogs the processor holds, in priority order: the ones it was created with, then the
+  /// ones ``addCatalog(_:)`` added.
+  ///
+  /// The array is a copy, so changing it does not change the processor.
+  public var catalogs: [AnyCatalog] { registeredCatalogs }
 
   private struct ValidatorCacheKey: Hashable {
     let catalogID: String
@@ -52,7 +61,7 @@ public final class MessageProcessor: ObservableObject {
 
   let rpcHandler: RPCHandler
   private var registeredCatalogs: [AnyCatalog]
-  private var catalogs: [String: AnyCatalog]
+  private var catalogsByID: [String: AnyCatalog]
   private weak var actionHandler: (any ActionHandling)?
   private let actionForwarder = ProcessorActionForwarder()
   private let errorMapper = MessageErrorMapper()
@@ -78,15 +87,19 @@ public final class MessageProcessor: ObservableObject {
   ) {
     let anyCatalogs = catalogs.map { $0.eraseToAnyCatalog() }
     var uniqueCatalogs: [AnyCatalog] = []
+    var indexByID: [String: Int] = [:]
     var catalogMap: [String: AnyCatalog] = [:]
     for cat in anyCatalogs {
-      if catalogMap[cat.id] == nil {
+      if let existingIndex = indexByID[cat.id] {
+        uniqueCatalogs[existingIndex] = cat
+      } else {
+        indexByID[cat.id] = uniqueCatalogs.count
         uniqueCatalogs.append(cat)
       }
       catalogMap[cat.id] = cat
     }
     self.registeredCatalogs = uniqueCatalogs
-    self.catalogs = catalogMap
+    self.catalogsByID = catalogMap
     self.validationConfig = validationConfig
     self.actionHandler = actionHandler
     self.surfaceGroupModel = SurfaceGroupModel()
@@ -120,11 +133,11 @@ public final class MessageProcessor: ObservableObject {
   /// - Throws: `A2UICatalogError` if the processor already holds a catalog with the same ID.
   public func addCatalog(_ catalog: any CatalogProtocol) throws {
     let anyCatalog = catalog.eraseToAnyCatalog()
-    guard catalogs[anyCatalog.id] == nil else {
+    guard catalogsByID[anyCatalog.id] == nil else {
       throw A2UICatalogError("Catalog already registered: \(anyCatalog.id)")
     }
     registeredCatalogs.append(anyCatalog)
-    catalogs[anyCatalog.id] = anyCatalog
+    catalogsByID[anyCatalog.id] = anyCatalog
   }
 
   /// Returns the aggregated data model for active surfaces with `sendDataModel` enabled.
@@ -578,11 +591,19 @@ public final class MessageProcessor: ObservableObject {
   ///   - isUserActivated: Whether the message is handled within a user gesture. Only when this
   ///     is `true` may a v1.0 `callRendererFunction` run functions that set
   ///     `requiresUserActivation`, such as a nested call in its arguments.
-  public func process(message: AgentToRendererMessage, isUserActivated: Bool = false) {
+  ///   - validationConfig: The validation rules for this call only, in place of the processor's
+  ///     ``validationConfig``; none of the processor's rules carry over, so a rule the config
+  ///     leaves at its default is strict. `nil`, the default, uses the processor's config.
+  public func process(
+    message: AgentToRendererMessage,
+    isUserActivated: Bool = false,
+    validationConfig: ValidationConfig? = nil
+  ) {
+    let config = validationConfig ?? self.validationConfig
     do {
-      let operations = try adaptToOperations(message)
+      let operations = try adaptToOperations(message, config: config)
       for operation in operations {
-        try processOperation(operation, isUserActivated: isUserActivated)
+        try processOperation(operation, isUserActivated: isUserActivated, config: config)
       }
     } catch {
       let surfaceID = extractSurfaceID(from: error, fallback: message.surfaceID ?? "")
@@ -614,17 +635,27 @@ public final class MessageProcessor: ObservableObject {
   /// - Parameters:
   ///   - messages: The messages to process.
   ///   - isUserActivated: Whether the messages are handled within a user gesture, as for
-  ///     ``process(message:isUserActivated:)``.
-  public func process(messages: [AgentToRendererMessage], isUserActivated: Bool = false) {
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  ///   - validationConfig: The validation rules for this call only, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  public func process(
+    messages: [AgentToRendererMessage],
+    isUserActivated: Bool = false,
+    validationConfig: ValidationConfig? = nil
+  ) {
     for message in messages {
-      process(message: message, isUserActivated: isUserActivated)
+      process(
+        message: message,
+        isUserActivated: isUserActivated,
+        validationConfig: validationConfig
+      )
     }
   }
 
   /// Processes a single version-neutral ``InternalOperation``.
   internal func process(operation: InternalOperation) {
     do {
-      try processOperation(operation)
+      try processOperation(operation, config: validationConfig)
     } catch {
       let surfaceID = extractSurfaceID(from: error, fallback: operation.surfaceID ?? "")
       let version = resolveVersion(for: operation, surfaceID: surfaceID)
@@ -662,9 +693,19 @@ public final class MessageProcessor: ObservableObject {
   /// - Parameters:
   ///   - payload: The raw JSON payload: a single message or an array of messages.
   ///   - isUserActivated: Whether the payload is handled within a user gesture, as for
-  ///     ``process(message:isUserActivated:)``.
-  public func process(payload: JSONValue, isUserActivated: Bool = false) {
-    try? processMessages(payload, isUserActivated: isUserActivated)
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  ///   - validationConfig: The validation rules for this call only, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  public func process(
+    payload: JSONValue,
+    isUserActivated: Bool = false,
+    validationConfig: ValidationConfig? = nil
+  ) {
+    try? processMessages(
+      payload,
+      isUserActivated: isUserActivated,
+      validationConfig: validationConfig
+    )
   }
 
   /// Resolves a version adapter from a raw JSON payload, normalizes it into
@@ -675,8 +716,18 @@ public final class MessageProcessor: ObservableObject {
   /// - Parameters:
   ///   - payload: The raw JSON payload: a single message or an array of messages.
   ///   - isUserActivated: Whether the payload is handled within a user gesture, as for
-  ///     ``process(message:isUserActivated:)``.
-  public func processMessages(_ payload: JSONValue, isUserActivated: Bool = false) throws {
+  ///     ``process(message:isUserActivated:validationConfig:)``.
+  ///   - validationConfig: The validation rules for this call only, as for
+  ///     ``process(message:isUserActivated:validationConfig:)``. The next call that passes none
+  ///     uses the processor's ``validationConfig`` again.
+  public func processMessages(
+    _ payload: JSONValue,
+    isUserActivated: Bool = false,
+    validationConfig: ValidationConfig? = nil
+  ) throws {
+    // The config is passed down rather than stored, so it cannot outlive this call or reach
+    // another one.
+    let config = validationConfig ?? self.validationConfig
     let operations: [InternalOperation]
     let envelopeVersion: A2UIProtocolVersion
     do {
@@ -684,7 +735,7 @@ public final class MessageProcessor: ObservableObject {
       envelopeVersion = adapter.version
       operations = try adapter.extractOperations(
         from: payload,
-        allowUnknownElements: validationConfig.allowUnknownElements
+        allowUnknownElements: config.allowUnknownElements
       )
     } catch {
       let rawContext = extractRawEnvelopeContext(from: payload, error: error)
@@ -703,7 +754,7 @@ public final class MessageProcessor: ObservableObject {
 
     for operation in operations {
       do {
-        try processOperation(operation, isUserActivated: isUserActivated)
+        try processOperation(operation, isUserActivated: isUserActivated, config: config)
       } catch {
         let surfaceID = extractSurfaceID(from: error, fallback: operation.surfaceID ?? "")
         let version = resolveVersion(
@@ -865,11 +916,14 @@ public final class MessageProcessor: ObservableObject {
     return registeredCatalogs.first?.a2uiProtocolVersion ?? .v10
   }
 
-  private func adaptToOperations(_ message: AgentToRendererMessage) throws -> [InternalOperation] {
+  private func adaptToOperations(
+    _ message: AgentToRendererMessage,
+    config: ValidationConfig
+  ) throws -> [InternalOperation] {
     let adapter = adapterFactory.getAdapter(for: message.version)
     return try adapter.adaptMessage(
       message,
-      allowUnknownElements: validationConfig.allowUnknownElements
+      allowUnknownElements: config.allowUnknownElements
     )
   }
 
@@ -885,15 +939,17 @@ public final class MessageProcessor: ObservableObject {
 
   // MARK: - Version-Neutral Operation Execution
 
+  /// Runs `operation` under `config`, the validation config of the call it belongs to.
   private func processOperation(
     _ operation: InternalOperation,
-    isUserActivated: Bool = false
+    isUserActivated: Bool = false,
+    config: ValidationConfig
   ) throws {
     switch operation {
     case .createSurface(let op):
-      try processCreateSurfaceOp(op)
+      try processCreateSurfaceOp(op, config: config)
     case .updateComponents(let op):
-      try processUpdateComponentsOp(op)
+      try processUpdateComponentsOp(op, config: config)
     case .updateDataModel(let op):
       try processUpdateDataModelOp(op)
     case .deleteSurface(let op):
@@ -905,7 +961,10 @@ public final class MessageProcessor: ObservableObject {
     }
   }
 
-  private func processCreateSurfaceOp(_ op: InternalCreateSurfaceOp) throws {
+  private func processCreateSurfaceOp(
+    _ op: InternalCreateSurfaceOp,
+    config: ValidationConfig
+  ) throws {
     guard surfaceGroupModel.surfacesMap[op.surfaceID] == nil else {
       throw A2UIIntegrityError(
         "Surface \(op.surfaceID) already exists.",
@@ -957,12 +1016,17 @@ public final class MessageProcessor: ObservableObject {
     }
 
     if let targetCatalog {
-      try validateSurfaceTheme(op.theme, surfaceID: op.surfaceID, against: targetCatalog)
+      try validateSurfaceTheme(
+        op.theme,
+        surfaceID: op.surfaceID,
+        against: targetCatalog,
+        config: config
+      )
     }
 
     let vm = SurfaceViewModel(
       surfaceID: op.surfaceID,
-      catalogs: catalogs,
+      catalogs: catalogsByID,
       defaultCatalogID: op.catalogID,
       theme: op.theme,
       metadata: op.metadata,
@@ -973,7 +1037,7 @@ public final class MessageProcessor: ObservableObject {
     installAgentFunctionCaller(on: vm)
 
     if let components = op.components {
-      try validateComponentsBatch(components, on: vm)
+      try validateComponentsBatch(components, on: vm, config: config)
     }
 
     surfaceGroupModel.addSurface(vm)
@@ -1031,7 +1095,7 @@ public final class MessageProcessor: ObservableObject {
       defer { self.activeRPCTasks.removeValue(forKey: callID) }
       let response = await self.rpcHandler.handleIncomingCall(
         msg,
-        catalogs: self.catalogs,
+        catalogs: self.catalogsByID,
         defaultCatalogID: defaultCatalogID,
         dataContext: dataContext,
         userActivationPresent: userActivated
@@ -1144,9 +1208,10 @@ public final class MessageProcessor: ObservableObject {
   private func validateSurfaceTheme(
     _ theme: [String: JSONValue]?,
     surfaceID: String,
-    against catalog: AnyCatalog
+    against catalog: AnyCatalog,
+    config: ValidationConfig
   ) throws {
-    let validator = payloadValidator(for: catalog, config: validationConfig)
+    let validator = payloadValidator(for: catalog, config: config)
     do {
       try validator.validateTheme(theme)
     } catch let error as A2UIValidationError {
@@ -1162,7 +1227,10 @@ public final class MessageProcessor: ObservableObject {
     }
   }
 
-  private func processUpdateComponentsOp(_ op: InternalUpdateComponentsOp) throws {
+  private func processUpdateComponentsOp(
+    _ op: InternalUpdateComponentsOp,
+    config: ValidationConfig
+  ) throws {
     guard let surface = surfaceGroupModel.surfacesMap[op.surfaceID] else {
       throw A2UIIntegrityError(
         "Surface not found for message: \(op.surfaceID)",
@@ -1176,7 +1244,7 @@ public final class MessageProcessor: ObservableObject {
       )
     }
 
-    try validateComponentsBatch(op.components, on: surface)
+    try validateComponentsBatch(op.components, on: surface, config: config)
     applyComponentsBatch(op.components, to: surface)
   }
 
@@ -1207,9 +1275,10 @@ public final class MessageProcessor: ObservableObject {
 
   private func validateComponentsBatch(
     _ components: [[String: JSONValue]],
-    on surface: SurfaceViewModel
+    on surface: SurfaceViewModel,
+    config: ValidationConfig
   ) throws {
-    var effectiveConfig = validationConfig
+    var effectiveConfig = config
     if surface.protocolVersion.isAtLeastV10
       && !(effectiveConfig.protocolVersion?.isAtLeastV10 ?? false)
     {
@@ -1502,7 +1571,7 @@ public final class MessageProcessor: ObservableObject {
     let resolvedCatalogID = id ?? "default"
     guard let targetCatalog = surfaceCatalog else {
       if let id,
-        let registered = catalogs[id],
+        let registered = catalogsByID[id],
         !isCatalogCompatible(registered, with: surface.protocolVersion)
       {
         throw CatalogResolutionErrors.incompatibleCatalog(
@@ -1865,7 +1934,7 @@ public final class MessageProcessor: ObservableObject {
     guard let catalogID else {
       return registeredCatalogs.count == 1 ? registeredCatalogs.first : nil
     }
-    return catalogs[catalogID]
+    return catalogsByID[catalogID]
   }
 
   /// Cancels all in-flight incoming and outgoing RPC function calls.
