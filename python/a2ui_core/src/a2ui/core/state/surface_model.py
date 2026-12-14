@@ -324,6 +324,14 @@ class SurfaceModel:
         """The surface's default catalog (deprecated alias for default_catalog)."""
         return self.default_catalog
 
+    def add_catalog(self, catalog: CatalogApi) -> None:
+        """Adds a version-compatible catalog to this surface's available catalogs.
+
+        Args:
+            catalog: The catalog to register on this surface.
+        """
+        self.available_catalogs[catalog.catalog_id] = catalog
+
     def resolve_catalog(
         self, catalog_id: str | None, *, subject: str = "Item"
     ) -> CatalogApi:

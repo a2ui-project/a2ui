@@ -282,7 +282,7 @@ class MessageProcessor:
             if is_catalog_version_compatible(
                 catalog.protocol_version, surface.protocol_version
             ):
-                surface.available_catalogs[catalog.catalog_id] = catalog
+                surface.add_catalog(catalog)
 
     def _extract_operations(
         self, messages: AgentToRendererMessagePayload

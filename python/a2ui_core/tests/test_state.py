@@ -1633,3 +1633,19 @@ def test_detect_cycles_and_validate_topology_default_to_root_when_config_root_id
     assert scm.detect_cycles(ValidationConfig()) == {"root"}
     scm.validate_topology(ValidationConfig())
     assert scm.validate_references(ValidationConfig()) == []
+
+
+def test_surface_model_add_catalog() -> None:
+    from a2ui.core import Catalog
+
+    default_cat = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    extra_cat = Catalog(catalog_id="extra", protocol_version="1.0", components=[])
+    surface = SurfaceModel("s1", default_cat)
+
+    with pytest.raises(A2uiCatalogError, match="Catalog not found: extra"):
+        surface.resolve_catalog("extra")
+
+    surface.add_catalog(extra_cat)
+
+    assert surface.available_catalogs["extra"] is extra_cat
+    assert surface.resolve_catalog("extra") is extra_cat
