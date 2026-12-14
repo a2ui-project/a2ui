@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import JSONSchema
+import OrderedJSON
 
 /// A protocol representing a catalog containing component schemas, functions, and an
 /// optional theme schema.
@@ -35,6 +36,9 @@ public protocol CatalogProtocol: Sendable {
 
   /// Optional theme schema for this catalog.
   var themeSchema: Schema? { get }
+
+  /// Optional catalog-level metadata (`extensions` bag).
+  var metadata: [String: JSONValue]? { get }
 
   /// Optional Markdown design guidelines for this catalog, which agents add to the prompt
   /// alongside its components and functions.
@@ -81,8 +85,9 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   ///   - protocolVersion: Optional protocol version this catalog conforms to.
   ///   - components: Array of component definitions conforming to ``ComponentAPI``.
   ///   - functions: Array of function implementations (defaults to empty).
-  ///   - themeSchema: Optional theme schema (defaults to nil).
+  ///   - themeSchema: Optional theme schema (defaults to nil; omitted for v1.0 and later catalogs).
   ///   - instructions: Optional Markdown design guidelines for agents (defaults to nil).
+  ///   - metadata: Optional catalog-level metadata (`extensions` bag, defaults to nil).
   public init(
     id: String,
     protocolVersion: String? = nil,
@@ -158,10 +163,11 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   /// )
   /// ```
   ///
-  /// The derived catalog keeps this catalog's protocol version and theme schema. It does not
-  /// keep this catalog's ``instructions``, which describe this catalog: instructions often name
-  /// its ID and its components in their examples, so they would teach a model to write messages
-  /// for the wrong catalog. `instructions` are the derived catalog's own.
+  /// The derived catalog keeps this catalog's protocol version, metadata, and (for pre-v1.0
+  /// catalogs) theme schema; v1.0 and later catalogs omit `themeSchema`. It does not keep this
+  /// catalog's ``instructions``, which describe this catalog: instructions often name its ID and
+  /// its components in their examples, so they would teach a model to write messages for the wrong
+  /// catalog. `instructions` are the derived catalog's own.
   ///
   /// - Parameters:
   ///   - id: The derived catalog's ID.
@@ -241,6 +247,9 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
 extension CatalogProtocol {
   /// No instructions, for a conforming type that does not declare its own.
   public var instructions: String? { nil }
+
+  /// No metadata, for a conforming type that does not declare its own.
+  public var metadata: [String: JSONValue]? { nil }
 
   /// The protocol version of this catalog as an `A2UIProtocolVersion` enum, if recognized.
   public var a2uiProtocolVersion: A2UIProtocolVersion? {

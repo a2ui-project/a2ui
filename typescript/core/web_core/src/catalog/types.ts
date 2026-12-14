@@ -444,6 +444,8 @@ export declare interface CatalogInterface<
   readonly defs?: Readonly<Record<string, unknown>>;
   /** See {@link CatalogDocumentOptions.extensionFields}. */
   readonly extensionFields?: Readonly<Record<string, unknown>>;
+  /** Optional catalog-root metadata envelope (`{ extensions }`, v1.0+). */
+  readonly metadata?: A2uiMetadata;
   /** See {@link CatalogDocumentOptions.commonTypesUri}. */
   readonly commonTypesUri?: string;
   /** See {@link CatalogDocumentOptions.themeLocation}. */
@@ -576,7 +578,10 @@ export class Catalog<
 
   /** Optional catalog-root metadata envelope (`{ extensions }`, v1.0+). */
   get metadata(): A2uiMetadata | undefined {
-    return this.extensionFields?.['metadata'] as A2uiMetadata | undefined;
+    const raw = this.extensionFields?.['metadata'];
+    return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? (raw as A2uiMetadata)
+      : undefined;
   }
 
   /** See {@link CatalogDocumentOptions.commonTypesUri}. */

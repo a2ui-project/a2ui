@@ -1337,6 +1337,29 @@
     functions: [upper, lower]
     absentKeys: ["$id", "title", "description", "instructions", "theme"]
 
+- name: test_v10_catalog_derive_omits_legacy_theme
+  description: Deriving from a v1.0 catalog that carries a legacy theme drops the theme.
+  action: derive
+  catalog:
+    catalogId: "https://a2ui.org/catalogs/v10/legacy_theme_source"
+    protocolVersion: "1.0"
+    components:
+      Text:
+        type: object
+        properties:
+          text: {type: string}
+    theme:
+      type: object
+      properties:
+        primaryColor: {type: string}
+  args:
+    catalogId: "https://a2ui.org/catalogs/v10/derived_no_theme"
+  expect:
+    catalogId: "https://a2ui.org/catalogs/v10/derived_no_theme"
+    protocolVersion: "1.0"
+    components: [Text]
+    absentKeys: ["theme"]
+
 - name: test_v10_catalog_derive_sets_instructions
   description: The derived catalog carries the instructions passed to derive, in place of the source's.
   action: derive
@@ -1429,3 +1452,43 @@
   action: round_trip
   protocolVersion: "1.0"
   catalogPath: "conformance/test_data/catalogs/component_metadata_catalog_v1_0.json"
+
+# ------------------------------------------------------------------------------
+# 1f. Catalog-root metadata (v1.0 Catalog.metadata)
+# ------------------------------------------------------------------------------
+
+- name: test_v10_catalog_from_json_root_metadata_invalid_uax31_key_error
+  features: [F-CORE-09]
+  description: Tests that a v1.0 catalog whose root metadata.extensions contains a non-UAX 31 key is rejected with CatalogError.
+  action: from_json
+  protocolVersion: "1.0"
+  catalog:
+    catalogId: "https://a2ui.org/catalogs/v10/invalid_root_metadata_key"
+    protocolVersion: "1.0"
+    metadata:
+      extensions:
+        x-invalid-key: "acme"
+    components:
+      Text:
+        type: object
+        properties:
+          component: {const: Text}
+  expectError:
+    category: "CatalogError"
+
+- name: test_v10_catalog_from_json_root_metadata_unrecognized_field_error
+  description: Tests that a v1.0 catalog whose root metadata contains an unrecognized property outside extensions is rejected with CatalogError.
+  action: from_json
+  protocolVersion: "1.0"
+  catalog:
+    catalogId: "https://a2ui.org/catalogs/v10/invalid_root_metadata_field"
+    protocolVersion: "1.0"
+    metadata:
+      displayName: "Not Allowed"
+    components:
+      Text:
+        type: object
+        properties:
+          component: {const: Text}
+  expectError:
+    category: "CatalogError"

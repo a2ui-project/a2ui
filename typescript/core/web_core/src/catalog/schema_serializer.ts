@@ -545,8 +545,14 @@ function buildDocumentModel(catalog: SerializableCatalog): CatalogDocumentModel 
       defs[defName] = shaper.defSchema(defModel, computedDefs);
     }
   }
+  const isAtLeastV10 = isAtLeastVersion(catalog.protocolVersion, '1.0');
   const extensionFields: JsonObject = {...catalog.extensionFields};
-  if (catalog.themeLocation === 'styles' && catalog.themeSchema && !hasAuthoredTheme(catalog)) {
+  if (
+    !isAtLeastV10 &&
+    catalog.themeLocation === 'styles' &&
+    catalog.themeSchema &&
+    !hasAuthoredTheme(catalog)
+  ) {
     const theme = shaper.defSchema(catalog.themeSchema);
     extensionFields['styles'] = isObject(theme['properties']) ? theme['properties'] : {};
   }
@@ -667,7 +673,7 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
 
   // Any other top-level keys of the document, such as a v0.8 `styles` theme or v1.0 `metadata`.
   for (const [key, value] of Object.entries(model.extensionFields)) {
-    if (isAtLeastV10 && key === 'theme') continue;
+    if (isAtLeastV10 && (THEME_DOCUMENT_KEYS as readonly string[]).includes(key)) continue;
     if (!(key in doc)) doc[key] = deepCopyJson(value);
   }
 
@@ -675,7 +681,8 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
   // theme generated from Zod for a catalog defined in code, and the computed
   // unions.
   const defs: JsonObject = deepCopyJson({...model.defs});
-  const themeLocation = catalog.themeLocation ?? (isAtLeastV10 ? undefined : 'defs');
+  if (isAtLeastV10) delete defs.theme;
+  const themeLocation = isAtLeastV10 ? undefined : (catalog.themeLocation ?? 'defs');
   if (themeLocation === 'defs' && catalog.themeSchema && !hasAuthoredTheme(model)) {
     defs.theme = getSpecAnnotation(catalog.themeSchema)
       ? new SpecShaper(catalog.protocolVersion, catalog.commonTypesUri).defSchema(

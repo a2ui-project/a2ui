@@ -2580,12 +2580,15 @@ class Catalog(Generic[TComponent, TFunction]):
         if self.instructions:
             schema["instructions"] = self.instructions
 
+        is_at_least_v10 = is_at_least_version(protocol_version, ProtocolVersion.V1_0)
         defs: dict[str, Any] = (
             _mark_authored_titles(copy.deepcopy(resolved.defs))
             if self._layout.defs_from_document
             else copy.deepcopy(resolved.defs)
         )
-        if resolved.theme:
+        if is_at_least_v10:
+            defs.pop("theme", None)
+        if resolved.theme and not is_at_least_v10:
             theme = (
                 _mark_authored_titles(copy.deepcopy(resolved.theme))
                 if self._layout.theme_from_document
@@ -2913,7 +2916,13 @@ class Catalog(Generic[TComponent, TFunction]):
             doc["catalogId"] = self.catalog_id
         if self.instructions is not None:
             doc["instructions"] = self.instructions
-        doc.update(copy.deepcopy(self.extras))
+        is_at_least_v10 = is_at_least_version(
+            self.protocol_version, ProtocolVersion.V1_0
+        )
+        for key, value in self.extras.items():
+            if is_at_least_v10 and key == "theme":
+                continue
+            doc[key] = copy.deepcopy(value)
 
         components: dict[str, Any] = {}
         for name, comp in self.components.items():
@@ -2943,9 +2952,6 @@ class Catalog(Generic[TComponent, TFunction]):
             else:
                 doc["functions"] = function_docs
 
-        is_at_least_v10 = is_at_least_version(
-            self.protocol_version, ProtocolVersion.V1_0
-        )
         theme = (
             None
             if is_at_least_v10
@@ -2964,7 +2970,7 @@ class Catalog(Generic[TComponent, TFunction]):
                 else _externalize_refs(schema, common_names, self.common_types_uri)
             )
             for name, schema in self.defs.items()
-            if name not in _UNION_DEFS
+            if name not in _UNION_DEFS and not (is_at_least_v10 and name == "theme")
         }
         reachable = _reachable_defs(
             [doc.get("components"), doc.get("functions")], derived.defs
@@ -3427,6 +3433,8 @@ class Catalog(Generic[TComponent, TFunction]):
                 theme_schema = {"type": "object", "properties": dict(styles)}
             elif isinstance(defs_map.get("theme"), Mapping):
                 theme_location, theme_schema = "$defs", dict(defs_map.pop("theme"))
+        else:
+            defs_map.pop("theme", None)
 
         # A union that lists the loaded entries is derived from them; any
         # other union is kept as written.
@@ -3451,7 +3459,11 @@ class Catalog(Generic[TComponent, TFunction]):
             or (key in _METADATA_KEYS and not isinstance(value, str))
             or (key == "instructions" and not isinstance(value, str))
             or (key == "protocolVersion" and declared_version is None)
-            or (key == "theme" and theme_location != "theme")
+            or (
+                key == "theme"
+                and not validate_identifiers
+                and theme_location != "theme"
+            )
             or (key == "$defs" and not isinstance(raw_defs, Mapping))
         }
         if theme_location == "styles":

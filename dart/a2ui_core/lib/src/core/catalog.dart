@@ -1102,7 +1102,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       instructions: _optionalString(json, 'instructions', rawId),
       definitions: {
         for (final MapEntry<String, Object?> entry in defs.entries)
-          if (!(entry.key == 'theme' && themeInDefs) &&
+          if (!(entry.key == 'theme' && (isAtLeastV1 || themeInDefs)) &&
               !(entry.key == 'anyComponent' && componentUnion) &&
               !(entry.key == 'anyFunction' && functionUnion))
             entry.key: entry.value,
@@ -2621,7 +2621,9 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
         : _asWritten(themeSchema!.value);
     final defs = <String, Object?>{
       for (final MapEntry<String, Object?> entry in definitions.entries)
-        if (entry.key != 'anyFunction') entry.key: _deepCopyValue(entry.value),
+        if (entry.key != 'anyFunction' &&
+            !(_isAtLeastV1 && entry.key == 'theme'))
+          entry.key: _deepCopyValue(entry.value),
       if (theme != null && themeInDefs) 'theme': theme,
       if (layout.writesComponentUnion)
         'anyComponent': _componentUnionOf(components.keys),
@@ -3042,7 +3044,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     };
 
     final defs = <String, Object?>{
-      if (themeSchema != null) 'theme': _validationTheme(),
+      if (!_isAtLeastV1 && themeSchema != null) 'theme': _validationTheme(),
       'anyComponent': {
         'oneOf': [
           for (final String name in components.keys)
