@@ -97,11 +97,9 @@ class CatalogSchemaHelper {
 
       final String? ref = _refName(s);
       if (ref != null) {
-        if (defs == null) return true;
-        final Object? resolved = defs[ref];
-        if (resolved is Map) {
+        if (defs?[ref] case final Map<Object?, Object?> resolved) {
           if (check(resolved.cast<String, Object?>())) return true;
-        } else {
+        } else if (s.containsKey(r'$ref')) {
           return true;
         }
       }
@@ -577,11 +575,13 @@ Map<String, Object?> _properties(Map<String, Object?> schema) =>
       _ => const {},
     };
 
-/// The name a `$ref` points at, such as `DynamicString`, or null.
-String? _refName(Map<Object?, Object?> schema) => switch (schema[r'$ref']) {
-  final String ref => ref.substring(ref.lastIndexOf('/') + 1),
-  _ => null,
-};
+/// The name a `$ref` or `commonTypesRef` points at, such as `DynamicString`,
+/// or null.
+String? _refName(Map<Object?, Object?> schema) =>
+    switch (schema[r'$ref'] ?? schema['commonTypesRef']) {
+      final String ref => ref.substring(ref.lastIndexOf('/') + 1),
+      _ => null,
+    };
 
 Map<Object?, Object?> _rawProperties(Map<Object?, Object?> schema) =>
     switch (schema['properties']) {
