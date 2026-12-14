@@ -37,9 +37,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@a2ui-samples/simple-chat-angular@workspace:samples/simple_chat/generated/python_angular":
+"@a2ui-samples/simple-chat-angular@workspace:samples/simple_chat/a2ui/python_angular":
   version: 0.0.0-use.local
-  resolution: "@a2ui-samples/simple-chat-angular@workspace:samples/simple_chat/generated/python_angular"
+  resolution: "@a2ui-samples/simple-chat-angular@workspace:samples/simple_chat/a2ui/python_angular"
   dependencies:
     "@a2ui/angular": "workspace:*"
     "@a2ui/markdown-it": "workspace:*"
@@ -68,21 +68,21 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui-samples/simple-chat-renderer@workspace:samples/simple_chat/generated/python_angular/renderer":
+"@a2ui-samples/simple-chat-renderer@workspace:samples/simple_chat/a2ui/python_angular/renderer":
   version: 0.0.0-use.local
-  resolution: "@a2ui-samples/simple-chat-renderer@workspace:samples/simple_chat/generated/python_angular/renderer"
+  resolution: "@a2ui-samples/simple-chat-renderer@workspace:samples/simple_chat/a2ui/python_angular/renderer"
   languageName: unknown
   linkType: soft
 
-"@a2ui-samples/simple-chat-shared@workspace:samples/simple_chat/generated/python_angular/shared":
+"@a2ui-samples/simple-chat-shared@workspace:samples/simple_chat/a2ui/python_angular/shared":
   version: 0.0.0-use.local
-  resolution: "@a2ui-samples/simple-chat-shared@workspace:samples/simple_chat/generated/python_angular/shared"
+  resolution: "@a2ui-samples/simple-chat-shared@workspace:samples/simple_chat/a2ui/python_angular/shared"
   languageName: unknown
   linkType: soft
 
-"@a2ui-samples/simple-chat-text-only-client@workspace:samples/simple_chat/generated/python_angular/text_only/client":
+"@a2ui-samples/simple-chat-text-only-client@workspace:samples/simple_chat/a2ui/python_angular/text_only/client":
   version: 0.0.0-use.local
-  resolution: "@a2ui-samples/simple-chat-text-only-client@workspace:samples/simple_chat/generated/python_angular/text_only/client"
+  resolution: "@a2ui-samples/simple-chat-text-only-client@workspace:samples/simple_chat/a2ui/python_angular/text_only/client"
   languageName: unknown
   linkType: soft
 
@@ -529,6 +529,14 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@a2ui/record-app-video@workspace:.agents/skills/record-app-video/tools":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/record-app-video@workspace:.agents/skills/record-app-video/tools"
+  dependencies:
+    playwright: "npm:^1.60.0"
+  languageName: unknown
+  linkType: soft
+
 "@a2ui/restaurant@workspace:samples/client/angular/projects/restaurant":
   version: 0.0.0-use.local
   resolution: "@a2ui/restaurant@workspace:samples/client/angular/projects/restaurant"
@@ -594,9 +602,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui/simple-chat-react-app@workspace:samples/simple_chat/generated/ts_react/app":
+"@a2ui/simple-chat-react-app@workspace:samples/simple_chat/a2ui/ts_react/app":
   version: 0.0.0-use.local
-  resolution: "@a2ui/simple-chat-react-app@workspace:samples/simple_chat/generated/ts_react/app"
+  resolution: "@a2ui/simple-chat-react-app@workspace:samples/simple_chat/a2ui/ts_react/app"
   dependencies:
     "@a2ui/agent": "workspace:*"
     "@a2ui/markdown-it": "workspace:*"
@@ -623,9 +631,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui/simple-chat-react-shared@workspace:*, @a2ui/simple-chat-react-shared@workspace:samples/simple_chat/generated/ts_react/shared":
+"@a2ui/simple-chat-react-shared@workspace:*, @a2ui/simple-chat-react-shared@workspace:samples/simple_chat/a2ui/ts_react/shared":
   version: 0.0.0-use.local
-  resolution: "@a2ui/simple-chat-react-shared@workspace:samples/simple_chat/generated/ts_react/shared"
+  resolution: "@a2ui/simple-chat-react-shared@workspace:samples/simple_chat/a2ui/ts_react/shared"
   dependencies:
     "@a2ui/markdown-it": "workspace:*"
     "@testing-library/dom": "npm:^10.4.1"
@@ -647,9 +655,9 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui/simple-chat-react-text-only@workspace:samples/simple_chat/generated/ts_react/text_only":
+"@a2ui/simple-chat-react-text-only@workspace:samples/simple_chat/a2ui/ts_react/text_only":
   version: 0.0.0-use.local
-  resolution: "@a2ui/simple-chat-react-text-only@workspace:samples/simple_chat/generated/ts_react/text_only"
+  resolution: "@a2ui/simple-chat-react-text-only@workspace:samples/simple_chat/a2ui/ts_react/text_only"
   dependencies:
     "@a2ui/simple-chat-react-shared": "workspace:*"
     "@testing-library/dom": "npm:^10.4.1"

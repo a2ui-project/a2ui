@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -30,10 +31,17 @@ class _Note {
 
 /// Streams answers from the Gemini API, called directly from the app.
 class GeminiAssistant implements Assistant {
-  GeminiAssistant({required this.apiKey, required this.systemPrompt});
+  GeminiAssistant({
+    required this.apiKey,
+    required this.systemPrompt,
+    @visibleForTesting http.Client Function()? newClient,
+  }) : _newClient = newClient ?? http.Client.new;
 
   final String apiKey;
   final String systemPrompt;
+
+  /// Makes the client for one answer.
+  final http.Client Function() _newClient;
 
   static const String model = 'gemini-flash-latest';
 
@@ -43,7 +51,7 @@ class GeminiAssistant implements Assistant {
   );
 
   @override
-  Stream<AnswerChunk> answer(List<ChatMessage> history) async* {
+  Stream<AnswerChunk> answer(List<ChatMessage> history) {
     final request = http.Request('POST', _endpoint)
       ..headers['Content-Type'] = 'application/json'
       ..headers['x-goog-api-key'] = apiKey
@@ -59,31 +67,53 @@ class GeminiAssistant implements Assistant {
         },
       });
 
-    // A client per answer, so that closing it aborts this answer only.
-    final client = http.Client();
-    try {
-      final http.StreamedResponse response = await client.send(request);
-      if (response.statusCode != 200) {
-        throw http.ClientException('Gemini returned ${response.statusCode}.');
-      }
+    // A client per answer, so that closing it aborts this answer only. It is
+    // closed as soon as the listener cancels, rather than at the next chunk,
+    // which an `async*` generator would wait for.
+    final http.Client client = _newClient();
+    late final StreamController<AnswerChunk> controller;
 
-      // Server-sent events: each 'data:' line holds one JSON response.
-      final Stream<String> lines = response.stream
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-      await for (final String line in lines) {
-        if (!line.startsWith('data:')) continue;
-        final json = jsonDecode(line.substring(5)) as Map<String, Object?>;
-        checkFailure(json);
-        for (final part in _parts(json)) {
-          final text = part['text'] as String?;
-          if (text == null || text.isEmpty) continue;
-          yield (text: text, isThought: part['thought'] == true);
+    Future<void> run() async {
+      try {
+        final http.StreamedResponse response = await client.send(request);
+        if (response.statusCode != 200) {
+          throw http.ClientException('Gemini returned ${response.statusCode}.');
         }
+
+        // Server-sent events: each 'data:' line holds one JSON response.
+        final Stream<String> lines = response.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter());
+        await for (final String line in lines) {
+          if (controller.isClosed) break;
+          if (!line.startsWith('data:')) continue;
+          final String payload = line.substring(5).trim();
+          if (payload.isEmpty || payload == '[DONE]') continue;
+          final json = jsonDecode(payload) as Map<String, Object?>;
+          checkFailure(json);
+          for (final Map<String, Object?> part in _parts(json)) {
+            final text = part['text'] as String?;
+            if (text == null || text.isEmpty) continue;
+            controller.add((text: text, isThought: part['thought'] == true));
+          }
+        }
+      } catch (error, stackTrace) {
+        // After a cancel, closing the client fails the request on purpose.
+        if (!controller.isClosed) controller.addError(error, stackTrace);
+      } finally {
+        client.close();
+        if (!controller.isClosed) await controller.close();
       }
-    } finally {
-      client.close();
     }
+
+    controller = StreamController<AnswerChunk>(
+      onListen: run,
+      onCancel: () {
+        client.close();
+        unawaited(controller.close());
+      },
+    );
+    return controller.stream;
   }
 
   /// Throws when a streamed [json] response reports an error or a blocked
@@ -103,11 +133,12 @@ class GeminiAssistant implements Assistant {
   }
 
   static List<Map<String, Object?>> _parts(Map<String, Object?> json) {
-    final candidates = json['candidates'] as List<Object?>? ?? const [];
+    final List<Object?> candidates =
+        json['candidates'] as List<Object?>? ?? const [];
     if (candidates.isEmpty) return const [];
     final candidate = candidates.first as Map<String, Object?>;
     final content = candidate['content'] as Map<String, Object?>?;
-    final parts = content?['parts'] as List<Object?>? ?? const [];
+    final List<Object?> parts = content?['parts'] as List<Object?>? ?? const [];
     return parts.cast<Map<String, Object?>>();
   }
 
@@ -118,7 +149,7 @@ class GeminiAssistant implements Assistant {
   @visibleForTesting
   static List<Map<String, Object?>> contentsOf(List<ChatMessage> history) {
     final List<(Role, String)> turns = [];
-    for (final ChatMessage message in history) {
+    for (final message in history) {
       if (message.text.isEmpty) continue;
       turns.add((message.role, message.text));
       if (message.interrupted) {

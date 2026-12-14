@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'animated_ellipsis.dart';
 
@@ -189,8 +189,9 @@ class _ThinkingBoxState extends State<ThinkingBox> {
                         child: SingleChildScrollView(
                           controller: _scrollController,
                           // TODO(flutter_markdown_plus#144): Remove
-                          // MaterialUiCompatibilityBridge once flutter_markdown_plus
-                          // migrates to package:material_ui.
+                          // MaterialUiCompatibilityBridge once
+                          // flutter_markdown_plus migrates to
+                          // package:material_ui.
                           // ignore: deprecated_member_use
                           child: MaterialUiCompatibilityBridge(
                             child: MarkdownBody(

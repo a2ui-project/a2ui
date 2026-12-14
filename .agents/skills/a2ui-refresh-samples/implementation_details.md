@@ -6,7 +6,7 @@ something the next run should know.
 ## Opening the draft PR
 
 A PR cannot be opened without a commit, so the first commit on the branch is
-the skeleton of the central README, `samples/simple_chat/generated/README.md`:
+the skeleton of the central README, `samples/simple_chat/a2ui/README.md`:
 the table of examples with empty cells and an empty `TODO` section per
 example. The run fills it in later, so no temporary change is left behind.
 Open the PR with `gh pr create --draft`, and put the PR link into the README
@@ -101,15 +101,32 @@ again:
 
 ## Checks before the PR is ready
 
+The examples live under `samples/simple_chat/a2ui`, which no lint or license
+ignore pattern covers, so every root check applies to them: the license
+headers, the root `analysis_options.yaml` (the Flutter packages have none of
+their own, like the prototype's), `eslint.preset.mjs`, pyink and prettier.
+`dart fix --apply` in a Flutter package fixes most of what the root analysis
+options flag, such as directive order and local variable types.
+
 1. License headers: `scripts/fix_licenses.py` adds the headers that the
    presubmit lint requires, and `--check` lists the files that lack one. It
-   needs Python 3.10 or newer. Both skip `**/generated/**`, so the generated
-   examples need no headers. The script only visits tracked files, and it
-   also fixes files of the base branch that lack headers, such as the
-   prototype's: revert those with `git checkout -- samples/simple_chat/prototype`
-   before committing.
-2. Formatting: `scripts/fix_format.sh --write`.
+   needs Python 3.10 or newer.
+2. Formatting: `scripts/fix_format.sh`, which writes the fixes.
 3. Each Flutter package: `flutter analyze` and `flutter test`.
+
+## Keeping up with the prototype
+
+The generated apps copy the prototype's `gemini.dart` and `prompt.dart` and
+adapt its `chat_controller.dart`, `chat_page.dart` and `main.dart`, and the
+Flutter app depends on the prototype's `shared` package by path. When the
+prototype changes, diff each copied file against the prototype (the package
+name is the only expected difference) and port the other changes by hand,
+to the TypeScript and Angular ports too. A behavior change in the prototype,
+such as a guard against a late tap, belongs in all three examples.
+
+Wireit caches `build`, `lint` and `test` per package. After editing files it
+does not list, or to be sure a check ran, set `WIREIT_CACHE=none` or call the
+underlying command, such as `ng test --watch=false --browsers=ChromeHeadless`.
 
 ## Videos
 

@@ -83,8 +83,11 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  // The buttons that call these go away only at the next frame, so a late or
+  // repeated tap can arrive in another state, and is ignored.
+
   void pause() {
-    assert(_status == ChatStatus.streaming);
+    if (_status != ChatStatus.streaming) return;
     _interrupt();
     notifyListeners();
   }
@@ -92,13 +95,13 @@ class ChatController extends ChangeNotifier {
   /// Continues the paused answer in the same message, or writes a new one
   /// when the user added context after it.
   void resume() {
-    assert(_status == ChatStatus.paused);
+    if (_status != ChatStatus.paused) return;
     _startAnswer();
   }
 
   /// Gives up on the paused answer, keeping what was written of it.
   void cancel() {
-    assert(_status == ChatStatus.paused);
+    if (_status != ChatStatus.paused) return;
     final ChatMessage? answer = _current;
     if (answer != null && answer.text.isEmpty) _messages.remove(answer);
     _current = null;

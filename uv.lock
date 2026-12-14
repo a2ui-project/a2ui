@@ -5531,7 +5531,7 @@ wheels = [
 [[package]]
 name = "simple-chat-a2ui-agent"
 version = "0.1.0"
-source = { editable = "samples/simple_chat/generated/python_angular/agent" }
+source = { editable = "samples/simple_chat/a2ui/python_angular/agent" }
 dependencies = [
     { name = "a2ui-agent-sdk" },
     { name = "a2ui-core" },
@@ -5545,14 +5545,14 @@ requires-dist = [
     { name = "a2ui-agent-sdk", editable = "python/a2ui_agent" },
     { name = "a2ui-core", editable = "python/a2ui_core" },
     { name = "python-dotenv", specifier = ">=1.1.0" },
-    { name = "simple-chat-text-only", editable = "samples/simple_chat/generated/python_angular/text_only/server" },
+    { name = "simple-chat-text-only", editable = "samples/simple_chat/a2ui/python_angular/text_only/server" },
     { name = "uvicorn", specifier = ">=0.40.0" },
 ]
 
 [[package]]
 name = "simple-chat-text-only"
 version = "0.1.0"
-source = { editable = "samples/simple_chat/generated/python_angular/text_only/server" }
+source = { editable = "samples/simple_chat/a2ui/python_angular/text_only/server" }
 dependencies = [
     { name = "httpx" },
     { name = "python-dotenv" },

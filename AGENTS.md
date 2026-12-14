@@ -15,7 +15,7 @@ This document is the authoritative guide for AI agents working within the A2UI r
 - **For working with Spec-Driven Development (SDD) or repository blueprints:** Read [blueprints/README.md](blueprints/README.md)
 - **For implementing new SDKs in a client language:** Read [.agents/skills/a2ui-implement-new-sdks-for-client-language/SKILL.md](.agents/skills/a2ui-implement-new-sdks-for-client-language/SKILL.md)
 - **For migrating an app, renderer, catalog or agent to a newer A2UI SDK or protocol version (including from Flutter `genui`):** Read [.agents/skills/a2ui-migration/SKILL.md](.agents/skills/a2ui-migration/SKILL.md)
-- **For refreshing the auto-generated A2UI examples under `samples/simple_chat/generated/`:** Read [.agents/skills/a2ui-refresh-samples/SKILL.md](.agents/skills/a2ui-refresh-samples/SKILL.md)
+- **For refreshing the auto-generated A2UI examples under `samples/simple_chat/a2ui/`:** Read [.agents/skills/a2ui-refresh-samples/SKILL.md](.agents/skills/a2ui-refresh-samples/SKILL.md)
 - **For recording a video of an app and attaching it to a GitHub issue or pull request:** Read [.agents/skills/record-app-video/SKILL.md](.agents/skills/record-app-video/SKILL.md)
 - **For developing in the TypeScript & Web codebases (`typescript/`, `samples/client/`, `tools/`):** Read [.agents/skills/coding-principles/subskills/typescript/INDEX.md](.agents/skills/coding-principles/subskills/typescript/INDEX.md)
 - **For developing Python code anywhere in the repository (libraries, agents, tools, scripts, best practices):** Read [.agents/skills/coding-principles/subskills/python/INDEX.md](.agents/skills/coding-principles/subskills/python/INDEX.md)

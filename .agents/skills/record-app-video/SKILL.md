@@ -62,10 +62,11 @@ needs no imports from this skill: everything it uses comes in the context.
    fills in the repository of the checkout, and the endpoint serves pull
    requests too). If the user named none, record anyway, and at the end give
    the path of the local file and ask where to attach it.
-2. Install the recorder once, in [tools](tools): `npm install`. The
-   Playwright version is pinned to the browser in
-   `~/Library/Caches/ms-playwright`. If that browser is missing,
-   `npx playwright install chromium-headless-shell` gets it.
+2. Install the recorder once. [tools](tools) is the Yarn workspace
+   `@a2ui/record-app-video`, so `yarn install` at the root of the repo
+   installs it. If Playwright reports that its browser is missing,
+   `yarn workspace @a2ui/record-app-video exec playwright install chromium-headless-shell`
+   gets it.
 3. Find out how the app runs, from its README, the scripts in its
    `package.json`, and its entry in
    [.vscode/launch.json](../../../.vscode/launch.json). Start any backend it
@@ -97,23 +98,31 @@ needs no imports from this skill: everything it uses comes in the context.
    its video, which shows where the run stopped.
 
 7. Check the recording before sharing it. Look at the screenshots in
-   `--shots`, and at frames where something changes, extracted with the
-   ffmpeg that comes with Playwright:
+   `--shots`, and at frames where something changes, extracted with ffmpeg:
+   the one on `PATH`, or else the one that comes with Playwright, in its
+   browser cache.
 
    ```bash
-   ~/Library/Caches/ms-playwright/ffmpeg-1011/ffmpeg-mac \
-     -ss <seconds> -i <video> -frames:v 1 <frame>.png
+   FFMPEG=$(command -v ffmpeg || find \
+     "${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}" \
+     "$HOME/Library/Caches/ms-playwright" \
+     -path '*/ffmpeg-*/ffmpeg*' -type f 2>/dev/null | head -n 1)
+   "$FFMPEG" -ss <seconds> -i <video> -frames:v 1 <frame>.png
    ```
 
-   Record again if the run stopped early, if the app showed an error, or if
-   the scenario warned about something it could not show.
+   Record again, at most twice, if the run stopped early, if the app showed
+   an error, or if the scenario warned about something it could not show. If
+   it still fails, report the error, the recorder's output and the path of
+   the video to the user, and stop.
 
 8. Stop the servers and the backend. Delete a build that was made with a key,
    such as `build/web`: it holds the key.
 9. Upload the video to GitHub. The GitHub API has no endpoint for comment
    attachments, so the upload goes through the comment box of the issue or
    pull request, in a browser the assistant controls through a browser
-   automation tool:
+   automation tool. Without such a tool, give the user the path of the video,
+   ask them to drop it into the comment box and post the comment, and stop.
+   With one:
    1. Open the issue or pull request page.
    2. Check that the browser is signed in to GitHub: the
       `meta[name="user-login"]` tag holds a login. If it is empty, ask the user

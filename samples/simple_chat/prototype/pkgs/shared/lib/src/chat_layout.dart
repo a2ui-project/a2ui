@@ -29,7 +29,7 @@ class ChatLayout extends StatelessWidget {
   /// What the conversation shows, oldest first.
   final List<Widget> messages;
 
-  /// Shown under the messages, such as a [ChatInputPane].
+  /// Shown under the messages, such as a `ChatInputPane`.
   final Widget input;
 
   final double maxWidth;

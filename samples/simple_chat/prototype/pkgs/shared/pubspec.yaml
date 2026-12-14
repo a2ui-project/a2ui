@@ -17,8 +17,8 @@ description: UI components shared by the simple chat experiments.
 publish_to: "none"
 
 environment:
-  sdk: ^3.13.5
-  flutter: ">=3.35.7"
+  sdk: ">=3.13.0 <4.0.0"
+  flutter: ">=3.47.0"
 
 resolution: workspace
 
@@ -31,7 +31,6 @@ dependencies:
   url_launcher: ^6.3.2
 
 dev_dependencies:
-  flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
   plugin_platform_interface: ^2.1.8

@@ -25,6 +25,9 @@
  */
 export default async function tour({args, note, beat, shot, scroll}) {
   const steps = args.includes('--steps') ? Number(args[args.indexOf('--steps') + 1]) : 12;
+  if (!Number.isInteger(steps) || steps <= 0) {
+    throw new Error('--steps takes a positive whole number of wheel steps.');
+  }
   await beat(2500);
   await shot();
   note('scrolls down');

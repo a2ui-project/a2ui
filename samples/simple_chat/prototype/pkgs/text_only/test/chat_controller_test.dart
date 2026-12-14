@@ -216,4 +216,24 @@ void main() {
     expect(chat.error, isNull);
     expect(assistant.requests, hasLength(2));
   });
+
+  test('ignores a late or repeated tap', () async {
+    chat.pause();
+    chat.resume();
+    chat.cancel();
+    expect(chat.status, ChatStatus.idle);
+    expect(assistant.requests, isEmpty);
+
+    chat.send('hi');
+    chat.pause();
+    chat.resume();
+    chat.resume();
+    expect(assistant.requests, hasLength(2), reason: 'one resume only');
+
+    assistant.write('Hello');
+    await assistant.finish();
+    await pumpEventQueue();
+    chat.pause();
+    expect(chat.status, ChatStatus.idle);
+  });
 }

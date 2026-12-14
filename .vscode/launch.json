@@ -47,7 +47,7 @@
       "type": "dart",
       "request": "launch",
       "program": "lib/main.dart",
-      "cwd": "${workspaceFolder}/samples/simple_chat/generated/dart_flutter/app",
+      "cwd": "${workspaceFolder}/samples/simple_chat/a2ui/dart_flutter/app",
       "toolArgs": ["--dart-define=GEMINI_API_KEY=${env:GEMINI_API_KEY}"]
     },
     {
@@ -57,7 +57,7 @@
       "type": "node-terminal",
       "request": "launch",
       "command": "yarn workspace @a2ui/simple-chat-react-text-only dev",
-      "cwd": "${workspaceFolder}/samples/simple_chat/generated/ts_react/text_only",
+      "cwd": "${workspaceFolder}/samples/simple_chat/a2ui/ts_react/text_only",
       "env": {
         "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
       }
@@ -68,7 +68,7 @@
       "type": "node-terminal",
       "request": "launch",
       "command": "yarn workspace @a2ui/simple-chat-react-app dev",
-      "cwd": "${workspaceFolder}/samples/simple_chat/generated/ts_react/app",
+      "cwd": "${workspaceFolder}/samples/simple_chat/a2ui/ts_react/app",
       "env": {
         "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
       }
