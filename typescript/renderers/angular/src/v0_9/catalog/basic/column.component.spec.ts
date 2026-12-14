@@ -103,7 +103,8 @@ describe('ColumnComponent', () => {
   it('should apply flex styles from props', () => {
     fixture.detectChanges();
     const style = window.getComputedStyle(fixture.debugElement.nativeElement);
-    expect(style.justifyContent).toBe('flex-start');
+    // Chrome 158+ serializes CSS Box Alignment's `flex-start` alias as `flow-start`.
+    expect(['flex-start', 'flow-start']).toContain(style.justifyContent);
     expect(style.alignItems).toBe('stretch');
   });
 

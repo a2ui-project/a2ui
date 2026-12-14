@@ -17,6 +17,8 @@ import 'package:test/test.dart';
 
 import 'conformance_harness.dart';
 
+const Set<String> _knownCaseKeys = {...caseMetadataKeys, 'expect', 'input'};
+
 /// Runs the shared suite `conformance/core/thinking.yaml` against
 /// [removeA2uiThinking].
 void main() {
@@ -27,14 +29,12 @@ void main() {
   group('conformance core/thinking.yaml', () {
     test('suite has cases', () => expect(cases, isNotEmpty));
 
-    for (final testCase in cases) {
-      test(testCase['name']! as String, () {
-        expect(testCase['action'], 'remove_a2ui_thinking');
-        expect(
-          removeA2uiThinking(testCase['input']! as String),
-          testCase['expect'],
-        );
-      });
-    }
+    runConformanceSuite(cases, _runCase, suite: 'core/thinking.yaml');
   });
+}
+
+void _runCase(ConformanceTestCase testCase) {
+  assertKnownKeys(testCase, _knownCaseKeys, 'case:remove_a2ui_thinking');
+  expect(testCase['action'], 'remove_a2ui_thinking');
+  expect(removeA2uiThinking(testCase['input']! as String), testCase['expect']);
 }

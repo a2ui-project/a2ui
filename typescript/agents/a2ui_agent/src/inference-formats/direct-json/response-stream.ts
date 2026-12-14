@@ -57,6 +57,7 @@ const VALUE_DEPTH = 2;
 export interface DirectJsonStreamSource {
   readonly catalogs: readonly {protocolVersion?: string}[];
   readonly progressiveKeys: ReadonlySet<string>;
+  readonly bufferIncompleteComponents?: boolean;
   compile(formatContent: string): AgentToRendererMessage[];
 }
 
@@ -132,7 +133,7 @@ type Growing =
 export class DirectJsonResponseStream<
   Part extends StreamPart = ResponsePart,
 > implements ResponseStream<Part> {
-  private readonly v10: boolean;
+  private readonly buffersComponents: boolean;
   private readonly wrapped: boolean;
   readonly state: RendererState;
   private readonly continues: boolean;
@@ -168,7 +169,9 @@ export class DirectJsonResponseStream<
     private readonly parser: DirectJsonStreamSource,
     {wrapped, state, afterRejectedBlock}: DirectJsonStreamOptions,
   ) {
-    this.v10 = isAtLeastVersion(parser.catalogs[0].protocolVersion ?? '1.0', '1.0');
+    this.buffersComponents =
+      Boolean(parser.bufferIncompleteComponents) ||
+      isAtLeastVersion(parser.catalogs[0].protocolVersion ?? '1.0', '1.0');
     this.wrapped = wrapped;
     this.state = state;
     this.continues = afterRejectedBlock === 'continue';
@@ -349,6 +352,7 @@ export class DirectJsonResponseStream<
   /**
    * Emits the messages of the open block that read and are accepted.
    *
+   * @param parts The stream parts to inspect.
    * @param end Where the part of the block that can be read ends.
    */
   private emitReady(parts: StreamPart[], end: number): void {
@@ -361,7 +365,7 @@ export class DirectJsonResponseStream<
       this.readCache = new PartialReadCache();
     }
     const read = readPartialMessages(this.block, this.parser.progressiveKeys, {
-      wholeItemKeys: this.v10 ? ['components'] : [],
+      wholeItemKeys: this.buffersComponents ? ['components'] : [],
       cache: this.readCache,
       start,
       end: trailingFenceStart(this.block, start, end),
@@ -414,7 +418,7 @@ export class DirectJsonResponseStream<
     if (!isObject(envelope)) return false;
     const body = envelope.updateComponents;
     return (
-      this.v10 &&
+      this.buffersComponents &&
       typeof envelope.version === 'string' &&
       isObject(body) &&
       typeof body.surfaceId === 'string' &&
@@ -469,8 +473,10 @@ export class DirectJsonResponseStream<
    * leaves the state as applying the whole message would: components are replaced by id. An
    * `updateDataModel` is applied whole again once it closes.
    *
+   * @param index The sequence index of the message.
+   * @param envelope The parsed message envelope.
    * @param closed Whether the message's object has closed.
-   * @returns The message, if the renderer has not received it as it now stands.
+   * @return The message, if the renderer has not received it as it now stands.
    */
   private applyMessage(
     index: number,
@@ -508,7 +514,7 @@ export class DirectJsonResponseStream<
    * earlier batch of the same message for an update; such an id is rejected here, as the
    * state rejects one repeated within a batch.
    *
-   * @returns Whether the message changed.
+   * @return Whether the message changed.
    */
   private applyAddedComponents(
     growing: Extract<Growing, {kind: 'components'}>,
@@ -552,7 +558,7 @@ export class DirectJsonResponseStream<
    * Of what the state checks, only the depth of the value and the paths it binds depend on
    * the value, so only the lists and maps it gained are checked while it grows.
    *
-   * @returns Whether the message changed.
+   * @return Whether the message changed.
    */
   private checkGrownValue(
     growing: Extract<Growing, {kind: 'dataModel'}>,

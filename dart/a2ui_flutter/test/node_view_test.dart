@@ -14,9 +14,8 @@
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'support/fixture_catalog.dart';
 
@@ -447,6 +446,32 @@ void main() {
       await tester.pump();
 
       expect(log.probeStates, ['root']);
+    });
+
+    testWidgets('reads v1.0 @accessibility and follows bound label', (
+      tester,
+    ) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      surface.dataModel.set('/label', 'Primary');
+      add('root', 'Text', {
+        'text': 'x',
+        '@accessibility': {
+          'label': {'path': '/label'},
+          'description': 'V1 description',
+        },
+      });
+      await pumpRoot(tester);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(RegExp('^Primary'))),
+        matchesSemantics(label: 'Primary\nx', hint: 'V1 description'),
+      );
+
+      surface.dataModel.set('/label', 'Updated');
+      await tester.pump();
+
+      expect(find.bySemanticsLabel(RegExp('^Primary')), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('^Updated')), findsOneWidget);
+      semantics.dispose();
     });
   });
 }

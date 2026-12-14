@@ -19,6 +19,7 @@ import type {z} from 'zod';
 import {zodToJsonSchema} from 'zod-to-json-schema';
 
 import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
+import {isAgentFunction} from './agent_function_brand.js';
 import {exclusiveUnionOverride} from './exclusive_union.js';
 import {loadedDefinition} from './json_entries.js';
 import {getSpecAnnotation, type JsonSchemaObject} from './spec_annotations.js';
@@ -72,7 +73,7 @@ type JsonObject = Record<string, unknown>;
  * Returns a deep copy of a JSON value.
  *
  * @param value JSON-compatible value to copy.
- * @returns A structurally equal copy that shares no objects with `value`.
+ * @return A structurally equal copy that shares no objects with `value`.
  */
 export function deepCopyJson<V>(value: V): V {
   if (value === undefined) return value;
@@ -83,7 +84,7 @@ export function deepCopyJson<V>(value: V): V {
  * Freezes a JSON value and everything it contains, in place.
  *
  * @param value JSON-compatible value.
- * @returns `value`.
+ * @return `value`.
  */
 export function deepFreeze<V>(value: V): V {
   if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
@@ -191,7 +192,7 @@ export function isFunctionListItem(definition: JsonSchemaObject): boolean {
  * @param after The entries of the derived catalog.
  * @param extensionFields The document's other top-level fields, whose
  *     references keep definitions too.
- * @returns `defs` itself when nothing is dropped.
+ * @return `defs` itself when nothing is dropped.
  */
 export function retainedDefs(
   defs: Readonly<JsonObject> | undefined,
@@ -201,7 +202,12 @@ export function retainedDefs(
 ): Readonly<JsonObject> | undefined {
   if (!defs) return defs;
   const definitions = (entries: ReadonlyArray<ComponentApi | FunctionApi>) =>
-    entries.map(entry => entryDefinition(entry, defs)).filter(d => d !== undefined);
+    entries
+      .map(
+        entry =>
+          entryDefinition(entry, defs) ?? (isAgentFunction(entry) ? entry.jsonSchema : undefined),
+      )
+      .filter(d => d !== undefined);
   const reachedBefore = reachableDefs(definitions(before), defs);
   const unconditional = Object.keys(defs).filter(name => !reachedBefore.has(name));
   const reachedAfter = reachableDefs(
@@ -368,16 +374,20 @@ function serializeFunctionModel(
   defs?: Readonly<JsonObject>,
 ): JsonObject {
   const args = zodToUnbundledJson(fn.schema, localDefs, commonTypesUri);
+  // An agent function writes only what its declaration or constructor set,
+  // not its defaults.
+  const allowedCallers = isAgentFunction(fn) ? fn.explicitAllowedCallers : fn.allowedCallers;
+  const requiresUserActivation = isAgentFunction(fn)
+    ? fn.explicitRequiresUserActivation
+    : fn.requiresUserActivation;
   if (asListItem) {
     return {
       name,
       ...(fn.description ? {description: fn.description} : {}),
       returnType: fn.returnType,
       parameters: args,
-      ...(fn.allowedCallers ? {allowedCallers: fn.allowedCallers} : {}),
-      ...(fn.requiresUserActivation !== undefined
-        ? {requiresUserActivation: fn.requiresUserActivation}
-        : {}),
+      ...(allowedCallers ? {allowedCallers} : {}),
+      ...(requiresUserActivation !== undefined ? {requiresUserActivation} : {}),
     };
   }
   closeObjectSchema(args);
@@ -388,17 +398,17 @@ function serializeFunctionModel(
   if (fn.description) result.description = fn.description;
   if (isAtLeastV10) {
     result.returnType = fn.returnType;
-    if (fn.allowedCallers) result.allowedCallers = fn.allowedCallers;
-    if (fn.requiresUserActivation !== undefined) {
-      result.requiresUserActivation = fn.requiresUserActivation;
+    if (allowedCallers) result.allowedCallers = allowedCallers;
+    if (requiresUserActivation !== undefined) {
+      result.requiresUserActivation = requiresUserActivation;
     }
     result.properties = {'@call': {const: name}, args};
     result.required = argsRequired ? ['@call', 'args'] : ['@call'];
     return result;
   }
-  if (fn.allowedCallers) result.allowedCallers = fn.allowedCallers;
-  if (fn.requiresUserActivation !== undefined) {
-    result.requiresUserActivation = fn.requiresUserActivation;
+  if (allowedCallers) result.allowedCallers = allowedCallers;
+  if (requiresUserActivation !== undefined) {
+    result.requiresUserActivation = requiresUserActivation;
   }
   result.properties = {call: {const: name}, args, returnType: {const: fn.returnType}};
   result.required = argsRequired ? ['call', 'args'] : ['call'];
@@ -579,7 +589,7 @@ function hasAuthoredTheme(catalog: {
  * catalog's model. See `Catalog.toJson` for the full contract.
  *
  * @param catalog The catalog to serialize.
- * @returns A fresh catalog document that shares no objects with the catalog.
+ * @return A fresh catalog document that shares no objects with the catalog.
  */
 export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObject {
   const isAtLeastV10 = isAtLeastVersion(catalog.protocolVersion, '1.0');

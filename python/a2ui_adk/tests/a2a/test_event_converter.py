@@ -32,6 +32,8 @@ from a2ui.inference_formats.experimental.elemental import ElementalFormatFactory
 from a2ui.processor import A2uiRequestProcessor
 from a2ui.utils import RendererState
 
+from ..a2a_test_helpers import is_text_part, part_metadata, part_text
+
 
 def _context(invocation_id: str = "inv-1", session_id: str = "session-1") -> MagicMock:
     invocation_context = MagicMock()
@@ -165,11 +167,13 @@ def test_event_converter_passes_its_options_to_the_part_converter():
             bypass_tool_check=True,
             fallback_text="Sorry.",
             a2ui_processor=processor,
+            assume_unknown_surfaces=True,
         )
     )
 
     assert part_converter._bypass_tool_check
     assert part_converter._fallback_text == "Sorry."
+    assert part_converter._assume_unknown_surfaces
 
 
 def test_event_converter_streams_partial_events_into_one_stream():
@@ -214,9 +218,7 @@ def test_event_converter_streams_partial_events_into_one_stream():
 
         # The final event closes the stream; its aggregated text is dropped.
         parts_final = convert(_event(partial=False), "aggregated ignored")
-        assert [p.root.text for p in parts_final if hasattr(p.root, "text")] == [
-            "<a2ui"
-        ]
+        assert [part_text(p) for p in parts_final if is_text_part(p)] == ["<a2ui"]
         assert converter._streams == {}
 
     # The stream checked and applied the messages to the processor's state.
@@ -286,7 +288,7 @@ def test_event_converter_does_not_stream_a_format_that_cannot():
         effective = mock_base_converter.call_args[0][4]
         parts = effective(genai_types.Part(text="Hello."))
 
-    assert [p.root.text for p in parts] == ["Hello."]
+    assert [part_text(p) for p in parts] == ["Hello."]
     assert converter._streams == {}
 
 
@@ -378,7 +380,7 @@ def test_event_converter_drops_the_rest_of_a_response_after_a_failed_chunk():
     assert failed == []
     # The rest of the response is not sent as text.
     assert later == []
-    assert [p.root.text for p in final] == ["Sorry."]
+    assert [part_text(p) for p in final] == ["Sorry."]
     assert converter._streams == {}
 
 
@@ -402,7 +404,7 @@ def test_event_converter_does_not_feed_thought_parts_into_stream():
         )
 
     assert len(thought_parts) == 1
-    assert thought_parts[0].root.metadata == {"adk_thought": True}
+    assert part_metadata(thought_parts[0]) == {"adk_thought": True}
     assert converter._streams == {}
 
 
@@ -432,7 +434,7 @@ def test_event_converter_closes_stream_when_final_event_has_no_text_part():
         )
         converter(_event(partial=False), invocation_context)
 
-    assert parts[0].root.text == " <a2ui"
+    assert part_text(parts[0]) == " <a2ui"
     assert converter._streams == {}
 
 
@@ -486,7 +488,7 @@ def test_event_converter_keeps_one_stream_per_branch_of_an_invocation():
         final_a = convert(_event(partial=False, branch="root.a"), "ignored")
 
     # Branch a's final event closes only its own stream.
-    assert [p.root.text for p in final_a] == [" <a2ui"]
+    assert [part_text(p) for p in final_a] == [" <a2ui"]
     assert set(converter._streams) == {("inv-1", "root.b")}
 
 
@@ -555,6 +557,122 @@ def test_event_converter_logs_a_failed_chunk_without_its_text(caplog):
     assert secret not in caplog.text
 
 
+def test_event_converter_rejects_assume_unknown_surfaces_with_bound_state():
+    catalog = BasicCatalog("1.0")
+    processor = A2uiRequestProcessor([catalog], state=RendererState([catalog]))
+
+    with pytest.raises(ValueError, match="assume_unknown_surfaces"):
+        A2uiEventConverter(
+            a2ui_processor=processor,
+            assume_unknown_surfaces=True,
+        )
+
+    converter = A2uiEventConverter(
+        a2ui_processor=lambda ctx: processor,
+        assume_unknown_surfaces=True,
+    )
+    with pytest.raises(ValueError, match="assume_unknown_surfaces"):
+        _convert(converter)
+
+
+def test_event_converter_assume_unknown_surfaces_converts_incremental_updates():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    processor = A2uiRequestProcessor(
+        [catalog], format_factory=DirectJsonFormatFactory()
+    )
+    converter = A2uiEventConverter(
+        a2ui_processor=processor,
+        assume_unknown_surfaces=True,
+    )
+    incremental = [
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "existing",
+                "components": [
+                    {"id": "banner", "component": "Text", "text": "Updated"}
+                ],
+            },
+        },
+        {
+            "version": "v0.9",
+            "updateDataModel": {
+                "surfaceId": "existing",
+                "path": "/status",
+                "value": "sent",
+            },
+        },
+    ]
+    text = f"<a2ui-json>{json.dumps(incremental)}</a2ui-json>"
+
+    with patch(
+        "google.adk.a2a.converters.event_converter.convert_event_to_a2a_events"
+    ) as mock_base_converter:
+        mock_base_converter.return_value = []
+        converter(_event(partial=False), _context())
+        parts = mock_base_converter.call_args[0][4](genai_types.Part(text=text))
+
+    assert len(parts) == 2
+    assert converter._streams == {}
+
+
+def test_event_converter_assume_unknown_surfaces_streams_incremental_updates():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    processor = A2uiRequestProcessor(
+        [catalog], format_factory=DirectJsonFormatFactory()
+    )
+    converter = A2uiEventConverter(
+        a2ui_processor=processor,
+        assume_unknown_surfaces=True,
+    )
+
+    with patch(
+        "google.adk.a2a.converters.event_converter.convert_event_to_a2a_events"
+    ) as mock_base_converter:
+        mock_base_converter.return_value = []
+
+        def convert(event, text, invocation_id="inv-1"):
+            converted = []
+            mock_base_converter.side_effect = lambda *args: converted.extend(
+                args[4](genai_types.Part(text=text))
+            )
+            converter(event, _context(invocation_id=invocation_id))
+            return converted
+
+        parts1 = convert(
+            _event(partial=True),
+            '<a2ui-json>[{"version": "v0.9", "updateComponents":'
+            ' {"surfaceId": "existing", "components": [{"id": "banner",'
+            ' "component": "Text", "text": "Updated"}]}}',
+        )
+        parts2 = convert(
+            _event(partial=True),
+            ', {"version": "v0.9", "updateDataModel": {"surfaceId":'
+            ' "existing", "path": "/status", "value": "sent"}}]</a2ui-json>',
+        )
+        parts_final = convert(_event(partial=False), "aggregated ignored")
+
+        assert len(parts1) + len(parts2) + len(parts_final) == 2
+        assert converter._streams == {}
+
+        # Separate responses creating the same surfaceId do not collide.
+        create_payload = (
+            '<a2ui-json>[{"version": "v0.9", "createSurface":'
+            f' {{"surfaceId": "shared", "catalogId": "{catalog.catalog_id}"}}}},'
+            ' {"version": "v0.9", "updateComponents": {"surfaceId": "shared",'
+            ' "components": [{"id": "root", "component": "Text",'
+            ' "text": "Hi"}]}}]</a2ui-json>'
+        )
+        first_run = convert(_event(partial=True), create_payload, "inv-a")
+        convert(_event(partial=False), "ignored", "inv-a")
+        second_run = convert(_event(partial=True), create_payload, "inv-b")
+        convert(_event(partial=False), "ignored", "inv-b")
+
+        assert len(first_run) == 2
+        assert len(second_run) == 2
+        assert converter._streams == {}
+
+
 def test_event_converter_filters_a_streamed_thought_by_whole_sentences():
     processor = A2uiRequestProcessor(
         [BasicCatalog("0.9")], format_factory=DirectJsonFormatFactory()
@@ -565,7 +683,7 @@ def test_event_converter_filters_a_streamed_thought_by_whole_sentences():
     def thought(text: str, partial: bool) -> list[str]:
         convert_part = _convert(converter, invocation_context, _event(partial=partial))
         parts = convert_part(genai_types.Part(text=text, thought=True))
-        return [p.root.text for p in parts]
+        return [part_text(p) for p in parts]
 
     assert thought("The Bosch fits. I'll put it in a ", partial=True) == [
         "The Bosch fits. "
@@ -603,4 +721,4 @@ def test_event_converter_streams_thoughts_unfiltered_when_asked():
     convert_part = _convert(converter, event=_event(partial=True))
     parts = convert_part(genai_types.Part(text="I'll fix the JSON", thought=True))
 
-    assert [p.root.text for p in parts] == ["I'll fix the JSON"]
+    assert [part_text(p) for p in parts] == ["I'll fix the JSON"]

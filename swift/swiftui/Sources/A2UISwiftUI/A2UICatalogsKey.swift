@@ -15,28 +15,21 @@
 import A2UICore
 import SwiftUI
 
-/// Environment key for propagating the active component catalogs through
-/// the SwiftUI view hierarchy.
-public struct A2UICatalogsKey: EnvironmentKey {
-  public static let defaultValue: [String: Catalog<ComponentImplementation>] = [:]
-}
-
-/// Environment key for propagating the default catalog ID through
-/// the SwiftUI view hierarchy.
-public struct A2UIDefaultCatalogIDKey: EnvironmentKey {
-  public static let defaultValue: String? = nil
-}
-
 extension EnvironmentValues {
-  /// The active A2UI component catalogs for SwiftUI rendering.
-  public var a2uiCatalogs: [String: Catalog<ComponentImplementation>] {
-    get { self[A2UICatalogsKey.self] }
-    set { self[A2UICatalogsKey.self] = newValue }
+  /// Catalogs provided by ancestor views via ``SwiftUI/View/a2uiCatalog(_:)`` or
+  /// ``SwiftUI/View/a2uiCatalogs(_:)`` for descendant ``Surface`` views to merge with their own.
+  @Entry var a2uiProvidedCatalogs = CatalogRegistry()
+
+  /// `Equatable` backing store for ``a2uiCatalogs`` so ``Surface`` redraws do not invalidate
+  /// descendants when the active catalog set has not changed.
+  @Entry var a2uiActiveCatalogRegistry = CatalogRegistry()
+
+  /// The active A2UI component catalogs injected by ``Surface`` for SwiftUI rendering.
+  public internal(set) var a2uiCatalogs: [String: Catalog<ComponentImplementation>] {
+    get { a2uiActiveCatalogRegistry.catalogs }
+    set { a2uiActiveCatalogRegistry = CatalogRegistry(catalogs: newValue) }
   }
 
-  /// The default catalog ID used for unqualified component lookups.
-  public var a2uiDefaultCatalogID: String? {
-    get { self[A2UIDefaultCatalogIDKey.self] }
-    set { self[A2UIDefaultCatalogIDKey.self] = newValue }
-  }
+  /// The default catalog ID injected by ``Surface`` for unqualified component lookups.
+  @Entry public internal(set) var a2uiDefaultCatalogID: String? = nil
 }

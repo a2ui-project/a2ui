@@ -59,8 +59,22 @@ describe('Common Basic Functions', () => {
     it('validateRegex', () => {
       assert.strictEqual(validateRegex('abc', '^[a-z]+$').valid, true);
       assert.strictEqual(validateRegex('123', '^[a-z]+$').valid, false);
+      assert.strictEqual(validateRegex('😀', '^.$').valid, true);
+      assert.strictEqual(validateRegex('a'.repeat(4096), '^a+$').valid, true);
+      const overCap = validateRegex('a'.repeat(4097), '^a+$');
+      assert.strictEqual(overCap.valid, false);
+      assert.strictEqual(overCap.message, 'Value exceeds the maximum length for pattern matching.');
       assert.throws(() => validateRegex('aaaaaaaaaaaa!', '(a+)+b'), {
         name: 'A2uiExpressionError',
+        message: /NESTED_QUANTIFIER/,
+      });
+      assert.throws(() => validateRegex('ab', '(a)\\1'), {
+        name: 'A2uiExpressionError',
+        message: /UNSUPPORTED_SYNTAX/,
+      });
+      assert.throws(() => validateRegex('a', 'a'.repeat(257)), {
+        name: 'A2uiExpressionError',
+        message: /PATTERN_TOO_LONG/,
       });
     });
 
@@ -72,9 +86,22 @@ describe('Common Basic Functions', () => {
 
     it('validateNumeric', () => {
       assert.strictEqual(validateNumeric(10, 5, 15).valid, true);
+      assert.strictEqual(validateNumeric('10', 5, 15).valid, true);
+      assert.strictEqual(validateNumeric(' 10.5 ', 5, 15).valid, true);
       assert.strictEqual(validateNumeric(2, 5, 15).valid, false);
       assert.strictEqual(validateNumeric(20, 5, 15).valid, false);
       assert.strictEqual(validateNumeric('not-a-number' as any).valid, false);
+      assert.strictEqual(validateNumeric('', 0, 10).valid, false);
+      assert.strictEqual(validateNumeric('   ', 0, 10).valid, false);
+      assert.strictEqual(validateNumeric('0x10', 0, 100).valid, false);
+      assert.strictEqual(validateNumeric('0b10', 0, 100).valid, false);
+      assert.strictEqual(validateNumeric('0o10', 0, 100).valid, false);
+      assert.strictEqual(validateNumeric('1_000', 0, 2000).valid, false);
+      assert.strictEqual(validateNumeric('Infinity', 0).valid, false);
+      assert.strictEqual(validateNumeric('-Infinity', undefined, 0).valid, false);
+      assert.strictEqual(validateNumeric('NaN', 0).valid, false);
+      assert.strictEqual(validateNumeric(null, 0, 10).valid, false);
+      assert.strictEqual(validateNumeric(undefined, 0, 10).valid, false);
     });
 
     it('validateEmail', () => {
@@ -134,11 +161,15 @@ describe('Common Basic Functions', () => {
   describe('Formatting Helpers', () => {
     it('executeFormatNumber', () => {
       assert.strictEqual(executeFormatNumber(1234.56, 1, true, 'en-US'), '1,234.6');
+      assert.strictEqual(executeFormatNumber('1234.5', 2, true, 'en-US'), '1,234.50');
+      assert.strictEqual(executeFormatNumber('', 2, true, 'en-US'), '');
       assert.strictEqual(executeFormatNumber(NaN), '');
     });
 
     it('executeFormatCurrency', () => {
       assert.strictEqual(executeFormatCurrency(1234.5, 'USD', 2, true, 'en-US'), '$1,234.50');
+      assert.strictEqual(executeFormatCurrency('1234.5', 'USD', 2, true, 'en-US'), '$1,234.50');
+      assert.strictEqual(executeFormatCurrency('', 'USD', 2, true, 'en-US'), '');
       // Unknown currency code fallback
       assert.strictEqual(
         executeFormatCurrency(1234.56, 'INVALID-CURRENCY', 2, true, 'en-US'),
@@ -182,6 +213,9 @@ describe('Common Basic Functions', () => {
     it('executePluralize', () => {
       const forms = {zero: '', one: 'apple', other: 'apples'};
       assert.strictEqual(executePluralize(1, forms, 'en-US'), 'apple');
+      assert.strictEqual(executePluralize('1', forms, 'en-US'), 'apple');
+      assert.strictEqual(executePluralize('3', forms, 'en-US'), 'apples');
+      assert.strictEqual(executePluralize('', forms, 'en-US'), 'apples');
       assert.strictEqual(executePluralize(2, forms, 'en-US'), 'apples');
       // Zero explicitly preserved
       assert.strictEqual(executePluralize(0, forms, 'en-US'), '');

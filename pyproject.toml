@@ -21,19 +21,23 @@ dependencies = []
 
 [tool.uv]
 package = false
+# Samples still construct 0.3 Part(root=DataPart). a2ui-a2a accepts
+# a2a-sdk 1.x; keep the workspace resolved on 0.3 until those samples migrate.
+constraint-dependencies = ["a2a-sdk>=0.3.0,<0.4.0"]
 
 [tool.uv.workspace]
 members = [
   "conformance",
+  "e2e/agents/python",
   "python/a2ui_a2a",
   "python/a2ui_adk",
   "python/a2ui_agent",
   "python/a2ui_core",
+  "python/a2ui_agent_experimental",
   "eval",
   "samples/agent/adk/custom-components-example",
+  "samples/agent/adk/decision_playground",
   "samples/agent/adk/restaurant_finder",
-  "samples/community/agent/adk/gemini_enterprise/agent_engine",
-  "samples/community/agent/adk/gemini_enterprise/cloud_run",
   "samples/community/agent/adk/mcp-apps-in-a2ui-sample",
   "samples/community/agent/adk/mcp_app_proxy",
   "samples/community/agent/adk/file_upload_summarizer",
@@ -46,6 +50,7 @@ members = [
   "samples/community/macros",
   "python/catalogs/mcp",
   "tools/build_catalog",
+  "tools/decision_adapters",
 ]
 
 [dependency-groups]
@@ -57,6 +62,7 @@ dev = [
     "types-PyYAML>=6.0.12.20241221",
     "types-regex>=2024.11.6",
     "pytest-asyncio>=1.3.0",
+    "pytest-xdist>=3.8.0",
 ]
 release = [
     "hatch>=1.14.0",
@@ -68,16 +74,20 @@ release = [
 [tool.pytest.ini_options]
 testpaths = [
     "conformance/tests",
+    "e2e/agents/python/tests",
     "python/a2ui_a2a/tests",
     "python/a2ui_adk/tests",
     "python/a2ui_agent/tests",
     "python/a2ui_core/tests",
+    "python/a2ui_agent_experimental/tests",
     "eval/tests",
     "samples/agent/adk/tests",
+    "samples/agent/adk/decision_playground/tests",
     "samples/community/agent/adk/file_upload_summarizer/tests",
     "samples/community/agent/adk/personalized_learning/tests",
     "samples/community/mcp/a2ui-over-mcp-recipe/tests",
     "tools/build_catalog/tests",
+    "tools/decision_adapters/tests",
 ]
 norecursedirs = [
     ".*",
@@ -103,6 +113,8 @@ a2ui-core = { workspace = true }
 a2ui-agent-sdk = { workspace = true }
 a2ui-a2a = { workspace = true }
 a2ui-adk = { workspace = true }
+a2ui-agent-experimental = { workspace = true }
+a2ui-decision-adapters = { workspace = true }
 
 [tool.pyink]
 unstable = true
@@ -129,24 +141,24 @@ pyink-annotation-pragmas = [
 strict = true
 explicit_package_bases = true
 namespace_packages = true
-mypy_path = "python/a2ui_core/src:python/a2ui_agent/src:python/a2ui_a2a/src:python/a2ui_adk/src:blueprints:eval:eval/bin"
+mypy_path = "python/a2ui_core/src:python/a2ui_agent/src:python/a2ui_a2a/src:python/a2ui_adk/src:python/a2ui_agent_experimental/src:tools/decision_adapters/src:blueprints:eval:eval/bin"
 exclude = [
     "^python/a2ui_core/tests/",
     "^python/a2ui_agent/tests/",
     "^python/a2ui_a2a/tests/",
     "^python/a2ui_adk/tests/",
+    "^python/a2ui_agent_experimental/tests/",
     "^conformance/tests/",
+    "^e2e/agents/python/tests/",
     "^eval/",
-    # TODO(#1614): Typecheck all packages here.
-    "^python/a2ui_agent/src/a2ui/inference_formats/experimental/",
     "^python/a2ui_agent/src/a2ui/inference_formats/express/generated/",
     "^samples/",
-    "^tools/",
+    "^tools/(build_catalog|composer)/",
+    "^tools/decision_adapters/tests/",
     "^docs/",
     "^scripts/",
     "^specification/",
     "^blueprints/",
-    "^hooks\\.py$",
 ]
 
 [[tool.mypy.overrides]]

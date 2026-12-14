@@ -47,7 +47,8 @@ public final class PluralizeFunction: FunctionImplementation, @unchecked Sendabl
             "many": { "type": "string" },
             "other": { "type": "string" }
           },
-          "required": ["value", "other"]
+          "required": ["value", "other"],
+          "additionalProperties": false
         }
         """
     )
@@ -86,12 +87,7 @@ public final class PluralizeFunction: FunctionImplementation, @unchecked Sendabl
       return .string("")
     }
 
-    let numberValue: Double
-    if let val = arguments["value"]?.doubleValue {
-      numberValue = val
-    } else if let valStr = arguments["value"]?.stringValue, let parsed = Double(valStr) {
-      numberValue = parsed
-    } else {
+    guard let numberValue = arguments["value"]?.parsedFiniteNumber else {
       return .string(other)
     }
 

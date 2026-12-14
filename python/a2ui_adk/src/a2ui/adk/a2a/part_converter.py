@@ -45,6 +45,7 @@ from a2ui import constants
 from a2ui.a2a import create_a2ui_part, parse_content_to_parts
 from a2ui.core import remove_a2ui_thinking
 from a2ui.processor import A2uiRequestProcessor
+from a2ui.utils import RendererState
 
 logger = logging.getLogger(__name__)
 
@@ -67,9 +68,15 @@ class A2uiPartConverter:
         processor: The request processor for the client's catalogs.
         bypass_tool_check: If True, bypass tool validation.
         fallback_text: Optional text to fall back on if parsing fails.
+        assume_unknown_surfaces: If True, check each conversion call against a
+            fresh `RendererState(..., assume_unknown_surfaces=True)` so
+            stateless converters accept incremental updates to surfaces created
+            in earlier turns without retaining state across calls. Cannot be
+            True when `processor.state` is already set; pass
+            `assume_unknown_surfaces` to `RendererState` instead.
         filter_thinking: Whether to remove the sentences about A2UI from
-          thoughts. Turn it off for an agent whose users ask about code or
-          JSON, whose thoughts about them would be removed too.
+            thoughts. Turn it off for an agent whose users ask about code or
+            JSON, whose thoughts about them would be removed too.
     """
 
     def __init__(
@@ -78,14 +85,32 @@ class A2uiPartConverter:
         *,
         bypass_tool_check: bool = False,
         fallback_text: str | None = None,
+        assume_unknown_surfaces: bool = False,
         filter_thinking: bool = True,
     ):
+        if assume_unknown_surfaces and processor.state is not None:
+            raise ValueError(
+                "assume_unknown_surfaces cannot be True when processor already"
+                " has a RendererState bound to it; pass assume_unknown_surfaces"
+                " to RendererState instead."
+            )
         self._processor = processor
         self._bypass_tool_check = bypass_tool_check
         self._fallback_text = fallback_text
+        self._assume_unknown_surfaces = assume_unknown_surfaces
         self._filter_thinking = filter_thinking
         self._parser = processor.parser
         self._state = processor.state
+
+    def _state_for_call(self) -> RendererState | None:
+        if self._state is not None:
+            return self._state
+        if self._assume_unknown_surfaces:
+            return RendererState(
+                self._processor.active_catalogs,
+                assume_unknown_surfaces=True,
+            )
+        return None
 
     def convert(self, part: genai_types.Part) -> list[a2a_types.Part]:
         """Converts a GenAI part to A2A parts, with A2UI validation.
@@ -134,7 +159,7 @@ class A2uiPartConverter:
                         result,
                         parser=self._parser,
                         fallback_text=self._fallback_text,
-                        state=self._state,
+                        state=self._state_for_call(),
                     )
 
         # 2. Handle Tool Calls (FunctionCall) - Skip sending to client
@@ -150,7 +175,7 @@ class A2uiPartConverter:
                     text,
                     parser=self._parser,
                     fallback_text=self._fallback_text,
-                    state=self._state,
+                    state=self._state_for_call(),
                 )
 
         # 4. Thoughts, which a client may show the user, without their

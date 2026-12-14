@@ -18,9 +18,8 @@ import 'dart:math' as math;
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/v0_9/basic_catalog.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The basic catalog under its own id, with the custom components the
 /// examples name: `CustomGrid` and `CustomSlider`.
@@ -29,8 +28,7 @@ final CatalogImplementation demoCatalog = basicCatalog().copyWith(
 );
 
 final Schema _dynamicNumber = Schema.fromMap({
-  r'$ref':
-      'https://a2ui.org/specification/v0_9/common_types.json#/\$defs/DynamicNumber',
+  r'$ref': 'https://a2ui.org/specification/v0_9/common_types.json#/\$defs/DynamicNumber',
 });
 
 /// A `CustomGrid`: its `title` and `description` over its `children` in two

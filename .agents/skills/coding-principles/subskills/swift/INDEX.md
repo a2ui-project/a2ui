@@ -6,7 +6,7 @@ Use this router whenever a pull request or local change modifies Swift or SwiftU
 
 ## Evaluate Swift & SwiftUI Subskill Triggers
 
-Inspect the Swift files in `git diff main --stat` and read the subskill document below:
+Inspect the Swift files in `git diff main --stat` and read the matching documents below:
 
 ### 1. Swift Architecture, Coding Standards, Testing & Verification
 

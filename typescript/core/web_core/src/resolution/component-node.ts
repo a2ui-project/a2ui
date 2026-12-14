@@ -92,7 +92,11 @@ export interface ComponentNode<
   readonly dataPath: string;
   /** The resolved catalog entry for `type`; undefined while a placeholder. */
   readonly impl: C | undefined;
-  /** The context the resolver bound this node with; undefined while a placeholder. */
+  /**
+   * The context the resolver bound this node with; undefined while a placeholder.
+   *
+   * @deprecated Read resolved values from props; adapters get the surface from their ambient context. Removed in the next breaking release.
+   */
   readonly context: ComponentContext | undefined;
   /** Why this node is or is not resolved. */
   readonly state: NodeState;
@@ -126,7 +130,7 @@ export interface ComponentNode<
    * Child nodes serialize recursively, bindings as their snapshot values,
    * and action closures as the string `'<Action>'`.
    *
-   * @returns Serialized JSON-compatible representation.
+   * @return Serialized JSON-compatible representation.
    */
   toJSON(): Record<string, unknown>;
 }
@@ -135,7 +139,7 @@ export interface ComponentNode<
  * Narrows an unknown value to a `ComponentNode`.
  *
  * @param value The value to inspect.
- * @returns Whether the value is a `ComponentNode`.
+ * @return Whether the value is a `ComponentNode`.
  */
 export function isComponentNode(value: unknown): value is ComponentNode {
   return value instanceof MutableComponentNode;
@@ -157,6 +161,7 @@ export class MutableComponentNode<TProps extends NodeProps = NodeProps> implemen
 
   readonly dataPath: string;
   readonly impl: ComponentApi | undefined;
+  /** @deprecated Read resolved values from props; adapters get the surface from their ambient context. Removed in the next breaking release. */
   readonly context: ComponentContext | undefined;
   readonly state: NodeState;
   readonly props: Signal<TProps>;
@@ -225,7 +230,7 @@ export class MutableComponentNode<TProps extends NodeProps = NodeProps> implemen
   /**
    * Serializes the resolved tree for debugging and headless assertions.
    *
-   * @returns Serialized JSON-compatible representation.
+   * @return Serialized JSON-compatible representation.
    */
   toJSON(): Record<string, unknown> {
     if (this.isPlaceholder) {

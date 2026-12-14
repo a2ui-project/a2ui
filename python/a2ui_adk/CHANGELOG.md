@@ -1,4 +1,69 @@
-## Unreleased
+## 0.5.0
+
+<!-- release-notes: a2ui-adk 0.5.0 range python/a2ui-adk/v0.4.0..ac188cda530814754cd65fe45de01e31933431a7 -->
+
+- Add the `assume_unknown_surfaces` keyword argument to `a2a.A2uiPartConverter.__init__` and `a2a.A2uiEventConverter.__init__`. When `True`, a converter whose processor has no `RendererState` checks each conversion call or streamed response against a fresh `RendererState(..., assume_unknown_surfaces=True)`, so a stateless deployment accepts updates to surfaces created in earlier turns. Passing `True` with a processor that already has a `RendererState` raises `ValueError` at construction. With a processor provider, `A2uiEventConverter` raises it when it converts an event whose processor has a `RendererState` ([#4676](https://github.com/a2ui-project/a2ui/pull/4676)).
+- Raise the `a2ui-agent-sdk` requirement from `>0.10.0` to `>0.13.0`, the first releases with `RendererState(..., assume_unknown_surfaces=...)` ([#4676](https://github.com/a2ui-project/a2ui/pull/4676)).
+
+## 0.4.0 (2026-12-02)
+
+- `A2uiEventConverter`, `A2uiSubagentMap`, `a2ui_rpc_callback` and
+  `a2ui_rpc_interceptor` work with `a2a-sdk` 1.x as well as 0.3. The `a2a`
+  extra now needs `a2ui-a2a>0.4.0`; with `a2a-sdk` 1.x, use
+  `google-adk>=2.14.0`.
+  [#4418](https://github.com/a2ui-project/a2ui/pull/4418)
+- `A2uiSubagentMap.update_from_server_event` accepts a surface that its owner
+  creates again, as ADK's `RemoteA2aAgent` with `a2a-sdk` 1.x delivers a part
+  in both a status update and the final artifact. Creating a surface that
+  another agent owns still raises `SurfaceIdAlreadyExistsError`.
+  [#4418](https://github.com/a2ui-project/a2ui/pull/4418)
+
+## 0.3.0 (2026-11-10)
+
+- `a2ui_rpc_callback` takes `renderer_calls`, a provider of the session's
+  `RendererFunctionCalls` such as `A2uiRendererCallsStore.get`, and `catalogs`
+  becomes optional (pass one or both). The callback processes each message
+  with a `RendererToAgentMessageProcessor` whose
+  `on_renderer_function_response` is `RendererFunctionCalls.resolve`, and
+  answers the request without running the agent only when every message is
+  handled. A response to a call the session didn't make, such as one the
+  model wrote, is declined and goes to the agent. Responses that answer
+  pending calls always settle them, even in a request that goes to the agent,
+  and a malformed one fails the call it names. It needs the `a2a`
+  extra. [#3535](https://github.com/a2ui-project/a2ui/issues/3535)
+- Add `a2ui_rpc_interceptor`, an `A2aAgentExecutor` interceptor that ends a
+  task `completed` when its request held only `callAgentFunction` and
+  `rendererFunctionResponse` messages and ADK would end it `working` because
+  there was nothing to send back. Other final states are left as they are. It
+  needs the `a2a` extra.
+  [#3535](https://github.com/a2ui-project/a2ui/issues/3535)
+- Add `A2uiRendererCallsStore`, which keeps a `RendererFunctionCalls` for each
+  session. `get` returns the session's instance, creating it on first use, and
+  is the `renderer_calls` provider of `a2ui_rpc_callback`. `remove` disposes a
+  session's instance, which fails its pending calls.
+  [#3535](https://github.com/a2ui-project/a2ui/issues/3535)
+- Add `a2ui_rpc_callback`, which returns a `before_agent_callback` that
+  answers the renderer's A2UI v1.0 `callAgentFunction` messages without
+  running the agent. When the user content holds only such calls, it builds a
+  `RendererToAgentMessageProcessor` from the agent's catalogs (or from the
+  catalogs a provider returns per context, such as the session's
+  `A2uiRequestProcessor.active_catalogs`), and returns the
+  `agentFunctionResponse` replies as the agent's response, which
+  `A2aAgentExecutor` sends as A2UI parts. It reads and writes the parts with
+  ADK's own A2A part converters. Any other content, including the renderer's
+  `action`, `error` and `rendererFunctionResponse` messages, goes to the agent.
+  It needs the `a2a` extra.
+  [#3795](https://github.com/a2ui-project/a2ui/pull/3795)
+- `SendA2uiToClientToolset` removes the `callAgentFunction` and
+  `agentFunctionResponse` messages from the contents sent to the model; the
+  session's events keep them. Add `exclude_a2ui_rpc_from_prompt`, a
+  `before_model_callback` that does the same for agents without the toolset.
+  It needs the `a2a` extra.
+  [#3795](https://github.com/a2ui-project/a2ui/pull/3795)
+- Package dependencies updated to require `a2ui-agent-sdk>0.10.0` and
+  `a2ui-a2a>0.2.0` (for the `a2a` extra).
+
+## 0.2.0 (2026-11-02)
 
 - **BREAKING CHANGE**: `GenAIFileResolver` is removed, along with the
   `FileResolver` it extended in `a2ui-agent-sdk`.
@@ -74,16 +139,6 @@
   processor's whole `prompt_snippet` in the Direct JSON format, whose snippet
   lays the schemas out in one block rather than per section.
   [#3763](https://github.com/a2ui-project/a2ui/pull/3763)
-- `A2uiPartConverter`, and so `A2uiEventConverter`, removes the sentences about
-  A2UI from each thought part with `remove_a2ui_thinking` from `a2ui-core`, and
-  drops a thought with nothing else in it, since a client may show the model's
-  thoughts to the user. `A2uiEventConverter` sends a streamed thought up to its
-  last finished sentence, so a sentence split across chunks is filtered whole.
-  Pass `filter_thinking=False` to either for an agent whose users ask about code
-  or JSON. The `a2a` extra now needs the `a2ui-core` release that adds
-  `remove_a2ui_thinking`
-  ([#3576](https://github.com/a2ui-project/a2ui/issues/3576),
-  [#3874](https://github.com/a2ui-project/a2ui/pull/3874)).
 
 ## 0.1.0 (2026-10-17)
 

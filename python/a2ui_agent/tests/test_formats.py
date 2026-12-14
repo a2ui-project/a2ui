@@ -106,6 +106,23 @@ def test_schema_strategy_base_rules_hold_the_protocol_schemas(test_catalog):
     )
 
 
+@pytest.mark.parametrize(
+    "version, has_rule",
+    [(ProtocolVersion.V0_9, False), (ProtocolVersion.V1_0, True)],
+)
+def test_schema_strategy_base_rules_state_the_component_id_rule_from_v1_0(
+    version, has_rule
+):
+    # v1.0 validators require UAX #31 component IDs; earlier versions allow
+    # hyphens, so only v1.0 prompts carry the rule.
+    rules = DirectJsonFormat(
+        [BasicCatalog(version)]
+    ).prompt_generator.generate_base_rules()
+
+    assert ("Component IDs MUST be identifiers" in rules) is has_rule
+    assert rules.startswith(DEFAULT_WORKFLOW_RULES)
+
+
 def test_schema_strategy_base_rules_keep_only_the_allowed_messages(
     test_catalog,
 ):
@@ -278,13 +295,14 @@ def test_decompiler_delegation(test_catalog):
         == "<a2ui>\na = 1\nb = 2\n</a2ui>"
     )
 
-    # Verify abstract PromptGenerator generate pass
+    # A generator whose hooks render nothing renders an empty snippet.
     from a2ui.prompt import PromptGenerator
 
     class DummyPromptGenerator(PromptGenerator):
 
-        def generate(self):
-            return super().generate()
+        @property
+        def catalogs(self):
+            return []
 
     assert DummyPromptGenerator().generate() == ""
 

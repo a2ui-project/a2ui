@@ -20,14 +20,39 @@ import OrderedJSON
 import Testing
 
 /// Runs the `derive` cases of the shared `conformance/core/catalog.yaml` suite.
-///
-/// A Swift catalog has no `$id`, title, description or instructions, so the runner does not
-/// check `absentKeys`.
 struct CatalogDeriveConformanceTests {
-  /// Cases that check a catalog field the Swift catalog does not have.
-  private static let skippedCases: Set<String> = [
-    // `derive` takes no instructions, since a Swift catalog has none.
-    "test_v10_catalog_derive_sets_instructions"
+  /// Catalog document keys a Swift ``Catalog`` has no property for, so it never carries them.
+  private static let keysWithoutProperty: Set<String> = ["$id", "title", "description"]
+
+  private static let knownCaseKeys: Set<String> = [
+    "action",
+    "args",
+    "catalog",
+    "catalogPath",
+    "expect",
+    "expectError",
+  ]
+
+  private static let knownArgsKeys: Set<String> = [
+    "catalogId",
+    "components",
+    "functions",
+    "instructions",
+  ]
+
+  private static let knownExpectKeys: Set<String> = [
+    "absentKeys",
+    "catalogId",
+    "components",
+    "functions",
+    "instructions",
+    "protocolVersion",
+    "theme",
+  ]
+
+  private static let knownExpectErrorKeys: Set<String> = [
+    "category",
+    "message",
   ]
 
   private static let context = Context(
@@ -35,26 +60,31 @@ struct CatalogDeriveConformanceTests {
     remoteSchema: A2UICommonSchema.allSchemas
   )
 
-  @Test func catalogDeriveConformance() throws {
-    let rawYAML = try ConformanceTestHelper.loadYAML(filename: "core/catalog.yaml")
-    let cases = ((rawYAML as? [[String: Any]]) ?? []).filter {
-      $0["action"] as? String == "derive"
+  @Test(arguments: ConformanceTestHelper.cases("core/catalog.yaml", action: "derive"))
+  func catalogDeriveConformance(_ conformanceCase: ConformanceCase) throws {
+    try ConformanceManifest.run(conformanceCase) {
+      try runDeriveCase(conformanceCase.json, name: conformanceCase.name)
     }
-    #expect(!cases.isEmpty, "core/catalog.yaml should hold derive cases")
-
-    var executed = 0
-    for testCase in cases {
-      let name = testCase["name"] as? String ?? "<unnamed>"
-      if Self.skippedCases.contains(name) { continue }
-      try runDeriveCase(ConformanceTestHelper.toJSONValue(testCase), name: name)
-      executed += 1
-    }
-    #expect(executed > 0, "no derive case of core/catalog.yaml was executed")
   }
 
   private func runDeriveCase(_ testCase: JSONValue, name: String) throws {
+    if let obj = testCase.objectValue {
+      try ConformanceTestHelper.assertKnownKeys(
+        obj,
+        Self.knownCaseKeys,
+        "catalog.yaml derive case '\(name)'"
+      )
+    }
     let source = try sourceCatalog(of: testCase)
     let args = testCase["args"]
+    if let argsObj = args?.objectValue {
+      try ConformanceTestHelper.assertKnownKeys(
+        argsObj,
+        Self.knownArgsKeys,
+        "catalog.yaml derive args in '\(name)'",
+        allowMetadata: false
+      )
+    }
     let catalogID = try #require(args?["catalogId"]?.stringValue, "\(name): no catalogId")
     let components = try args?["components"]?.arrayValue.map { entries in
       try entries.map(componentEntry)
@@ -62,12 +92,26 @@ struct CatalogDeriveConformanceTests {
     let functions = try args?["functions"]?.arrayValue.map { entries in
       try entries.map(functionEntry)
     }
+    let instructions = args?["instructions"]?.stringValue
 
     if let expectError = testCase["expectError"] {
+      if let errObj = expectError.objectValue {
+        try ConformanceTestHelper.assertKnownKeys(
+          errObj,
+          Self.knownExpectErrorKeys,
+          "catalog.yaml derive expectError in '\(name)'",
+          allowMetadata: false
+        )
+      }
       #expect(expectError["category"]?.stringValue == "CatalogError", "\(name)")
       let message = expectError["message"]?.stringValue ?? ""
       do {
-        _ = try source.derive(id: catalogID, components: components, functions: functions)
+        _ = try source.derive(
+          id: catalogID,
+          components: components,
+          functions: functions,
+          instructions: instructions
+        )
         Issue.record("\(name): expected A2UICatalogError")
       } catch let error as A2UICatalogError {
         #expect(error.message.contains(message), "\(name): \(error.message)")
@@ -75,8 +119,21 @@ struct CatalogDeriveConformanceTests {
       return
     }
 
-    let derived = try source.derive(id: catalogID, components: components, functions: functions)
+    let derived = try source.derive(
+      id: catalogID,
+      components: components,
+      functions: functions,
+      instructions: instructions
+    )
     let expect = try #require(testCase["expect"], "\(name): no expect")
+    if let expectObj = expect.objectValue {
+      try ConformanceTestHelper.assertKnownKeys(
+        expectObj,
+        Self.knownExpectKeys,
+        "catalog.yaml derive expect in '\(name)'",
+        allowMetadata: false
+      )
+    }
     if let expectedID = expect["catalogId"]?.stringValue {
       #expect(derived.id == expectedID, "\(name)")
     }
@@ -93,6 +150,28 @@ struct CatalogDeriveConformanceTests {
     }
     if let expectedTheme = expect["theme"] {
       #expect(derived.themeSchema == (try schema(expectedTheme)), "\(name)")
+    }
+    if let expectedInstructions = expect["instructions"] {
+      let instructions = try #require(expectedInstructions.stringValue, "\(name): bad instructions")
+      #expect(derived.instructions == instructions, "\(name)")
+    }
+    if let absentKeys = expect["absentKeys"] {
+      let keys = try #require(absentKeys.arrayValue, "\(name): bad absentKeys")
+      for key in keys {
+        try checkAbsent(try #require(key.stringValue, "\(name): bad absentKeys"), in: derived)
+      }
+    }
+  }
+
+  /// Checks that `catalog` does not carry the catalog document key `key`.
+  private func checkAbsent(_ key: String, in catalog: AnyCatalog) throws {
+    switch key {
+    case "instructions":
+      #expect(catalog.instructions == nil, "expected no instructions")
+    case _ where Self.keysWithoutProperty.contains(key):
+      break
+    default:
+      throw UnknownConformanceKeyError("catalog.yaml derive absentKeys has unknown key '\(key)'")
     }
   }
 
@@ -135,7 +214,8 @@ struct CatalogDeriveConformanceTests {
       protocolVersion: document["protocolVersion"]?.stringValue,
       components: components,
       functions: functions,
-      themeSchema: try document["theme"].map(schema)
+      themeSchema: try document["theme"].map(schema),
+      instructions: document["instructions"]?.stringValue
     )
   }
 

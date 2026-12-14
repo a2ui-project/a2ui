@@ -2,7 +2,6 @@
 feature_name: agent_renderer_app
 module_blueprints:
   - a2ui_agent
-  - a2ui_core
 dependencies: []
 date_added: 2026-10-28
 ---
@@ -19,9 +18,7 @@ The feature is optional. An SDK implements it only if it has both an agent and a
 
 ### **1. The processor's catalogs and a validation config for one call (core)**
 
-- `MessageProcessor.catalogs` holds the catalogs the processor was created with, in priority order. Changing what it returns does not change the processor.
-- `ExecutionContext`, the options of one `processMessages` or `processMessagesAsync` call, takes a `validationConfig`. It replaces the processor's own config for that call. The rules it leaves out default to the strict ones, as for `MessageProcessorOptions.validationConfig`.
-- The processor's own config is in effect again for the next call that passes none.
+The feature relies on `MessageProcessor.catalogs` and `ExecutionContext.validationConfig`, which every core SDK provides ([`a2ui_core.blueprint.md`](../modules/a2ui_core.blueprint.md#catalogs-and-a-validation-config-for-one-call)).
 
 ### **2. A renderer state on the renderer's processor (agent)**
 
@@ -43,27 +40,7 @@ The feature is optional. An SDK implements it only if it has both an agent and a
 
 ### **Core: `MessageProcessor.catalogs` and `ExecutionContext`**
 
-```typescript
-class MessageProcessor<T extends ComponentApi> {
-  /** The catalogs the processor was created with, in priority order. */
-  readonly catalogs: Catalog<T>[];
-}
-
-/** Options for one call of 'processMessages' or 'processMessagesAsync'. */
-export interface ExecutionContext {
-  /** Whether the call runs in an active user gesture. */
-  isUserActivated?: boolean;
-  /**
-   * The validation rules for this call, in place of the processor's own. The rules it
-   * leaves out default to the strict ones, as for 'MessageProcessorOptions.validationConfig'.
-   */
-  validationConfig?: ValidationConfig;
-}
-```
-
-A renderer may be created with strict rules or with none, and neither suits messages that arrive one at a time while a response streams. A validation config passed for one call lets the agent check its outbound messages against the renderer's processor by the agent's rules.
-
-An SDK whose processor takes its per-call options as named parameters, rather than as an `ExecutionContext` object, takes `validationConfig` as one of them.
+A renderer may be created with strict rules or with none, and neither suits messages that arrive one at a time while a response streams. A validation config passed for one call lets the agent check its outbound messages against the renderer's processor by the agent's rules. The core module defines both APIs.
 
 ### **Agent: `RendererState.of`**
 
@@ -135,15 +112,13 @@ class StreamedAnswer:
 ## **Test Cases & Conformance**
 
 - `conformance/agent/streamed_answer.yaml`: reading a streamed answer into a renderer's processor.
-- `conformance/core/message_processor_v1_0.yaml`: the `test_v10_call_validation_config_*` cases, whose steps pass a `validationConfig` for one call.
 
-An SDK that does not implement the feature has no runner for `streamed_answer.yaml` and skips the `test_v10_call_validation_config_*` cases, naming this blueprint.
+An SDK that does not implement the feature has no runner for `streamed_answer.yaml`, naming this blueprint. The per-call `validationConfig` API is covered by the `test_v10_call_validation_config_*` cases in `conformance/core/message_processor_v1_0.yaml`, which every core SDK runs; `MessageProcessor.catalogs` is covered by each core SDK's unit tests.
 
 ---
 
 ## **Implementation Steps**
 
-1. Core: expose `MessageProcessor.catalogs`, add `validationConfig` to the per-call options of `processMessages` and `processMessagesAsync`, and run the `test_v10_call_validation_config_*` cases.
-2. Agent: add `RendererState.of`, and hold `callRendererFunction` messages until the outermost `apply` or transaction succeeds.
-3. Agent: add `StreamedAnswer` on top of `RendererState.of`, and run `streamed_answer.yaml`.
-4. Add `agent_renderer_app` to `implemented_features` in the codebase blueprints of the core and the agent, pinned to the latest commit of this blueprint.
+1. Agent: add `RendererState.of`, and hold `callRendererFunction` messages until the outermost `apply` or transaction succeeds.
+2. Agent: add `StreamedAnswer` on top of `RendererState.of`, and run `streamed_answer.yaml`.
+3. Add `agent_renderer_app` to `implemented_features` in the codebase blueprint of the agent, pinned to the latest commit of this blueprint.

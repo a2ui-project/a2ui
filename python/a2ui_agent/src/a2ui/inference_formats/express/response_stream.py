@@ -102,6 +102,15 @@ def scan_express_block(content: str, start: int = 0) -> tuple[int | None, int]:
     return close_start, readable_end
 
 
+def _is_raw_string_start(source: str, i: int, n: int) -> bool:
+    return (
+        source[i] in ("r", "R")
+        and i + 1 < n
+        and source[i + 1] == '"'
+        and (i == 0 or not f"_{source[i - 1]}".isidentifier())
+    )
+
+
 def _scan_express_block_from(
     content: str, start: int = 0
 ) -> tuple[int | None, int, int]:
@@ -120,17 +129,19 @@ def _scan_express_block_from(
             if hit is not None:
                 return hit[0], hit[1], i
         i += 1
-    resume_pos = n - 1 if n > 0 and content[n - 1] in ("r", "R", "/", "-") else n
+    trailing_raw_prefix = (
+        n > 0
+        and content[n - 1] in ("r", "R")
+        and (n < 2 or not f"_{content[n - 2]}".isidentifier())
+    )
+    resume_pos = (
+        n - 1 if trailing_raw_prefix or (n > 0 and content[n - 1] in ("/", "-")) else n
+    )
     return None, n, resume_pos
 
 
 def _skip_block_literal_or_comment(content: str, i: int, n: int) -> tuple[int, bool]:
-    if (
-        content[i] in ("r", "R")
-        and i + 1 < n
-        and content[i + 1] == '"'
-        and (i == 0 or not (content[i - 1].isalnum() or content[i - 1] == "_"))
-    ):
+    if _is_raw_string_start(content, i, n):
         end = _skip_string_literal(content, i + 1, n, raw=True)
         return (end, True) if end is not None else (n, False)
     if content[i] == '"':
@@ -235,7 +246,7 @@ def split_complete_statements(
 
 def _step_string_or_comment(source: str, i: int, n: int) -> tuple[int, bool]:
     """Advances past a string literal or comment starting at `i`, if any."""
-    if source[i] in ("r", "R") and i + 1 < n and source[i + 1] == '"':
+    if _is_raw_string_start(source, i, n):
         end = _scan_double_quoted(source, i + 1, n, raw=True)
         if end is None or (end == n and end - (i + 1) == 2):
             return n, False
@@ -392,7 +403,7 @@ def _scan_fragment_for_unclosed_string(
 def _try_scan_fragment_string(
     fragment: str, i: int, n: int, st: _FragmentScanState
 ) -> tuple[int, tuple[int, str, bool, list[str], list[_OpenCallFrame]] | None] | None:
-    is_raw = fragment[i] in ("r", "R") and i + 1 < n and fragment[i + 1] == '"'
+    is_raw = _is_raw_string_start(fragment, i, n)
     if not is_raw and fragment[i] != '"':
         return None
     quote_pos = i + 1 if is_raw else i
@@ -468,7 +479,9 @@ def _is_progressive_slot(
             if frame.kwarg_name is not None:
                 return frame.kwarg_name in progressive_keys
             props = [
-                p for p in helper.get_component_properties(frame.name) if p != "checks"
+                p
+                for p in helper.get_component_properties(frame.name)
+                if p not in ("checks", "@checks")
             ]
             if frame.arg_index < len(props):
                 return props[frame.arg_index] in progressive_keys

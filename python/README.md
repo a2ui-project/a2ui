@@ -1,5 +1,9 @@
 # Python SDKs
 
+## Documentation
+
+- [A2A Agent Development Guide](a2ui_agent/agent_development.md): Building AI agents with `a2ui-agent-sdk`.
+
 ## Detect non-released changes
 
 To check if there are new changes after [last release](https://pypi.org/project/a2ui-agent-sdk/#history), run the command from any directory:

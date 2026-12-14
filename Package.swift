@@ -53,8 +53,13 @@ let package = Package(
   ],
   targets: [
     // ── Build Tools & Plugins ──
+    .target(
+      name: "A2UISchemaGeneratorCore",
+      path: "swift/core/Tools/A2UISchemaGeneratorCore"
+    ),
     .executableTarget(
       name: "A2UISchemaGenerator",
+      dependencies: ["A2UISchemaGeneratorCore"],
       path: "swift/core/Tools/A2UISchemaGenerator"
     ),
     .plugin(
@@ -108,10 +113,18 @@ let package = Package(
         "BasicCatalog",
         .product(name: "OrderedJSON", package: "swift-json-schema"),
       ],
-      path: "swift/swiftui/Sources/BasicCatalog"
+      path: "swift/swiftui/Sources/BasicCatalog",
+      linkerSettings: [
+        .linkedFramework("AVKit")
+      ]
     ),
 
     // ── Tests ──
+    .testTarget(
+      name: "A2UISchemaGeneratorTests",
+      dependencies: ["A2UISchemaGeneratorCore"],
+      path: "swift/core/Tests/A2UISchemaGeneratorTests"
+    ),
     .testTarget(
       name: "A2UIJSONTests",
       dependencies: ["A2UIJSON"],

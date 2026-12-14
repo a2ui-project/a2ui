@@ -84,8 +84,8 @@
 
 - name: test_ends_a_sentence_after_closing_emphasis
   action: remove_a2ui_thinking
-  input: "**Planning the visit.** I add the JSON. She said \"it's late.\" Then the catalog."
-  expect: "**Planning the visit.** She said \"it's late.\""
+  input: '**Planning the visit.** I add the JSON. She said "it''s late." Then the catalog.'
+  expect: '**Planning the visit.** She said "it''s late."'
 
 - name: test_removes_a_fenced_code_block_whole
   action: remove_a2ui_thinking

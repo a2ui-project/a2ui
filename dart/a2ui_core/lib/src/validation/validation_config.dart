@@ -45,7 +45,7 @@ class ValidationConfig {
   ///
   /// v0.9 has no way to remove a component, so a placeholder swapped out by
   /// re-sending its parent with new children stays on the surface with nothing
-  /// pointing at it. The basic catalog's `31_incremental-dashboard` example
+  /// pointing at it. The basic catalog's `incremental-dashboard` example
   /// does exactly that.
   final bool allowOrphanComponents;
 
@@ -71,7 +71,10 @@ class ValidationConfig {
   /// whichever version it defaults to.
   ///
   /// `MessageProcessor` throws `A2uiValidationError` on construction when this
-  /// and its `defaultVersion` are both set and differ.
+  /// and its `defaultVersion` are both set and differ. A config passed to one
+  /// call is not checked that way: there it only sets the `version` of the
+  /// error messages reported for a payload that states no known version, and
+  /// only when the processor has no `defaultVersion`.
   final A2uiProtocolVersion? targetVersion;
 
   /// The message names a payload may contain, such as `createSurface` or

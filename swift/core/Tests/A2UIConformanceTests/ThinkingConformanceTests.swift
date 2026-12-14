@@ -18,20 +18,29 @@ import Testing
 /// Runs the shared `conformance/core/thinking.yaml` suite against
 /// `removeA2UIThinking`.
 struct ThinkingConformanceTests {
-  @Test func thinkingConformance() throws {
-    let rawYAML = try ConformanceTestHelper.loadYAML(filename: "core/thinking.yaml")
-    let cases = (rawYAML as? [[String: Any]]) ?? []
-    #expect(!cases.isEmpty, "core/thinking.yaml should hold test cases")
+  private static let knownCaseKeys: Set<String> = [
+    "action",
+    "expect",
+    "input",
+  ]
 
-    for testCase in cases {
-      let name = testCase["name"] as? String ?? "unnamed case"
-      #expect(testCase["action"] as? String == "remove_a2ui_thinking", "\(name)")
-      guard let input = testCase["input"] as? String,
-        let expected = testCase["expect"] as? String
-      else {
-        Issue.record("\(name): missing input or expect")
-        continue
-      }
+  @Test(
+    arguments: ConformanceTestHelper.cases(
+      "core/thinking.yaml",
+      action: "remove_a2ui_thinking"
+    )
+  )
+  func thinkingConformance(_ conformanceCase: ConformanceCase) throws {
+    try ConformanceManifest.run(conformanceCase) {
+      let testCase = conformanceCase.rawDictionary
+      let name = conformanceCase.name
+      try ConformanceTestHelper.assertKnownKeys(
+        testCase,
+        Self.knownCaseKeys,
+        "thinking.yaml case '\(name)'"
+      )
+      let input = try #require(testCase["input"] as? String, "\(name): missing input")
+      let expected = try #require(testCase["expect"] as? String, "\(name): missing expect")
       #expect(removeA2UIThinking(input) == expected, "\(name)")
     }
   }

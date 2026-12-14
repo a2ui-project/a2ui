@@ -32,10 +32,13 @@ from a2ui.inference_formats._shared import (
     CatalogSchemaHelper,
     build_catalog_helpers,
     catalogs_defining,
+    combinator_subschemas,
+    common_def_name,
     normalize_prompt_example_messages,
     surface_catalog_id,
 )
 from a2ui.prompt import PromptGenerator
+from a2ui.utils.agent_callable import agent_callable_functions
 
 # Envelope keys of the messages a JSON example may hold to be decompiled.
 _EXAMPLE_MESSAGE_KEYS = (
@@ -65,7 +68,7 @@ _EVENT_RULE_PRE_V1_0 = (
 
 _EXPRESS_RULES_PREFIX = r'''# A2UI Express DSL Output Contract
 
-You must output the user interface using A2UI Express.
+When your response includes a user interface, output it using A2UI Express. You may include conversational text around A2UI Express blocks, or reply in plain text when no user interface is needed.
 
 IMPORTANT: You MUST always surround the entire A2UI Express block with the literal sentinel tags `<a2ui>` and `</a2ui>` (always include both the opening and closing tags; do NOT wrap the tags in backticks or replace the opening tag with a markdown code fence such as ```a2ui).
 
@@ -77,7 +80,7 @@ The host compiler will compile your A2UI Express output into the correct JSON en
    header = ComponentA(prop1="val1")
    root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
 
-   Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported.
+   Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported. Use `_` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass `null` as a placeholder.
 
    Variable names MUST start with a letter or underscore, and only contain letters, digits, and underscores.
 
@@ -86,6 +89,10 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 3. Primitives:
    - Strings: Quoted with `"` or `"""`. Support for `\n`, `\t`, `\\`, and `\"` escapes.
      Raw Strings: Prefaced by `r` (e.g., `r"..."` or `r"""..."""`), with no escape processing.
+     For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain `"""` or end with `"` (use a standard `"""..."""` string with `\"` and `\\` escapes instead):
+     snippet = ComponentA(r"""if (ok) {
+       log("saved\n");
+     }""")
    - Numbers: write as integers or decimals, e.g., 42
    - Booleans: write true or false
    - Null values: write null
@@ -99,7 +106,7 @@ The host compiler will compile your A2UI Express output into the correct JSON en
    Prefix relative list scopes with '$', e.g., $firstName.
    A lone '$' represents an empty relative path which resolves to the root of the current context (e.g. inside a template, representing the entire item itself).
 
-7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits").'''
+7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use `_` to skip optional positional arguments before the message (never pass `null`).'''
 
 _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly using catalog signatures, for example myFunction("value").
 
@@ -117,9 +124,32 @@ _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly 
 
 14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.
 
-15. Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:
+15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:
     surface("dashboard-surface-1")
-    root = ComponentA(...)"""
+    root = ComponentA(...)
+    # Update an existing surface:
+    surface("dashboard-surface-1", update=true)
+    root = ..."""
+
+_CREATE_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId)` to target a surface."
+    " A scope that defines `root` creates a new surface:\n"
+    'surface("dashboard-surface-1")\n'
+    "root = ComponentA(...)"
+)
+
+_UPDATE_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId, update=true)` to update an"
+    " existing surface (including `root`), or `surface(surfaceId)` when"
+    " updating components without defining `root`:\n"
+    'surface("dashboard-surface-1", update=true)'
+)
+
+_DATA_SURFACE_RULE = (
+    "Surface targeting: Output `surface(surfaceId)` to specify or target a"
+    " user interface surface:\n"
+    'surface("dashboard-surface-1")'
+)
 
 EXPRESS_RULES = (
     f"{_EXPRESS_RULES_PREFIX}\n\n{_EVENT_RULE_V1_0}\n\n{_EXPRESS_RULES_SUFFIX}"
@@ -225,60 +255,417 @@ def _multi_catalog_rules(helpers: Mapping[str, CatalogSchemaHelper]) -> str:
     return "\n".join(rules)
 
 
-def _schema_allows_databinding(prop_schema: Any) -> bool:
+def _is_object_or_ref_schema(sub: Any) -> bool:
+    """Returns whether `sub` is a schema declaring an object, `$ref`, or combinator."""
+    if not isinstance(sub, dict):
+        return False
+    return (
+        "$ref" in sub
+        or sub.get("type") == "object"
+        or isinstance(sub.get("properties"), dict)
+        or any(k in sub for k in ("allOf", "oneOf", "anyOf"))
+    )
+
+
+def _is_direct_binding_prop_schema(
+    prop_schema: dict[str, Any], path_key: str = "@path"
+) -> bool:
+    """Returns whether `prop_schema` directly declares a dynamic or data-binding shape."""
+    ref = prop_schema.get("$ref")
+    if isinstance(ref, str) and (
+        "DataBinding" in ref or "Dynamic" in ref or "ChildList" in ref
+    ):
+        return True
+    if prop_schema.get("type") not in (None, "object"):
+        return False
+    props = prop_schema.get("properties")
+    reqs = prop_schema.get("required")
+    if not isinstance(props, dict) or not isinstance(reqs, list):
+        return False
+    keys = set(props)
+    if keys == {path_key} and path_key in reqs:
+        return True
+    return keys == {"componentId", "path"} and {"componentId", "path"} <= set(reqs)
+
+
+def _schema_allows_databinding(
+    prop_schema: Any,
+    path_key: str = "@path",
+    visited: set[int] | None = None,
+) -> bool:
     """Helper to check if a JSON schema allows data binding (DynamicString/DataBinding, etc)."""
     if not isinstance(prop_schema, dict):
         return False
-    if "$ref" in prop_schema:
-        ref = prop_schema["$ref"]
-        if "DataBinding" in ref or "Dynamic" in ref or "ChildList" in ref:
-            return True
-    if "oneOf" in prop_schema or "anyOf" in prop_schema or "allOf" in prop_schema:
-        subs = (
-            prop_schema.get("oneOf", [])
-            + prop_schema.get("anyOf", [])
-            + prop_schema.get("allOf", [])
-        )
-        for sub in subs:
-            if _schema_allows_databinding(sub):
-                return True
-    return False
+    if visited is None:
+        visited = set()
+    obj_id = id(prop_schema)
+    if obj_id in visited:
+        return False
+    visited.add(obj_id)
+    if _is_direct_binding_prop_schema(prop_schema, path_key):
+        return True
+    return any(
+        _schema_allows_databinding(sub, path_key, visited)
+        for sub in combinator_subschemas(prop_schema)
+    )
 
 
-def _get_schema_enum(prop_schema: Any) -> list[str] | None:
+def _get_schema_enum(
+    prop_schema: Any, visited: set[int] | None = None
+) -> list[str] | None:
     """Helper to recursively find enum definitions inside a JSON schema."""
     if not isinstance(prop_schema, dict):
         return None
-    if "enum" in prop_schema:
+    if visited is None:
+        visited = set()
+    obj_id = id(prop_schema)
+    if obj_id in visited:
+        return None
+    visited.add(obj_id)
+    if isinstance(prop_schema.get("enum"), list):
         return [str(x) for x in prop_schema["enum"]]
-    if "oneOf" in prop_schema or "anyOf" in prop_schema:
-        subs = prop_schema.get("oneOf", []) + prop_schema.get("anyOf", [])
-        for sub in subs:
-            enum_val = _get_schema_enum(sub)
-            if enum_val:
-                return enum_val
+    for sub in combinator_subschemas(prop_schema):
+        enum_val = _get_schema_enum(sub, visited)
+        if enum_val:
+            return enum_val
     return None
 
 
+def _has_wire_envelope_properties(
+    s: dict[str, Any], path_key: str = "@path", call_key: str = "@call"
+) -> bool:
+    """Returns whether `s['properties']` has the shape of a protocol wire envelope."""
+    props = s.get("properties")
+    reqs = s.get("required")
+    if not isinstance(props, dict) or not isinstance(reqs, list):
+        return False
+    keys = set(props)
+    req_set = set(reqs)
+    if keys == {path_key} and path_key in req_set:
+        return True
+    if keys == {"componentId", "path"} and {"componentId", "path"} <= req_set:
+        return True
+    if call_key == "@call":
+        if "@call" in keys and "@call" in req_set:
+            return True
+    elif "call" in keys and bool(keys & {"args", "returnType"}) and "call" in req_set:
+        return True
+    if keys in ({"event"}, {"functionCall"}):
+        key = next(iter(keys))
+        return key in req_set and _is_object_or_ref_schema(props[key])
+    return False
+
+
+def _is_protocol_wire_envelope(
+    s: dict[str, Any],
+    path_key: str = "@path",
+    call_key: str = "@call",
+    visited: set[int] | None = None,
+) -> bool:
+    """Returns whether an object schema is an A2UI protocol wire envelope."""
+    if not isinstance(s, dict):
+        return False
+    if common_def_name(s.get("$ref")) is not None:
+        return True
+    if visited is None:
+        visited = set()
+    obj_id = id(s)
+    if obj_id in visited:
+        return False
+    visited.add(obj_id)
+    all_of = s.get("allOf")
+    if isinstance(all_of, list) and any(
+        isinstance(sub, dict)
+        and _is_protocol_wire_envelope(sub, path_key, call_key, visited)
+        for sub in all_of
+    ):
+        return True
+    return _has_wire_envelope_properties(s, path_key, call_key)
+
+
+def _merge_all_of_properties(
+    s: dict[str, Any],
+    visited: set[int],
+    path_key: str = "@path",
+    call_key: str = "@call",
+) -> dict[str, Any] | None:
+    """Merges object properties across an `allOf` schema and its own `properties`."""
+    all_of = s.get("allOf")
+    if not isinstance(all_of, list):
+        return None
+    merged_props: dict[str, Any] = {}
+    for sub in all_of:
+        sub_props = _resolve_object_properties(sub, path_key, call_key, visited)
+        if sub_props:
+            merged_props.update(sub_props)
+    own_props = s.get("properties")
+    if isinstance(own_props, dict):
+        merged_props.update(own_props)
+    return merged_props if merged_props else None
+
+
+def _resolve_object_properties(
+    schema: Any,
+    path_key: str = "@path",
+    call_key: str = "@call",
+    visited: set[int] | None = None,
+) -> dict[str, Any] | None:
+    """Resolves the property map of an object schema, including combinators."""
+    if not isinstance(schema, dict):
+        return None
+    if visited is None:
+        visited = set()
+    obj_id = id(schema)
+    if obj_id in visited:
+        return None
+    visited.add(obj_id)
+    try:
+        if _is_protocol_wire_envelope(schema, path_key, call_key):
+            return None
+        merged = _merge_all_of_properties(schema, visited, path_key, call_key)
+        if merged is not None:
+            return merged
+        props = schema.get("properties")
+        if schema.get("type") in ("object", None) and isinstance(props, dict) and props:
+            return props
+        for sub in combinator_subschemas(schema, ("oneOf", "anyOf")):
+            resolved = _resolve_object_properties(sub, path_key, call_key, visited)
+            if resolved:
+                return resolved
+        return None
+    finally:
+        visited.remove(obj_id)
+
+
+def _direct_structured_property(
+    schema: dict[str, Any],
+    path_key: str = "@path",
+    call_key: str = "@call",
+) -> tuple[Literal["object", "array"], dict[str, Any]] | None:
+    """Resolves a direct object or array-of-objects structured property."""
+    props = schema.get("properties")
+    if schema.get("type") in ("object", None) and isinstance(props, dict) and props:
+        return ("object", props)
+    if schema.get("type") == "array" and isinstance(schema.get("items"), dict):
+        item_props = _resolve_object_properties(schema["items"], path_key, call_key)
+        if item_props:
+            return ("array", item_props)
+    return None
+
+
+def _resolve_structured_property(
+    schema: Any,
+    path_key: str = "@path",
+    call_key: str = "@call",
+    visited: set[int] | None = None,
+) -> tuple[Literal["object", "array"], dict[str, Any]] | None:
+    """Resolves whether a property schema represents a map or list of maps."""
+    if not isinstance(schema, dict):
+        return None
+    if visited is None:
+        visited = set()
+    obj_id = id(schema)
+    if obj_id in visited or _is_protocol_wire_envelope(schema, path_key, call_key):
+        return None
+    if isinstance(schema.get("allOf"), list):
+        obj_props = _resolve_object_properties(schema, path_key, call_key)
+        if obj_props:
+            return ("object", obj_props)
+    visited.add(obj_id)
+    try:
+        direct = _direct_structured_property(schema, path_key, call_key)
+        if direct is not None:
+            return direct
+        for sub in combinator_subschemas(schema):
+            resolved = _resolve_structured_property(sub, path_key, call_key, visited)
+            if resolved:
+                return resolved
+        return None
+    finally:
+        visited.remove(obj_id)
+
+
+def _format_component_arg_label(
+    prop_name: str,
+    is_required: bool,
+    p_schema: dict[str, Any] | None,
+    path_key: str = "@path",
+) -> str:
+    """Formats one component signature argument with optionality and static/ID suffix."""
+    arg_label = f"{prop_name}{'' if is_required else '?'}"
+    ref = p_schema.get("$ref") if isinstance(p_schema, dict) else None
+    if isinstance(ref, str) and "ComponentId" in ref:
+        return f"{arg_label} (component ID)"
+    if not _schema_allows_databinding(p_schema, path_key):
+        return f"{arg_label} (static)"
+    return arg_label
+
+
+def _format_sub_key_lines(properties: Mapping[str, Any]) -> str:
+    """Formats nested map keys and their descriptions as bullet lines."""
+    lines: list[str] = []
+    for sub_k, sub_v in properties.items():
+        desc = sub_v.get("description", "") if isinstance(sub_v, Mapping) else ""
+        desc_suffix = f" - {desc}" if desc else ""
+        lines.append(f"    * {sub_k}{desc_suffix}")
+    return "\n".join(lines)
+
+
+def _append_structured_keys(
+    prop_name: str,
+    detail: str | None,
+    structured: tuple[Literal["object", "array"], dict[str, Any]],
+) -> str:
+    """Appends nested map or list-of-maps key descriptions to a property detail line."""
+    kind, sub_props = structured
+    sub_keys = _format_sub_key_lines(sub_props)
+    if kind == "object":
+        return (
+            f"{detail}\n    Map keys:\n{sub_keys}"
+            if detail
+            else f"  - {prop_name}: Map with keys:\n{sub_keys}"
+        )
+    return (
+        f"{detail}\n    List of maps keys:\n{sub_keys}"
+        if detail
+        else f"  - {prop_name}: List of maps with keys:\n{sub_keys}"
+    )
+
+
+def _format_component_property_detail(
+    prop_name: str,
+    p_schema: dict[str, Any] | None,
+    path_key: str = "@path",
+    call_key: str = "@call",
+) -> str | None:
+    """Formats the bullet detail line (and nested map keys) for a component property."""
+    if not isinstance(p_schema, dict):
+        return None
+    p_desc = p_schema.get("description")
+    enum_vals = _get_schema_enum(p_schema)
+    line_parts: list[str] = []
+    if p_desc:
+        line_parts.append(str(p_desc))
+    if enum_vals:
+        enum_vals_str = ", ".join(f"'{v}'" for v in enum_vals)
+        line_parts.append(f"Must be one of: {enum_vals_str}")
+    detail = f"  - {prop_name}: {' '.join(line_parts)}" if line_parts else None
+
+    if not enum_vals:
+        structured = _resolve_structured_property(p_schema, path_key, call_key)
+        if structured is not None:
+            return _append_structured_keys(prop_name, detail, structured)
+    return detail
+
+
+_COMMON_PROPERTIES_INTRO = (
+    "Properties shared across components (listed in component signatures"
+    " below when supported; component-specific notes override these):"
+)
+
+_ComponentSignatureEntry = tuple[
+    str, str | None, list[str], list[tuple[str, str]], frozenset[str]
+]
+
+
+def _common_component_property_details(
+    comp_entries: Sequence[_ComponentSignatureEntry],
+) -> dict[str, str]:
+    """Returns property details shared by a strict majority of components.
+
+    When a catalog has at least two components, any `(prop_name, detail)` pair
+    emitted by strictly more than half of the components is promoted to the
+    Common Component Properties section, unless another component declares
+    `prop_name` without a detail (which would otherwise falsely inherit the
+    common note). Because each component emits at most one detail per property
+    name, at most one detail can reach strict majority for any property name.
+    """
+    total = len(comp_entries)
+    if total < 2:
+        return {}
+    counts: dict[tuple[str, str], int] = {}
+    undocumented_props: set[str] = set()
+    for _, _, _, prop_details, undocumented in comp_entries:
+        undocumented_props.update(undocumented)
+        for prop_name, detail in prop_details:
+            key = (prop_name, detail)
+            counts[key] = counts.get(key, 0) + 1
+    return {
+        prop_name: detail
+        for (prop_name, detail), count in sorted(counts.items())
+        if count * 2 > total and prop_name not in undocumented_props
+    }
+
+
+def _renderer_call_rule(callable_fns: Sequence[str]) -> str:
+    """Formats the Express grammar rule for standalone renderer function calls."""
+    formatted = ", ".join(f"`{name}`" for name in callable_fns)
+    return (
+        "To have the renderer run a function right away, output the call as a"
+        " standalone command (no variable assignment):\n"
+        f"{callable_fns[0]}(...)\n"
+        f"Only these functions can be called this way: {formatted}."
+    )
+
+
+def _strip_rule_prefix(rule: str) -> str:
+    match = re.match(r"^(\d+\. )", rule)
+    if not match:
+        return rule
+    prefix_len = len(match.group(1))
+    return re.sub(rf"\n {{{prefix_len}}}", "\n", rule[prefix_len:])
+
+
+def _renumber_rules(text: str) -> str:
+    """Renumbers all numbered rule paragraphs sequentially starting from 1."""
+    rule_index = 0
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal rule_index
+        rule_index += 1
+        old_prefix = match.group(1)
+        body = match.group(2)
+        new_prefix = f"{rule_index}. "
+        if len(old_prefix) != len(new_prefix):
+            body = re.sub(
+                rf"\n {{{len(old_prefix)}}}",
+                "\n" + (" " * len(new_prefix)),
+                body,
+            )
+        return f"{new_prefix}{body}"
+
+    return re.sub(
+        r"(?<=\n\n)(\d+\. )([^\n]*(?:\n(?!\n)[^\n]*)*)",
+        _replace,
+        text,
+    )
+
+
 def _filter_express_rules(
-    allowed_messages: Sequence[str], *, rules_source: str = EXPRESS_RULES
+    allowed_messages: Sequence[str] | None,
+    callable_fns: Sequence[str] = (),
+    *,
+    rules_source: str = EXPRESS_RULES,
 ) -> str:
     """Filters Express rules to only the rules for the allowed message types."""
     rules_source = rules_source.replace("\r\n", "\n")
-    allowed = set(allowed_messages)
-    creates = "createSurface" in allowed or "CreateSurfaceMessage" in allowed
-    components = (
-        creates or "updateComponents" in allowed or "UpdateComponentsMessage" in allowed
-    )
-    data = "updateDataModel" in allowed or "UpdateDataModelMessage" in allowed
-    delete = "deleteSurface" in allowed or "DeleteSurfaceMessage" in allowed
+    if allowed_messages is None:
+        creates = updates = components = data = delete = call_renderer = True
+    else:
+        allowed = set(allowed_messages)
+        creates = "createSurface" in allowed or "CreateSurfaceMessage" in allowed
+        updates = "updateComponents" in allowed or "UpdateComponentsMessage" in allowed
+        components = creates or updates
+        data = "updateDataModel" in allowed or "UpdateDataModelMessage" in allowed
+        delete = "deleteSurface" in allowed or "DeleteSurfaceMessage" in allowed
+        call_renderer = (
+            "callRendererFunction" in allowed
+            or "CallRendererFunctionMessage" in allowed
+        )
 
     contract, _, rules_block = rules_source.partition("## Grammar Rules\n\n")
     raw_rules = re.split(r"\n\n(?=\d+\. )", rules_block.strip())
-    rule_bodies = [
-        re.sub(r"^\d+\. ", "", r).replace("\n   ", "\n").replace("\n    ", "\n ")
-        for r in raw_rules
-    ]
+    rule_bodies = [_strip_rule_prefix(r) for r in raw_rules]
     # rule_bodies indices (0-based, matching rules 1..15):
     # 0: components, 1: root, 2..5: values, 6..8: calls, 9: dataModel,
     # 10: template, 11: deleteSurface, 12..13: arguments, 14: surface
@@ -296,13 +683,18 @@ def _filter_express_rules(
         selected.append(rule_bodies[10])
     if delete:
         selected.append(rule_bodies[11])
+    if call_renderer and callable_fns:
+        selected.append(_renderer_call_rule(callable_fns))
     if components:
         selected.extend(rule_bodies[12:14])
-    if components or data:
-        surface_rule = rule_bodies[14]
-        if not creates:
-            surface_rule = "\n".join(surface_rule.splitlines()[:-1])
-        selected.append(surface_rule)
+    if creates and updates:
+        selected.append(rule_bodies[14])
+    elif creates:
+        selected.append(_CREATE_SURFACE_RULE)
+    elif updates:
+        selected.append(_UPDATE_SURFACE_RULE)
+    elif data:
+        selected.append(_DATA_SURFACE_RULE)
 
     out = [f"{contract}## Grammar Rules"]
     for idx, body in enumerate(selected, start=1):
@@ -340,8 +732,8 @@ class ExpressPromptGenerator(PromptGenerator):
             list(allowed_messages) if allowed_messages is not None else None
         )
         self._version = version or catalogs_protocol_version(checked)
-        self._helpers = build_catalog_helpers(self._catalogs)
-        self._decompiler = ExpressDecompiler(self._catalogs)
+        self._helpers = build_catalog_helpers(self._catalogs, self._version)
+        self._decompiler = ExpressDecompiler(self._catalogs, version=self._version)
 
     @property
     def catalogs(self) -> list[CatalogApi]:
@@ -358,6 +750,11 @@ class ExpressPromptGenerator(PromptGenerator):
         effective_allowed = (
             allowed_messages if allowed_messages is not None else self._allowed_messages
         )
+        callable_fns = (
+            agent_callable_functions(self.catalogs)
+            if is_at_least_version(self._version, ProtocolVersion.V1_0)
+            else []
+        )
         source_rules = (
             EXPRESS_RULES
             if is_at_least_version(self._version, ProtocolVersion.V1_0)
@@ -365,30 +762,56 @@ class ExpressPromptGenerator(PromptGenerator):
         ).replace("\r\n", "\n")
         base = (
             source_rules
-            if effective_allowed is None
-            else _filter_express_rules(effective_allowed, rules_source=source_rules)
+            if effective_allowed is None and not callable_fns
+            else _filter_express_rules(
+                effective_allowed, callable_fns, rules_source=source_rules
+            )
         )
         root_component = _example_root_component(self.catalogs)
         if root_component is not None:
             base = base.replace(_ROOT_EXAMPLE_LINE, f"root = {root_component}(...)")
-        if len(self.catalogs) <= 1:
-            return base
-        if effective_allowed is not None:
-            allowed_set = set(effective_allowed)
-            has_comp_or_data = any(
-                m in allowed_set
-                for m in (
-                    "createSurface",
-                    "CreateSurfaceMessage",
-                    "updateComponents",
-                    "UpdateComponentsMessage",
-                    "updateDataModel",
-                    "UpdateDataModelMessage",
-                )
-            )
-            if not has_comp_or_data:
-                return base
-        return f"{base}\n\n{_multi_catalog_rules(self.helpers)}"
+        allowed_set = set(effective_allowed) if effective_allowed is not None else None
+
+        def allows(*messages: str) -> bool:
+            return allowed_set is None or any(m in allowed_set for m in messages)
+
+        component_messages = (
+            "createSurface",
+            "CreateSurfaceMessage",
+            "updateComponents",
+            "UpdateComponentsMessage",
+        )
+        data_messages = ("updateDataModel", "UpdateDataModelMessage")
+        prompt = base
+        if len(self.catalogs) > 1 and allows(*component_messages, *data_messages):
+            prompt = _renumber_rules(f"{base}\n\n{_multi_catalog_rules(self.helpers)}")
+        sections = [prompt]
+        if allows(*component_messages):
+            system_functions = self._generate_system_function_signatures()
+            if system_functions:
+                sections.append(system_functions)
+        return "\n\n".join(sections)
+
+    def _generate_system_function_signatures(self) -> str:
+        """Lists the system functions of the target version, such as `@index`.
+
+        System functions are defined by the protocol rather than a catalog, so
+        they are listed once, in the same signature format as catalog
+        functions, and only for a version that defines them.
+
+        Returns:
+            The section, or an empty string if the version defines none.
+        """
+        h = next(iter(self.helpers.values()), None)
+        if h is None or not h.system_functions:
+            return ""
+        sigs = self._format_function_signatures(h, sorted(h.system_functions))
+        return (
+            "## System Functions\n\nThese functions are defined by the A2UI"
+            " protocol, not by a catalog. Call them by their `@` name, like any"
+            " function, and never add a `catalogId` to them:\n"
+            f"{sigs}"
+        )
 
     def generate_catalog_instructions(
         self,
@@ -432,114 +855,61 @@ class ExpressPromptGenerator(PromptGenerator):
             blocks.append(self.wrap_decompiled_blocks([dsl]))
         return "\n\n".join(blocks)
 
-    def _generate_component_signatures(
-        self, helper: CatalogSchemaHelper | None = None
-    ) -> str:
-        """Compiles component definitions into clean function-like signatures.
+    def _build_component_signatures(
+        self,
+        helper: CatalogSchemaHelper | None = None,
+    ) -> tuple[list[str], str]:
+        """Compiles component definitions into common property details and signatures.
 
         Returns:
-            A plain-text multi-line list of component signatures.
+            A `(common_details, signatures)` tuple where `common_details` holds
+            alphabetically sorted shared property bullet blocks and `signatures`
+            holds the plain-text multi-line list of component signatures.
         """
         h = helper or next(iter(self.helpers.values()), None)
         if not h:
-            return ""
-        signatures = []
+            return [], ""
+        comp_entries: list[_ComponentSignatureEntry] = []
         for name in sorted(h.component_properties.keys()):
             props = h.get_component_properties(name)
             reqs = h.get_component_required(name)
-
-            # Retrieve component-level description
             comp_desc = h.get_component_description(name)
 
-            ordered_args = []
-            prop_details = []
+            ordered_args: list[str] = []
+            prop_details: list[tuple[str, str]] = []
+            undocumented: set[str] = set()
             for p in props:
-                is_req = p in reqs
-                opt_suffix = "" if is_req else "?"
-
                 p_schema = h.get_property_schema(name, p)
-
-                # Determine signature argument label
-                arg_label = f"{p}{opt_suffix}"
-
-                is_component_id = False
-                if isinstance(p_schema, dict) and "$ref" in p_schema:
-                    if "ComponentId" in p_schema["$ref"]:
-                        is_component_id = True
-
-                if is_component_id:
-                    arg_label += " (component ID)"
-                elif not _schema_allows_databinding(p_schema):
-                    arg_label += " (static)"
-
-                ordered_args.append(arg_label)
-
-                # Retrieve parameter description
-                p_desc = (
-                    p_schema.get("description") if isinstance(p_schema, dict) else None
+                ordered_args.append(
+                    _format_component_arg_label(
+                        p, p in reqs, p_schema, path_key=h.path_key
+                    )
                 )
-                enum_vals = _get_schema_enum(p_schema)
+                detail = _format_component_property_detail(
+                    p, p_schema, path_key=h.path_key, call_key=h.call_key
+                )
+                if detail:
+                    prop_details.append((p, detail))
+                else:
+                    undocumented.add(p)
+            comp_entries.append(
+                (name, comp_desc, ordered_args, prop_details, frozenset(undocumented))
+            )
 
-                # Build property detail description
-                if p_desc or enum_vals:
-                    p_line_parts = []
-                    if p_desc:
-                        p_line_parts.append(p_desc)
-                    if enum_vals:
-                        enum_vals_str = ", ".join([f"'{v}'" for v in enum_vals])
-                        p_line_parts.append(f"Must be one of: {enum_vals_str}")
-                    prop_details.append(f"  - {p}: {' '.join(p_line_parts)}")
-
-                # Fetch property schema and check if it has nested object structure
-                if isinstance(p_schema, dict):
-                    if p_schema.get("type") == "object" and "properties" in p_schema:
-                        sub_keys = []
-                        for sub_k, sub_v in p_schema["properties"].items():
-                            desc = sub_v.get("description", "")
-                            desc_suffix = f" - {desc}" if desc else ""
-                            sub_keys.append(f"    * {sub_k}{desc_suffix}")
-
-                        if prop_details and prop_details[-1].startswith(f"  - {p}:"):
-                            prop_details[-1] += "\n    Map keys:\n" + "\n".join(
-                                sub_keys
-                            )
-                        else:
-                            prop_details.append(
-                                f"  - {p}: Map with keys:\n" + "\n".join(sub_keys)
-                            )
-                    elif p_schema.get("type") == "array" and "items" in p_schema:
-                        items_schema = p_schema["items"]
-                        if (
-                            isinstance(items_schema, dict)
-                            and items_schema.get("type") == "object"
-                            and "properties" in items_schema
-                        ):
-                            sub_keys = []
-                            for sub_k, sub_v in items_schema["properties"].items():
-                                desc = sub_v.get("description", "")
-                                desc_suffix = f" - {desc}" if desc else ""
-                                sub_keys.append(f"    * {sub_k}{desc_suffix}")
-
-                            if prop_details and prop_details[-1].startswith(
-                                f"  - {p}:"
-                            ):
-                                prop_details[
-                                    -1
-                                ] += "\n    List of maps keys:\n" + "\n".join(sub_keys)
-                            else:
-                                prop_details.append(
-                                    f"  - {p}: List of maps with keys:\n"
-                                    + "\n".join(sub_keys)
-                                )
-
+        common_details = _common_component_property_details(comp_entries)
+        signatures: list[str] = []
+        for name, comp_desc, ordered_args, prop_details, _ in comp_entries:
             sig = f"• {name}({', '.join(ordered_args)})"
             if comp_desc:
                 desc_indented = comp_desc.replace("\n", "\n    ")
                 sig += f"\n  - Description: {desc_indented}"
-            if prop_details:
-                sig += "\n" + "\n".join(prop_details)
+            kept_details = [
+                detail for p, detail in prop_details if common_details.get(p) != detail
+            ]
+            if kept_details:
+                sig += "\n" + "\n".join(kept_details)
             signatures.append(sig)
-        return "\n".join(signatures)
+        return list(common_details.values()), "\n".join(signatures)
 
     def _generate_function_signatures(
         self, helper: CatalogSchemaHelper | None = None
@@ -552,8 +922,15 @@ class ExpressPromptGenerator(PromptGenerator):
         h = helper or next(iter(self.helpers.values()), None)
         if not h:
             return ""
+        return self._format_function_signatures(h, sorted(h.function_properties))
+
+    @staticmethod
+    def _format_function_signatures(
+        h: CatalogSchemaHelper, names: Sequence[str]
+    ) -> str:
+        """Writes one signature, with its descriptions, for each named function."""
         signatures = []
-        for name in sorted(h.function_properties.keys()):
+        for name in names:
             props = h.get_function_properties(name)
             reqs = h.get_function_required(name)
 
@@ -563,7 +940,7 @@ class ExpressPromptGenerator(PromptGenerator):
             ordered_args = []
             prop_details = []
 
-            func_schema = h.functions.get(name, {})
+            func_schema = h.functions.get(name) or h.system_functions.get(name, {})
             args_properties = (
                 func_schema.get("properties", {}).get("args", {}).get("properties", {})
             )
@@ -608,11 +985,12 @@ class ExpressPromptGenerator(PromptGenerator):
             return ""
 
         h = (
-            self.helpers.get(catalog.catalog_id) or CatalogSchemaHelper(catalog)
+            self.helpers.get(catalog.catalog_id)
+            or CatalogSchemaHelper(catalog, self._version)
             if catalog
             else next(iter(self.helpers.values()), None)
         )
-        comp_sigs = self._generate_component_signatures(helper=h)
+        common_prop_lines, comp_sigs = self._build_component_signatures(helper=h)
         func_sigs = self._generate_function_signatures(helper=h)
         catalog_instructions = h.catalog.get("instructions", "") if h else ""
 
@@ -637,9 +1015,18 @@ class ExpressPromptGenerator(PromptGenerator):
                 f"\n\n## Catalog Instructions\n\n{catalog_instructions}"
             )
 
+        common_props_block = ""
+        if common_prop_lines:
+            common_lines_str = "\n".join(common_prop_lines)
+            common_props_block = (
+                "## Common Component Properties\n\n"
+                f"{_COMMON_PROPERTIES_INTRO}\n"
+                f"{common_lines_str}\n\n"
+            )
+
         desc = (
-            "## Positional Component Signatures\n\nUse these exact positional"
-            " signatures to instantiate components. Do not output property"
+            f"{common_props_block}## Positional Component Signatures\n\nUse these exact"
+            " positional signatures to instantiate components. Do not output property"
             f" keys:\n{comp_sigs}\n\n## Positional Function Signatures\n\nUse these"
             " exact positional signatures to instantiate check rules or logic"
             f" functions:\n{func_sigs}{catalog_instructions_block}"
@@ -720,21 +1107,3 @@ class ExpressPromptGenerator(PromptGenerator):
             result,
             flags=re.DOTALL,
         )
-
-    def generate(self) -> str:
-        """Assembles the prompt snippet for A2UI Express."""
-        parts: list[str] = []
-
-        rules = self.generate_base_rules()
-        if rules:
-            parts.append(f"## Workflow Description:\n{rules}")
-
-        catalog_inst = self.generate_catalog_instructions(include_schema=True)
-        if catalog_inst:
-            parts.append(catalog_inst)
-
-        examples = self.generate_examples()
-        if examples:
-            parts.append(f"### Examples:\n{examples}")
-
-        return "\n\n".join(parts)

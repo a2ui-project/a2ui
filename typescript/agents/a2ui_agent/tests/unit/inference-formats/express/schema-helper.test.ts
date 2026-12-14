@@ -112,7 +112,7 @@ function declaredComponent(doc: Schema, commonDefs: Record<string, Schema>, name
   const commonCheckLists = common.flatMap(defName =>
     Object.entries((commonDefs[defName]?.properties ?? {}) as Record<string, Schema>)
       .filter(([, prop]) => isCheckRuleList(prop))
-      .map(([propName]) => propName),
+      .map(([propName]) => propName.replace(/^@/, '')),
   );
   const properties = [
     ...new Set([
@@ -355,7 +355,7 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
   });
 
   describe('6. Catalog-local def negative test', () => {
-    it('does not treat catalog-local MyAction or DynamicFoo as Action or admitting path unless having path', () => {
+    it('does not treat catalog-local MyAction or DynamicFoo as Action or misclassify non-binding path objects', () => {
       const mockDoc: Record<string, unknown> = {
         catalogId: 'test_negative',
         protocolVersion: '1.0',
@@ -366,7 +366,10 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
               component: {const: 'CustomComp'},
               actionSlot: {$ref: '#/$defs/MyAction'},
               dynamicFoo: {$ref: '#/$defs/DynamicFoo'},
-              withPath: {$ref: '#/$defs/WithPath'},
+              withAtPath: {$ref: '#/$defs/WithAtPath'},
+              withBarePath: {$ref: '#/$defs/WithBarePath'},
+              withOptionalAtPath: {$ref: '#/$defs/WithOptionalAtPath'},
+              withLabelAndPath: {$ref: '#/$defs/WithLabelAndPath'},
             },
           },
         },
@@ -384,11 +387,33 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
               value: {type: 'string'},
             },
           },
-          WithPath: {
+          WithAtPath: {
+            type: 'object',
+            properties: {
+              '@path': {type: 'string'},
+            },
+            required: ['@path'],
+          },
+          WithBarePath: {
             type: 'object',
             properties: {
               path: {type: 'string'},
             },
+            required: ['path'],
+          },
+          WithOptionalAtPath: {
+            type: 'object',
+            properties: {
+              '@path': {type: 'string'},
+            },
+          },
+          WithLabelAndPath: {
+            type: 'object',
+            properties: {
+              label: {type: 'string'},
+              path: {type: 'string'},
+            },
+            required: ['label', 'path'],
           },
         },
       };
@@ -397,15 +422,96 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
       const helper = new CatalogSchemaHelper(customCat, '1.0');
 
       const actionSlotSchema = helper.getPropertySchema('CustomComp', 'actionSlot');
-      expect(isActionSlot(actionSlotSchema)).toBe(false);
+      expect(isActionSlot(actionSlotSchema, helper)).toBe(false);
       expect(helper.admitsPath(actionSlotSchema)).toBe(false);
 
       const dynamicFooSchema = helper.getPropertySchema('CustomComp', 'dynamicFoo');
-      expect(isActionSlot(dynamicFooSchema)).toBe(false);
+      expect(isActionSlot(dynamicFooSchema, helper)).toBe(false);
       expect(helper.admitsPath(dynamicFooSchema)).toBe(false);
 
-      const withPathSchema = helper.getPropertySchema('CustomComp', 'withPath');
-      expect(helper.admitsPath(withPathSchema)).toBe(true);
+      expect(helper.admitsPath(helper.getPropertySchema('CustomComp', 'withAtPath'))).toBe(true);
+      expect(helper.admitsPath(helper.getPropertySchema('CustomComp', 'withBarePath'))).toBe(false);
+      expect(helper.admitsPath(helper.getPropertySchema('CustomComp', 'withOptionalAtPath'))).toBe(
+        false,
+      );
+      expect(helper.admitsPath(helper.getPropertySchema('CustomComp', 'withLabelAndPath'))).toBe(
+        false,
+      );
+
+      const v09Doc: Record<string, unknown> = {
+        ...mockDoc,
+        catalogId: 'test_negative_v09',
+        protocolVersion: 'v0.9',
+      };
+      const v09Helper = new CatalogSchemaHelper(Catalog.fromJson(v09Doc), 'v0.9');
+      expect(v09Helper.admitsPath(v09Helper.getPropertySchema('CustomComp', 'withBarePath'))).toBe(
+        true,
+      );
+      expect(v09Helper.admitsPath(v09Helper.getPropertySchema('CustomComp', 'withAtPath'))).toBe(
+        false,
+      );
+    });
+
+    it('preserves common-type $ref in dereferenceLocalSchema, resolves union local $defs, and survives cyclic $defs', () => {
+      const cat = Catalog.fromJson({
+        catalogId: 'test_local_defs',
+        protocolVersion: '1.0',
+        components: {
+          ActionAndCycle: {
+            type: 'object',
+            properties: {
+              component: {const: 'ActionAndCycle'},
+              onTap: {
+                oneOf: [{$ref: '#/$defs/TapAction'}, {type: 'null'}],
+              },
+              targetId: {$ref: '#/$defs/ComponentId'},
+              node: {$ref: '#/$defs/CycleNode'},
+              flatAction: {
+                oneOf: [
+                  {
+                    type: 'object',
+                    properties: {
+                      event: {
+                        type: 'object',
+                        properties: {name: {type: 'string'}},
+                        required: ['name'],
+                      },
+                    },
+                    required: ['event'],
+                  },
+                  {
+                    type: 'object',
+                    properties: {
+                      functionCall: {
+                        type: 'object',
+                        properties: {'@call': {type: 'string'}},
+                        required: ['@call'],
+                      },
+                    },
+                    required: ['functionCall'],
+                  },
+                ],
+              },
+            },
+          },
+        },
+        $defs: {
+          ComponentId: {type: 'string'},
+          TapAction: {$ref: 'common_types.json#/$defs/Action'},
+          CycleNode: {
+            oneOf: [{$ref: '#/$defs/CycleNode'}, {type: 'string'}],
+          },
+        },
+      });
+      const helper = new CatalogSchemaHelper(cat, '1.0');
+      expect(helper.getPropertySchema('ActionAndCycle', 'targetId')?.$ref).toBe(
+        '#/$defs/ComponentId',
+      );
+      expect(isActionSlot(helper.getPropertySchema('ActionAndCycle', 'onTap'), helper)).toBe(true);
+      expect(isActionSlot(helper.getPropertySchema('ActionAndCycle', 'flatAction'), helper)).toBe(
+        true,
+      );
+      expect(helper.getPropertyEnum('ActionAndCycle', 'node')).toBeUndefined();
     });
   });
 
@@ -647,6 +753,112 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
       expect(helper.getComponentProperties('Text')).toEqual(
         helperV09.getComponentProperties('Text'),
       );
+    });
+
+    it('filters @-prefixed envelope properties while preserving custom envelope-named properties', () => {
+      const doc: Record<string, unknown> = {
+        catalogId: 'test_envelope',
+        protocolVersion: '1.0',
+        components: {
+          AtInline: {
+            type: 'object',
+            properties: {
+              component: {const: 'AtInline'},
+              label: {type: 'string'},
+              '@catalogId': {type: 'string'},
+              '@accessibility': {$ref: 'common_types.json#/$defs/AccessibilityAttributes'},
+              '@metadata': {type: 'object'},
+              '@checks': {
+                type: 'array',
+                items: {$ref: 'common_types.json#/$defs/CheckRule'},
+              },
+            },
+            required: ['component'],
+          },
+          BareChecks: {
+            type: 'object',
+            properties: {
+              component: {const: 'BareChecks'},
+              checks: {
+                type: 'array',
+                items: {$ref: 'common_types.json#/$defs/CheckRule'},
+              },
+              label: {type: 'string'},
+            },
+            required: ['component'],
+          },
+          Custom: {
+            type: 'object',
+            properties: {
+              component: {const: 'Custom'},
+              metadata: {type: 'string'},
+              accessibility: {type: 'boolean'},
+              checks: {type: 'integer'},
+              catalogId: {type: 'string'},
+            },
+            required: ['component'],
+          },
+        },
+      };
+      const mockCatalog = {
+        id: 'test_envelope',
+        protocolVersion: '1.0',
+        components: new Map([
+          ['AtInline', {name: 'AtInline'}],
+          ['BareChecks', {name: 'BareChecks'}],
+          ['Custom', {name: 'Custom'}],
+        ]),
+        functions: new Map(),
+        toJson: () => doc,
+      } as unknown as ReturnType<typeof Catalog.fromJson>;
+      const helper = new CatalogSchemaHelper(mockCatalog, '1.0');
+
+      expect(helper.getComponentProperties('AtInline')).toEqual(['label', 'checks']);
+      expect(helper.isCheckable('AtInline')).toBe(true);
+      expect([...helper.getCustomEnvelopeProperties('AtInline')]).toEqual([]);
+
+      expect(helper.getComponentProperties('BareChecks')).toEqual(['label', 'checks']);
+      expect(helper.isCheckable('BareChecks')).toBe(true);
+      expect([...helper.getCustomEnvelopeProperties('BareChecks')]).toEqual([]);
+
+      expect(helper.getComponentProperties('Custom')).toEqual([
+        'metadata',
+        'accessibility',
+        'checks',
+        'catalogId',
+      ]);
+      expect(helper.isCheckable('Custom')).toBe(false);
+      expect(helper.getCustomEnvelopeProperties('Custom')).toEqual(
+        new Set(['metadata', 'accessibility', 'checks', 'catalogId']),
+      );
+    });
+
+    it('preserves a custom checks property on a v1.0 Checkable component', () => {
+      const cat = Catalog.fromJson({
+        catalogId: 'test_checkable_custom_checks',
+        protocolVersion: '1.0',
+        components: {
+          ScoreInput: {
+            type: 'object',
+            allOf: [
+              {$ref: 'common_types.json#/$defs/Checkable'},
+              {
+                type: 'object',
+                properties: {
+                  component: {const: 'ScoreInput'},
+                  checks: {type: 'integer'},
+                  label: {type: 'string'},
+                },
+                required: ['component', 'checks'],
+              },
+            ],
+          },
+        },
+      });
+      const helper = new CatalogSchemaHelper(cat, '1.0');
+      expect(helper.isCheckable('ScoreInput')).toBe(true);
+      expect(helper.getCustomEnvelopeProperties('ScoreInput').has('checks')).toBe(true);
+      expect(helper.getComponentProperties('ScoreInput')).toEqual(['checks', 'label']);
     });
   });
 });

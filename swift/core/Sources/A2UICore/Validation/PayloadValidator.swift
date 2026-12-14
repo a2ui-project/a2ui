@@ -32,8 +32,9 @@ public final class PayloadValidator: Sendable {
   /// The validation configuration controlling strictness and protocol version behavior.
   public let config: ValidationConfig
 
-  /// The component envelope keys that a v1.0 component schema may not declare.
-  private static let envelopeKeys = ["id", "component", "catalogId", "metadata"]
+  /// The structural keys that a v1.0 component schema may not declare. They are left out of the
+  /// instance checked by a schema that doesn't declare them.
+  private static let envelopeKeys = ["id", "component"]
 
   /// The keys that the shared `ComponentCommon` definition declares.
   private static let componentCommonKeys: Set<String> = [
@@ -118,19 +119,30 @@ public final class PayloadValidator: Sendable {
   public func validateComponent(_ component: [String: JSONValue]) throws {
     // Called directly, the validator takes a component that names no catalogId to be in the
     // surface default catalog, and one that names a catalogId to possibly be in another.
-    try validateComponent(component, componentNamesCatalog: component["catalogId"] != nil)
+    try validateComponent(component, componentNamesCatalog: componentNamesCatalog(component))
   }
 
   func validateComponent(
     _ component: [String: JSONValue],
     componentNamesCatalog: Bool
   ) throws {
-    let (_, type) = try extractAndValidateComponentEnvelope(component)
+    let (id, type) = try extractAndValidateComponentEnvelope(component)
+    let componentAPI = catalog.components[type]
+    // Before v1.0 a component has no mixins: bare `catalogId` and `metadata` are properties.
+    let envelope =
+      enforceIdentifiers
+      ? try ComponentEnvelope(
+        component: component,
+        schema: componentAPI?.schema.jsonValue,
+        componentID: id
+      )
+      : nil
 
-    guard let componentAPI = catalog.components[type] else {
+    guard let componentAPI else {
       if config.allowUnknownElements {
         try validateComponentNestedFunctions(
           in: component,
+          envelope: envelope,
           componentNamesCatalog: componentNamesCatalog
         )
         return
@@ -155,9 +167,25 @@ public final class PayloadValidator: Sendable {
 
     try validateComponentNestedFunctions(
       in: component,
+      envelope: envelope,
       componentNamesCatalog: componentNamesCatalog
     )
-    try validateComponentSchema(component, type: type, componentAPI: componentAPI)
+    try validateComponentSchema(
+      component,
+      type: type,
+      componentAPI: componentAPI,
+      envelope: envelope
+    )
+  }
+
+  /// Returns whether a component names a catalog: in v1.0 its `@catalogId`, or its legacy bare
+  /// `catalogId` when its schema doesn't declare a `catalogId` property of its own.
+  private func componentNamesCatalog(_ component: [String: JSONValue]) -> Bool {
+    guard enforceIdentifiers else { return false }
+    let schema = component["component"]?.stringValue.flatMap {
+      catalog.components[$0]?.schema.jsonValue
+    }
+    return ComponentEnvelope.catalogIDEntry(in: component, defaultCatalogSchema: schema) != nil
   }
 
   private func extractAndValidateComponentEnvelope(
@@ -221,55 +249,111 @@ public final class PayloadValidator: Sendable {
       )
     }
 
-    if enforceIdentifiers, component["catalogId"] != nil,
-      component["catalogId"]?.stringValue == nil
-    {
-      throw CatalogResolutionErrors.nonStringCatalogID(
-        path: CatalogResolutionErrors.componentCatalogIDPath
-      )
+    if enforceIdentifiers {
+      try validateComponentCatalogID(component, type: type)
     }
 
     return (id, type)
   }
 
+  /// Checks the catalog a v1.0 component names, under `@catalogId` or legacy `catalogId`.
+  ///
+  /// - Throws: `A2UIValidationError` when the catalog id is not a non-empty string.
+  private func validateComponentCatalogID(_ component: [String: JSONValue], type: String) throws {
+    guard
+      let entry = ComponentEnvelope.catalogIDEntry(
+        in: component,
+        defaultCatalogSchema: catalog.components[type]?.schema.jsonValue
+      )
+    else {
+      return
+    }
+    let path = entry.key == "catalogId" ? CatalogResolutionErrors.componentCatalogIDPath : entry.key
+    guard let catalogID = entry.value.stringValue else {
+      throw CatalogResolutionErrors.nonStringCatalogID(path: path)
+    }
+    guard !catalogID.isEmpty else {
+      let msg = "Field '\(entry.key)' must be a non-empty string"
+      throw A2UIValidationError(
+        msg,
+        details: [A2UIErrorDetail(path: path, code: "invalid_value", message: msg)]
+      )
+    }
+  }
+
   private func validateComponentSchema(
     _ component: [String: JSONValue],
     type: String,
-    componentAPI: any ComponentAPI
+    componentAPI: any ComponentAPI,
+    envelope: ComponentEnvelope?
   ) throws {
-    // `accessibility` comes from `ComponentCommon`, so a component schema need not declare it.
-    // When it doesn't, check it against `AccessibilityAttributes` and leave it out of the
-    // component schema check, so a closed schema doesn't reject it.
-    var schemaTargetDict = component
-    if !Self.schemaDeclaresProperty(
-      "accessibility",
-      in: componentAPI.schema.jsonValue,
-      root: componentAPI.schema.jsonValue,
-      visitedRefs: []
-    ), let accessibility = schemaTargetDict.removeValue(forKey: "accessibility") {
-      try validateAccessibility(accessibility)
-    }
-
-    if enforceIdentifiers {
-      if let rawMeta = component["metadata"] {
-        _ = try MetadataValidator.validate(rawMeta, pathPrefix: "metadata")
-      }
-      let declaredKeys =
-        declaredEnvelopeKeys[type] ?? Self.envelopeKeysDeclared(in: componentAPI.schema.jsonValue)
-      for key in Self.envelopeKeys where !declaredKeys.contains(key) {
-        schemaTargetDict.removeValue(forKey: key)
+    let schemaJSON = componentAPI.schema.jsonValue
+    var schemaTargetDict: [String: JSONValue]
+    let unresolvedLegacyAccessibility: JSONValue?
+    if let envelope {
+      schemaTargetDict = try schemaInstance(
+        for: component,
+        envelope: envelope,
+        type: type,
+        schema: schemaJSON
+      )
+      unresolvedLegacyAccessibility = nil
+    } else {
+      try rejectUndeclaredPrefixedMixins(in: component, type: type, schema: schemaJSON)
+      // `accessibility` comes from `ComponentCommon`, so a component schema need not declare
+      // it. When `schemaDeclaresProperty` cannot find a declaration in the local schema,
+      // validate with `accessibility` intact first so constraints inherited through external
+      // `$ref`s are still enforced; only fall back to stripping it and checking
+      // `AccessibilityAttributes` when the schema rejects `accessibility` solely as an unknown
+      // property or leaves it unevaluated.
+      schemaTargetDict = component
+      if let accessibility = component["accessibility"],
+        !Self.schemaDeclaresProperty(
+          "accessibility",
+          in: schemaJSON,
+          root: schemaJSON,
+          visitedRefs: []
+        )
+      {
+        unresolvedLegacyAccessibility = accessibility
+      } else {
+        unresolvedLegacyAccessibility = nil
       }
     }
 
     let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: schemaTargetDict))
-    let validationResult = componentAPI.schema.validate(instance)
+    var validationResult = componentAPI.schema.validate(instance)
+    if unresolvedLegacyAccessibility != nil, !validationResult.isValid {
+      let classification = Self.classifyAccessibilityErrors(
+        in: validationResult.errors ?? [],
+        componentSchema: schemaJSON
+      )
+      if classification.rejectedAsUnknown,
+        !classification.hasOtherError,
+        !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
+      {
+        schemaTargetDict.removeValue(forKey: "accessibility")
+        let fallbackInstance: JSONValue = .object(
+          OrderedDictionary(uniqueKeysWithValues: schemaTargetDict)
+        )
+        validationResult = componentAPI.schema.validate(fallbackInstance)
+      }
+    }
+
     let leafErrors = collectComponentLeafErrors(
       from: validationResult.errors ?? [],
       componentSchema: componentAPI.schema.jsonValue
     )
     let onlyUnknownProperties =
       config.allowUnknownElements && !(validationResult.errors ?? []).isEmpty && leafErrors.isEmpty
-    guard !validationResult.isValid, !onlyUnknownProperties else { return }
+    if validationResult.isValid || onlyUnknownProperties {
+      if let accessibility = unresolvedLegacyAccessibility,
+        !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
+      {
+        try validateAccessibility(accessibility)
+      }
+      return
+    }
 
     let errorDetails = buildComponentErrorDetails(
       from: leafErrors,
@@ -278,6 +362,92 @@ public final class PayloadValidator: Sendable {
     )
     let errorMessage = errorDetails.map(\.message).joined(separator: "; ")
     throw A2UIValidationError(errorMessage, details: errorDetails)
+  }
+
+  /// Builds the instance that a v1.0 component schema checks, after checking the component's
+  /// mixins on their own.
+  ///
+  /// The instance holds the component's own properties, and `id` and `component` when the schema
+  /// declares them. Checks stay in it, under the name the component schema gives them (the shared
+  /// v1.0 `Checkable` definition calls them `@checks`), so the schema checks their rules.
+  ///
+  /// - Throws: `A2UIValidationError` when a mixin is invalid, or when a component that is not
+  ///   checkable carries checks.
+  private func schemaInstance(
+    for component: [String: JSONValue],
+    envelope: ComponentEnvelope,
+    type: String,
+    schema: JSONValue
+  ) throws -> [String: JSONValue] {
+    var instance = envelope.properties
+    let declaredKeys = declaredEnvelopeKeys[type] ?? Self.envelopeKeysDeclared(in: schema)
+    for key in Self.envelopeKeys where declaredKeys.contains(key) {
+      instance[key] = component[key]
+    }
+    if let metadata = envelope[.metadata] {
+      let key = envelope.key(of: .metadata) ?? ComponentEnvelope.Mixin.metadata.prefixedKey
+      _ = try MetadataValidator.validate(metadata, pathPrefix: key)
+    }
+    if let accessibility = envelope[.accessibility] {
+      let key =
+        envelope.key(of: .accessibility) ?? ComponentEnvelope.Mixin.accessibility.prefixedKey
+      try validateAccessibility(accessibility, key: key)
+    }
+    if let checks = envelope[.checks] {
+      let key = envelope.key(of: .checks) ?? ComponentEnvelope.Mixin.checks.prefixedKey
+      guard ComponentEnvelope.isCheckable(schema) else {
+        let msg =
+          "Validation failed for component '\(type)': '\(key)' is not allowed on a "
+          + "component that is not checkable"
+        throw A2UIValidationError(
+          msg,
+          details: [A2UIErrorDetail(path: key, code: "invalid_value", message: msg)]
+        )
+      }
+      // The shared v1.0 `Checkable` definition names the mixin `@checks`, so the checks go
+      // under `@checks` unless the component schema itself declares a bare `checks` list of
+      // check rules as the mixin. A custom bare `checks` property is never overwritten.
+      let declaresBare = Self.schemaDeclaresProperty(
+        ComponentEnvelope.Mixin.checks.bareKey,
+        in: schema,
+        root: schema,
+        visitedRefs: []
+      )
+      let declaresPrefixed = Self.schemaDeclaresProperty(
+        ComponentEnvelope.Mixin.checks.prefixedKey,
+        in: schema,
+        root: schema,
+        visitedRefs: []
+      )
+      let bareIsChecksMixin =
+        declaresBare && !ComponentEnvelope.declaresOwnProperty(.checks, in: schema)
+      instance[declaresPrefixed || !bareIsChecksMixin ? "@checks" : "checks"] = checks
+    }
+    return instance
+  }
+
+  /// Rejects the v1.0 `@`-prefixed component mixins on a component before v1.0, unless its
+  /// schema declares them as properties of its own. They are rejected even when unknown
+  /// properties are allowed, so that a v1.0 payload is not taken for a valid earlier one.
+  ///
+  /// - Throws: `A2UIValidationError` naming the first such key.
+  private func rejectUndeclaredPrefixedMixins(
+    in component: [String: JSONValue],
+    type: String,
+    schema: JSONValue
+  ) throws {
+    for key in ComponentEnvelope.prefixedKeys.sorted() where component[key] != nil {
+      guard !Self.schemaDeclaresProperty(key, in: schema, root: schema, visitedRefs: []) else {
+        continue
+      }
+      let msg =
+        "Validation failed for component '\(type)': '\(key)' is a v1.0 component key "
+        + "and is not allowed before v1.0"
+      throw A2UIValidationError(
+        msg,
+        details: [A2UIErrorDetail(path: key, code: "invalid_value", message: msg)]
+      )
+    }
   }
 
   private func collectComponentLeafErrors(
@@ -445,19 +615,44 @@ public final class PayloadValidator: Sendable {
     }
 
     let normalizedArgs = args ?? [:]
-    if allowDynamicArgValues && containsDynamicExpression(in: normalizedArgs) {
-      try validateRequiredKeysOnly(
-        name: name,
-        args: normalizedArgs,
-        schemaJSON: function.api.schema.jsonValue
-      )
-      return
-    }
+    let schema =
+      allowDynamicArgValues && containsDynamicExpression(in: normalizedArgs)
+      ? schemaAllowingDynamicArgs(baseSchema: function.api.schema, args: normalizedArgs)
+      : function.api.schema
 
     let argsInstance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: normalizedArgs))
-    let result = function.api.schema.validate(argsInstance)
+    let result = schema.validate(argsInstance)
     guard !result.isValid else { return }
     throw buildFunctionSchemaValidationError(name: name, result: result)
+  }
+
+  /// Throws if the renderer may not call `name`, a function of this catalog.
+  ///
+  /// A call held in a component (a property binding, a check or an action) is made by the
+  /// renderer. In v1.0 a function whose `allowedCallers` is `agentOnly` runs only for an agent's
+  /// `callRendererFunction`, so it can't be bound into a component; `DataContext` refuses such
+  /// a call when it is evaluated. `allowedCallers` is a v1.0 feature, so v0.9 calls are not
+  /// restricted.
+  ///
+  /// - Parameter name: The called function.
+  /// - Throws: `A2UIValidationError` if the catalog declares the function `agentOnly`. Its
+  ///   detail is at `functions.<name>`, which `remapNestedFunctionError` moves to the call's
+  ///   location.
+  func assertRendererMayCall(_ name: String) throws {
+    guard enforceIdentifiers, catalog.functions[name]?.api.allowedCallers == .agentOnly else {
+      return
+    }
+    let msg = "Function '\(name)' cannot be called by renderer (allowedCallers is agentOnly)."
+    throw A2UIValidationError(
+      msg,
+      details: [
+        A2UIErrorDetail(
+          path: "functions.\(name)",
+          code: "invalid_function_call",
+          message: msg
+        )
+      ]
+    )
   }
 
   private func resolveCatalogOrSystemFunction(name: String) -> (any FunctionImplementation)? {
@@ -467,27 +662,37 @@ public final class PayloadValidator: Sendable {
     return catalog.functions[name]
   }
 
-  private func validateRequiredKeysOnly(
-    name: String,
-    args: [String: JSONValue],
-    schemaJSON: JSONValue
-  ) throws {
-    guard let requiredKeys = schemaJSON["required"]?.arrayValue?.compactMap(\.stringValue) else {
-      return
+  private func schemaAllowingDynamicArgs(
+    baseSchema: Schema,
+    args: [String: JSONValue]
+  ) -> Schema {
+    guard var rawObj = baseSchema.jsonValue.objectValue,
+      var properties = rawObj["properties"]?.objectValue
+    else {
+      return baseSchema
     }
-    for reqKey in requiredKeys where args[reqKey] == nil {
-      let msg = "Missing required argument '\(reqKey)' for function '\(name)'"
-      throw A2UIValidationError(
-        msg,
-        details: [
-          A2UIErrorDetail(
-            path: "functions.\(name).\(reqKey)",
-            code: "missing_field",
-            message: msg
+    for (key, argValue) in args where properties[key] != nil {
+      switch argValue {
+      case .object where isDynamicExpression(argValue):
+        properties[key] = .object([:])
+      case .array(let items) where items.contains(where: { isDynamicExpression($0) }):
+        if var propObj = properties[key]?.objectValue, let itemSchema = propObj["items"] {
+          propObj["prefixItems"] = .array(
+            items.map { isDynamicExpression($0) ? .object([:]) : itemSchema }
           )
-        ]
-      )
+          propObj["items"] = .object([:])
+          properties[key] = .object(propObj)
+        }
+      default:
+        break
+      }
     }
+    rawObj["properties"] = .object(properties)
+    return
+      (try? Schema(
+        rawSchema: .object(rawObj),
+        context: A2UISchemaRegistry.makeContext()
+      )) ?? baseSchema
   }
 
   private func buildFunctionSchemaValidationError(
@@ -613,15 +818,27 @@ public final class PayloadValidator: Sendable {
 
   private func validateComponentNestedFunctions(
     in component: [String: JSONValue],
+    envelope: ComponentEnvelope?,
     componentNamesCatalog: Bool
   ) throws {
-    if enforceIdentifiers {
-      try DataContext.validateReservedDirectives(component.keys)
+    var skippedKeys: Set<String> = ["id", "component"]
+    if let envelope {
+      // The `@`-prefixed mixins are allowed at the root of a v1.0 component only; nested in a
+      // property value they remain unrecognized reserved directives.
+      try DataContext.validateReservedDirectives(
+        component.keys.filter { !ComponentEnvelope.prefixedKeys.contains($0) }
+      )
+      // The catalog id and metadata hold no function calls.
+      skippedKeys.formUnion([
+        ComponentEnvelope.Mixin.catalogID.prefixedKey,
+        ComponentEnvelope.Mixin.metadata.prefixedKey,
+      ])
+      for mixin in [ComponentEnvelope.Mixin.catalogID, .metadata] {
+        if let key = envelope.key(of: mixin) {
+          skippedKeys.insert(key)
+        }
+      }
     }
-    let skippedKeys: Set<String> =
-      enforceIdentifiers
-      ? ["id", "component", "catalogId", "metadata"]
-      : ["id", "component"]
     for (key, propValue) in component where !skippedKeys.contains(key) {
       try validateNestedFunctions(
         in: propValue,
@@ -724,10 +941,16 @@ public final class PayloadValidator: Sendable {
         callDict: dict,
         componentNamesCatalog: componentNamesCatalog
       ) {
+        try assertRendererMayCall(rawName)
         try validateFunctionInternal(
           name: rawName,
           args: rawArgs,
           allowDynamicArgValues: true
+        )
+        try validateNestedReturnType(
+          dict: dict,
+          rawName: rawName,
+          propertyPath: propertyPath
         )
       } else {
         try assertFunctionIdentifiers(name: rawName, args: rawArgs)
@@ -739,6 +962,35 @@ public final class PayloadValidator: Sendable {
         propertyPath: propertyPath
       )
     }
+  }
+
+  private func validateNestedReturnType(
+    dict: OrderedDictionary<String, JSONValue>,
+    rawName: String,
+    propertyPath: String
+  ) throws {
+    guard !enforceIdentifiers,
+      let rawReturnType = dict["returnType"],
+      let function = catalog.functions[rawName],
+      function.api.returnType != .any,
+      rawReturnType.stringValue != function.api.returnType.rawValue
+    else {
+      return
+    }
+    let msg =
+      "Function '\(rawName)' expected returnType '\(function.api.returnType.rawValue)', "
+      + "got '\(rawReturnType.stringValue ?? "unknown")'"
+    let detailPath = propertyPath.isEmpty ? "returnType" : "\(propertyPath)/returnType"
+    throw A2UIValidationError(
+      msg,
+      details: [
+        A2UIErrorDetail(
+          path: detailPath,
+          code: "invalid_value",
+          message: msg
+        )
+      ]
+    )
   }
 
   private func validateNestedSystemCall(
@@ -807,17 +1059,48 @@ public final class PayloadValidator: Sendable {
     return !componentNamesCatalog
   }
 
-  /// Returns the component envelope keys that a component schema declares.
+  /// Returns the structural keys (`id`, `component`) that a component schema declares or
+  /// requires.
   ///
   /// A key is declared when the schema lists it under `properties`, directly, through a local
   /// `$ref` into the schema's own definitions, or through `allOf`, `anyOf`, or `oneOf`. A `$ref`
-  /// to another document's `ComponentCommon` declares `id`, `catalogId`, and `metadata`.
+  /// to another document's `ComponentCommon` declares `id`. A key is required when the schema
+  /// lists it under `required` the same ways.
   private static func envelopeKeysDeclared(in schema: JSONValue) -> Set<String> {
     Set(
       envelopeKeys.filter {
         schemaDeclaresProperty($0, in: schema, root: schema, visitedRefs: [])
+          || schemaRequiresProperty($0, in: schema, root: schema, visitedRefs: [])
       }
     )
+  }
+
+  private static func schemaRequiresProperty(
+    _ key: String,
+    in schema: JSONValue,
+    root: JSONValue,
+    visitedRefs: Set<String>
+  ) -> Bool {
+    if schema["required"]?.arrayValue?.contains(.string(key)) == true {
+      return true
+    }
+    var visitedRefs = visitedRefs
+    if let ref = schema["$ref"]?.stringValue, ref.hasPrefix("#"),
+      visitedRefs.insert(ref).inserted, let target = resolveLocalRef(ref, in: root),
+      schemaRequiresProperty(key, in: target, root: root, visitedRefs: visitedRefs)
+    {
+      return true
+    }
+    for combiner in ["allOf", "anyOf", "oneOf"] {
+      if let subSchemas = schema[combiner]?.arrayValue,
+        subSchemas.contains(where: {
+          schemaRequiresProperty(key, in: $0, root: root, visitedRefs: visitedRefs)
+        })
+      {
+        return true
+      }
+    }
+    return false
   }
 
   private static func schemaDeclaresProperty(
@@ -851,6 +1134,150 @@ public final class PayloadValidator: Sendable {
       }
     }
     return false
+  }
+
+  /// Returns whether `result` recorded a root `properties` or `patternProperties` annotation
+  /// covering `key`, indicating that the compiled schema (including any external `$ref`) declared
+  /// and evaluated that property.
+  private static func schemaEvaluatedProperty(
+    _ key: String,
+    in result: JSONSchema.ValidationResult
+  ) -> Bool {
+    guard let annotations = result.annotations else { return false }
+    return annotations.contains { annotation in
+      annotation.instanceLocation.jsonPointerString.isEmpty
+        && (annotation.keyword == "properties" || annotation.keyword == "patternProperties")
+        && (annotation.jsonValue.arrayValue?.contains(.string(key)) ?? false)
+    }
+  }
+
+  private struct AccessibilityErrorClassification {
+    var rejectedAsUnknown = false
+    var hasNonAccessibilityError = false
+    var hasAccessibilityConstraint = false
+
+    var hasOtherError: Bool {
+      hasNonAccessibilityError || hasAccessibilityConstraint
+    }
+  }
+
+  /// Classifies schema validation errors to decide whether `accessibility` failed solely as an
+  /// unknown property under `additionalProperties: false` or `unevaluatedProperties: false`.
+  private static func classifyAccessibilityErrors(
+    in errors: [JSONSchema.ValidationError],
+    componentSchema: JSONValue
+  ) -> AccessibilityErrorClassification {
+    var result = AccessibilityErrorClassification()
+    for error in errors {
+      if error.keyword == "additionalProperties" || error.keyword == "unevaluatedProperties",
+        error.instanceLocation.jsonPointerString.isEmpty,
+        let nested = error.errors, !nested.isEmpty,
+        nested.allSatisfy({ $0.keyword == "boolean" })
+      {
+        if nested.contains(where: { $0.instanceLocation.jsonPointerString == "/accessibility" }) {
+          result.rejectedAsUnknown = true
+        }
+        continue
+      }
+      if error.keyword == "anyOf" || error.keyword == "oneOf",
+        let nested = error.errors, !nested.isEmpty
+      {
+        let prefix = error.keywordLocation.jsonPointerString + "/"
+        var errorsByBranch: [Substring: [JSONSchema.ValidationError]] = [:]
+        for childError in nested {
+          let location = childError.keywordLocation.jsonPointerString
+          let branchKey =
+            location.hasPrefix(prefix)
+            ? location.dropFirst(prefix.count).prefix { $0 != "/" }
+            : Substring()
+          errorsByBranch[branchKey, default: []].append(childError)
+        }
+        if error.keyword == "oneOf" {
+          let branchIndices = errorsByBranch.keys.compactMap { Int($0) }.sorted()
+          let hasIndexGap =
+            branchIndices.count == errorsByBranch.count
+            && branchIndices != Array(0..<branchIndices.count)
+          let expectedBranchCount = Self.resolveKeywordSchema(
+            at: error.keywordLocation,
+            in: componentSchema
+          )?.arrayValue?.count
+          let hasUnreportedMatchingBranch =
+            expectedBranchCount.map { errorsByBranch.count < $0 } ?? false
+          if hasIndexGap || hasUnreportedMatchingBranch {
+            result.hasNonAccessibilityError = true
+            continue
+          }
+        }
+        let branchResults = errorsByBranch.values.map {
+          classifyAccessibilityErrors(in: $0, componentSchema: componentSchema)
+        }
+        let hasPureAccessibilityConstraint = branchResults.contains {
+          $0.hasAccessibilityConstraint && !$0.hasNonAccessibilityError
+        }
+        let anyRejectedOnlyAsUnknown = branchResults.contains {
+          $0.rejectedAsUnknown && !$0.hasOtherError
+        }
+        if hasPureAccessibilityConstraint {
+          result.hasAccessibilityConstraint = true
+        } else if anyRejectedOnlyAsUnknown {
+          result.rejectedAsUnknown = true
+        } else {
+          result.hasNonAccessibilityError = true
+        }
+        continue
+      }
+      if let nested = error.errors, !nested.isEmpty {
+        let child = classifyAccessibilityErrors(in: nested, componentSchema: componentSchema)
+        result.rejectedAsUnknown = result.rejectedAsUnknown || child.rejectedAsUnknown
+        result.hasNonAccessibilityError =
+          result.hasNonAccessibilityError || child.hasNonAccessibilityError
+        result.hasAccessibilityConstraint =
+          result.hasAccessibilityConstraint || child.hasAccessibilityConstraint
+      } else {
+        let path = error.instanceLocation.jsonPointerString
+        if path == "/accessibility" || path.hasPrefix("/accessibility/") {
+          result.hasAccessibilityConstraint = true
+        } else {
+          result.hasNonAccessibilityError = true
+        }
+      }
+    }
+    return result
+  }
+
+  /// Resolves the schema node at `keywordLocation` within the local `root` schema document,
+  /// following local `$ref` pointers along the path. Returns `nil` if a segment crosses an
+  /// external `$ref` or cannot be resolved locally.
+  private static func resolveKeywordSchema(
+    at keywordLocation: JSONPointer,
+    in root: JSONValue
+  ) -> JSONValue? {
+    let pointer = keywordLocation.jsonPointerString
+    guard pointer.hasPrefix("/") else { return pointer.isEmpty ? root : nil }
+    var current = root
+    for rawToken in pointer.dropFirst().split(separator: "/", omittingEmptySubsequences: false) {
+      let token =
+        rawToken
+        .replacingOccurrences(of: "~1", with: "/")
+        .replacingOccurrences(of: "~0", with: "~")
+      if token == "$ref" {
+        guard let ref = current.objectValue?["$ref"]?.stringValue,
+          let target = resolveLocalRef(ref, in: root)
+        else {
+          return nil
+        }
+        current = target
+      } else if let next = current.objectValue?[token] {
+        current = next
+      } else if let items = current.arrayValue, let index = Int(token),
+        items.indices.contains(index)
+      {
+        current = items[index]
+      } else {
+        return nil
+      }
+    }
+    return current
   }
 
   /// Resolves a local `$ref` such as `#/$defs/Common` against the schema's root document.
@@ -1036,10 +1463,16 @@ public final class PayloadValidator: Sendable {
 
   // MARK: - Helpers
 
-  /// Checks a component's `accessibility` against `AccessibilityAttributes`.
+  /// Checks a component's accessibility attributes against `AccessibilityAttributes`.
   ///
-  /// - Throws: `A2UIValidationError` with a detail per failure, at a path under `accessibility`.
-  private func validateAccessibility(_ accessibility: JSONValue) throws {
+  /// - Parameters:
+  ///   - accessibility: The accessibility attributes.
+  ///   - key: The component key that holds them: `@accessibility`, or legacy `accessibility`.
+  /// - Throws: `A2UIValidationError` with a detail per failure, at a path under `key`.
+  private func validateAccessibility(
+    _ accessibility: JSONValue,
+    key: String = "accessibility"
+  ) throws {
     let version =
       config.protocolVersion
       ?? catalog.a2uiProtocolVersion
@@ -1054,10 +1487,10 @@ public final class PayloadValidator: Sendable {
     let result = schema.validate(accessibility)
     guard !result.isValid else { return }
 
-    let message = "Field 'accessibility' must match AccessibilityAttributes"
+    let message = "Field '\(key)' must match AccessibilityAttributes"
     let details = (result.errors ?? []).flatMap { extractLeafErrors(from: $0) }.map { leaf in
       A2UIErrorDetail(
-        path: "accessibility\(leaf.instanceLocation.jsonPointerString)",
+        path: "\(key)\(leaf.instanceLocation.jsonPointerString)",
         code: "invalid_value",
         message: leaf.message.isEmpty ? message : leaf.message
       )

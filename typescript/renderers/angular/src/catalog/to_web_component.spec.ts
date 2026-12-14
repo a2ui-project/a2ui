@@ -14,21 +14,34 @@
  * limitations under the License.
  */
 
-import {Component, Injector} from '@angular/core';
+import {Component, InjectionToken, Injector, OnDestroy, inject} from '@angular/core';
 
 import {TestBed} from '@angular/core/testing';
 import {z} from 'zod';
 import {
   Catalog,
+  ComponentApi,
   ComponentContext,
   ComponentModel,
-  DynamicStringSchema,
   NodeResolver,
+  SurfaceGroupModel,
   SurfaceModel,
   getValue,
-} from '@a2ui/web_core/v0_9';
+} from '@a2ui/web_core';
+import {
+  isWebComponentImplementation,
+  registerUniversalElement,
+  WebComponentImplementation,
+} from '@a2ui/web_core/universal';
+import {DynamicStringSchema} from '@a2ui/web_core/v0_9';
 import {toWebComponent} from './to_web_component';
-import {AngularWcHost, setDefaultUniversalInjector} from './angular_wc_host';
+import {
+  AngularWcHost,
+  clearDefaultUniversalInjector,
+  registerSurfaceGroupInjector,
+  registerUniversalHostInjector,
+  setDefaultUniversalInjector,
+} from './angular_wc_host';
 import {ComponentBinder} from '../core/component-binder.service';
 import {CatalogComponent} from '../core/catalog_component';
 import {
@@ -36,12 +49,6 @@ import {
   AngularComponentImplementation,
   createComponentImplementation,
 } from './types';
-import {ComponentApi} from '@a2ui/web_core/v0_9';
-import {
-  isWebComponentImplementation,
-  registerUniversalElement,
-  WebComponentImplementation,
-} from '@a2ui/web_core/v0_9/universal';
 
 // Typed api for the test components that read `props().text`, so that the
 // template type checker sees a concrete property rather than an index signature.
@@ -198,7 +205,7 @@ describe('toWebComponent', () => {
     expect(impl1).toBe(impl2);
   });
 
-  it('instantiates custom element and sets up display: contents', () => {
+  it('instantiates custom element, sets up display: contents, and mounts the selector element as a child', () => {
     const impl = createUniversalImplementation(
       {name: 'DisplayContentsTest', schema: z.object({})},
       TestDisplayContentsComponent,
@@ -216,7 +223,11 @@ describe('toWebComponent', () => {
     el.context = new ComponentContext(surface, 'comp-0', '/');
     document.body.appendChild(el);
     expect(el.style.display).toBe('contents');
+    expect(el.children.length).toBe(1);
+    expect(el.firstElementChild?.localName).toBe('test-display-wc');
+    expect(el.querySelector('test-display-wc')?.textContent).toBe('Display');
     document.body.removeChild(el);
+    expect(el.children.length).toBe(0);
   });
 
   it('binds component context, props, and metadata to the underlying Angular component', () => {
@@ -339,17 +350,103 @@ describe('toWebComponent', () => {
     el.context = context;
 
     document.body.appendChild(el);
+    expect(el.querySelectorAll('test-lifecycle-wc').length).toBe(1);
     expect(el.querySelector('.test-text')!.textContent).toBe('First Attach');
 
     // Disconnect
     document.body.removeChild(el);
+    expect(el.querySelectorAll('test-lifecycle-wc').length).toBe(0);
 
     // Reconnect
     document.body.appendChild(el);
     componentModel.properties = {text: 'Second Attach'};
 
+    expect(el.querySelectorAll('test-lifecycle-wc').length).toBe(1);
     expect(el.querySelector('.test-text')!.textContent).toBe('Second Attach');
     document.body.removeChild(el);
+  });
+
+  it('survives re-entrant disconnectedCallback during component destroy without throwing', () => {
+    let destroyCount = 0;
+    const hostRef: {el?: AngularWcHost} = {};
+
+    @Component({
+      selector: 'test-reentrant-destroy-wc',
+      template: '<span>Reentrant</span>',
+      standalone: true,
+    })
+    class TestReentrantDestroyComponent
+      extends CatalogComponent<ComponentApi>
+      implements OnDestroy
+    {
+      ngOnDestroy(): void {
+        destroyCount += 1;
+        hostRef.el!.disconnectedCallback();
+      }
+    }
+
+    const impl = createUniversalImplementation(
+      {name: 'ReentrantDestroyTest', schema: z.object({})},
+      TestReentrantDestroyComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-reentrant', catalog);
+    surface.componentsModel.addComponent(
+      new ComponentModel('comp-reentrant', 'ReentrantDestroyTest', {}, catalog),
+    );
+
+    registerUniversalElement(impl);
+    const hostEl = document.createElement(impl.tagName) as AngularWcHost;
+    hostRef.el = hostEl;
+    hostEl.injector = injector;
+    hostEl.context = new ComponentContext(surface, 'comp-reentrant', '/');
+    document.body.appendChild(hostEl);
+    expect(hostEl.querySelectorAll('test-reentrant-destroy-wc').length).toBe(1);
+
+    expect(() => hostEl.disconnectedCallback()).not.toThrow();
+    expect(destroyCount).toBe(1);
+    expect(hostEl.querySelectorAll('test-reentrant-destroy-wc').length).toBe(0);
+    document.body.removeChild(hostEl);
+  });
+
+  it('removes the child element on disconnect even if ngOnDestroy throws', () => {
+    @Component({
+      selector: 'test-throwing-destroy-wc',
+      template: '<span>Throwing</span>',
+      standalone: true,
+    })
+    class TestThrowingDestroyComponent extends CatalogComponent<ComponentApi> implements OnDestroy {
+      ngOnDestroy(): void {
+        throw new Error('destroy failed');
+      }
+    }
+
+    const impl = createUniversalImplementation(
+      {name: 'ThrowingDestroyTest', schema: z.object({})},
+      TestThrowingDestroyComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-throwing-destroy', catalog);
+    surface.componentsModel.addComponent(
+      new ComponentModel('comp-throwing-destroy', 'ThrowingDestroyTest', {}, catalog),
+    );
+
+    registerUniversalElement(impl);
+    const hostEl = document.createElement(impl.tagName) as AngularWcHost;
+    hostEl.injector = injector;
+    hostEl.context = new ComponentContext(surface, 'comp-throwing-destroy', '/');
+    document.body.appendChild(hostEl);
+    expect(hostEl.querySelectorAll('test-throwing-destroy-wc').length).toBe(1);
+
+    expect(() => hostEl.disconnectedCallback()).toThrowError('destroy failed');
+    expect(hostEl.querySelectorAll('test-throwing-destroy-wc').length).toBe(0);
+
+    document.body.removeChild(hostEl);
+    document.body.appendChild(hostEl);
+    expect(hostEl.querySelectorAll('test-throwing-destroy-wc').length).toBe(1);
+    expect(() => hostEl.disconnectedCallback()).toThrowError('destroy failed');
+    expect(hostEl.querySelectorAll('test-throwing-destroy-wc').length).toBe(0);
+    document.body.removeChild(hostEl);
   });
 
   it('disambiguates tag names when two different component classes share the same name', () => {
@@ -522,5 +619,115 @@ describe('toWebComponent', () => {
 
     document.body.removeChild(el);
     resolver.dispose();
+  });
+
+  it('retains earlier active fallback injectors when a newer injector is cleared', () => {
+    const LABEL_TOKEN = new InjectionToken<string>('LABEL_TOKEN');
+
+    @Component({
+      selector: 'test-stacked-injector-wc',
+      template: '<span class="token-val">{{ label }}</span>',
+      standalone: true,
+    })
+    class TestStackedInjectorComponent extends CatalogComponent<ComponentApi> {
+      readonly label = inject(LABEL_TOKEN);
+    }
+
+    const impl = createUniversalImplementation(
+      {name: 'StackedInjectorTest', schema: z.object({})},
+      TestStackedInjectorComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-stacked', catalog);
+    surface.componentsModel.addComponent(
+      new ComponentModel('comp-stacked', 'StackedInjectorTest', {}, catalog),
+    );
+
+    const injectorA = Injector.create({
+      providers: [{provide: LABEL_TOKEN, useValue: 'from-A'}],
+      parent: injector,
+    });
+    const injectorB = Injector.create({
+      providers: [{provide: LABEL_TOKEN, useValue: 'from-B'}],
+      parent: injector,
+    });
+
+    setDefaultUniversalInjector(injectorA);
+    setDefaultUniversalInjector(injectorB);
+    clearDefaultUniversalInjector(injectorB);
+
+    registerUniversalElement(impl);
+    const el = document.createElement(impl.tagName) as AngularWcHost;
+    el.context = new ComponentContext(surface, 'comp-stacked', '/');
+    document.body.appendChild(el);
+
+    expect(el.querySelector('.token-val')!.textContent).toBe('from-A');
+    document.body.removeChild(el);
+  });
+
+  it('resolves distinct injectors from enclosing DOM hosts and SurfaceGroupModels', () => {
+    const LABEL_TOKEN = new InjectionToken<string>('LABEL_TOKEN');
+
+    @Component({
+      selector: 'test-scoped-injector-wc',
+      template: '<span class="token-val">{{ label }}</span>',
+      standalone: true,
+    })
+    class TestScopedInjectorComponent extends CatalogComponent<ComponentApi> {
+      readonly label = inject(LABEL_TOKEN);
+    }
+
+    const impl = createUniversalImplementation(
+      {name: 'ScopedInjectorTest', schema: z.object({})},
+      TestScopedInjectorComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const groupA = new SurfaceGroupModel<AngularComponentImplementation>();
+    const groupB = new SurfaceGroupModel<AngularComponentImplementation>();
+    const surfaceA = new SurfaceModel('surf-a', catalog);
+    const surfaceB = new SurfaceModel('surf-b', catalog);
+    surfaceA.componentsModel.addComponent(
+      new ComponentModel('comp-a', 'ScopedInjectorTest', {}, catalog),
+    );
+    surfaceB.componentsModel.addComponent(
+      new ComponentModel('comp-b', 'ScopedInjectorTest', {}, catalog),
+    );
+    groupA.addSurface(surfaceA);
+    groupB.addSurface(surfaceB);
+
+    const injectorA = Injector.create({
+      providers: [{provide: LABEL_TOKEN, useValue: 'bubble-A'}],
+      parent: injector,
+    });
+    const injectorB = Injector.create({
+      providers: [{provide: LABEL_TOKEN, useValue: 'bubble-B'}],
+      parent: injector,
+    });
+
+    const hostContainerA = document.createElement('div');
+    const hostContainerB = document.createElement('div');
+    document.body.appendChild(hostContainerA);
+    document.body.appendChild(hostContainerB);
+    registerUniversalHostInjector(hostContainerA, injectorA);
+    registerSurfaceGroupInjector(groupB, injectorB);
+
+    registerUniversalElement(impl);
+    const elA = document.createElement(impl.tagName) as AngularWcHost;
+    elA.context = new ComponentContext(surfaceA, 'comp-a', '/');
+    hostContainerA.appendChild(elA);
+
+    const elB = document.createElement(impl.tagName) as AngularWcHost;
+    elB.context = new ComponentContext(surfaceB, 'comp-b', '/');
+    hostContainerB.appendChild(elB);
+
+    expect(elA.querySelector('.token-val')!.textContent).toBe('bubble-A');
+    expect(elB.querySelector('.token-val')!.textContent).toBe('bubble-B');
+
+    registerUniversalHostInjector(hostContainerA, undefined);
+    registerSurfaceGroupInjector(groupB, undefined);
+    document.body.removeChild(hostContainerA);
+    document.body.removeChild(hostContainerB);
+    groupA.dispose();
+    groupB.dispose();
   });
 });

@@ -18,10 +18,9 @@ import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart' as v1_0;
 import 'package:a2ui_flutter/v0_9/basic_catalog.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'support/surface_harness.dart';
 
@@ -34,8 +33,7 @@ final ComponentImplementation _rating = ComponentImplementation(
     properties: {
       'label': CommonSchemas.dynamicString,
       'value': Schema.fromMap({
-        r'$ref':
-            'https://a2ui.org/specification/v0_9/common_types.json#/\$defs/DynamicNumber',
+        r'$ref': 'https://a2ui.org/specification/v0_9/common_types.json#/\$defs/DynamicNumber',
       }),
       'onChanged': CommonSchemas.action,
     },
@@ -227,6 +225,49 @@ void main() {
     expect(harness.data('/stars'), 4);
     expect(find.byIcon(Icons.star), findsNWidgets(4));
     expect(harness.actions.single.name, 'rated');
+    expect(harness.errors, isEmpty);
+  });
+
+  testWidgets('renders a component whose properties and list items declare '
+      'event as plain values', (tester) async {
+    final select = ComponentImplementation(
+      name: 'Select',
+      schema: Schema.object(
+        properties: {
+          'label': Schema.string(),
+          'event': Schema.string(),
+          'options': Schema.list(
+            items: Schema.object(
+              properties: {'label': Schema.string(), 'event': Schema.string()},
+            ),
+          ),
+        },
+      ),
+      builder: (context, node, props, buildChild) => Column(
+        children: [
+          Text('${props.string('label')}: ${props.string('event')}'),
+          for (final Object? option in props.list('options'))
+            if (option is Map) Text('${option['label']}: ${option['event']}'),
+        ],
+      ),
+    );
+
+    final SurfaceHarness harness = await pumpComponents(tester, [
+      {
+        'id': 'root',
+        'component': 'Select',
+        'label': 'Color',
+        'event': 'picked',
+        'options': [
+          {'label': 'Red', 'event': 'red'},
+          {'label': 'Blue', 'event': 'blue'},
+        ],
+      },
+    ], catalog: _demoCatalog([select]));
+
+    expect(find.text('Color: picked'), findsOneWidget);
+    expect(find.text('Red: red'), findsOneWidget);
+    expect(find.text('Blue: blue'), findsOneWidget);
     expect(harness.errors, isEmpty);
   });
 

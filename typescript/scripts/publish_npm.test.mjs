@@ -150,6 +150,39 @@ describe('publish_npm script integration test', () => {
     assert.ok(hasMdInstall, 'Should run yarn install in markdown-it');
   });
 
+  it('should include @a2ui/sandbox and @a2ui/web_core before @a2ui/catalog-mcp', async () => {
+    const executedCommands = [];
+    const mocks = {
+      runCommand: (cmd, args, options) => {
+        executedCommands.push(
+          `${cmd} ${args.join(' ')} (in ${options?.cwd ? options.cwd.split('/').pop() : 'root'})`,
+        );
+      },
+      execSync: cmd => {
+        if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
+        return '';
+      },
+    };
+
+    await main(['--package=catalog-mcp', '--skip-tests', '--no-dry-run'], mocks);
+
+    const webCorePublishIndex = executedCommands.findIndex(
+      cmd => cmd.includes('publish:package') && cmd.includes('(in web_core)'),
+    );
+    const sandboxPublishIndex = executedCommands.findIndex(
+      cmd => cmd.includes('publish:package') && cmd.includes('(in sandbox)'),
+    );
+    const mcpPublishIndex = executedCommands.findIndex(
+      cmd => cmd.includes('publish:package') && cmd.includes('(in mcp)'),
+    );
+
+    assert.ok(webCorePublishIndex >= 0, 'Should publish web_core');
+    assert.ok(sandboxPublishIndex >= 0, 'Should publish sandbox');
+    assert.ok(mcpPublishIndex >= 0, 'Should publish catalog-mcp');
+    assert.ok(webCorePublishIndex < sandboxPublishIndex, 'web_core must publish before sandbox');
+    assert.ok(sandboxPublishIndex < mcpPublishIndex, 'sandbox must publish before catalog-mcp');
+  });
+
   it('should throw an error when no packages are specified', async () => {
     await assert.rejects(
       () => main([]),

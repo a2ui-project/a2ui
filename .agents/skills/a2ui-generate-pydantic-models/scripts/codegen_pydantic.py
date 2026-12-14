@@ -359,7 +359,11 @@ def generate_basic_catalog(
     s_root = spec_root or SPEC_ROOT
     o_root = out_root or CORE_SRC_ROOT
 
+    catalogs_root = os.path.join(
+        os.path.dirname(os.path.normpath(s_root)), "catalogs/basic"
+    )
     possible_paths = [
+        os.path.join(catalogs_root, dir_name, "catalog.json"),
         os.path.join(s_root, dir_name, "catalogs/basic/catalog.json"),
         os.path.join(s_root, dir_name, "json/standard_catalog_definition.json"),
         os.path.join(s_root, dir_name, "json/catalogs/basic/catalog.json"),
@@ -371,7 +375,6 @@ def generate_basic_catalog(
         # From v1.0 on, catalogs are versioned separately from the protocol and live
         # in the top-level `catalogs/` directory. Fall back to the v1 catalog until
         # a catalog for the new major version exists.
-        catalogs_root = os.path.join(os.path.dirname(s_root), "catalogs/basic")
         possible_paths[:0] = [
             os.path.join(catalogs_root, f"v{major}/catalog.json"),
             os.path.join(catalogs_root, "v1/catalog.json"),
@@ -620,13 +623,68 @@ ClientToServerMessagePayload = RendererToAgentMessagePayload
 {primary_action}
 A2uiClientAction = A2uiRendererAction
 A2uiClientUserAction = A2uiRendererAction
-{schema_helpers_section}"""
+{schema_helpers_section}
+"""
     content = content.replace(
         legacy_reexports,
         _legacy_reexports(o_root, preferred_reexport, _defined_names(content)),
     )
+    export_names = _compute_schema_exports(content, o_root)
+    all_lines = ["__all__ = ["] + [f'    "{name}",' for name in export_names] + ["]\n"]
+    content = content + "\n".join(all_lines)
     with open(os.path.join(o_root, "schema/__init__.py"), "w", encoding="utf-8") as f:
         f.write(content)
+
+
+def _module_star_exports(path: str) -> list[str]:
+    """Returns public names exported by `from <module> import *`."""
+    if not os.path.exists(path):
+        return []
+    with open(path, "r", encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "__all__":
+                    try:
+                        val = ast.literal_eval(node.value)
+                        if isinstance(val, (list, tuple)):
+                            return [str(n) for n in val if isinstance(n, str)]
+                    except Exception:
+                        pass
+    names: list[str] = []
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.append(node.name)
+        elif isinstance(node, ast.Assign):
+            names.extend(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.append(node.target.id)
+    return [n for n in names if not n.startswith("_")]
+
+
+def _compute_schema_exports(source: str, o_root: str) -> list[str]:
+    """Computes the sorted static `__all__` export list for `schema/__init__.py`."""
+    excluded = {"annotations", "Any", "Enum", "Mapping", "Sequence"}
+    tree = ast.parse(source)
+    exports: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            exports.add(node.name)
+        elif isinstance(node, ast.Assign):
+            exports.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            exports.add(node.target.id)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    rel_parts = [p for p in mod.split(".") if p]
+                    mod_path = os.path.join(o_root, "schema", *rel_parts) + ".py"
+                    exports.update(_module_star_exports(mod_path))
+                else:
+                    exports.add(alias.asname or alias.name)
+    return sorted(n for n in exports if not n.startswith("_") and n not in excluded)
 
 
 def _defined_names(source: str) -> set[str]:

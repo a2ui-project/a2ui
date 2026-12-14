@@ -48,6 +48,12 @@ public final class DataContext {
   /// such as a `formatString` `${...}` part, can't wait for the agent.
   private var runningFunctionDepth = 0
 
+  /// The catalog ID of the catalog function currently executing in this context, if any.
+  public internal(set) var activeFunctionCatalogID: String?
+
+  /// Whether this context evaluates an agent-initiated `callRendererFunction` request.
+  var isAgentCall = false
+
   /// Whether a function call was not evaluated or sent because one of its arguments includes a
   /// call that has no value (see `unsettledCallCount`).
   ///
@@ -62,7 +68,7 @@ public final class DataContext {
   /// The outcome of looking up the function that a v1.0 call runs.
   private enum V10FunctionTarget {
     /// The renderer runs the function.
-    case local(any FunctionImplementation)
+    case local(any FunctionImplementation, catalogID: String?)
     /// The agent runs the function. `declaration` is the catalog's declaration, if any.
     case agent(declaration: (any FunctionImplementation)?, catalogID: String)
   }
@@ -116,7 +122,7 @@ public final class DataContext {
     guard let handler = functionHandler else { return nil }
     let absPath = JSONValue.absolutePath(for: relativePath, in: self.path)
 
-    return DataContext(
+    let nestedContext = DataContext(
       dataModel: dataModel,
       path: absPath,
       functionHandler: handler,
@@ -124,6 +130,9 @@ public final class DataContext {
       index: index ?? self.index,
       isUserActivated: isUserActivated
     )
+    nestedContext.activeFunctionCatalogID = activeFunctionCatalogID
+    nestedContext.isAgentCall = isAgentCall
+    return nestedContext
   }
 
   public nonisolated static func unescapeObjectKey(_ key: String) -> String {
@@ -136,26 +145,29 @@ public final class DataContext {
   /// (`call` / `@call`), arrays, and nested plain objects.
   public func resolveDynamicValue(_ value: JSONValue, userActivation: Bool? = nil) -> JSONValue {
     if let userActivation, userActivation != isUserActivated, let handler = functionHandler {
-      return DataContext(
+      let scopedContext = DataContext(
         dataModel: dataModel,
         path: path,
         functionHandler: handler,
         protocolVersion: protocolVersion,
         index: index,
         isUserActivated: userActivation
-      ).resolveDynamicValue(value)
+      )
+      scopedContext.activeFunctionCatalogID = activeFunctionCatalogID
+      scopedContext.isAgentCall = isAgentCall
+      return scopedContext.resolveDynamicValue(value)
     }
     switch value {
     case .array(let arr):
       return .array(arr.map { resolveDynamicValue($0) })
     case .object(let dict):
       let allowAtPrefix = protocolVersion?.isAtLeastV10 ?? true
-      let allowLegacyDirectives = !atLeastV10
+      let allowUnprefixedDirectives = !atLeastV10
 
       if allowAtPrefix, let pathStr = dict["@path"]?.stringValue {
         let absPath = JSONValue.absolutePath(for: pathStr, in: self.path)
         return dataModel.get(absPath) ?? .null
-      } else if allowLegacyDirectives,
+      } else if allowUnprefixedDirectives,
         let pathStr = dict["path"]?.stringValue,
         dict["componentId"] == nil
       {
@@ -163,7 +175,7 @@ public final class DataContext {
         return dataModel.get(absPath) ?? .null
       } else if allowAtPrefix, let callName = dict["@call"]?.stringValue {
         return evaluateFunctionCall(name: callName, dict: dict)
-      } else if allowLegacyDirectives, let callName = dict["call"]?.stringValue {
+      } else if allowUnprefixedDirectives, let callName = dict["call"]?.stringValue {
         return evaluateFunctionCall(name: callName, dict: dict)
       }
 
@@ -178,18 +190,38 @@ public final class DataContext {
     }
   }
 
+  /// In v1.0, nested calls inside an agent-initiated `callRendererFunction` evaluate under the
+  /// agent caller boundary (`rendererOnly` rejected; `agentOnly` allowed), while bindings, checks,
+  /// and actions evaluate under the renderer caller boundary (`agentOnly` rejected).
+  private func callerBoundaryError(
+    name callName: String,
+    function: any FunctionImplementation
+  ) -> FunctionError? {
+    guard atLeastV10, !callName.hasPrefix("@") else { return nil }
+    if isAgentCall {
+      return function.api.allowedCallers == .rendererOnly
+        ? .callerDisallowed(name: callName, caller: "agent (allowedCallers is rendererOnly).")
+        : nil
+    }
+    return function.api.allowedCallers == .agentOnly
+      ? .callerDisallowed(name: callName, caller: "renderer")
+      : nil
+  }
+
   private func evaluateFunctionCall(
     name callName: String,
     dict: OrderedDictionary<String, JSONValue>
   ) -> JSONValue {
     let function: (any FunctionImplementation)?
+    var resolvedCatalogID: String?
     if atLeastV10 {
       switch resolveV10Function(name: callName, dict: dict) {
       case nil:
         recordFailedCall()
         return .null
-      case .local(let resolved):
+      case .local(let resolved, let catalogID):
         function = resolved
+        resolvedCatalogID = catalogID
       case .agent(let declaration, let catalogID):
         return routeToAgent(
           name: callName,
@@ -212,14 +244,8 @@ public final class DataContext {
       recordFailedCall()
       return .null
     }
-    // Bindings, checks and actions are renderer callers. In v1.0 an agentOnly function runs
-    // only through an agent-initiated callRendererFunction, which RPCHandler evaluates
-    // directly. allowedCallers is a v1.0 feature, so v0.9 calls are not restricted.
-    if atLeastV10 && function.api.allowedCallers == .agentOnly {
-      functionHandler?.handleFunctionError(
-        FunctionError.callerDisallowed(name: callName, caller: "renderer"),
-        functionName: callName
-      )
+    if let boundaryError = callerBoundaryError(name: callName, function: function) {
+      functionHandler?.handleFunctionError(boundaryError, functionName: callName)
       recordFailedCall()
       return .null
     }
@@ -229,6 +255,7 @@ public final class DataContext {
         FunctionError.userActivationRequired(name: callName),
         functionName: callName
       )
+      recordFailedCall()
       return .null
     }
 
@@ -247,7 +274,13 @@ public final class DataContext {
     }
     // A v1.0 call whose arguments don't match the function's schema is refused, not run.
     if atLeastV10 {
-      guard Self.areLocalArgumentsValid(resolvedArguments, schema: function.api.schema) else {
+      guard
+        Self.areLocalArgumentsValid(
+          resolvedArguments,
+          schema: function.api.schema,
+          acceptsStringValue: function is any StringNumericValueAcceptingFunction
+        )
+      else {
         functionHandler?.handleFunctionError(
           A2UIValidationError(
             "Validation failed for function '\(callName)': the arguments do not match its schema."
@@ -259,8 +292,15 @@ public final class DataContext {
       }
     }
 
+    let previousCatalogID = activeFunctionCatalogID
+    if atLeastV10, !callName.hasPrefix("@") {
+      activeFunctionCatalogID = resolvedCatalogID
+    }
     runningFunctionDepth += 1
-    defer { runningFunctionDepth -= 1 }
+    defer {
+      runningFunctionDepth -= 1
+      activeFunctionCatalogID = previousCatalogID
+    }
     do {
       return try function.evaluate(arguments: resolvedArguments, context: self)
     } catch {
@@ -499,25 +539,77 @@ public final class DataContext {
     return .object(members)
   }
 
+  private struct RelaxedSchemaKey: Hashable {
+    let schemaJSON: JSONValue
+    let allowStringValue: Bool
+    let allowNull: Bool
+  }
+
+  private static var relaxedSchemaCache: [RelaxedSchemaKey: Schema] = [:]
+
   /// Checks whether `arguments` match `schema`, leaving `null` argument values (such as a data
-  /// binding whose path has no value yet) for the function to handle.
+  /// binding whose path has no value yet) for the function to handle. When `acceptsStringValue`
+  /// is `true`, a resolved string in `arguments["value"]` is also allowed against a numeric
+  /// `value` property without widening the function's static wire schema.
   private static func areLocalArgumentsValid(
     _ arguments: [String: JSONValue],
-    schema: Schema
+    schema: Schema,
+    acceptsStringValue: Bool = false
   ) -> Bool {
     let argumentObject = JSONValue.object(OrderedDictionary(uniqueKeysWithValues: arguments))
-    guard containsNull(argumentObject) else {
+    let hasNull = containsNull(argumentObject)
+    let needsStringValue = acceptsStringValue && arguments["value"]?.stringValue != nil
+    guard hasNull || needsStringValue else {
       return schema.validate(argumentObject).isValid
+    }
+    let cacheKey = RelaxedSchemaKey(
+      schemaJSON: schema.jsonValue,
+      allowStringValue: needsStringValue,
+      allowNull: hasNull
+    )
+    if let cached = relaxedSchemaCache[cacheKey] {
+      return cached.validate(argumentObject).isValid
+    }
+    var relaxedJSON = schema.jsonValue
+    if needsStringValue {
+      relaxedJSON = allowingStringValueProperty(in: relaxedJSON)
+    }
+    if hasNull {
+      relaxedJSON = allowingNullValues(in: relaxedJSON)
     }
     guard
       let relaxedSchema = try? Schema(
-        rawSchema: allowingNullValues(in: schema.jsonValue),
+        rawSchema: relaxedJSON,
         context: A2UISchemaRegistry.makeContext()
       )
     else {
       return schema.validate(argumentObject).isValid
     }
+    relaxedSchemaCache[cacheKey] = relaxedSchema
     return relaxedSchema.validate(argumentObject).isValid
+  }
+
+  /// Returns an object schema like `schema` whose top-level `properties["value"]` also accepts
+  /// `"string"` when it declares `"type": "number"`.
+  private static func allowingStringValueProperty(in schema: JSONValue) -> JSONValue {
+    guard case .object(var members) = schema,
+      case .object(var properties) = members["properties"],
+      case .object(var valueProp) = properties["value"]
+    else {
+      return schema
+    }
+    switch valueProp["type"] {
+    case .string("number"):
+      valueProp["type"] = .array([.string("number"), .string("string")])
+    case .array(var types) where !types.contains(.string("string")):
+      types.append(.string("string"))
+      valueProp["type"] = .array(types)
+    default:
+      return schema
+    }
+    properties["value"] = .object(valueProp)
+    members["properties"] = .object(properties)
+    return .object(members)
   }
 
   /// Whether `value` is `null` or holds `null` in an array or object.
@@ -613,7 +705,8 @@ public final class DataContext {
         )
       } else if callName == "@index" {
         return .local(
-          functionHandler?.function(named: callName, catalogID: nil) ?? IndexFunction()
+          functionHandler?.function(named: callName, catalogID: nil) ?? IndexFunction(),
+          catalogID: nil
         )
       } else {
         failure = FunctionError.functionNotFound(callName)
@@ -632,9 +725,11 @@ public final class DataContext {
         functionHandler?.handleFunctionError(error, functionName: callName)
         return nil
       }
+      let resolvedCatalogID =
+        functionHandler?.resolvedFunctionCatalogID(forCallCatalogID: catalogID) ?? catalogID
       let function = functionHandler?.function(named: callName, catalogID: catalogID)
       if let function, function.hasLocalImplementation {
-        return .local(function)
+        return .local(function, catalogID: resolvedCatalogID)
       }
       if let agentCatalogID = functionHandler?.agentFunctionCatalogID(
         forCallCatalogID: catalogID
@@ -642,7 +737,7 @@ public final class DataContext {
         return .agent(declaration: function, catalogID: agentCatalogID)
       }
       if let function {
-        return .local(function)
+        return .local(function, catalogID: resolvedCatalogID)
       }
       failure = FunctionError.functionNotFound(callName)
     }

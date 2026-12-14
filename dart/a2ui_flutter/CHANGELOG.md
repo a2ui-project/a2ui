@@ -18,6 +18,57 @@
 
 ## Unreleased
 
+- **Breaking:** A Text that no `A2uiMarkdown` renders now renders simple
+  Markdown instead of only removing its markers: emphasis in italics, strong
+  text in bold, strikethrough with a line through it, and code spans in a
+  monospace font. A body Text also styles every heading line by its level and
+  starts list items with a bullet, which screen readers skip. Wrap the surface
+  in an `A2uiMarkdown` to render Markdown with a package of your choice
+  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+- **Breaking:** Migrates from `package:flutter/material.dart` to the standalone `material_ui` package (`package:material_ui/material_ui.dart`, `^1.0.0`). Migrate your app to the standalone `material_ui` package following the [Flutter Material UI migration guide](https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui) (or wrap legacy `package:flutter/material.dart` subtrees with `MaterialUiCompatibilityBridge` during incremental migration) ([#3235](https://github.com/a2ui-project/a2ui/issues/3235), [#4280](https://github.com/a2ui-project/a2ui/pull/4280)).
+- `Image` renders a `data:` URL of an `image/*` type, such as an inline
+  base64 PNG, as the web renderers do since
+  [#3108](https://github.com/a2ui-project/a2ui/pull/3108). A `data:` URL of
+  another type, or one that does not decode, shows the broken-image icon.
+
+## 0.6.0
+
+- **Breaking:** Requires `a2ui_core` `^0.10.0`, whose types this library
+  re-exports.
+
+## 0.5.0
+
+- **Breaking:** Requires `a2ui_core` `^0.9.0`, whose types this library
+  re-exports.
+
+- **Breaking:** Raises the minimum Dart/Flutter SDK bounds from `sdk: ">=3.10.0 <4.0.0"` and `flutter: ">=3.38.0"` to `sdk: ">=3.13.0 <4.0.0"` and `flutter: ">=3.47.0"`. Upgrade to Flutter 3.47.0+ (Dart 3.13.0+) before updating to this release ([#4303](https://github.com/a2ui-project/a2ui/pull/4303)).
+- `Slider` is named by its `label` and reads the value it shows, instead of a
+  percentage. The value bubble is gone, since Flutter reads its text as the
+  slider's name; the value stays on screen above the track
+  ([#3411](https://github.com/a2ui-project/a2ui/pull/3411)).
+
+## 0.4.0
+
+- **Breaking:** Requires `a2ui_core` `^0.8.0`, whose types this library
+  re-exports.
+
+- `NodeView` reads `@accessibility` with a fallback to `accessibility` so v1.0 surfaces resolve `@`-prefixed accessibility attributes alongside custom `accessibility` component properties ([#1376](https://github.com/a2ui-project/a2ui/issues/1376), [#4037](https://github.com/a2ui-project/a2ui/pull/4037)).
+- Add explicit type annotation in `example/lib/chat_session.dart` to satisfy the `specify_nonobvious_local_variable_types` analyzer lint on Dart 3.15+ ([#4233](https://github.com/a2ui-project/a2ui/pull/4233)).
+
+## 0.3.0
+
+- **Breaking:** Requires `a2ui_core` `^0.7.0`, whose types this library
+  re-exports.
+
+## 0.2.0
+
+- **Breaking:** Requires `a2ui_core` `^0.6.0`, whose types this library
+  re-exports.
+
+## 0.1.0
+
+- Requires `a2ui_core` `^0.5.0`.
+
 - **Breaking:** a component that has not arrived, has an unknown type, or
   repeats one of its ancestors now renders nothing, as does the surface until
   its root arrives. Previously these showed a progress indicator or a red
@@ -27,6 +78,11 @@
   old indicator should render their own loading state until the fallback API
   from [#2013](https://github.com/a2ui-project/a2ui/issues/2013) lands
   ([#3714](https://github.com/a2ui-project/a2ui/pull/3714)).
+- `TextField` (v0.9) compiles `validationRegexp` through `compileGuarded` from
+  `package:a2ui_core/a2ui_core.dart`; when the portable regex subset guard
+  rejects a pattern, the regex constraint is disabled and an `EXPRESSION_ERROR`
+  is reported once on the surface error channel
+  ([#3854](https://github.com/a2ui-project/a2ui/pull/3854)).
 - Dynamic bindings in `accessibility` attributes (`label`, `description`,
   `live`, and `hidden`) now update `NodeView` semantics reactively
   ([#3583](https://github.com/a2ui-project/a2ui/pull/3583)).

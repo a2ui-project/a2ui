@@ -21,9 +21,6 @@ import {ProtocolVersion} from '../processing/adapters/base.js';
 /** Maximum permitted nesting depth for JSON objects and array structures. */
 export const MAX_GLOBAL_DEPTH = 50;
 
-/** Maximum permitted recursion depth for nested function calls. */
-export const MAX_FUNC_CALL_DEPTH = 5;
-
 /** Regex pattern matching valid JSON Pointer syntax (RFC 6901 compliant with optional relative path). */
 export const RELAXED_PATH_PATTERN =
   /^(?:(?:\/(?:[^~/]|~[01])*)*|(?:[^~/]|~[01])+(?:\/(?:[^~/]|~[01])*)*)$/;
@@ -73,6 +70,7 @@ function* extractPointers(
   val: unknown,
   currentPath: string,
   nestedKeys?: ReadonlySet<string>,
+  inArray = false,
 ): Generator<[string, string]> {
   if (typeof val === 'string') {
     yield [val, currentPath];
@@ -80,24 +78,40 @@ function* extractPointers(
     for (let idx = 0; idx < val.length; idx++) {
       const item = val[idx];
       const subPath = `${currentPath}[${idx}]`;
-      yield* extractPointers(item, subPath, nestedKeys);
+      yield* extractPointers(item, subPath, nestedKeys, true);
     }
   } else if (typeof val === 'object' && val !== null) {
     const obj = val as Record<string, unknown>;
+    const isTemplate =
+      Object.hasOwn(obj, 'componentId') &&
+      typeof obj['componentId'] === 'string' &&
+      (Object.hasOwn(obj, 'path') || Object.hasOwn(obj, 'dataBinding'));
+    const isV08ListWrapper =
+      !inArray &&
+      (Array.isArray(obj['explicitList']) ||
+        (typeof obj['template'] === 'object' && obj['template'] !== null));
     if (
-      'componentId' in obj &&
-      typeof obj.componentId === 'string' &&
-      ('path' in obj || 'dataBinding' in obj)
+      nestedKeys?.size &&
+      (inArray ||
+        (!isTemplate && !isV08ListWrapper) ||
+        Array.from(nestedKeys).some(subKey => Object.hasOwn(obj, subKey)))
     ) {
-      yield [obj.componentId, `${currentPath}.componentId`];
-    } else if (nestedKeys?.size) {
       // The catalog declared exactly which sub-keys carry a child, so sibling
       // properties such as a tab title are not references.
       for (const subKey of nestedKeys) {
-        if (subKey in obj) {
+        if (Object.hasOwn(obj, subKey)) {
           yield* extractPointers(obj[subKey], `${currentPath}.${subKey}`);
         }
       }
+    } else if (isTemplate) {
+      yield [obj['componentId'] as string, `${currentPath}.componentId`];
+    } else if (
+      Object.hasOwn(obj, 'path') ||
+      Object.hasOwn(obj, '@path') ||
+      Object.hasOwn(obj, 'call') ||
+      Object.hasOwn(obj, '@call')
+    ) {
+      return;
     } else {
       for (const [subKey, subVal] of Object.entries(obj)) {
         yield* extractPointers(subVal, `${currentPath}.${subKey}`);
@@ -208,14 +222,14 @@ export const RELAXED_VALIDATION: ValidationConfig = Object.freeze({
   allowUnknownElements: true,
 });
 
-function traverseRecursionAndPaths(item: unknown, globalDepth: number, funcDepth: number): void {
+function traverseRecursionAndPaths(item: unknown, globalDepth: number): void {
   if (globalDepth > MAX_GLOBAL_DEPTH) {
     throw new A2uiRecursionError(`Global recursion limit exceeded: Depth > ${MAX_GLOBAL_DEPTH}`);
   }
 
   if (Array.isArray(item)) {
     for (const x of item) {
-      traverseRecursionAndPaths(x, globalDepth + 1, funcDepth);
+      traverseRecursionAndPaths(x, globalDepth + 1);
     }
     return;
   }
@@ -229,40 +243,8 @@ function traverseRecursionAndPaths(item: unknown, globalDepth: number, funcDepth
       }
     }
 
-    const isFunctionCallWrapper =
-      'functionCall' in obj && typeof obj.functionCall === 'object' && obj.functionCall !== null;
-    const isBareFunctionCall = ('call' in obj || '@call' in obj) && 'args' in obj;
-
-    if (isFunctionCallWrapper) {
-      if (funcDepth >= MAX_FUNC_CALL_DEPTH) {
-        throw new A2uiRecursionError(
-          `Recursion limit exceeded: functionCall depth > ${MAX_FUNC_CALL_DEPTH}`,
-        );
-      }
-      for (const [k, v] of Object.entries(obj)) {
-        if (k === 'functionCall') {
-          traverseRecursionAndPaths(v, globalDepth + 1, funcDepth + 1);
-        } else {
-          traverseRecursionAndPaths(v, globalDepth + 1, funcDepth);
-        }
-      }
-    } else if (isBareFunctionCall) {
-      if (funcDepth >= MAX_FUNC_CALL_DEPTH) {
-        throw new A2uiRecursionError(
-          `Recursion limit exceeded: functionCall depth > ${MAX_FUNC_CALL_DEPTH}`,
-        );
-      }
-      for (const [k, v] of Object.entries(obj)) {
-        if (k === 'args') {
-          traverseRecursionAndPaths(v, globalDepth + 1, funcDepth + 1);
-        } else {
-          traverseRecursionAndPaths(v, globalDepth + 1, funcDepth);
-        }
-      }
-    } else {
-      for (const v of Object.values(obj)) {
-        traverseRecursionAndPaths(v, globalDepth + 1, funcDepth);
-      }
+    for (const v of Object.values(obj)) {
+      traverseRecursionAndPaths(v, globalDepth + 1);
     }
   }
 }
@@ -271,9 +253,15 @@ function traverseRecursionAndPaths(item: unknown, globalDepth: number, funcDepth
  * Traverses a JSON data payload to validate path syntax and recursion limits.
  *
  * @param data Data payload or component hierarchy to evaluate.
- * @throws {A2uiRecursionError} If global structure depth or function call depth exceeds limits.
+ * @param startDepth Depth that `data` itself sits at, for a value held by a
+ *   container whose depth has already been counted.
+ * @throws {RangeError} If `startDepth` is not a non-negative integer.
+ * @throws {A2uiRecursionError} If global structure depth exceeds the limit.
  * @throws {A2uiValidationError} If an invalid JSON Pointer path format is encountered.
  */
-export function validateRecursionAndPaths(data: unknown): void {
-  traverseRecursionAndPaths(data, 0, 0);
+export function validateRecursionAndPaths(data: unknown, startDepth = 0): void {
+  if (!Number.isInteger(startDepth) || startDepth < 0) {
+    throw new RangeError(`startDepth must be a non-negative integer, got ${startDepth}`);
+  }
+  traverseRecursionAndPaths(data, startDepth);
 }
