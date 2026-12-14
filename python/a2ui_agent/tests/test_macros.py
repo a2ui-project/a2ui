@@ -2123,6 +2123,57 @@ def test_stamp_lowered_primitives_respects_custom_catalog_id_property():
     assert prims[0]["catalogId"] == "custom-prop-val"
 
 
+def test_macro_expander_reserves_existing_sibling_ids():
+    """Auto-allocated macro descendants never collide with sibling component IDs in the same message."""
+    basic = BasicCatalog("1.0")
+
+    @macro
+    def Badge(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
+
+    exp = MacroExpander([Badge])
+    exp.transform_catalogs([basic])
+
+    msg = CreateSurfaceMessageV10.model_validate({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s1",
+            "components": [
+                {
+                    "id": "root",
+                    "component": "Column",
+                    "@catalogId": basic.catalog_id,
+                    "children": ["m1", "m1__text_1"],
+                },
+                {
+                    "id": "m1",
+                    "component": "Badge",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "New",
+                },
+                {
+                    "id": "m1__text_1",
+                    "component": "Text",
+                    "@catalogId": basic.catalog_id,
+                    "text": "Existing sibling",
+                },
+            ],
+        },
+    })
+
+    lowered = exp.transform_to_transport([msg])
+    comps = to_message_dicts(lowered)[0]["createSurface"]["components"]
+    ids = [c["id"] for c in comps]
+    assert len(ids) == len(set(ids))
+    assert "m1__text_1" in ids
+    assert "m1__text_2" in ids
+    mp = MessageProcessor(
+        [basic],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    mp.process_messages(to_message_dicts(lowered))
+
+
 def test_v10_macros_declaring_checks_and_accessibility_work_in_express_and_direct_json():
     """Macros declaring required/optional checks and accessibility params work end-to-end across Express, Direct JSON, and MessageProcessor."""
     basic = BasicCatalog("1.0")

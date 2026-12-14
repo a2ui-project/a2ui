@@ -1,0 +1,357 @@
+---
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Interactive diagram: the five decisions an LLM makes while writing a screen, and which of them a decision model takes over.
+// The script fills parts of the diagram, so each style rule is anchored to the
+// scoped .dd-frame root and reaches the generated nodes through :global().
+import DiagramCard from './common/DiagramCard.astro';
+
+const mermaid = `flowchart LR
+  llm(["LLM writes the screen"]) --> msgs["Standard A2UI v1.0 messages"]
+  subgraph five["Five decisions inside that generation, each optional"]
+    gate["Surface decision: gate:needs_ui"]
+    prune["Component selection: prune:*"]
+    template["Template selection: route:template"]
+    parts["Optional components: gate:component"]
+    bind["Data binding: bind:target:slot"]
+  end
+  llm --- five
+  router(["DecisionCascadeRouter"]) -.->|"any of"| gate & prune & template
+  gte(["GatedTemplateEvaluator"]) -.-> parts
+  tpb(["ToolPointerBinder"]) -.-> bind
+  df(["DecisionFormat: one path per turn; no pruning, gate not acted on by default"]) -.-> template & parts & bind`;
+---
+
+<DiagramCard title="DecisionCascadeRouter, GatedTemplateEvaluator, ToolPointerBinder and DecisionFormat" mermaid={mermaid}>
+<div class="dd-frame">
+<div class="dd" data-decision-delegation>
+<div class="dd-steps" role="group" aria-label="Steps">
+<span class="dd-steps-l">Stack strategies:</span>
+<button type="button" data-s="0" aria-current="true">Express only</button>
+<button type="button" data-s="1">+ Surface decision</button>
+<button type="button" data-s="2">+ Component selection</button>
+<button type="button" data-s="3">+ Template selection</button>
+<button type="button" data-s="4">+ Optional components</button>
+<button type="button" data-s="5">+ Data binding</button>
+<span class="dd-steps-l dd-or">or compose them:</span>
+<button type="button" data-s="6"><code>DecisionFormat</code></button>
+<span class="dd-ctl"><button type="button" data-ref="prev" aria-label="Previous step">&larr;</button><button type="button" data-ref="play">Play</button><button type="button" data-ref="next" aria-label="Next step">&rarr;</button></span>
+</div>
+<p class="dd-stepnote">Each step keeps the strategies before it (<span class="dd-chk">&#10003;</span>) and adds one more, shown in <span class="dd-newtxt">green</span>. The order is only for the walkthrough: every strategy is optional, and each one works on its own.</p>
+
+<div class="dd-board" aria-live="polite">
+<section class="dd-pane dd-out">
+<h3 data-ref="out-h">What the LLM writes with Express only</h3>
+<p class="dd-reads"><b>It reads:</b> <span data-ref="reads">all 18 Basic catalog components, on every turn.</span></p>
+<pre class="dd-code" data-ref="code" aria-label="Model output"></pre>
+<p class="dd-key"><span><i class="dd-sw dd-sw-llm"></i>decided by the LLM while it writes</span> <span><i class="dd-sw dd-sw-dm"></i>decided by the decision model</span> <span><i class="dd-sw dd-sw-new"></i>delegated in this step</span> <span><i class="dd-sw dd-sw-keep"></i>content, always the LLM's</span></p>
+</section>
+
+<section class="dd-pane dd-list">
+<h3>Five decisions are hidden in that output</h3>
+<p class="dd-hint" data-ref="hint"></p>
+<div class="dd-rows">
+<button type="button" class="dd-row" data-i="1" aria-pressed="false"><span class="dd-n">1</span><span class="dd-t"><b>Surface decision<code>gate:needs_ui</code></b>Does this turn need a screen at all?<em class="dd-use">Skip it if every turn shows a screen.</em><small></small></span><span class="dd-who"></span></button>
+<button type="button" class="dd-row" data-i="2" aria-pressed="false"><span class="dd-n">2</span><span class="dd-t"><b>Component selection<code>prune:*</code></b>Which components does it need?<em class="dd-use">Skip it if the catalog has only a few components.</em><small></small></span><span class="dd-who"></span></button>
+<button type="button" class="dd-row" data-i="3" aria-pressed="false"><span class="dd-n">3</span><span class="dd-t"><b>Template selection<code>route:template</code></b>How is the screen laid out?<em class="dd-use">Skip it if you have no registered screens.</em><small></small></span><span class="dd-who"></span></button>
+<button type="button" class="dd-row" data-i="4" aria-pressed="false"><span class="dd-n">4</span><span class="dd-t"><b>Optional components<code>gate:&lt;component&gt;</code></b>Which optional components appear?<em class="dd-use">Skip it if your templates have no optional components.</em><small></small></span><span class="dd-who"></span></button>
+<button type="button" class="dd-row" data-i="5" aria-pressed="false"><span class="dd-n">5</span><span class="dd-t"><b>Data binding<code>bind:*</code></b>Which value goes in which slot?<em class="dd-use">Skip it if the LLM writes the values.</em><small></small></span><span class="dd-who"></span></button>
+</div>
+<div class="dd-keep"><span class="dd-n">+</span><span class="dd-t"><b>Content</b>What the screen says: the data, the labels, the actions.<small>Stays with the LLM in every setup.</small></span></div>
+<button type="button" class="dd-unsure" data-ref="unsure" aria-pressed="false" disabled>What if the decision model isn't sure?</button>
+</section>
+</div>
+
+<div class="dd-cap">
+<div><h4>What changes</h4><p data-ref="c-plain"></p></div>
+<div><h4>In A2UI terms</h4><p data-ref="c-a2ui"></p></div>
+<div><h4>In the package</h4><p data-ref="c-pkg"></p></div>
+</div>
+</div>
+
+</div>
+</DiagramCard>
+
+<style>
+.dd-frame{--dd-panel:var(--sl-color-bg);--dd-code:var(--sl-color-gray-6);--dd-ink:var(--sl-color-white);--dd-mute:var(--sl-color-gray-2);--dd-line:var(--sl-color-hairline);--dd-dm:var(--sl-color-accent);--dd-dm-soft:var(--sl-color-accent-low);--dd-on-dm:var(--sl-color-accent-high);--dd-on-solid:var(--sl-color-black);--dd-llm:var(--sl-color-orange);--dd-llm-soft:var(--sl-color-orange-low);--dd-new:var(--sl-color-green);--dd-new-soft:var(--sl-color-green-low);--dd-on-new:var(--sl-color-green-high);--dd-mono:var(--sl-font-mono)}
+.dd-frame :global(.dd){container-type:inline-size;display:flex;flex-direction:column;gap:14px;color:var(--dd-ink);font-size:15px;line-height:1.5}
+.dd-frame :global(.dd *){box-sizing:border-box}
+.dd-frame :global(.dd h3),.dd-frame :global(.dd h4),.dd-frame :global(.dd p){margin:0}
+.dd-frame :global(.dd button){font:inherit;color:inherit;cursor:pointer}
+.dd-frame :global(.dd button:focus-visible){outline:2px solid var(--dd-dm);outline-offset:2px}
+.dd-frame :global(.dd code){font-family:var(--dd-mono);font-size:.88em}
+.dd-frame :global(.dd-steps){display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.dd-frame :global(.dd-steps button){border:1px solid var(--dd-line);background:var(--dd-panel);border-radius:999px;padding:5px 12px;font-size:13.5px;font-weight:500}
+.dd-frame :global(.dd-steps button[aria-current="true"]){background:var(--dd-dm);border-color:var(--dd-dm);color:var(--dd-on-solid)}
+.dd-frame :global(.dd-ctl){margin-left:auto;display:flex;gap:6px}
+.dd-frame :global(.dd-board){display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px}
+.dd-frame :global(.dd-pane){background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.dd-frame :global(.dd-pane h3){font-size:16px;font-weight:600;line-height:1.25}
+.dd-frame :global(.dd-hint){min-height:2.6em}
+.dd-frame :global(.dd-reads),.dd-frame :global(.dd-hint),.dd-frame :global(.dd-key){font-size:13.5px;color:var(--dd-mute)}
+.dd-frame :global(.dd-reads b){color:var(--dd-ink);font-weight:600}
+.dd-frame :global(.dd-code){margin:0;background:var(--dd-code);border-radius:12px;padding:12px 14px;font:400 12.5px/1.7 var(--dd-mono);overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;flex:1}
+.dd-frame :global(.dd-code span){border-radius:4px;padding:1px 0;transition:background .4s,color .4s,box-shadow .4s}
+.dd-frame :global(.dd-code .k){color:var(--dd-mute)}
+.dd-frame :global(.dd-code .d){background:var(--dd-llm-soft);box-shadow:0 1.5px 0 var(--dd-llm)}
+.dd-frame :global(.dd-code .d.on){background:var(--dd-dm-soft);box-shadow:0 1.5px 0 var(--dd-dm);color:var(--dd-on-dm)}
+.dd-frame :global(.dd-code .d.hot){outline:2px solid var(--dd-ink);outline-offset:1px}
+.dd-frame :global(.dd-key>span){white-space:nowrap;margin-right:10px}
+.dd-frame :global(.dd-sw){width:12px;height:12px;border-radius:3px;display:inline-block;margin-right:5px;vertical-align:-1px}
+.dd-frame :global(.dd-sw-llm){background:var(--dd-llm-soft);box-shadow:0 1.5px 0 var(--dd-llm)}
+.dd-frame :global(.dd-sw-dm){background:var(--dd-dm-soft);box-shadow:0 1.5px 0 var(--dd-dm)}
+.dd-frame :global(.dd-sw-keep){border:1px solid var(--dd-line)}
+.dd-frame :global(.dd-rows){display:flex;flex-direction:column;gap:8px}
+.dd-frame :global(.dd-row),.dd-frame :global(.dd-keep){display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:start;text-align:left;width:100%;border-radius:12px;padding:9px 12px}
+.dd-frame :global(.dd-row){border:1px solid var(--dd-llm);background:var(--dd-llm-soft);transition:background .4s,border-color .4s}
+.dd-frame :global(.dd-row:hover){box-shadow:0 0 0 2px var(--dd-line)}
+.dd-frame :global(.dd-row[aria-pressed="true"]){border-color:var(--dd-dm);background:var(--dd-dm-soft);color:var(--dd-on-dm)}
+.dd-frame :global(.dd-row.back){border-style:dashed;border-color:var(--dd-llm);background:var(--dd-llm-soft);color:inherit}
+.dd-frame :global(.dd-keep){border:1px dashed var(--dd-line)}
+.dd-frame :global(.dd-n){width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:600;background:var(--dd-panel);border:1px solid currentColor}
+.dd-frame :global(.dd-t){font-size:14px}
+.dd-frame :global(.dd-t b){display:block;font-weight:600}
+.dd-frame :global(.dd-t small){display:block;font-size:12.5px;color:var(--dd-mute)}
+.dd-frame :global(.dd-t small:empty){display:none}
+.dd-frame :global(.dd-row[aria-pressed="true"] .dd-t small){color:inherit;opacity:.85}
+.dd-frame :global(.dd-row.back .dd-t small){color:var(--dd-mute);opacity:1}
+.dd-frame :global(.dd-who){font-size:11.5px;font-weight:600;border-radius:999px;padding:2px 9px;background:var(--dd-panel);border:1px solid currentColor;white-space:nowrap;align-self:center}
+.dd-frame :global(.dd-unsure){align-self:flex-start;border:1px solid var(--dd-line);background:var(--dd-panel);border-radius:999px;padding:6px 14px;font-size:13.5px;font-weight:500}
+.dd-frame :global(.dd-unsure[disabled]){opacity:.45;cursor:default}
+.dd-frame :global(.dd-unsure[aria-pressed="true"]){border-color:var(--dd-llm);background:var(--dd-llm-soft)}
+.dd-frame :global(.dd-steps-l){font-size:13px;font-weight:600;color:var(--dd-mute);margin-right:2px}
+.dd-frame :global(.dd-t .dd-use){display:block;font-style:normal;font-size:12.5px;color:var(--dd-ink);opacity:.8;margin-top:2px}
+@media (prefers-reduced-motion:reduce){.dd-frame :global(.dd *){transition:none!important}}
+.dd-frame :global(.dd-cap){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.dd-frame :global(.dd-cap>div){background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:14px;padding:12px 14px;min-height:118px}
+.dd-frame :global(.dd-cap h4){font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--dd-dm);margin-bottom:4px}
+.dd-frame :global(.dd-cap p){font-size:14px}
+.dd-frame :global(.dd-t b code){font-weight:500;font-size:12px;color:var(--dd-mute);margin-left:6px}
+.dd-frame :global(.dd-steps button code){font-size:12.5px}
+.dd-frame :global(.dd-row.off){border-style:dashed;border-color:var(--dd-line);background:transparent;color:var(--dd-mute)}
+.dd-frame :global(.dd-steps button.inc){background:var(--dd-dm-soft);border-color:var(--dd-dm);color:var(--dd-on-dm)}
+.dd-frame :global(.dd-steps button.inc::before){content:"\2713\00a0"}
+.dd-frame :global(.dd-steps button[aria-current="true"][data-s="1"]),.dd-frame :global(.dd-steps button[aria-current="true"][data-s="2"]),.dd-frame :global(.dd-steps button[aria-current="true"][data-s="3"]),.dd-frame :global(.dd-steps button[aria-current="true"][data-s="4"]),.dd-frame :global(.dd-steps button[aria-current="true"][data-s="5"]){background:var(--dd-new);border-color:var(--dd-new);color:var(--dd-on-solid)}
+.dd-frame :global(.dd-or){margin-left:6px}
+.dd-frame :global(.dd-stepnote){font-size:13.5px;color:var(--dd-mute);margin:0}
+.dd-frame :global(.dd-chk){color:var(--dd-dm);font-weight:700}
+.dd-frame :global(.dd-newtxt){color:var(--dd-new);font-weight:600}
+.dd-frame :global(.dd-code .d.on.new){background:var(--dd-new-soft);box-shadow:0 1.5px 0 var(--dd-new);color:var(--dd-on-new)}
+.dd-frame :global(.dd-sw-new){background:var(--dd-new-soft);box-shadow:0 1.5px 0 var(--dd-new)}
+.dd-frame :global(.dd-row[aria-pressed="true"].new){border-color:var(--dd-new);background:var(--dd-new-soft);color:var(--dd-on-new);border-width:2px}
+@container (max-width:560px){.dd-frame :global(.dd-board),.dd-frame :global(.dd-cap){grid-template-columns:minmax(0,1fr)}
+.dd-frame :global(.dd-cap>div){min-height:0}
+.dd-frame :global(.dd-ctl){margin-left:0}}
+@container (max-width:760px){.dd-frame :global(.dd-row){grid-template-columns:26px minmax(0,1fr)}
+.dd-frame :global(.dd-who){grid-column:2;justify-self:start}}
+</style>
+
+<script>
+(function () {
+  // Each copy of the diagram on a page runs on its own root.
+  function init(root) {
+    if (root.dataset.ready) return;
+    root.dataset.ready = '1';
+    var q = function (s) { return root.querySelector(s); };
+    var all = function (s) { return [].slice.call(root.querySelectorAll(s)); };
+
+    // The Express block an LLM writes for "Where is my order A-1042?".
+    // Each piece is [text, decision]: 1-5 = one of the five decisions, 0 = content, 'k' = punctuation.
+    var EXPRESS = [
+      ['<a2ui>', 1], ['\n'],
+      ['$/order/id = "A-1042"', 0], ['\n'],
+      ['$/order/status = "Delayed"', 0], ['\n'],
+      ['$/order/eta = "Dec 14"', 0], ['\n'],
+      ['root = ', 3], ['Card', 2], ['(', 3], ['\n  '],
+      ['Column', 2], ['([', 3], ['\n    '],
+      ['Text', 2], ['(', 'k'], ['$/order/id', 5], ['),', 'k'], ['\n    '],
+      ['Text("Running late", "caption"),', 4], ['\n    '],
+      ['Text', 2], ['(', 'k'], ['$/order/eta', 5], ['),', 'k'], ['\n    '],
+      ['Button', 2], ['(', 'k'], ['Text', 2], ['(', 'k'], ['"Track package"', 0], ['),', 'k'], ['\n      '], ['action=Event(', 'k'], ['"track"', 0], [', {id: ', 'k'], ['$/order/id', 5], ['}))', 'k'], ['\n  '],
+      ['])', 3], ['\n'], [')', 3], ['\n'],
+      ['</a2ui>', 1]
+    ];
+    // What the LLM writes instead when all five decisions are delegated.
+    var BLOCK = [
+      ['<a2ui>', 'k'], ['\n{\n  '],
+      ['"surfaceId": "order",', 0], ['\n  '],
+      ['"intent": "Show the status of one order and let the user track it.",', 0], ['\n  '],
+      ['"title": "Order A-1042",', 0], ['\n  '],
+      ['"payload": {"order": {"id": "A-1042", "status": "Delayed", "eta": "Dec 14"}},', 0], ['\n  '],
+      ['"actions": {"track": "Track package"}', 0], ['\n}\n'],
+      ['</a2ui>', 'k']
+    ];
+
+    var READS = {
+      all: 'all 18 Basic catalog components, on every turn.',
+      gate: 'the catalog only on turns that need a screen.',
+      pruned: 'only the components this request needs: 4 of 18.',
+      block: 'the DecisionBlock rules. No catalog schema.'
+    };
+
+    // Captions for one decision delegated on its own (index = decision).
+    var STEP = [
+      {plain: 'No decision is delegated. The LLM reads the whole catalog and writes the whole screen. It makes all five decisions on the way, but they are buried in the tokens, so you cannot time, test or replace any one of them.',
+       a2ui: 'The catalog goes into the prompt. The LLM writes A2UI Express, the Agent SDK compiles it into A2UI messages, and the renderer draws them.',
+       pkg: 'Nothing from <code>a2ui-agent-experimental</code>. This is the Express inference format in the Agent SDK.'},
+      {plain: 'A decision model answers first: does this turn need a screen? For "What is the baggage fee?" the answer is no, and the LLM replies in text without reading the catalog.',
+       a2ui: 'On a text-only turn no surface is created and no catalog is added to the prompt.',
+       pkg: '<code>DecisionCascadeRouter</code> asks <code>gate:needs_ui</code> and returns <code>CascadeTier.TEXT_ONLY</code>. You can also ask it yourself with <code>yes_no</code> and <code>ask()</code>.',
+       who: 'gate:needs_ui'},
+      {plain: 'The decision model answers one yes or no per component. The LLM then reads only the components this request needs.',
+       a2ui: 'A smaller catalog goes into the prompt. The LLM still writes Express.',
+       pkg: '<code>DecisionCascadeRouter</code> asks one <code>prune:*</code> question per component and returns <code>CascadeTier.PRUNED_CATALOG</code>.',
+       who: 'prune:*'},
+      {plain: 'The decision model picks one of the layouts you registered. The LLM no longer invents the arrangement.',
+       a2ui: 'A surface template you registered is selected, and the SDK sends its components unchanged.',
+       pkg: '<code>DecisionCascadeRouter(templates=...)</code> asks <code>route:template</code> and returns <code>CascadeTier.TEMPLATE</code>. Its batch for the Basic catalog now has 21 questions.',
+       who: 'route:template'},
+      {plain: 'A template has optional components, such as the "Running late" line. The decision model answers yes or no for each one.',
+       a2ui: 'Components marked <code>a2ui_gate</code> or <code>a2ui_variant</code> in the template are kept or removed. You write each question into the template.',
+       pkg: '<code>GatedTemplateEvaluator</code> asks one <code>gate:&lt;component&gt;</code> or <code>variant:&lt;group&gt;</code> question per marked component.',
+       who: 'gate:<component>'},
+      {plain: 'The data arrives from a tool. The decision model chooses which field fills which slot, so the LLM does not retype values.',
+       a2ui: 'Each slot gets a path into the data model, and the values travel in <code>updateDataModel</code>.',
+       pkg: '<code>ToolPointerBinder</code> asks one <code>bind:&lt;target&gt;:&lt;slot&gt;</code> question per slot.',
+       who: 'bind:<target>:<slot>'}
+    ];
+    var ALL = {plain: 'The LLM writes only what the screen should say, as a small JSON block with no components in it. DecisionFormat then uses only the strategies this turn needs: here a template, its optional components and the data binding. By default it does not act on the gate, because the LLM already chose to write a block, and it asks no pruning questions, because the LLM reads no catalog.',
+       a2ui: 'The LLM writes a <code>DecisionBlock</code>. The inference format turns it into the same A2UI messages. The renderer does not change.',
+       pkg: '<code>DecisionFormat</code> with <code>BASIC_CATALOG_PRESET</code>. Each turn takes one path, reported in <code>SynthesisResult.tier</code>: <code>template</code> (this block, two decision calls), <code>direct_binding</code>, <code>cached</code> or a fallback. Switch paths off in <code>DecisionFormatConfig</code>.'};
+    var OFF = {1: 'Asked, but not acted on: default_cascade_config() sets needs_ui_threshold to 0, because the LLM already chose to write a block.',
+               2: 'Not asked by default: the LLM reads no catalog. Opt in with cascade_config to prune for fallback_fn.'};
+    var OFFWHO = {1: 'Not acted on', 2: 'Not asked'};
+    var DFWHO = {3: 'route:template', 4: 'gate:<index>', 5: 'slot:*'};
+    var UNSURE = {
+      plain: 'An answer fell below your threshold, so for this turn the layout decisions return to the LLM. Nothing breaks. This turn costs the same as an Express turn, and the turns the decision model does take are faster.',
+      a2ui: 'The SDK falls back to A2UI Express for this turn, and the LLM writes the layout.',
+      pkg: '<code>DecisionCascadeRouter</code> returns a catalog tier when no template reaches <code>template_min_confidence</code>. <code>DecisionFormat</code> compiles the block\'s <code>fallbackDsl</code> with Express or calls your <code>fallback_fn</code>; <code>SynthesisResult.tier</code> reports which path ran.'
+    };
+
+        // Each step delegates one more decision; captions describe the decision just added.
+    var PRESETS = [
+      {set: []},
+      {set: [1]},
+      {set: [1, 2]},
+      {set: [1, 2, 3]},
+      {set: [1, 2, 3, 4]},
+      {set: [1, 2, 3, 4, 5]},
+      {set: [3, 4, 5], df: true}
+    ];
+
+    var HINT = 'Each decision is optional: delegate only the ones your use case needs, and the LLM makes the rest. When the decision model is not sure, the turn can fall back to Express.';
+    var rows = all('.dd-row'), btns = all('.dd-steps [data-s]');
+    var moved = {}, dfMode = false, focus = 0, unsure = false, timer = null, step = 0, hot = 0, fromPreset = true;
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function count() { return Object.keys(moved).length; }
+    function matchPreset() {
+      var keys = Object.keys(moved).map(Number).sort().join(',');
+      for (var p = 0; p < PRESETS.length; p++) if (!PRESETS[p].df === !dfMode && PRESETS[p].set.join(',') === keys) return p;
+      return -1;
+    }
+    function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+    function mark(h) {
+      hot = h;
+      all('[data-ref="code"] .d').forEach(function (el) { el.classList.toggle('hot', +el.dataset.d === h); });
+    }
+    // The decision added by the current step, or the one the reader just selected.
+    var added = 0;
+    function code(parts, back) {
+      return parts.map(function (p) {
+        var t = esc(p[0]), d = p[1];
+        if (d === undefined) return t;
+        if (d === 'k') return '<span class="k">' + t + '</span>';
+        if (d === 0) return '<span>' + t + '</span>';
+        var on = moved[d] && !(back && d >= 3);
+        return '<span class="d' + (on ? ' on' : '') + (on && added === d ? ' new' : '') + (hot === d ? ' hot' : '') + '" data-d="' + d + '">' + t + '</span>';
+      }).join('');
+    }
+    function draw() {
+      var n = count(), back = unsure && (moved[3] || moved[4] || moved[5]), df = dfMode && !back;
+      var p = matchPreset();
+      added = back || df ? 0 : (fromPreset && p >= 1 && p <= 5 ? p : (moved[focus] ? focus : 0));
+      rows.forEach(function (r) {
+        var i = +r.dataset.i, m = !!moved[i], b = back && i >= 3 && m;
+        var off = df && OFF[i];
+        r.setAttribute('aria-pressed', String(m && !b));
+        r.classList.toggle('back', !!b);
+        r.classList.toggle('off', !!off);
+        r.classList.toggle('new', m && !b && !off && i === added);
+        r.querySelector('.dd-who').textContent = off ? OFFWHO[i] : (b ? 'LLM, this turn' : (m ? 'Decision model' : 'LLM, implicitly'));
+        r.querySelector('small').textContent = off ? OFF[i] : b ? 'Not sure this turn. Back to the LLM through Express.' : (m ? (i === added ? 'Added in this step. ' : '') + 'Asked as ' + ((df && DFWHO[i]) || STEP[i].who) + '. Select to return it to the LLM.' : 'Made by the LLM while writing. Select to delegate it.');
+      });
+      q('[data-ref="hint"]').textContent = df ? 'DecisionFormat does not run every strategy. By default it skips pruning, ignores the gate, and takes one path per turn.' : HINT;
+      q('[data-ref="out-h"]').textContent = df ? 'What the LLM writes under DecisionFormat' : (n === 0 ? 'What the LLM writes with Express only' : 'What the LLM writes, and who made each decision');
+      q('[data-ref="code"]').innerHTML = df ? code(BLOCK) : code(EXPRESS, back);
+      var pre = fromPreset && p >= 0 ? PRESETS[p] : null, c;
+      if (back) c = UNSURE;
+      else if (df) c = ALL;
+      else if (n === 0) c = STEP[0];
+      else if (pre && pre.plain) c = pre;
+      else c = STEP[focus || Math.max.apply(null, Object.keys(moved).map(Number))];
+      q('[data-ref="c-plain"]').textContent = c.plain;
+      q('[data-ref="c-a2ui"]').innerHTML = c.a2ui;
+      q('[data-ref="c-pkg"]').innerHTML = c.pkg;
+      q('[data-ref="reads"]').textContent = READS[df ? 'block' : (pre && pre.reads) || (moved[2] ? 'pruned' : (moved[1] ? 'gate' : 'all'))];
+      // Mark a setup only while its button chose the current state.
+      var cur = back || !fromPreset ? -1 : p;
+      btns.forEach(function (b) {
+        var s = +b.dataset.s;
+        b.setAttribute('aria-current', String(s === cur));
+        // Earlier steps stay part of a stacked step.
+        b.classList.toggle('inc', cur >= 1 && cur <= 5 && s >= 1 && s < cur);
+      });
+      var ub = q('[data-ref="unsure"]');
+      ub.disabled = !(moved[3] || moved[4] || moved[5]);
+      ub.setAttribute('aria-pressed', String(!!back));
+    }
+    function go(n, user) {
+      step = (n + PRESETS.length) % PRESETS.length; moved = {};
+      PRESETS[step].set.forEach(function (i) { moved[i] = 1; });
+      dfMode = !!PRESETS[step].df;
+      focus = 0; unsure = false; fromPreset = true; draw();
+      if (user) stop();
+    }
+    function stop() { clearInterval(timer); timer = null; q('[data-ref="play"]').textContent = 'Play'; }
+    function start() { stop(); q('[data-ref="play"]').textContent = 'Pause'; timer = setInterval(function () { go(step + 1); }, 5200); }
+
+    btns.forEach(function (b) { b.addEventListener('click', function () { go(+b.dataset.s, true); }); });
+    rows.forEach(function (r) {
+      var i = +r.dataset.i;
+      r.addEventListener('click', function () {
+        stop(); unsure = false; fromPreset = false; dfMode = false;
+        if (moved[i]) { delete moved[i]; focus = 0; } else { moved[i] = 1; focus = i; }
+        var p = matchPreset(); if (p >= 0) step = p;
+        draw();
+      });
+      // Hovering only toggles a class, so the live region is not rebuilt and re-announced.
+      var on = function () { mark(i); }, off = function () { mark(0); };
+      r.addEventListener('mouseenter', on); r.addEventListener('mouseleave', off);
+      r.addEventListener('focus', on); r.addEventListener('blur', off);
+    });
+    q('[data-ref="prev"]').addEventListener('click', function () { go(step - 1, true); });
+    q('[data-ref="next"]').addEventListener('click', function () { go(step + 1, true); });
+    q('[data-ref="play"]').addEventListener('click', function () { timer ? stop() : start(); });
+    q('[data-ref="unsure"]').addEventListener('click', function () { stop(); unsure = !unsure; draw(); });
+    draw();
+    if (root.dataset.autoplay === '1' && !reduce) start();
+  }
+  [].forEach.call(document.querySelectorAll('[data-decision-delegation]'), init);
+})();
+
+</script>

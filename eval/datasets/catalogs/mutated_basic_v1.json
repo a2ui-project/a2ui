@@ -645,7 +645,7 @@
     },
     "length": {
       "type": "object",
-      "description": "Checks string length constraints.",
+      "description": "Checks string or array length constraints.",
       "returnType": "validationResult",
       "properties": {
         "@call": {
@@ -655,7 +655,21 @@
           "type": "object",
           "properties": {
             "value": {
-              "$ref": "common_types.json#/$defs/DynamicString"
+              "description": "The string or array whose length to check.",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array"
+                },
+                {
+                  "$ref": "common_types.json#/$defs/DataBinding"
+                },
+                {
+                  "$ref": "common_types.json#/$defs/FunctionCall"
+                }
+              ]
             },
             "min": {
               "type": "integer",

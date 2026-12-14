@@ -255,6 +255,11 @@ export default defineConfig({
               slug: 'guides/extending-the-agent-sdk',
             },
             {
+              label: 'How to Use Decision Models',
+              slug: 'guides/decision-models',
+              badge: {text: 'Experimental', variant: 'caution'},
+            },
+            {
               label: 'Model Context Protocol (MCP)',
               collapsed: true,
               items: [
@@ -292,6 +297,10 @@ export default defineConfig({
             {
               label: 'Roadmap',
               slug: 'roadmap',
+            },
+            {
+              label: 'Agent SDK Extensions',
+              slug: 'ecosystem/extensions',
             },
             {
               label: 'Community Projects',

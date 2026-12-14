@@ -1,0 +1,2381 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2ui.org/specification/v1_0/catalogs/foundation/v0_1/catalog.json",
+  "protocolVersion": "1.0",
+  "title": "A2UI Foundation Catalog (v0.1)",
+  "description": "A foundation A2UI component catalog.",
+  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/foundation/v0_1/catalog.json",
+  "components": {
+    "Column": {
+      "description": "A container component for laying out child components vertically.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Column"},
+        "children": {
+          "description": "A list of child components to be rendered vertically inside the column.",
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "justify": {
+          "description": "Optional vertical alignment of the child components within the column.",
+          "type": "string",
+          "enum": ["start", "center", "end", "spaceBetween", "spaceAround", "spaceEvenly"],
+          "default": "start"
+        },
+        "align": {
+          "description": "Optional horizontal alignment of the child components within the column.",
+          "type": "string",
+          "enum": ["center", "end", "start", "stretch"],
+          "default": "stretch"
+        },
+        "spacing": {
+          "description": "Optional spacing between sibling components. Defaults to 'small' (tighter: 'extra-small', looser: 'medium'). Acts as a minimum floor under distributed justify modes.",
+          "$ref": "#/$defs/Spacing",
+          "default": "small"
+        },
+        "padding": {
+          "description": "Optional uniform semantic inset inside the column.",
+          "$ref": "#/$defs/ContainerPadding",
+          "default": "none"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "children"]
+    },
+    "Row": {
+      "description": "A container component for laying out child components horizontally.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Row"},
+        "children": {
+          "description": "A list of child components to be rendered horizontally inside the row.",
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "justify": {
+          "description": "Optional horizontal alignment of the child components within the row.",
+          "type": "string",
+          "enum": ["center", "end", "spaceAround", "spaceBetween", "spaceEvenly", "start"],
+          "default": "start"
+        },
+        "align": {
+          "description": "Optional vertical alignment of the child components within the row.",
+          "type": "string",
+          "enum": ["start", "center", "end", "stretch", "baseline"],
+          "default": "stretch"
+        },
+        "spacing": {
+          "description": "Optional spacing between sibling components. Defaults to 'extra-small' (tighter: 'extra-extra-small', looser: 'small'). Acts as a minimum floor under distributed justify modes and applies to both axes when wrapping.",
+          "$ref": "#/$defs/Spacing",
+          "default": "extra-small"
+        },
+        "padding": {
+          "description": "Optional uniform semantic inset inside the row.",
+          "$ref": "#/$defs/ContainerPadding",
+          "default": "none"
+        },
+        "overflow": {
+          "description": "Optional behavior when children exceed available horizontal space. Prefer 'wrap' for tag or chip rows, and 'stack' to flip the entire row vertically for paired buttons or form inputs.",
+          "type": "string",
+          "enum": ["none", "wrap", "scroll", "stack"],
+          "default": "none"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "children"]
+    },
+    "Icon": {
+      "description": "A component used for rendering a standalone Material Symbol icon.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Icon"},
+        "icon": {
+          "description": "The Material Symbol name of the icon to display, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'flight', 'star', 'home'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "size": {
+          "description": "The size preset for the icon, in logical pixels: extra-small (16), small (18), medium (24), large (36), extra-large (48). Defaults to medium (24) when omitted.",
+          "type": "string",
+          "enum": ["extra-small", "small", "medium", "large", "extra-large"],
+          "default": "medium"
+        },
+        "iconColor": {
+          "description": "The color of the icon.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "icon"]
+    },
+    "Image": {
+      "description": "A dynamically-loaded image that is fit to its container with its aspect ratio preserved.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Image"},
+        "url": {
+          "description": "The URL of the image to display.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "containerShape": {
+          "description": "The corner shape of the image.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "size": {
+          "description": "The size preset for the image, in logical pixels: extra-small (40), small (80), medium (160), large (320), extra-large (480). The image is scaled so its longer edge matches the preset and its shorter edge follows the image's aspect ratio, which is always preserved. For example a 200x400 image at medium renders 80x160. The image is never cropped, letterboxed, or padded out to a square, so the space the component occupies depends on the image's aspect ratio. If omitted, the image renders at its natural size, bounded by the width of its container.",
+          "type": "string",
+          "enum": ["extra-small", "small", "medium", "large", "extra-large"]
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "url"]
+    },
+    "Text": {
+      "description": "A component used for rendering plain text and multi-line Markdown formatting.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Text"},
+        "text": {
+          "description": "The text content to be displayed.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "textStyle": {
+          "description": "The type scale style of the text.",
+          "$ref": "#/$defs/TypographyToken",
+          "default": "sys-typescale-body"
+        },
+        "textColor": {
+          "description": "The color of the text.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "text"]
+    },
+    "Badge": {
+      "description": "Badges show notifications, counts, or status information on navigation items and buttons, or label the status or category of an item.\n\nUsage: Use small for lower emphasis, or when space is tight.\nUse large for higher emphasis, or when number is important.\nBadge text is limited to a maximum of 4 characters (e.g., \"5\", \"99+\", \"999+\",\n\"NEW\") and longer text will be truncated.\nText label above 999 should cap at \"999+\".\nRemove the badge when selected or items are read.\nUse label for a status or category tag on an item, e.g. \"Approved\" or \"In review\". Give it a semantic container color such as sys-color-success or sys-color-warning.\n\nPlacement: On icons: Badge should slightly overlap icon's top trailing corner without obscuring it.\nWith text: Place inline in the order of icon, text, badge.\n\nSimilar components: Chips: Use when the user can act on the label, e.g. select, filter, or remove it.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Badge"},
+        "variant": {
+          "description": "The badge variant: 'small' and 'large' are notification badges; 'label' is an inline status or category tag.",
+          "type": "string",
+          "enum": ["small", "large", "label"],
+          "default": "large"
+        },
+        "text": {
+          "description": "The count or short text displayed inside a 'large' badge (maximum 4 characters, e.g., '5', '99+', 'NEW'), or the one- or two-word text of a 'label' badge (e.g., 'Approved'). Strings longer than 4 characters are invalid in 'large' badges and will be truncated to 4 characters by components.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "icon": {
+          "description": "Optional leading icon of a 'label' badge, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'check_circle', 'schedule'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "containerColor": {
+          "description": "The color of the badge container. Content uses the matching foreground role, e.g. sys-color-warning-foreground on sys-color-warning.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "child": {
+          "description": "Optional ID of the component (e.g., Icon or IconButton) that the badge is anchored to. Omit for a standalone badge.",
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "Banner": {
+      "description": "Banners show actionable information at the top of a screen.\n\nUsage: Use for temporary alerts or non-blocking messages. Don't interrupt the user journey.\nUse one banner at a time.\n\nPlacement: Place full width at the top of the screen, below the app bar and above the navigation rail.\n\nSimilar components: Dialog: Use for high-importance messages requiring\naction. Blocks progress until resolved.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Banner"},
+        "variant": {
+          "description": "The banner variant: 'basic' or 'rich'.",
+          "type": "string",
+          "enum": ["basic", "rich"],
+          "default": "basic"
+        },
+        "configuration": {
+          "description": "The color style configuration: 'standard' or 'vibrant'.",
+          "type": "string",
+          "enum": ["standard", "vibrant"],
+          "default": "standard"
+        },
+        "title": {
+          "description": "Optional header title displayed in rich banners.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "text": {
+          "description": "The main message text displayed inside the banner.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "icon": {
+          "description": "Optional leading icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'warning', 'info'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "actions": {
+          "description": "List of action buttons or items attached to the banner.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "description": "Action label text.",
+                "type": "string"
+              },
+              "action": {
+                "description": "Action dispatched when clicked.",
+                "$ref": "common_types.json#/$defs/Action"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["label"]
+          }
+        },
+        "closeButton": {
+          "description": "Whether to display a close button on the banner.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "containerColor": {
+          "description": "The color of the banner container.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "containerShape": {
+          "description": "The corner shape of the banner container.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "text"]
+    },
+    "Button": {
+      "description": "Buttons prompt most actions in a UI.\n\nUsage: Use sparingly for primary actions that progress the user flow, like Save, Send, Cancel, Add to cart, Buy.\n\nPlacement: Buttons can be placed throughout UI, in dialogs, modal windows, forms, cards, and toolbars.\n\nSimilar components: Icon button: Use for secondary actions affecting the current page.\nSegmented button: Use when choosing between multiple related actions.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Button"},
+        "variant": {
+          "description": "The behavioral variant of the button.",
+          "type": "string",
+          "enum": ["default", "toggle"],
+          "default": "default"
+        },
+        "configuration": {
+          "description": "The configuration or style of the button.",
+          "type": "string",
+          "enum": ["elevated", "filled", "tonal", "outlined", "text"],
+          "default": "filled"
+        },
+        "size": {
+          "description": "The size variant of the button.",
+          "type": "string",
+          "enum": ["extra-small", "small", "medium", "large", "extra-large"],
+          "default": "medium"
+        },
+        "labelText": {
+          "description": "The label text displayed on the button. Use sentence case and be very brief, ideally 1-3 words.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "selected": {
+          "description": "Whether the button is in the selected state (applicable when variant is 'toggle').",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "leadingIcon": {
+          "description": "The name of an optional Material Icon to display before the button label, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'search', 'add'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "disabled": {
+          "description": "Whether the button is disabled and cannot be clicked or focused by the user.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "The action to be dispatched to the backend when the button is clicked.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "tooltip": {
+          "description": "Tooltip text displayed when the user hovers over or focuses the button.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "color": {
+          "description": "The accent color of the button, applied to its container when filled and to its label otherwise.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "containerShape": {
+          "description": "The corner shape of the button.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "ButtonGroup": {
+      "description": "Button groups organize buttons and add interactions between them.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "ButtonGroup"},
+        "variant": {
+          "description": "The type variant of the button group: 'standard' or 'connected'.",
+          "type": "string",
+          "enum": ["standard", "connected"],
+          "default": "standard"
+        },
+        "size": {
+          "description": "The size variant for buttons inside the group.",
+          "type": "string",
+          "enum": ["extra-small", "small", "medium", "large", "extra-large"],
+          "default": "medium"
+        },
+        "children": {
+          "description": "The list of button component IDs contained inside this group.",
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "children"]
+    },
+    "IconButton": {
+      "description": "Icon buttons help people take actions with a single tap\n\nUsage: Use for high-emphasis, secondary actions affecting the current page, like Favorite, More, Edit, Attach.\n\nSimilar components: Button: Use for primary actions that progress the user flow.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "IconButton"},
+        "icon": {
+          "description": "The name of the Material Icon to display inside the button, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'favorite', 'settings', 'close'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "description": "The behavioral variant of the icon button.",
+          "type": "string",
+          "enum": ["default", "toggle"],
+          "default": "default"
+        },
+        "configuration": {
+          "description": "The visual style configuration.",
+          "type": "string",
+          "enum": ["standard", "filled", "tonal", "outlined"],
+          "default": "standard"
+        },
+        "size": {
+          "description": "The size variant of the icon button.",
+          "type": "string",
+          "enum": ["extra-small", "small", "medium", "large", "extra-large"],
+          "default": "medium"
+        },
+        "width": {
+          "description": "The width variant of the icon button.",
+          "type": "string",
+          "enum": ["narrow", "default", "wide"],
+          "default": "default"
+        },
+        "selected": {
+          "description": "Whether the icon button is in the selected state (applicable when variant is 'toggle').",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "disabled": {
+          "description": "Whether the icon button is disabled.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "The action to dispatch when the icon button is clicked.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "tooltip": {
+          "description": "Tooltip text displayed on hover or focus.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "color": {
+          "description": "The accent color of the icon button, applied to its container when filled and to its icon otherwise.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "containerShape": {
+          "description": "The corner shape of the icon button.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "icon"]
+    },
+    "SegmentedButton": {
+      "description": "Segmented buttons help people select options, switch views, or sort elements.\n\nUsage: Use to choose a page view or high-importance filters from 2-5 related options.\n\nPlacement: Placed at the top of a UI or container.\n\nSimilar components: Button: Use for primary actions that progress the user flow.\nIcon button: Use for secondary actions affecting the current page.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "SegmentedButton"},
+        "options": {
+          "description": "The set of segments/options to display. Can also be a data binding to such an array in the data model.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "description": "The value identifier for this segment.",
+                    "type": "string"
+                  },
+                  "labelText": {
+                    "description": "The label text displayed on the segment. Use sentence case and be very brief, ideally 1-3 words.",
+                    "$ref": "common_types.json#/$defs/DynamicString"
+                  },
+                  "icon": {
+                    "description": "The name of an optional Material Icon to display before the segment label, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'search', 'add'.",
+                    "$ref": "common_types.json#/$defs/DynamicString"
+                  },
+                  "tooltip": {
+                    "description": "Tooltip text displayed when the user hovers over or focuses the segment.",
+                    "$ref": "common_types.json#/$defs/DynamicString"
+                  }
+                },
+                "additionalProperties": false,
+                "required": ["value"]
+              }
+            },
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            }
+          ]
+        },
+        "selectedValues": {
+          "description": "The currently selected value or list of values.",
+          "$ref": "common_types.json#/$defs/DynamicStringList"
+        },
+        "multiSelect": {
+          "description": "Whether multiple segments can be selected simultaneously.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "disabled": {
+          "description": "Whether the segmented button is disabled and cannot be clicked or focused by the user.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "The action to be dispatched to the backend when a segment is clicked.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "selectionColor": {
+          "description": "The accent color of the segmented button, applied to its container when selected and to its label otherwise.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "options"]
+    },
+    "Card": {
+      "description": "Cards contain content and actions about a single subject.\n\nUsage: Use to group text, images, and actions for browsing more visually. Group cards in sets, like a grid, list, or carousel.\n\nSimilar components: Dialog: Use for high-importance messages, rather than related elements in the regular user journey.\nLists: Use when there is no hierarchy of individual elements, or for browsing information.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Card"},
+        "title": {
+          "description": "The title text displayed at the top of the card.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "subtitle": {
+          "description": "Secondary subtitle text displayed below the title.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "description": "The visual style variant of the card.",
+          "type": "string",
+          "enum": ["elevated", "filled", "outlined"],
+          "default": "elevated"
+        },
+        "children": {
+          "description": "The IDs of child components rendered inside the card body.",
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "action": {
+          "description": "Action dispatched if the card itself is clickable.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "disabled": {
+          "description": "Whether the card is disabled.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "containerColor": {
+          "description": "The color of the card container.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "containerShape": {
+          "description": "The corner shape of the card container.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "Checkbox": {
+      "description": "Checkboxes allow users to select one or more items from a set and can be used to turn an option on or off.\n\nUsage: Use to select one or multiple related items in a set.\n\nSimilar components: Radio buttons: Use to select a single item from a set.\nSwitch: Use to select a single item with a binary option.",
+      "type": "object",
+      "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+      "properties": {
+        "component": {"const": "Checkbox"},
+        "label": {
+          "description": "The text label displayed next to the checkbox.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "checked": {
+          "description": "Whether the checkbox is currently checked.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "indeterminate": {
+          "description": "Whether the checkbox is in an indeterminate state (partially checked).",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "disabled": {
+          "description": "Whether the checkbox is disabled.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "Action dispatched when the checked state changes.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "selectionColor": {
+          "description": "The accent color used when the checkbox is selected.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "Chips": {
+      "description": "Chips help people enter information, make selections, filter content, or trigger actions.\n\nUsage: Use in a set for minor actions on the current page, like filtering, pre-filling content, or transforming input text. \nFilter chips can open a menu.\n\nPlacement: Chip sets can scroll horizontally off-screen or wrap to a second row. Don't wrap to a third row.\nWith search: Place underneath search field to modify results.\n\nSimilar components: Buttons: Use for major, primary actions.\nSegmented buttons: Select 2-5 options from a limited set.\nCheckboxes: Use for selecting multiple items from a set.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Chips"},
+        "variant": {
+          "description": "Chip set type.",
+          "type": "string",
+          "enum": ["filter-single", "filter-multiple", "input", "assist", "suggestion"],
+          "default": "filter-single"
+        },
+        "configuration": {
+          "description": "Visual container style configuration.",
+          "type": "string",
+          "enum": ["flat", "elevated"],
+          "default": "flat"
+        },
+        "value": {
+          "description": "The value of the currently selected chip. Supports two-way data binding.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "options": {
+          "description": "List of chip options.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "description": "Chip label text.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "value": {
+                "description": "The value associated with this chip option.",
+                "type": "string"
+              },
+              "icon": {
+                "description": "Optional leading chip icon, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "trailingIcon": {
+                "description": "Optional trailing chip icon, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'close', 'arrow_drop_down'.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "selected": {
+                "description": "Whether chip is selected. Supports two-way data binding when bound to a data path.",
+                "$ref": "common_types.json#/$defs/DynamicBoolean"
+              },
+              "disabled": {
+                "description": "Whether chip is disabled.",
+                "$ref": "common_types.json#/$defs/DynamicBoolean"
+              },
+              "action": {
+                "description": "Action dispatched when clicking or dismissing chip.",
+                "$ref": "common_types.json#/$defs/Action"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["label"]
+          }
+        },
+        "selectionColor": {
+          "description": "The accent color used for selected chips.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "containerShape": {
+          "description": "The corner shape of each chip.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "options"]
+    },
+    "Datepicker": {
+      "description": "Date pickers let people select a date, or a range of dates.\n\nUsage: Use to select dates or date ranges from a calendar, or input them.\n\nPlacement: At compact breakpoints, embed into dialogs, or use a full-screen modal.\nAt medium breakpoints, use a docked date picker.\n\nSimilar components: Time picker: Use to choose time.\nText field: Use to input dates manually.",
+      "type": "object",
+      "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+      "properties": {
+        "component": {"const": "Datepicker"},
+        "variant": {
+          "description": "The display and selection variant of the date picker.",
+          "type": "string",
+          "enum": ["picker", "input", "range-picker", "range-input"],
+          "default": "picker"
+        },
+        "label": {
+          "description": "The text label for the date input.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "description": "The selected date value in ISO format (YYYY-MM-DD), or start date when using range selection.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "endDate": {
+          "description": "The selected end date value in ISO format (YYYY-MM-DD) when variant is 'range-picker' or 'range-input'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "placeholder": {
+          "description": "Placeholder format text (e.g., 'YYYY-MM-DD').",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "minDate": {
+          "description": "The minimum selectable date.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "maxDate": {
+          "description": "The maximum selectable date.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "disabled": {
+          "description": "Whether the date picker is disabled.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "Action dispatched when date selection changes.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "selectionColor": {
+          "description": "The accent color used for the selected date or range.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "Timepicker": {
+      "description": "Time pickers help people select and set a specific time.\n\nUsage: Use on mobile in a modal as a visual way to select time or a time range.\n\nPlacement: Change to horizontal orientation on short, wider screens so the container isn't cropped.\n\nSimilar components: Date picker: Use for dates, not time. Option selector:\nUse to select a time from a short list of predefined times, saving space in the\nUI.",
+      "type": "object",
+      "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+      "properties": {
+        "component": {"const": "Timepicker"},
+        "label": {
+          "description": "The text label for the time input.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "description": "The selected time value in 24-hour format (HH:MM).",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "placeholder": {
+          "description": "Placeholder text displayed when variant is 'input' (e.g., 'HH:MM').",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "description": "The display variant of the time picker.",
+          "type": "string",
+          "enum": ["dial", "input"],
+          "default": "dial"
+        },
+        "is24Hour": {
+          "description": "Whether to use a 24-hour time format instead of 12-hour AM/PM format.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "disabled": {
+          "description": "Whether the time picker is disabled.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "Action dispatched when the time selection changes.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "selectionColor": {
+          "description": "The accent color used for the selected time.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "Dialog": {
+      "description": "Dialogs provide important prompts in a user flow.\n\nUsage: Use to confirm high-risk or high-importance actions. Must be dismissed or confirmed. Basic dialogs appear in front of a scrim.\nUse full-screen dialogs at compact breakpoints to gather user information for an action.\n\nSimilar components: Banner: Use for medium-importance actions.\nShould stay until dismissed or issue is resolved.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Dialog"},
+        "variant": {
+          "description": "The dialog variant: 'basic' or 'full-screen'.",
+          "type": "string",
+          "enum": ["basic", "full-screen"],
+          "default": "basic"
+        },
+        "title": {
+          "description": "The header title text displayed at the top of the dialog.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "supportingText": {
+          "description": "Optional supporting body message text for the dialog.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "icon": {
+          "description": "Optional Material Icon displayed at the top of the dialog, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "open": {
+          "description": "Whether the dialog is currently open and visible.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean"
+        },
+        "trigger": {
+          "description": "The ID of the component that opens the dialog when interacted with (e.g., a button). Do NOT define the component inline.",
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "children": {
+          "description": "The child component IDs containing the dialog body content.",
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "actions": {
+          "description": "List of action button component IDs displayed at the bottom of the dialog.",
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "containerColor": {
+          "description": "The color of the dialog container.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "containerShape": {
+          "description": "The corner shape of the dialog container.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "open"]
+    },
+    "Divider": {
+      "description": "A divider is a thin line that groups content in lists and layouts.\n\nUsage: Use inset dividers to separate related items. Use full-width dividers to separate different categories of items, like video or imagery from text.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Divider"},
+        "variant": {
+          "description": "The divider inset variant: 'full-width', 'inset', or 'middle-inset'.",
+          "type": "string",
+          "enum": ["full-width", "inset", "middle-inset"],
+          "default": "full-width"
+        },
+        "vertical": {
+          "description": "Whether the divider is rendered vertically instead of horizontally.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "dividerColor": {
+          "description": "The color of the divider line.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "List": {
+      "description": "Lists are continuous, vertical indexes of text and images.\n\nUsage: Use to group text, icons, images, or actions in a compact, vertical list. Use for dense, or less visual information.\n\nPlacement: List items should have the same elements.\n\nSimilar components: Menu: Use temporarily for selecting from a list of items.\nCards: Use for browsing visually, or when there's more space.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "List"},
+        "variant": {
+          "description": "The list style variant.",
+          "type": "string",
+          "enum": ["standard", "segmented"],
+          "default": "standard"
+        },
+        "size": {
+          "description": "The height/line size variant of list items.",
+          "type": "string",
+          "enum": ["one-line", "two-line", "three-line"],
+          "default": "one-line"
+        },
+        "items": {
+          "description": "The list of items to display in the list.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "headline": {
+                "description": "Primary headline text for the list item.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "supportingText": {
+                "description": "Secondary supporting text.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "trailingSupportingText": {
+                "description": "Optional metadata text displayed at the end of the item (e.g., timestamp, price).",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "badge": {
+                "description": "Optional notification badge text displayed on the list item.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "leadingIcon": {
+                "description": "Icon displayed at start of item, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "trailingIcon": {
+                "description": "Icon displayed at end of item, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "leadingAvatar": {
+                "description": "Avatar image URL or icon displayed at start of item.",
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "selected": {
+                "description": "Whether the item is selected in a single- or multi-selection list. When bound to a data path, activating the item toggles the bound value.",
+                "$ref": "common_types.json#/$defs/DynamicBoolean"
+              },
+              "disabled": {
+                "description": "Whether the list item is disabled.",
+                "$ref": "common_types.json#/$defs/DynamicBoolean"
+              },
+              "action": {
+                "description": "Action dispatched when clicking item.",
+                "$ref": "common_types.json#/$defs/Action"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["headline"]
+          }
+        },
+        "divider": {
+          "description": "Whether to render dividers between list items.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "containerColor": {
+          "description": "The color of the list container.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "items"]
+    },
+    "OptionSelector": {
+      "description": "Option selectors let people choose one or more options from a finite list of\ndefined options.\n\nUsage: Use to select one option (single-select) or several options\n(multi-select) from a known list, like a country, a category, or a set of\nfilters. Each platform renders its native selection control, such as a dropdown\nmenu, picker, or popover list of checkable options.\n\nPlacement: Place in forms, settings, and filter areas, with a label\ndescribing what is being chosen.\n\nSimilar components: Radio button: Use when all options of a single selection\nshould be visible at once. Checkbox: Use for a few independent on/off choices\nthat should all be visible. Chips: Use for compact, inline filter or input\nchoices. Segmented button: Use to choose between 2-5 related options or views.\nText field: Use when the value is free-form text rather than one of a fixed set\nof options. Date picker: Use when choosing a date. Time picker: Use when\nchoosing a time.",
+      "type": "object",
+      "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+      "properties": {
+        "component": {"const": "OptionSelector"},
+        "label": {
+          "description": "The label describing what is being selected, e.g. 'Country'. Platforms present it as a field label, picker title, or accessibility label.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "options": {
+          "description": "The finite list of options to choose from. Each option is either a SelectOption object with a display 'label' and a stable 'value', or a plain string used as both label and value. Can also be a data binding to such an array in the data model.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/SelectOption"
+                  }
+                ]
+              }
+            },
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            }
+          ]
+        },
+        "selectedValues": {
+          "description": "The values of the currently selected options. Always a list of strings, regardless of 'multiSelect', so the bound data type never changes; in single-select mode it holds at most one value. Bind to a string array in the data model for two-way binding: user selections are written back to the bound path.",
+          "$ref": "common_types.json#/$defs/DynamicStringList"
+        },
+        "multiSelect": {
+          "description": "Whether multiple options can be selected at the same time. When false, selecting an option replaces the current selection.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "placeholder": {
+          "description": "Prompt text shown when no option is selected.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "disabled": {
+          "description": "Whether the option selector is disabled and cannot be interacted with.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "Action dispatched after the selection changes and 'selectedValues' has been updated.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "selectionColor": {
+          "description": "The accent color used to indicate the selected options.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "options"]
+    },
+    "ProgressIndicator": {
+      "description": "Progress indicators show the status of a process in real time.\n\nUsage: Use to show loading or progress of a page or background process. Use indeterminate for short processes, and determinate when duration is known.\n\nPlacement: Linear indicators should be on the edge of a container.\nCenter circular progress in an element.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "ProgressIndicator"},
+        "variant": {
+          "description": "Indicator shape variant.",
+          "type": "string",
+          "enum": ["linear", "circular"],
+          "default": "linear"
+        },
+        "behavior": {
+          "description": "Indicator behavior.",
+          "type": "string",
+          "enum": ["determinate", "indeterminate"],
+          "default": "determinate"
+        },
+        "value": {
+          "description": "Progress value from 0.0 to 100.0 (used in 'determinate' mode).",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "indicatorColor": {
+          "description": "The accent color of the progress indicator.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "RadioButton": {
+      "description": "Radio buttons allow people to select one option from a set.\n\nUsage: Use for making a single selection from a list of items. Always pair with label text.\n\nPlacement: Place in a stacked, vertical layout. Don't nest options.\n\nSimilar components: Switch: Use to select a single item with a binary\noption. Checkboxes: Use for selecting multiple items from a set. Option\nselector: Use to select from a menu, saving space in the UI.",
+      "type": "object",
+      "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+      "properties": {
+        "component": {"const": "RadioButton"},
+        "label": {
+          "description": "The text label displayed above the radio button group.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "options": {
+          "description": "The list of options to display in the radio button group, where each option has a display label and a corresponding string value.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {"$ref": "#/$defs/SelectOption"}
+            },
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            }
+          ]
+        },
+        "value": {
+          "description": "The value of the currently selected option in the radio button group. Supports two-way data binding.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "disabled": {
+          "description": "Whether the radio button group is disabled.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "Action dispatched when the selected radio option changes.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "selectionColor": {
+          "description": "The accent color used when the button is selected.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component", "options", "value"]
+    },
+    "Search": {
+      "description": "Search lets people enter a keyword or phrase to get relevant information.\n\nUsage: Use for searching a large set of items, like articles, files, or messages.\n\nPlacement: Place the search bar at the top of a UI or container.",
+      "type": "object",
+      "properties": {
+        "component": {"const": "Search"},
+        "inputText": {
+          "description": "The search query text entered by the user.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "supportingText": {
+          "description": "Optional supporting or helper text.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "leadingIcon": {
+          "description": "Optional leading icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'search'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "trailingIcon": {
+          "description": "Optional trailing icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'close', 'mic'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "action": {
+          "description": "Action dispatched on search submit or input change.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "containerColor": {
+          "description": "The color of the search field container.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "containerShape": {
+          "description": "The corner shape of the search field container.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "Slider": {
+      "description": "Sliders let users make selections from a range of values.\n\nUsage: Use to select a value along a scale, like volume, brightness, or settings. Can have stops for preset values, or two handles for a range.",
+      "type": "object",
+      "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+      "properties": {
+        "component": {"const": "Slider"},
+        "variant": {
+          "description": "The slider selection variant.",
+          "type": "string",
+          "enum": ["standard", "centered", "range", "discrete"],
+          "default": "standard"
+        },
+        "orientation": {
+          "description": "The layout orientation of the slider.",
+          "type": "string",
+          "enum": ["horizontal", "vertical"],
+          "default": "horizontal"
+        },
+        "size": {
+          "description": "The size variant of the slider.",
+          "type": "string",
+          "enum": ["extra-small", "small", "medium", "large", "extra-large"],
+          "default": "extra-small"
+        },
+        "disabled": {
+          "description": "Whether the slider is disabled.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "leadingIcon": {
+          "description": "Optional leading icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "trailingIcon": {
+          "description": "Optional trailing icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "leadingText": {
+          "description": "Optional short text to display before the slider.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "trailingText": {
+          "description": "Optional short text to display after the slider.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "description": "The current value of the slider.",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "endValue": {
+          "description": "The upper value of the slider when variant is 'range'.",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "min": {
+          "description": "The minimum allowed value of the slider.",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "max": {
+          "description": "The maximum allowed value of the slider.",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "step": {
+          "description": "The step increment for value changes.",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "action": {
+          "description": "Action dispatched when the slider value changes.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "activeTrackColor": {
+          "description": "The accent color of the active portion of the track.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "Switch": {
+      "description": "Switches toggle the selection of an item on and off.\n\nUsage: Use to select a single item with a binary option, like toggling settings. Effect must be immediate.\n\nSimilar components: Checkboxes: Use for selecting multiple items from a set.\nRadio buttons: Use to select a single item from a set.",
+      "type": "object",
+      "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+      "properties": {
+        "component": {"const": "Switch"},
+        "label": {
+          "description": "The text label displayed next to the switch.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "checked": {
+          "description": "Whether the switch is toggled on (true) or off (false).",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "icon": {
+          "description": "Optional Material Icon to display inside the switch handle/thumb, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "disabled": {
+          "description": "Whether the switch is disabled and non-interactive.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "Action dispatched when the switch state is toggled.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "selectionColor": {
+          "description": "The accent color used when the switch is on.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    },
+    "TextField": {
+      "description": "Text fields allow users to enter text into a UI.\n\nUsage: Use outlined or filled text fields on a screen, not both. Required fields must be identified. Error text should replace supporting text, and explain how to fix the error.\n\nPlacement: Don't span the full screen width, except on compact windows.\n\nSimilar components: Search: Use for searching through a large set of items,\nlike articles, files, or messages. Option selector: Use to choose one or more\noptions from a finite list of defined options.",
+      "type": "object",
+      "allOf": [{"$ref": "common_types.json#/$defs/Checkable"}],
+      "properties": {
+        "component": {"const": "TextField"},
+        "label": {
+          "description": "The floating or static label text displayed for the text field.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "showRequiredIndicator": {
+          "description": "Whether to display a standard Material required indicator (asterisk) beside the label.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "value": {
+          "description": "The text value contained in the input field.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "placeholder": {
+          "description": "Placeholder hint text displayed when the field is empty.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "description": "The visual style variant.",
+          "type": "string",
+          "enum": ["filled", "outlined"],
+          "default": "outlined"
+        },
+        "type": {
+          "description": "Input type classification.",
+          "type": "string",
+          "enum": ["text", "email", "number", "tel", "url"],
+          "default": "text"
+        },
+        "multiline": {
+          "description": "Whether the text field allows multiple lines of wrapping text input instead of a single line.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "rows": {
+          "description": "The number of visible text lines for a multi-line text field. Setting rows greater than 1 makes the field multi-line even when multiline is unset or false. Defaults to 3 when multiline is enabled and rows is unspecified. Capped at 20.",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "leadingIcon": {
+          "description": "Icon displayed at the start of the text field, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "trailingIcon": {
+          "description": "Icon displayed at the end of the text field, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "prefixText": {
+          "description": "Prefix text displayed before the input field content.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "suffixText": {
+          "description": "Suffix text displayed after the input field content.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "maxLength": {
+          "description": "The maximum character length allowed for input.",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "helperText": {
+          "description": "Helpful text displayed below the input field.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "errorText": {
+          "description": "Error message displayed below the input field when invalid.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "disabled": {
+          "description": "Whether the text field is disabled.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "readOnly": {
+          "description": "Whether the text field is read-only.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "default": false
+        },
+        "action": {
+          "description": "Action dispatched when the text field value changes or is submitted.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "validationRegexp": {
+          "description": "An optional regular expression pattern used to validate the input value. If the value does not match, a validation error is displayed.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "focusColor": {
+          "description": "The accent color of the focus indicator and floating label.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "containerShape": {
+          "description": "The corner shape of the text field container.",
+          "$ref": "#/$defs/ShapeToken"
+        },
+        "weight": {"$ref": "#/$defs/Weight"},
+        "visible": {"$ref": "#/$defs/Visible"}
+      },
+      "required": ["component"]
+    }
+  },
+  "functions": {
+    "areComponentsValid": {
+      "type": "object",
+      "description": "Checks if all specified components are valid.",
+      "properties": {
+        "@call": {"const": "areComponentsValid"},
+        "args": {
+          "type": "object",
+          "properties": {
+            "componentIds": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "The IDs of the components to validate."
+            }
+          },
+          "required": ["componentIds"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "dateIsBeforeOrEqual": {
+      "type": "object",
+      "description": "Checks if date a is before or equal to date b.",
+      "properties": {
+        "@call": {
+          "const": "dateIsBeforeOrEqual"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The earlier date, as an ISO 8601 YYYY-MM-DD string (for example a Datepicker value path such as {\"@path\": \"/startDate\"})."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The later date, as an ISO 8601 YYYY-MM-DD string (for example a Datepicker value path such as {\"@path\": \"/endDate\"})."
+            }
+          },
+          "required": ["a", "b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "dateIsBefore": {
+      "type": "object",
+      "description": "Checks if date a is before date b.",
+      "properties": {
+        "@call": {
+          "const": "dateIsBefore"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The earlier date, as an ISO 8601 YYYY-MM-DD string (for example a Datepicker value path such as {\"@path\": \"/startDate\"})."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The later date, as an ISO 8601 YYYY-MM-DD string (for example a Datepicker value path such as {\"@path\": \"/endDate\"})."
+            }
+          },
+          "required": ["a", "b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "dateEquals": {
+      "type": "object",
+      "description": "Checks if date a is equal to date b.",
+      "properties": {
+        "@call": {
+          "const": "dateEquals"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The first date, as an ISO 8601 YYYY-MM-DD string (for example a Datepicker value path such as {\"@path\": \"/selectedDate\"})."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The second date, as an ISO 8601 YYYY-MM-DD string (for example a literal such as \"2026-05-15\")."
+            }
+          },
+          "required": ["a", "b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "required": {
+      "type": "object",
+      "description": "Checks that the value is not null, undefined, or empty.",
+      "properties": {
+        "@call": {
+          "const": "required"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "description": "The value to check."
+            }
+          },
+          "required": ["value"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "validationResult"
+    },
+    "regex": {
+      "type": "object",
+      "description": "Checks that the value matches a regular expression string.",
+      "properties": {
+        "@call": {
+          "const": "regex"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicString"
+            },
+            "pattern": {
+              "type": "string",
+              "description": "The regex pattern to match against, in the portable A2UI regex dialect (a subset of ECMAScript syntax evaluated in Unicode mode, case-sensitive, matching anywhere in the value). Allowed: literals, `.`, character classes, `\\d \\w \\s \\b` and their negations, capturing and non-capturing groups, lookahead, alternation, and the quantifiers `* + ? {n} {n,} {n,m}`. Not allowed: backreferences, lookbehind, named groups, `\\p{...}`, and inline flags. A pattern is rejected when it is longer than 256 code points or can backtrack catastrophically: an unbounded quantifier inside a repeated group (`(a+)+`), an unbounded quantifier on an alternation whose branches can start with the same character (`(a|ab)*`), or adjacent unbounded atoms with overlapping character sets (`\\d+\\s*\\d+`)."
+            }
+          },
+          "required": ["value", "pattern"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "validationResult"
+    },
+    "length": {
+      "type": "object",
+      "description": "Checks string or array length constraints.",
+      "properties": {
+        "@call": {
+          "const": "length"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "description": "The string or array whose length to check.",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array"
+                },
+                {
+                  "$ref": "common_types.json#/$defs/DataBinding"
+                },
+                {
+                  "$ref": "common_types.json#/$defs/FunctionCall"
+                }
+              ]
+            },
+            "min": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The minimum allowed length."
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The maximum allowed length."
+            }
+          },
+          "required": ["value"],
+          "anyOf": [
+            {
+              "required": ["min"]
+            },
+            {
+              "required": ["max"]
+            }
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "validationResult"
+    },
+    "numeric": {
+      "type": "object",
+      "description": "Checks numeric range constraints.",
+      "properties": {
+        "@call": {
+          "const": "numeric"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicNumber"
+            },
+            "min": {
+              "type": "number",
+              "description": "The minimum allowed value."
+            },
+            "max": {
+              "type": "number",
+              "description": "The maximum allowed value."
+            }
+          },
+          "required": ["value"],
+          "anyOf": [
+            {
+              "required": ["min"]
+            },
+            {
+              "required": ["max"]
+            }
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "validationResult"
+    },
+    "email": {
+      "type": "object",
+      "description": "Checks that the value is a valid email address.",
+      "properties": {
+        "@call": {
+          "const": "email"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicString"
+            }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "validationResult"
+    },
+    "formatString": {
+      "type": "object",
+      "description": "Performs string interpolation of data model values and other functions in the catalog functions list and returns the resulting string. The value string can contain interpolated expressions in the `${expression}` format. Supported expression types include: JSON Pointer paths to the data model (e.g., `${/absolute/path}` or `${relative/path}`), and renderer-side function calls (e.g., `${now()}`). Function arguments must be named (e.g., `${formatDate(value:${/currentDate}, format:'MM-dd')}`). To include a literal `${` sequence, escape it as `\\${`.",
+      "properties": {
+        "@call": {
+          "const": "formatString"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicString"
+            }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "string"
+    },
+    "formatNumber": {
+      "type": "object",
+      "description": "Formats a number with the specified grouping and decimal precision.",
+      "properties": {
+        "@call": {
+          "const": "formatNumber"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The number to format."
+            },
+            "decimals": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "Optional. The number of decimal places to show. Defaults to 0 or 2 depending on locale."
+            },
+            "grouping": {
+              "$ref": "common_types.json#/$defs/DynamicBoolean",
+              "description": "Optional. If true, uses locale-specific grouping separators (e.g. '1,000'). If false, returns raw digits (e.g. '1000'). Defaults to true."
+            }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "string"
+    },
+    "formatCurrency": {
+      "type": "object",
+      "description": "Formats a number as a currency string.",
+      "properties": {
+        "@call": {
+          "const": "formatCurrency"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The monetary amount."
+            },
+            "currency": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The ISO 4217 currency code (e.g., 'USD', 'EUR')."
+            },
+            "decimals": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "Optional. The number of decimal places to show. Defaults to 0 or 2 depending on locale."
+            },
+            "grouping": {
+              "$ref": "common_types.json#/$defs/DynamicBoolean",
+              "description": "Optional. If true, uses locale-specific grouping separators (e.g. '1,000'). If false, returns raw digits (e.g. '1000'). Defaults to true."
+            }
+          },
+          "required": ["currency", "value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "string"
+    },
+    "formatDate": {
+      "type": "object",
+      "description": "Formats a timestamp into a string using a pattern.",
+      "properties": {
+        "@call": {
+          "const": "formatDate"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicValue",
+              "description": "The date to format."
+            },
+            "format": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "A Unicode TR35 date pattern string.\n\nToken Reference:\n- Year: 'yy' (26), 'yyyy' (2026)\n- Month: 'M' (1), 'MM' (01), 'MMM' (Jan), 'MMMM' (January)\n- Day: 'd' (1), 'dd' (01), 'E' (Tue), 'EEEE' (Tuesday)\n- Hour (12h): 'h' (1-12), 'hh' (01-12) - requires 'a' for AM/PM\n- Hour (24h): 'H' (0-23), 'HH' (00-23) - Military Time\n- Minute: 'mm' (00-59)\n- Second: 'ss' (00-59)\n- Period: 'a' (AM/PM)\n\nExamples:\n- 'MMM dd, yyyy' -> 'Jan 16, 2026'\n- 'HH:mm' -> '14:30' (Military)\n- 'h:mm a' -> '2:30 PM'\n- 'EEEE, d MMMM' -> 'Friday, 16 January'"
+            }
+          },
+          "required": ["format", "value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "string"
+    },
+    "pluralize": {
+      "type": "object",
+      "description": "Returns a localized string based on the Common Locale Data Repository (CLDR) plural category of the count (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.",
+      "properties": {
+        "@call": {
+          "const": "pluralize"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The numeric value used to determine the plural category."
+            },
+            "zero": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "String for the 'zero' category (e.g., 0 items)."
+            },
+            "one": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "String for the 'one' category (e.g., 1 item)."
+            },
+            "two": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "String for the 'two' category (used in Arabic, Welsh, etc.)."
+            },
+            "few": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "String for the 'few' category (e.g., small groups in Slavic languages)."
+            },
+            "many": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "String for the 'many' category (e.g., large groups in various languages)."
+            },
+            "other": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The default/fallback string (used for general plural cases)."
+            }
+          },
+          "required": ["value", "other"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "string"
+    },
+    "openUrl": {
+      "type": "object",
+      "description": "Opens the specified URL in a browser or handler. This function has no return value.",
+      "properties": {
+        "@call": {
+          "const": "openUrl"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The URL to open."
+            }
+          },
+          "required": ["url"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "void",
+      "requiresUserActivation": true
+    },
+    "and": {
+      "type": "object",
+      "description": "Performs a logical AND operation on a list of boolean values.",
+      "properties": {
+        "@call": {
+          "const": "and"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "description": "The list of boolean values to evaluate.",
+              "items": {
+                "$ref": "common_types.json#/$defs/DynamicBoolean"
+              },
+              "minItems": 2
+            }
+          },
+          "required": ["values"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "or": {
+      "type": "object",
+      "description": "Performs a logical OR operation on a list of boolean values.",
+      "properties": {
+        "@call": {
+          "const": "or"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "description": "The list of boolean values to evaluate.",
+              "items": {
+                "$ref": "common_types.json#/$defs/DynamicBoolean"
+              },
+              "minItems": 2
+            }
+          },
+          "required": ["values"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "not": {
+      "type": "object",
+      "description": "Performs a logical NOT operation on a boolean value.",
+      "properties": {
+        "@call": {
+          "const": "not"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicBoolean",
+              "description": "The boolean value to negate."
+            }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "setValue": {
+      "type": "object",
+      "description": "Sets a value at the specified path in the data model. Relative paths are resolved against the current collection scope. This function has no return value.",
+      "properties": {
+        "@call": {
+          "const": "setValue"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The JSON Pointer path in the data model to update (e.g., '/isDialogOpen' or 'quantity')."
+            },
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicValue",
+              "description": "The value to set at the target path."
+            }
+          },
+          "required": ["path", "value"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "void",
+      "requiresUserActivation": true
+    },
+    "toggleValue": {
+      "type": "object",
+      "description": "Toggles a boolean value at the specified path in the data model (setting false or missing values to true, and true to false). Relative paths are resolved against the current collection scope. This function has no return value.",
+      "properties": {
+        "@call": {
+          "const": "toggleValue"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The JSON Pointer path to the boolean value in the data model (e.g., '/isExpanded' or 'done')."
+            }
+          },
+          "required": ["path"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "void",
+      "requiresUserActivation": true
+    },
+    "adjustValue": {
+      "type": "object",
+      "description": "Adjusts a numeric value at the specified path in the data model by adding delta, optionally clamping the result between min and max. Relative paths are resolved against the current collection scope. This function has no return value.",
+      "properties": {
+        "@call": {
+          "const": "adjustValue"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The JSON Pointer path to the numeric value in the data model (e.g., '/steps' or 'quantity')."
+            },
+            "delta": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The amount to add to the current value (use a negative number to decrement)."
+            },
+            "min": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "Optional. The minimum allowed value after adjustment."
+            },
+            "max": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "Optional. The maximum allowed value after adjustment."
+            }
+          },
+          "required": ["path", "delta"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "void",
+      "requiresUserActivation": true
+    },
+    "add": {
+      "type": "object",
+      "description": "Returns the sum of two numeric values (a + b).",
+      "properties": {
+        "@call": {
+          "const": "add"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The first number to add."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The second number to add."
+            }
+          },
+          "required": ["a", "b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "number"
+    },
+    "subtract": {
+      "type": "object",
+      "description": "Returns the difference of two numeric values (a - b).",
+      "properties": {
+        "@call": {
+          "const": "subtract"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The number to subtract from (minuend)."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The number to subtract (subtrahend)."
+            }
+          },
+          "required": ["a", "b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "number"
+    },
+    "multiply": {
+      "type": "object",
+      "description": "Returns the product of two numeric values (a * b).",
+      "properties": {
+        "@call": {
+          "const": "multiply"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The first number to multiply."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The second number to multiply."
+            }
+          },
+          "required": ["a", "b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "number"
+    },
+    "divide": {
+      "type": "object",
+      "description": "Returns the quotient of two numeric values (a / b). Returns 0 if the divisor is 0.",
+      "properties": {
+        "@call": {
+          "const": "divide"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The dividend."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The divisor."
+            }
+          },
+          "required": ["a", "b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "number"
+    },
+    "round": {
+      "type": "object",
+      "description": "Rounds a numeric value to the specified number of decimal places (defaults to 0).",
+      "properties": {
+        "@call": {
+          "const": "round"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The numeric value to round."
+            },
+            "decimals": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "Optional. The number of decimal places to round to (0 or greater). Defaults to 0."
+            }
+          },
+          "required": ["value"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "number"
+    },
+    "clamp": {
+      "type": "object",
+      "description": "Clamps a numeric value to the inclusive range between min and max.",
+      "properties": {
+        "@call": {
+          "const": "clamp"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The numeric value to clamp."
+            },
+            "min": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "Optional. The lower bound."
+            },
+            "max": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "Optional. The upper bound."
+            }
+          },
+          "required": ["value"],
+          "anyOf": [
+            {
+              "required": ["min"]
+            },
+            {
+              "required": ["max"]
+            }
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "number"
+    },
+    "aggregate": {
+      "type": "object",
+      "description": "Aggregates a list of items in the data model using the specified reduction operation.",
+      "properties": {
+        "@call": {
+          "const": "aggregate"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "common_types.json#/$defs/DataBinding"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "common_types.json#/$defs/DynamicValue"
+                  }
+                },
+                {
+                  "$ref": "common_types.json#/$defs/FunctionCall"
+                }
+              ],
+              "description": "A data binding path, array, or function call evaluating to the list of items to aggregate."
+            },
+            "op": {
+              "type": "string",
+              "enum": ["sum", "count", "avg", "min", "max"],
+              "description": "The aggregation operation to perform across the list."
+            },
+            "field": {
+              "type": "string",
+              "description": "Optional. The property name or relative path on each object in the list to extract before aggregating. For 'count', counts items where 'field' is truthy (or all items if omitted). Boolean fields are treated as 1 (true) and 0 (false) in numeric aggregations."
+            },
+            "weightField": {
+              "type": "string",
+              "description": "Optional. A secondary numeric or boolean property on each object to multiply with 'field' before aggregating (e.g., field: 'unitPrice', weightField: 'quantity' for a weighted sum, or weightField: 'selected' to include only selected items)."
+            }
+          },
+          "required": ["items", "op"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "number"
+    },
+    "equals": {
+      "type": "object",
+      "description": "Checks if two values are equal.",
+      "properties": {
+        "@call": {
+          "const": "equals"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicValue",
+              "description": "The first value to compare."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicValue",
+              "description": "The second value to compare."
+            }
+          },
+          "required": ["a", "b"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "compare": {
+      "type": "object",
+      "description": "Compares two numeric values using a relational operator.",
+      "properties": {
+        "@call": {
+          "const": "compare"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The left-hand numeric value."
+            },
+            "b": {
+              "$ref": "common_types.json#/$defs/DynamicNumber",
+              "description": "The right-hand numeric value."
+            },
+            "op": {
+              "type": "string",
+              "enum": ["gt", "gte", "lt", "lte", "eq", "neq"],
+              "description": "The relational operator ('gt' for >, 'gte' for >=, 'lt' for <, 'lte' for <=, 'eq' for ==, 'neq' for !=)."
+            }
+          },
+          "required": ["a", "b", "op"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean"
+    },
+    "select": {
+      "type": "object",
+      "description": "Returns 'then' if 'condition' evaluates to true, otherwise returns 'else'.",
+      "properties": {
+        "@call": {
+          "const": "select"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "condition": {
+              "$ref": "common_types.json#/$defs/DynamicBoolean",
+              "description": "The boolean condition to evaluate."
+            },
+            "then": {
+              "$ref": "common_types.json#/$defs/DynamicValue",
+              "description": "The value returned when condition is true."
+            },
+            "else": {
+              "$ref": "common_types.json#/$defs/DynamicValue",
+              "description": "The value returned when condition is false."
+            }
+          },
+          "required": ["condition", "then", "else"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "any"
+    }
+  },
+  "$defs": {
+    "SelectOption": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "description": "The display label for the option.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "description": "The underlying value for the option.",
+          "type": "string"
+        }
+      },
+      "required": ["label", "value"],
+      "additionalProperties": false
+    },
+    "Spacing": {
+      "description": "Global spacing scale between sibling components, ordered from 'none' to 'extra-extra-large'.",
+      "type": "string",
+      "enum": [
+        "none",
+        "extra-extra-small",
+        "extra-small",
+        "small",
+        "medium",
+        "large",
+        "extra-large",
+        "extra-extra-large"
+      ]
+    },
+    "ContainerPadding": {
+      "description": "Uniform semantic inset inside a layout container.",
+      "type": "string",
+      "enum": ["none", "compact", "roomy"]
+    },
+    "anyComponent": {
+      "oneOf": [
+        {"$ref": "#/components/Row"},
+        {"$ref": "#/components/Column"},
+        {"$ref": "#/components/Text"},
+        {"$ref": "#/components/Image"},
+        {"$ref": "#/components/Icon"},
+        {"$ref": "#/components/Badge"},
+        {"$ref": "#/components/Banner"},
+        {"$ref": "#/components/Button"},
+        {"$ref": "#/components/ButtonGroup"},
+        {"$ref": "#/components/Card"},
+        {"$ref": "#/components/Checkbox"},
+        {"$ref": "#/components/Chips"},
+        {"$ref": "#/components/Datepicker"},
+        {"$ref": "#/components/Dialog"},
+        {"$ref": "#/components/Divider"},
+        {"$ref": "#/components/IconButton"},
+        {"$ref": "#/components/List"},
+        {"$ref": "#/components/ProgressIndicator"},
+        {"$ref": "#/components/RadioButton"},
+        {"$ref": "#/components/SegmentedButton"},
+        {"$ref": "#/components/Slider"},
+        {"$ref": "#/components/Switch"},
+        {"$ref": "#/components/TextField"},
+        {"$ref": "#/components/Timepicker"},
+        {"$ref": "#/components/OptionSelector"},
+        {"$ref": "#/components/Search"}
+      ],
+      "discriminator": {"propertyName": "component"}
+    },
+    "Weight": {
+      "type": "number",
+      "description": "Optional layout weight, used to specify how the component sizes relative to its siblings in a flex layout (e.g., inside a row or column)."
+    },
+    "Visible": {
+      "$ref": "common_types.json#/$defs/DynamicBoolean",
+      "description": "Whether the component is rendered. A hidden component is removed from the layout rather than made transparent, so its siblings close the gap. Defaults to true when absent.",
+      "default": true
+    },
+    "anyFunction": {
+      "oneOf": [
+        {"$ref": "#/functions/add"},
+        {"$ref": "#/functions/adjustValue"},
+        {"$ref": "#/functions/aggregate"},
+        {"$ref": "#/functions/and"},
+        {"$ref": "#/functions/areComponentsValid"},
+        {"$ref": "#/functions/clamp"},
+        {"$ref": "#/functions/compare"},
+        {"$ref": "#/functions/dateEquals"},
+        {"$ref": "#/functions/dateIsBefore"},
+        {"$ref": "#/functions/dateIsBeforeOrEqual"},
+        {"$ref": "#/functions/divide"},
+        {"$ref": "#/functions/email"},
+        {"$ref": "#/functions/equals"},
+        {"$ref": "#/functions/formatCurrency"},
+        {"$ref": "#/functions/formatDate"},
+        {"$ref": "#/functions/formatNumber"},
+        {"$ref": "#/functions/formatString"},
+        {"$ref": "#/functions/length"},
+        {"$ref": "#/functions/multiply"},
+        {"$ref": "#/functions/not"},
+        {"$ref": "#/functions/numeric"},
+        {"$ref": "#/functions/openUrl"},
+        {"$ref": "#/functions/or"},
+        {"$ref": "#/functions/pluralize"},
+        {"$ref": "#/functions/regex"},
+        {"$ref": "#/functions/required"},
+        {"$ref": "#/functions/round"},
+        {"$ref": "#/functions/select"},
+        {"$ref": "#/functions/setValue"},
+        {"$ref": "#/functions/subtract"},
+        {"$ref": "#/functions/toggleValue"}
+      ]
+    },
+    "ColorToken": {
+      "description": "A semantic color role. `sys-color-X-foreground` goes on `sys-color-X`.",
+      "type": "string",
+      "enum": [
+        "sys-color-background",
+        "sys-color-foreground",
+        "sys-color-foreground-muted",
+        "sys-color-surface",
+        "sys-color-surface-muted",
+        "sys-color-primary",
+        "sys-color-primary-foreground",
+        "sys-color-brand",
+        "sys-color-brand-foreground",
+        "sys-color-outline",
+        "sys-color-info",
+        "sys-color-info-foreground",
+        "sys-color-success",
+        "sys-color-success-foreground",
+        "sys-color-warning",
+        "sys-color-warning-foreground",
+        "sys-color-danger",
+        "sys-color-danger-foreground"
+      ]
+    },
+    "CustomColor": {
+      "description": "Hardcoded hex colors for light, dark, and contrast modes.",
+      "type": "object",
+      "properties": {
+        "lightMode": {
+          "description": "The hex color to use in light mode (e.g., '#6200EA'), and the default fallback when a color for the active mode is not specified.",
+          "type": "string",
+          "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+        },
+        "darkMode": {
+          "description": "Optional hex color to use in dark mode.",
+          "type": "string",
+          "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+        },
+        "mediumContrastLightMode": {
+          "description": "Optional hex color to use in medium-contrast light mode.",
+          "type": "string",
+          "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+        },
+        "mediumContrastDarkMode": {
+          "description": "Optional hex color to use in medium-contrast dark mode.",
+          "type": "string",
+          "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+        },
+        "highContrastLightMode": {
+          "description": "Optional hex color to use in high-contrast light mode.",
+          "type": "string",
+          "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+        },
+        "highContrastDarkMode": {
+          "description": "Optional hex color to use in high-contrast dark mode.",
+          "type": "string",
+          "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["lightMode"]
+    },
+    "ColorValue": {
+      "description": "A semantic color role. `sys-color-X-foreground` goes on `sys-color-X`. Either the name of a token, or a CustomColor object with light and dark hex colors.",
+      "oneOf": [{"$ref": "#/$defs/ColorToken"}, {"$ref": "#/$defs/CustomColor"}]
+    },
+    "TypographyToken": {
+      "description": "A semantic text role.",
+      "type": "string",
+      "enum": [
+        "sys-typescale-headline",
+        "sys-typescale-title",
+        "sys-typescale-body",
+        "sys-typescale-label",
+        "sys-typescale-caption"
+      ]
+    },
+    "ShapeToken": {
+      "description": "A corner shape, from square (`none`) to fully rounded (`full`).",
+      "type": "string",
+      "enum": [
+        "sys-shape-none",
+        "sys-shape-small",
+        "sys-shape-medium",
+        "sys-shape-large",
+        "sys-shape-full"
+      ]
+    }
+  }
+}

@@ -30,6 +30,52 @@ FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 
+def _parse_array_index(token: str, path: str) -> int:
+    if not NUMERIC_PATTERN.match(token):
+        raise A2uiDataError(
+            f"Cannot use non-numeric segment '{token}' on an array in path '{path}'.",
+            path=path,
+        )
+    index = int(token)
+    if index > MAX_ARRAY_INDEX:
+        raise A2uiDataError(
+            f"Cannot set path '{path}': array index '{token}' exceeds"
+            f" maximum supported index ({MAX_ARRAY_INDEX}).",
+            path=path,
+        )
+    return index
+
+
+def _validate_set_path(root: Any, tokens: list[str], path: str) -> None:
+    """Validates every segment of a non-empty set path before mutating state."""
+    current: Any = {} if root is None else root
+    if not isinstance(current, (dict, list)):
+        raise A2uiDataError(
+            f"Cannot set path '{path}': the data model root is a primitive value.",
+            path=path,
+        )
+
+    for i, token in enumerate(tokens):
+        if isinstance(current, list):
+            index = _parse_array_index(token, path)
+            next_value = current[index] if index < len(current) else None
+        else:
+            next_value = current.get(token)
+
+        if i == len(tokens) - 1:
+            return
+
+        if next_value is None:
+            current = [] if NUMERIC_PATTERN.match(tokens[i + 1]) else {}
+        elif isinstance(next_value, (dict, list)):
+            current = next_value
+        else:
+            raise A2uiDataError(
+                f"Cannot set path '{path}': segment '{token}' is a primitive value.",
+                path=path,
+            )
+
+
 class DataModel:
     """An atomic RFC 6901 JSON Pointer reactive store."""
 
@@ -173,13 +219,10 @@ class DataModel:
             self._trigger_cascade(tokens, old_values)
             return self
 
+        _validate_set_path(self._data, tokens, path)
+
         if self._data is None:
             self._data = {}
-        elif not isinstance(self._data, (dict, list)):
-            raise A2uiDataError(
-                f"Cannot set path '{path}': the data model root is a primitive value.",
-                path=path,
-            )
 
         # Auto-vivification: traverse and construct intermediate dicts/lists
         current = self._data
@@ -188,51 +231,16 @@ class DataModel:
             is_next_numeric = bool(NUMERIC_PATTERN.match(next_token))
 
             if isinstance(current, dict):
-                if token in current:
-                    val = current[token]
-                    if val is not None and not isinstance(val, (dict, list)):
-                        raise A2uiDataError(
-                            f"Cannot set path '{path}': segment '{token}' is a"
-                            " primitive value.",
-                            path=path,
-                        )
-                else:
-                    current[token] = [] if is_next_numeric else {}
-                if current[token] is None:
+                if current.get(token) is None:
                     current[token] = [] if is_next_numeric else {}
                 current = current[token]
-            elif isinstance(current, list):
-                if not NUMERIC_PATTERN.match(token):
-                    raise A2uiDataError(
-                        f"Cannot use non-numeric segment '{token}' on an array in path"
-                        f" '{path}'.",
-                        path=path,
-                    )
+            else:
                 idx = int(token)
-                if idx > MAX_ARRAY_INDEX:
-                    raise A2uiDataError(
-                        f"Cannot set path '{path}': array index '{token}' exceeds"
-                        f" maximum supported index ({MAX_ARRAY_INDEX}).",
-                        path=path,
-                    )
                 while len(current) <= idx:
                     current.append(None)
-                val = current[idx]
-                if val is not None and not isinstance(val, (dict, list)):
-                    raise A2uiDataError(
-                        f"Cannot set path '{path}': segment '{token}' is a primitive"
-                        " value.",
-                        path=path,
-                    )
                 if current[idx] is None:
                     current[idx] = [] if is_next_numeric else {}
                 current = current[idx]
-            else:
-                raise A2uiDataError(
-                    f"Cannot set path '{path}': segment '{token}' is a primitive"
-                    " value.",
-                    path=path,
-                )
 
         # Set final leaf value
         last_token = tokens[-1]
@@ -241,20 +249,8 @@ class DataModel:
                 current.pop(last_token, None)
             else:
                 current[last_token] = copy.deepcopy(value)
-        elif isinstance(current, list):
-            if not NUMERIC_PATTERN.match(last_token):
-                raise A2uiDataError(
-                    f"Cannot use non-numeric segment '{last_token}' on an array in path"
-                    f" '{path}'.",
-                    path=path,
-                )
+        else:
             idx = int(last_token)
-            if idx > MAX_ARRAY_INDEX:
-                raise A2uiDataError(
-                    f"Cannot set path '{path}': array index '{last_token}' exceeds"
-                    f" maximum supported index ({MAX_ARRAY_INDEX}).",
-                    path=path,
-                )
             if value is None:
                 # Deleting an index past the end of the list is a no-op.
                 # Padding here would materialise entries that were never set.
@@ -264,12 +260,6 @@ class DataModel:
                 while len(current) <= idx:
                     current.append(None)
                 current[idx] = copy.deepcopy(value)
-        else:
-            raise A2uiDataError(
-                f"Cannot set path '{path}': segment '{last_token}' is a primitive"
-                " value.",
-                path=path,
-            )
 
         # Trigger notification cascade
         self._trigger_cascade(tokens, old_values)
