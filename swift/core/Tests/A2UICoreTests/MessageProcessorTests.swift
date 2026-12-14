@@ -1733,7 +1733,7 @@ struct MessageProcessorTests {
             "id": { "type": "string" },
             "component": { "type": "string" },
             "children": {
-              "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/ChildList"
+              "$ref": "\(A2UICommonSchema.v10URI(for: "ChildList"))"
             }
           }
         }
