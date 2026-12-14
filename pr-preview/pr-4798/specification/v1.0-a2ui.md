@@ -142,14 +142,14 @@ The [`catalogs/basic/catalog.json`] schema contains the definitions for all spec
 
 **Swappable Catalogs & Validation:**
 
-The [`agent_to_renderer.json`] envelope schema is designed to be catalog-agnostic. Within its `Component` definition (referenced by `ComponentsList`), it validates base properties against `common_types.json#/$defs/ComponentCommon` and references components using a placeholder filename: `catalog.json` (specifically `$ref: "catalog.json#/$defs/anyComponent"`).
+The [`agent_to_renderer.json`] and [`common_types.json`] wire schemas are catalog-agnostic and validate the message envelope only. Within `agent_to_renderer.json`, `Component` validates base properties against `common_types.json#/$defs/ComponentCommon` and requires a non-`"Surface"` `component` discriminator, while `common_types.json#/$defs/FunctionCall` validates the call envelope (`@index` or a non-`@`-prefixed `@call` with optional `catalogId` and `args`).
 
-To validate A2UI messages:
+To validate catalog components and functions in A2UI messages:
 
-1.  **Basic Catalog**: Map `catalog.json` to `catalogs/basic/catalog.json`.
-2.  **Renderer Catalog**: Map `catalog.json` to your own catalog file (e.g., `my_company_catalog.json`).
+1.  **Multi-Catalog Renderers**: Resolve each component against its catalog (via `@catalogId` or the surface default `catalogId`) and each function call against its catalog (via `catalogId` or the surface default `catalogId`), then validate against that catalog's `$defs/anyComponent` or `$defs/anyFunction` (or individual component and function schemas).
+2.  **Single-Catalog Validators**: Compose a catalog's `$defs/anyComponent` (such as `catalogs/basic/catalog.json` or your own `my_company_catalog.json`) onto `Component` and its `$defs/anyFunction` onto `FunctionCall` when validating payloads for a single catalog.
 
-This indirection allows the same core envelope schema to be used with any compliant component catalog without modification.
+This separation allows the same core wire schemas to validate messages across single- and multi-catalog surfaces without modification.
 
 Defining your own catalog allows you to restrict the agent to using exactly the components and visual language that exist in your application. To use your own catalog, simply include it in the prompt in place of the basic catalog. It should have the same form as the basic catalog and use common elements in the [`common_types.json`] schema.
 
@@ -573,9 +573,9 @@ To ensure catalog schemas can be translated reliably into alternative, LLM-frien
 
 1. **Strict Top-Level vs. `$defs` Boundary:**
    - **Top-Level components and functions:** All component and function schemas MUST be declared directly under the top-level keys `"components"` and `"functions"` respectively.
-   - **External References inside `$defs`:** Any definition referenced externally (e.g., from the envelope schema `agent_to_renderer.json` or `common_types.json`) MUST reside inside the `"$defs"` object at the catalog root. This strictly includes:
-     - `anyComponent`: Referenced as `catalog.json#/$defs/anyComponent`.
-     - `anyFunction`: Referenced as `catalog.json#/$defs/anyFunction`.
+   - **Catalog Union Definitions inside `$defs`:** Union definitions composed by renderers and single-catalog validators alongside the wire schemas (`agent_to_renderer.json` and `common_types.json`) MUST reside inside the `"$defs"` object at the catalog root. This strictly includes:
+     - `anyComponent`: Union of the catalog's top-level component definitions (`#/$defs/anyComponent`).
+     - `anyFunction`: Union of the catalog's top-level function definitions (`#/$defs/anyFunction`).
 2. **Catalog-Scoped Leaf `$defs`:**
    - Custom leaf definitions (such as design system tokens, value unions, or shared object option schemas) MAY be declared under `"$defs"` at the catalog root alongside `anyComponent` and `anyFunction`.
    - Component schemas MUST NOT be defined inside `"$defs"` (including inside `allOf` wrappers); all UI components must be declared at the top level under `"components"`.
@@ -728,7 +728,7 @@ Below is an annotated, fully compliant `catalog.json` schema template (written i
     },
   },
 
-  // $defs contains external references (anyComponent, anyFunction) and optional leaf definitions.
+  // $defs contains catalog union definitions (anyComponent, anyFunction) and optional leaf definitions.
   // Custom component definitions inside $defs are strictly prohibited.
   "$defs": {
     "anyComponent": {
@@ -1112,7 +1112,7 @@ The renderer supports a set of named **Functions** (e.g., `required`, `regex`, `
 
 Input components (like `TextField`, `ChoicePicker`) and interactive elements (like `Button`) can define a list of `@checks` (`CheckRule` objects).
 
-A `CheckRule` contains a `condition` (a `DataBinding` path or a `FunctionCall`) and an optional fallback `message` string. The `condition` evaluates to either a `ValidationResult` object (defined in [`catalog_definition.json#/$defs/ValidationResult`](/specification/json/catalog_definition.json)) or a primitive `boolean`.
+A `CheckRule` contains a `condition` (a `DataBinding` path or a `FunctionCall`) and an optional `message` string. The `condition` evaluates to either a `ValidationResult` object (defined in [`catalog_definition.json#/$defs/ValidationResult`](/specification/json/catalog_definition.json)) or a primitive `boolean`.
 
 #### `ValidationResult` Structure
 
