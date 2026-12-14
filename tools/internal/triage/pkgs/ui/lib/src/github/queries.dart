@@ -42,7 +42,8 @@ fragment IssueFields on Issue {
     last: 100
     itemTypes: [
       LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT,
-      CLOSED_EVENT, REOPENED_EVENT, RENAMED_TITLE_EVENT
+      CLOSED_EVENT, REOPENED_EVENT, RENAMED_TITLE_EVENT,
+      MILESTONED_EVENT, DEMILESTONED_EVENT
     ]
   ) {
     nodes { __typename ...Events }
@@ -58,6 +59,8 @@ fragment PullRequestFields on PullRequest {
   comments(last: 100) { nodes { ...Comments } }
   closingIssuesReferences(first: 10) { nodes { ...LinkedItem } }
   reviews(last: 50) { nodes { submittedAt } }
+  additions deletions
+  files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path } }
   timelineItems(
     last: 100
     itemTypes: [
@@ -86,6 +89,8 @@ fragment Events on IssueTimelineItems {
   ... on ClosedEvent { createdAt }
   ... on ReopenedEvent { createdAt }
   ... on RenamedTitleEvent { createdAt }
+  ... on MilestonedEvent { createdAt }
+  ... on DemilestonedEvent { createdAt }
 }
 ''';
 
@@ -113,6 +118,21 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 ''' +
     _itemFragments;
+
+/// The files that a pull request changes, after the page that ends at
+/// `$cursor`. The item queries read the first page.
+const String pullRequestFilesQuery = r'''
+query($id: ID!, $cursor: String!) {
+  node(id: $id) {
+    ... on PullRequest {
+      files(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path }
+      }
+    }
+  }
+}
+''';
 
 /// The labels of the repository, its open milestones and the people who
 /// can be assigned.

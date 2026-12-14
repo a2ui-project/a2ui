@@ -1369,7 +1369,8 @@ public final class NodeResolver: Sendable {
       scopeKey: basePath,
       dataContextPath: effectiveDataPath,
       properties: resolvedProperties,
-      metadata: component.metadata
+      metadata: component.metadata,
+      protocolVersion: effectiveProtocolVersion
     )
     recordNodeReplacementIfNeeded(for: nodeKey, newNode: node)
     setActiveNode(node, for: nodeKey)

@@ -336,7 +336,10 @@ function generateArrayNode(schema, ctx) {
     }
   }
   let code = `z.array(${item.code})`;
-  const prediction = {type: 'array', items: item.prediction};
+  const prediction =
+    Object.keys(item.prediction).length > 0
+      ? {type: 'array', items: item.prediction}
+      : {type: 'array'};
   if (schema.minItems !== undefined) {
     code += `.min(${schema.minItems})`;
     prediction.minItems = schema.minItems;

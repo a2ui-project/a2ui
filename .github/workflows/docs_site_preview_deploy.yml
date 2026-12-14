@@ -19,26 +19,17 @@
 # validates that downloaded static HTML bundles contain no symlinks or `.git`
 # directories, resolves the target PR from GitHub's API, publishes to
 # `https://a2ui.org/pr-preview/pr-<N>/` on `gh-pages`, posts/updates a sticky PR
-# comment, and prunes closed/merged PR preview directories.
+# comment, and prunes closed/merged and stale (>30d inactive) PR preview
+# directories. Main-branch pushes reconcile previews atomically inside
+# `.github/workflows/docs.yml` to avoid back-to-back `gh-pages` pushes.
 name: Docs Site Preview Deploy
 
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] - deploys validated static HTML artifact using trusted main script without checking out PR code
     workflows: ["Docs Site Preview"]
     types: [completed]
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/docs_site_preview.yml"
-      - ".github/workflows/docs_site_preview_deploy.yml"
-      - "scripts/docs_site_preview.mjs"
-      - "docs/site/**"
-      - "docs/assets/**"
-      - "specification/**"
-      - "catalogs/**"
   schedule:
-    - cron: "30 15 * * *" # daily cleanup sweep for PRs closed without merging
+    - cron: "30 15 * * *" # daily cleanup sweep for closed or stale PR previews
   workflow_dispatch:
 
 # Shared with main-branch pushes in `docs.yml` so `gh-pages` updates serialize.
@@ -53,7 +44,6 @@ jobs:
   deploy_and_reconcile:
     if: >-
       github.repository == 'a2ui-project/a2ui' && (
-        github.event_name == 'push' ||
         github.event_name == 'schedule' ||
         github.event_name == 'workflow_dispatch' ||
         (

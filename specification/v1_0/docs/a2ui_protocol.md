@@ -1270,7 +1270,7 @@ The [`catalogs/basic/catalog.json`] provides the baseline set of components and 
 | **@index**         | Returns the 0-based index of the current item during template rendering.        |
 | **required**       | Checks that the value is not null, undefined, or empty.                         |
 | **regex**          | Checks that the value contains a match for a pattern in the A2UI regex dialect. |
-| **length**         | Checks string length constraints.                                               |
+| **length**         | Checks string or array length constraints.                                      |
 | **numeric**        | Checks numeric range constraints.                                               |
 | **email**          | Checks that the value is a valid email address.                                 |
 | **formatString**   | Does string interpolation of data model values and registered functions.        |

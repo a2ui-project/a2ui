@@ -96,6 +96,9 @@ final class TriageItem {
     required this.isOpen,
     this.isMerged = false,
     this.isDraft = false,
+    this.additions = 0,
+    this.deletions = 0,
+    this.changedFiles = const [],
     required this.createdAt,
     required this.updatedAt,
     this.author,
@@ -177,6 +180,13 @@ final class TriageItem {
       isOpen: node['state'] == 'OPEN',
       isMerged: node['state'] == 'MERGED',
       isDraft: node['isDraft'] == true,
+      additions: node['additions'] as int? ?? 0,
+      deletions: node['deletions'] as int? ?? 0,
+      changedFiles: [
+        if (node['files'] case final Object files)
+          for (final Map<String, Object?> file in nodesOf(files))
+            file['path']! as String,
+      ],
       createdAt: dateOf(node['createdAt'])!,
       updatedAt: dateOf(node['updatedAt'])!,
       author: loginOf(node['author']),
@@ -239,6 +249,15 @@ final class TriageItem {
 
   /// Whether the item is a draft pull request.
   final bool isDraft;
+
+  /// How many lines a pull request adds.
+  final int additions;
+
+  /// How many lines a pull request removes.
+  final int deletions;
+
+  /// The paths of the files that a pull request changes.
+  final List<String> changedFiles;
   final DateTime createdAt;
 
   /// When anything about the item last changed on GitHub.
@@ -305,6 +324,29 @@ final class TriageItem {
         (true, false) => ItemKind.prWithIssues,
         (true, true) => ItemKind.prWithoutIssues,
       };
+
+  /// How many of the [changedFiles] have each extension, as in
+  /// `{'ts': 25, 'json': 11}`: the most frequent extension first, and
+  /// extensions with as many files in alphabetical order. The extension is
+  /// in lower case, without the dot, and is empty for a file without one,
+  /// such as `LICENSE` or `.gitignore`.
+  Map<String, int> get changedFilesByExtension {
+    final counts = <String, int>{};
+    for (final String path in changedFiles) {
+      final String name = path.split('/').last;
+      final int dot = name.lastIndexOf('.');
+      final String extension = dot > 0
+          ? name.substring(dot + 1).toLowerCase()
+          : '';
+      counts[extension] = (counts[extension] ?? 0) + 1;
+    }
+    final List<String> extensions = counts.keys.toList()
+      ..sort((a, b) {
+        final int byCount = counts[b]!.compareTo(counts[a]!);
+        return byCount != 0 ? byCount : a.compareTo(b);
+      });
+    return {for (final e in extensions) e: counts[e]!};
+  }
 
   ItemRef get ref => (repository: repository, number: number);
 

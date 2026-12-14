@@ -99,12 +99,37 @@ jobs:
         working-directory: eval
         run: uv run python -m pytest
 
-      - name: Run Evals
+      - name: Run Evals (PR Smoke)
         working-directory: eval
-        if: ${{ steps.secrets.outputs.evals == 'true' }}
+        if: ${{ steps.secrets.outputs.evals == 'true' && github.event_name == 'pull_request' }}
         env:
           GEMINI_API_KEY: ${{ secrets.REPO_GEMINI_API_KEY }}
-        run: ./bin/run_ci_evals.py --strategies direct,subagent_tool,express --threshold 90
+        run: ./bin/run_ci_evals.py --track cuj --tier smoke --epochs 3 --strategies direct,subagent_tool,express --stage1-threshold 92 --threshold 85
+
+      - name: Run Evals (Full Suite)
+        working-directory: eval
+        if: ${{ steps.secrets.outputs.evals == 'true' && github.event_name != 'pull_request' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.REPO_GEMINI_API_KEY }}
+        run: ./bin/run_ci_evals.py --track all --epochs 1 --strategies direct,subagent_tool,express --stage1-threshold 95 --threshold 85
+
+      - name: Encrypt eval logs on failure
+        if: failure() && steps.secrets.outputs.evals == 'true'
+        env:
+          TRANSCRYPT_PASSWORD: ${{ secrets.TRANSCRYPT_PASSWORD }}
+        run: |
+          if [ -d eval/logs ]; then
+            tar -czf - eval/logs | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:TRANSCRYPT_PASSWORD -out eval/eval_logs.tar.gz.enc
+          fi
+
+      - name: Upload encrypted eval logs on failure
+        if: failure() && steps.secrets.outputs.evals == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: eval-logs-${{ github.run_id }}
+          path: eval/eval_logs.tar.gz.enc
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Create Issue if evals fail on main branch
         if: failure() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'

@@ -55,6 +55,7 @@ from a2ui.parser import ResponsePart
 from a2ui.parser import TextPart
 from a2ui.parser import ResponseStream
 from a2ui.processor import A2uiRequestProcessor
+from a2ui.utils import RendererState
 
 from .part_converter import A2uiPartConverter
 
@@ -114,6 +115,7 @@ class A2uiEventConverter:
         *,
         a2ui_processor: A2uiRequestProcessor | EventProcessorProvider,
         stream_idle_timeout: float = 600.0,
+        assume_unknown_surfaces: bool = False,
     ):
         """Initializes the converter.
 
@@ -132,13 +134,28 @@ class A2uiEventConverter:
               to it, since every conversation would share that state.
             stream_idle_timeout: The seconds after which a stream that gets no
               event is dropped.
+            assume_unknown_surfaces: If True, check each non-streamed part or
+              streamed response against a fresh
+              `RendererState(..., assume_unknown_surfaces=True)` so stateless
+              converters accept incremental updates to surfaces created in
+              earlier turns without retaining state across requests. Cannot be
+              True when a resolved processor already has a `RendererState`
+              bound to it; pass `assume_unknown_surfaces` to `RendererState`
+              instead.
         """
         self._bypass_tool_check = bypass_tool_check
         self._fallback_text = fallback_text
+        self._assume_unknown_surfaces = assume_unknown_surfaces
         if (
             isinstance(a2ui_processor, A2uiRequestProcessor)
             and a2ui_processor.state is not None
         ):
+            if assume_unknown_surfaces:
+                raise ValueError(
+                    "assume_unknown_surfaces cannot be True when a2ui_processor"
+                    " already has a RendererState bound to it; pass"
+                    " assume_unknown_surfaces to RendererState instead."
+                )
             logger.warning(
                 "A2uiEventConverter got one processor for every request, with a"
                 " RendererState bound to it: every conversation shares that"
@@ -207,6 +224,7 @@ class A2uiEventConverter:
             processor,
             bypass_tool_check=self._bypass_tool_check,
             fallback_text=self._fallback_text,
+            assume_unknown_surfaces=self._assume_unknown_surfaces,
         )
         key: _StreamKey = (
             invocation_context.invocation_id,
@@ -287,8 +305,17 @@ class A2uiEventConverter:
             if is_partial:
                 open_stream = self._streams.get(key)
                 if open_stream is None:
+                    stream_state = (
+                        RendererState(
+                            processor.active_catalogs,
+                            assume_unknown_surfaces=True,
+                        )
+                        if self._assume_unknown_surfaces and processor.state is None
+                        else None
+                    )
                     open_stream = self._streams[key] = _OpenStream(
-                        stream=processor.open_stream(), last_used=time.monotonic()
+                        stream=processor.open_stream(state=stream_state),
+                        last_used=time.monotonic(),
                     )
                 open_stream.last_used = time.monotonic()
                 if open_stream.stream is None:
