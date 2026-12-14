@@ -59,7 +59,7 @@ What each step of the diagram means:
 - **+ Template selection:** with templates registered, the router also asks `route:template`. The chosen template fixes the layout, so the LLM no longer arranges components.
 - **+ Optional components:** `GatedTemplateEvaluator` asks one yes-or-no question for each optional component of the template, such as the "Running late" line.
 - **+ Data binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
-- **`DecisionCascadeRouter` + `DecisionFormat`:** the router asks `gate:needs_ui` and the `prune:*` questions before the LLM is called. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs. On the other turns the LLM writes only a `DecisionBlock` with the content, and `DecisionFormat` picks the template, its optional components and the bindings. Select decision 1 or 2 in this step to see `DecisionFormat` on its own.
+- **`DecisionCascadeRouter` + `DecisionFormat`:** the router asks `gate:needs_ui` and the `prune:*` questions before the LLM is called. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs. On the other turns the LLM writes only a `DecisionBlock` with the content, and `DecisionFormat` picks the template, its optional components and the bindings.
 
 The steps add the strategies in order only to show the full picture. At every step, a turn the decision model is not sure about can fall back to Express.
 
