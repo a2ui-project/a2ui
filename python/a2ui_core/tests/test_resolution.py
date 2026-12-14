@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -19,7 +20,7 @@ import pytest
 
 from a2ui.core.basic_catalog import BasicCatalog, v0_9, v1_0
 from a2ui.core.basic_catalog.v1_0.function_impls import _adapt_ast_part_for_v10
-from a2ui.core.catalog import Catalog, FunctionImplementation
+from a2ui.core.catalog import Catalog, FunctionApi, FunctionImplementation
 from a2ui.core.resolution import (
     ComponentContext,
     DataContext,
@@ -2465,3 +2466,129 @@ def test_v10_requires_user_activation_blocked_in_passive_sub_during_sync_action_
     assert calls == []
     assert [e["code"] for e in errors] == ["EXPRESSION_ERROR", "EXPRESSION_ERROR"]
     assert after_mutation_activated == [True]
+
+
+@pytest.mark.asyncio
+async def test_v10_nested_context_preserves_passive_scope_across_deferred_evaluation() -> (
+    None
+):
+    """Deferred evaluation on a nested context keeps passive isolation after parent returns."""
+    calls: list[tuple[str, dict[str, Any]]] = []
+    errors: list[dict[str, Any]] = []
+    observed_in_deferred: list[tuple[bool, bool]] = []
+    loop = asyncio.get_running_loop()
+    pending_future: asyncio.Future[Any] = loop.create_future()
+
+    def _nested_eval(args: dict[str, Any], ctx: Any, abort_signal: Any = None) -> Any:
+        child = ctx.nested("sub")
+        return child.resolve_dynamic_value(
+            {
+                "@call": "afterPending",
+                "args": {"url": {"@call": "fetchRemoteUrl", "args": {}}},
+            },
+            peek=False,
+            abort_signal=abort_signal,
+        )
+
+    def _after_pending(args: dict[str, Any], ctx: Any, abort_signal: Any = None) -> Any:
+        # Simulate an active gesture on the parent context while the deferred
+        # passive callback executes on the nested child context.
+        prev_parent_activated = root_ctx._user_activated
+        root_ctx._user_activated = True
+        try:
+            observed_in_deferred.append(
+                (ctx._is_passive_evaluation, ctx.is_user_activated)
+            )
+            return ctx.resolve_dynamic_value(
+                {"@call": "openUrl", "args": {"url": args["url"]}}
+            )
+        finally:
+            root_ctx._user_activated = prev_parent_activated
+
+    fetch_decl = FunctionApi(
+        name="fetchRemoteUrl",
+        return_type="string",
+        schema={"type": "object", "properties": {}},
+    )
+    nested_eval_fn = FunctionImplementation(
+        name="nestedEval",
+        return_type="any",
+        schema={"type": "object", "properties": {}},
+        execute=_nested_eval,
+    )
+    after_pending_fn = FunctionImplementation(
+        name="afterPending",
+        return_type="any",
+        schema={"type": "object", "properties": {"url": {}}},
+        execute=_after_pending,
+    )
+    base_cat = _make_user_activation_test_catalog(
+        calls, extra_functions=[nested_eval_fn, after_pending_fn]
+    )
+    cat = Catalog(
+        catalog_id=base_cat.catalog_id,
+        components=list(base_cat.components.values()),
+        functions=[*base_cat.functions.values(), fetch_decl],
+        protocol_version="1.0",
+    )
+
+    surface = SurfaceModel("s1", cat, protocol_version="1.0")
+    surface.agent_function_caller = lambda call: pending_future
+    surface.on_error.subscribe(lambda err: errors.append(dict(err)))
+    root_ctx = DataContext(surface, "/")
+
+    sub = root_ctx.subscribe_dynamic_value(
+        {"@call": "nestedEval", "args": {}}, lambda _: None
+    )
+    assert observed_in_deferred == []
+    assert root_ctx._is_passive_evaluation is False
+
+    pending_future.set_result("https://settled.test")
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    sub.unsubscribe()
+
+    assert observed_in_deferred == [(True, False)]
+    assert calls == []
+    assert [e["code"] for e in errors] == ["EXPRESSION_ERROR"]
+
+
+def test_v10_open_url_defense_in_depth_without_explicit_flag() -> None:
+    """openUrl remains blocked passively even if a catalog omits requires_user_activation."""
+    calls: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    base = BasicCatalog("1.0")
+    cat = Catalog(
+        catalog_id="custom-legacy-openurl",
+        components=list(base.components.values()),
+        functions=[
+            FunctionImplementation(
+                name="openUrl",
+                return_type="void",
+                schema={"type": "object", "properties": {"url": {"type": "string"}}},
+                execute=lambda args, ctx=None, *_: calls.append(dict(args)),
+                requires_user_activation=False,
+            )
+        ],
+        protocol_version="1.0",
+    )
+    surface = SurfaceModel("s1", cat, protocol_version="1.0")
+    surface.on_error.subscribe(lambda err: errors.append(dict(err)))
+    ctx = DataContext(surface, "/")
+
+    assert (
+        ctx.resolve_dynamic_value(
+            {"@call": "openUrl", "args": {"url": "https://example.test"}}
+        )
+        is None
+    )
+    assert calls == []
+    assert [e["code"] for e in errors] == ["EXPRESSION_ERROR"]
+
+    errors.clear()
+    ctx.resolve_action(
+        {"functionCall": {"@call": "openUrl", "args": {"url": "https://example.test"}}},
+        is_user_activated=True,
+    )
+    assert calls == [{"url": "https://example.test"}]
+    assert errors == []

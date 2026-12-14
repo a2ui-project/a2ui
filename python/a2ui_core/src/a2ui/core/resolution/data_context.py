@@ -472,6 +472,17 @@ class DataContext:
         return None
 
     @property
+    def _is_passive_evaluation(self) -> bool:
+        """Whether this context or any ancestor is in a passive evaluation."""
+        if self._passive_evaluation:
+            return True
+        if self._is_action_execution:
+            return False
+        return (
+            isinstance(self.parent, DataContext) and self.parent._is_passive_evaluation
+        )
+
+    @property
     def is_user_activated(self) -> bool:
         """Whether this context evaluates in response to a user gesture.
 
@@ -479,7 +490,7 @@ class DataContext:
         Passive evaluations (data bindings and validation checks) are never
         user-activated, even when triggered synchronously during an action.
         """
-        if self._passive_evaluation:
+        if self._is_passive_evaluation:
             return False
         return self._user_activated or bool(
             self.parent is not None and self.parent.is_user_activated
@@ -488,7 +499,7 @@ class DataContext:
     @property
     def _in_action_execution(self) -> bool:
         """Whether this context is currently evaluating an imperative action."""
-        if self._passive_evaluation:
+        if self._is_passive_evaluation:
             return False
         return self._is_action_execution or bool(
             self.parent is not None and self.parent._in_action_execution
@@ -533,7 +544,7 @@ class DataContext:
             active_catalog=effective_catalog,
             agent_caller=self._is_agent_caller,
             passive_evaluation=(
-                self._passive_evaluation
+                self._is_passive_evaluation
                 if passive_evaluation is None
                 else passive_evaluation
             ),
@@ -666,7 +677,7 @@ class DataContext:
         scoped._agent_disabled = self._agent_disabled
         scoped._agent_caller = self._agent_caller
         scoped._user_activated = self._user_activated
-        scoped._passive_evaluation = self._passive_evaluation
+        scoped._passive_evaluation = self._is_passive_evaluation
         scoped._active_catalog_id = catalog_id
         scoped._active_catalog = catalog
         scoped._cached_at_least_v10 = None
@@ -1369,7 +1380,7 @@ class DataContext:
     ) -> None:
         if is_user_activated:
             return
-        if getattr(fn, "requires_user_activation", False):
+        if getattr(fn, "requires_user_activation", False) or name == "openUrl":
             raise A2uiExpressionError(
                 f"Function '{name}' requires user activation and cannot be"
                 " evaluated without an active user gesture.",
