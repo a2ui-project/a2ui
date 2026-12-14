@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from functools import cache
+import json
 import math
 from typing import Any, Callable, Final
 
@@ -87,6 +88,11 @@ def _coerce_dynamic_string(value: Any) -> Any:
         return s[:-2] if s.endswith(".0") else s
     if isinstance(value, int):
         return str(value)
+    if isinstance(value, (dict, list)):
+        try:
+            return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        except (TypeError, ValueError):
+            return value
     return value
 
 

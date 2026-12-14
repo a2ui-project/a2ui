@@ -770,9 +770,10 @@ void main() {
       );
       final Object? plainBinding = binder2.resolvedProps.value['text'];
       expect(plainBinding, isNot(isA<WritableBinding<Object?>>()));
-      expect((plainBinding as ResolvedBinding<Object?>).value, {
-        'path': '/val',
-      });
+      expect(
+        (plainBinding as ResolvedBinding<Object?>).value,
+        '{"path":"/val"}',
+      );
     });
 
     test(
@@ -1293,8 +1294,8 @@ void main() {
         (1e25, '1e+25'),
         (-1e25, '-1e+25'),
         (null, null),
-        ({'nested': 1}, {'nested': 1}),
-        ([1, 2], [1, 2]),
+        ({'nested': 1}, '{"nested":1}'),
+        ([1, 2], '[1,2]'),
       ];
       for (final (Object? raw, Object? expected) in cases) {
         v1Surface.dataModel.set('/val', raw);

@@ -3103,11 +3103,8 @@ describe('GenericBinder DynamicString coercion', () => {
       [-1e25, '-1e+25'],
       [null, null],
       [undefined, undefined],
-      [{nested: 1}, {nested: 1}],
-      [
-        [1, 2],
-        [1, 2],
-      ],
+      [{nested: 1}, '{"nested":1}'],
+      [[1, 2], '[1,2]'],
     ];
 
     for (const [input, expected] of cases) {

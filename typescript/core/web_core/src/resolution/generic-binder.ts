@@ -92,12 +92,25 @@ export type BehaviorNode =
   | {type: 'OBJECT'; shape: Record<string, BehaviorNode>; catchall?: BehaviorNode}
   | {type: 'ARRAY'; element: BehaviorNode; templateFallback?: boolean};
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 function coerceDynamicString(value: unknown): unknown {
   if (typeof value === 'boolean') {
     return value ? 'true' : 'false';
   }
   if (typeof value === 'number') {
     return String(value);
+  }
+  if (Array.isArray(value) || isPlainObject(value)) {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return value;
+    }
   }
   return value;
 }

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:collection/collection.dart';
 import 'package:json_schema_builder/json_schema_builder.dart'
@@ -60,6 +61,13 @@ Object? _coerceDynamicString(Object? value) {
     return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
   }
   if (value is num) return value.toString();
+  if (value is Map || value is List) {
+    try {
+      return jsonEncode(value);
+    } on Object {
+      return value;
+    }
+  }
   return value;
 }
 

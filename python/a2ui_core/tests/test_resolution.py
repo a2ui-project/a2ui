@@ -2287,8 +2287,8 @@ def test_generic_binder_dynamic_string_coercion_primitives_and_edge_cases() -> N
         (1e25, "1e+25"),
         (-1e25, "-1e+25"),
         (None, None),
-        ({"nested": 1}, {"nested": 1}),
-        ([1, 2], [1, 2]),
+        ({"nested": 1}, '{"nested":1}'),
+        ([1, 2], "[1,2]"),
     ]
     for raw, expected in cases:
         # Reset through a sentinel so Python's `False == 0 == 0.0` equality does
