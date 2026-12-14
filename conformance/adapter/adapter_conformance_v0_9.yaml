@@ -370,6 +370,8 @@
                 children:
                   - implicit_btn
                   - explicit_btn
+                  - live_banner
+                  - hidden_note
               - id: implicit_btn
                 component: Button
                 child: implicit_btn_text
@@ -391,6 +393,12 @@
               - id: explicit_btn_text
                 component: Text
                 text: X
+              - id: live_banner
+                component: Text
+                text: Sync complete
+              - id: hidden_note
+                component: Text
+                text: Internal debug ID
       expectAccessibilityTree:
         implicit_btn:
           label: Save Changes
