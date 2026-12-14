@@ -519,7 +519,7 @@ function processTheme(
   generated: unknown[],
   context: SourceContext,
 ): void {
-  if (!catalog.themeSchema) return;
+  if (!catalog.themeSchema || context.isV10) return;
   const isV08 = isV08Catalog(catalog);
 
   const authored = authoredTheme(context.model);
