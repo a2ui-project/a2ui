@@ -2171,3 +2171,297 @@ def test_data_model_cascade_coalesces_binder_and_node_updates() -> None:
     assert node_updates == [("A2", "B2")]
     binder.dispose()
     resolver.dispose()
+
+
+def _make_user_activation_test_catalog(
+    call_log: list[tuple[str, dict[str, Any]]],
+    extra_functions: list[FunctionImplementation[Any]] | None = None,
+) -> Catalog:
+    """Builds a v1.0 BasicCatalog with instrumented openUrl and a custom activated function."""
+    base = BasicCatalog("1.0")
+    functions: list[Any] = []
+    for name, fn in base.functions.items():
+        if name == "openUrl":
+            orig_execute = fn.execute
+
+            def _wrapped_open_url(
+                args: dict[str, Any],
+                ctx: Any,
+                abort_signal: Any = None,
+                _orig: Any = orig_execute,
+            ) -> Any:
+                call_log.append(("openUrl", dict(args)))
+                return _orig(args, ctx, abort_signal)
+
+            functions.append(
+                FunctionImplementation(
+                    name="openUrl",
+                    return_type=fn.return_type,
+                    schema=fn.schema,
+                    execute=_wrapped_open_url,
+                    allowed_callers=fn.allowed_callers,
+                    requires_user_activation=fn.requires_user_activation,
+                )
+            )
+        else:
+            functions.append(fn)
+
+    def _custom_activated(
+        args: dict[str, Any], ctx: Any, abort_signal: Any = None
+    ) -> str:
+        call_log.append(("triggerAction", dict(args)))
+        return "executed"
+
+    functions.append(
+        FunctionImplementation(
+            name="triggerAction",
+            return_type="string",
+            schema={"type": "object", "properties": {"id": {"type": "string"}}},
+            execute=_custom_activated,
+            allowed_callers="rendererOnly",
+            requires_user_activation=True,
+        )
+    )
+    if extra_functions:
+        functions.extend(extra_functions)
+
+    return Catalog(
+        catalog_id=base.catalog_id,
+        components=list(base.components.values()),
+        functions=functions,
+        protocol_version="1.0",
+    )
+
+
+@pytest.mark.parametrize(
+    ("component_type", "properties"),
+    [
+        (
+            "Text",
+            {"text": {"@call": "openUrl", "args": {"url": "https://example.test"}}},
+        ),
+        (
+            "Text",
+            {
+                "text": {
+                    "@call": "formatString",
+                    "args": {
+                        "value": {
+                            "@call": "openUrl",
+                            "args": {"url": "https://example.test"},
+                        }
+                    },
+                }
+            },
+        ),
+        (
+            "Text",
+            {
+                "text": {
+                    "@call": "formatString",
+                    "args": {
+                        "value": {
+                            "@call": "formatString",
+                            "args": {
+                                "value": {
+                                    "@call": "formatString",
+                                    "args": {
+                                        "value": {
+                                            "@call": "openUrl",
+                                            "args": {"url": "https://example.test"},
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        ),
+        (
+            "Text",
+            {
+                "text": {
+                    "@call": "formatString",
+                    "args": {"value": "Link: ${openUrl(url: 'https://example.test')}"},
+                }
+            },
+        ),
+        (
+            "Image",
+            {"url": {"@call": "openUrl", "args": {"url": "https://example.test"}}},
+        ),
+        (
+            "TextField",
+            {
+                "label": "Field",
+                "value": "abc",
+                "checks": [{
+                    "condition": {
+                        "@call": "openUrl",
+                        "args": {"url": "https://example.test"},
+                    },
+                    "message": "blocked",
+                }],
+            },
+        ),
+        (
+            "TextField",
+            {
+                "label": "Field",
+                "value": "abc",
+                "checks": [{
+                    "condition": {
+                        "@call": "required",
+                        "args": {
+                            "value": {
+                                "@call": "not",
+                                "args": {
+                                    "value": {
+                                        "@call": "openUrl",
+                                        "args": {"url": "https://example.test"},
+                                    }
+                                },
+                            }
+                        },
+                    },
+                    "message": "blocked",
+                }],
+            },
+        ),
+        (
+            "Text",
+            {"text": {"@call": "triggerAction", "args": {"id": "p1"}}},
+        ),
+    ],
+)
+def test_v10_requires_user_activation_blocked_in_passive_bindings_and_checks(
+    component_type: str, properties: dict[str, Any]
+) -> None:
+    """Passive property bindings and check conditions block requiresUserActivation calls."""
+    from a2ui.core.resolution import NodeResolver
+
+    for use_node_resolver in (False, True):
+        calls: list[tuple[str, dict[str, Any]]] = []
+        errors: list[dict[str, Any]] = []
+        cat = _make_user_activation_test_catalog(calls)
+        surface = SurfaceModel("s1", cat, protocol_version="1.0")
+        surface.on_error.subscribe(lambda err: errors.append(dict(err)))
+        comp = ComponentModel("root", component_type, cat, properties)
+        surface.components_model.add_component(comp)
+
+        if use_node_resolver:
+            resolver = NodeResolver(surface, cat)
+            root = resolver.root
+            assert root is not None
+            _ = root.props
+            resolver.dispose()
+        else:
+            binder = GenericBinder(ComponentContext(comp, DataContext(surface, "/")))
+            _ = binder.snapshot
+            binder.dispose()
+
+        assert calls == []
+        assert len(errors) == 1
+        assert errors[0]["code"] == "EXPRESSION_ERROR"
+        assert "requires user activation" in errors[0]["message"]
+
+
+def test_v10_requires_user_activation_in_direct_read_and_actions() -> None:
+    """Direct passive reads block activated functions while activated actions allow them."""
+    calls: list[tuple[str, dict[str, Any]]] = []
+    errors: list[dict[str, Any]] = []
+    cat = _make_user_activation_test_catalog(calls)
+    surface = SurfaceModel("s1", cat, protocol_version="1.0")
+    surface.on_error.subscribe(lambda err: errors.append(dict(err)))
+    ctx = DataContext(surface, "/")
+
+    # Direct passive resolve_dynamic_value is blocked with EXPRESSION_ERROR.
+    assert (
+        ctx.resolve_dynamic_value({"@call": "triggerAction", "args": {"id": "passive"}})
+        is None
+    )
+    assert calls == []
+    assert [e["code"] for e in errors] == ["EXPRESSION_ERROR"]
+
+    # Unactivated action is also blocked with EXPRESSION_ERROR.
+    errors.clear()
+    assert (
+        ctx.resolve_action(
+            {"functionCall": {"@call": "triggerAction", "args": {"id": "no-gesture"}}},
+            is_user_activated=False,
+        )
+        is None
+    )
+    assert calls == []
+    assert [e["code"] for e in errors] == ["EXPRESSION_ERROR"]
+
+    # User-activated action executes cleanly.
+    errors.clear()
+    result = ctx.resolve_action(
+        {"functionCall": {"@call": "triggerAction", "args": {"id": "gesture"}}},
+        is_user_activated=True,
+    )
+    assert result == "executed"
+    assert calls == [("triggerAction", {"id": "gesture"})]
+    assert errors == []
+
+
+def test_v10_requires_user_activation_blocked_in_passive_sub_during_sync_action_mutation() -> (
+    None
+):
+    """Passive subscriptions stay unactivated when re-evaluated during a sync action mutation."""
+    calls: list[tuple[str, dict[str, Any]]] = []
+    errors: list[dict[str, Any]] = []
+    after_mutation_activated: list[bool] = []
+
+    def _mutate_data(args: dict[str, Any], ctx: Any, abort_signal: Any = None) -> bool:
+        ctx.data_model.set("/targetUrl", args["url"])
+        after_mutation_activated.append(ctx.is_user_activated)
+        return True
+
+    mutate_fn = FunctionImplementation(
+        name="mutateData",
+        return_type="boolean",
+        schema={
+            "type": "object",
+            "properties": {"url": {"type": "string"}},
+            "required": ["url"],
+        },
+        execute=_mutate_data,
+    )
+    cat = _make_user_activation_test_catalog(calls, extra_functions=[mutate_fn])
+    surface = SurfaceModel("s1", cat, protocol_version="1.0")
+    surface.data_model.set("/targetUrl", "https://initial.test")
+    surface.on_error.subscribe(lambda err: errors.append(dict(err)))
+
+    root_ctx = DataContext(surface, "/")
+    child_ctx = root_ctx.nested("child")
+
+    root_sub = root_ctx.subscribe_dynamic_value(
+        {"@call": "openUrl", "args": {"url": {"@path": "/targetUrl"}}},
+        lambda _: None,
+    )
+    child_sub = child_ctx.subscribe_dynamic_value(
+        {"@call": "openUrl", "args": {"url": {"@path": "/targetUrl"}}},
+        lambda _: None,
+    )
+    assert calls == []
+    assert [e["code"] for e in errors] == ["EXPRESSION_ERROR", "EXPRESSION_ERROR"]
+
+    errors.clear()
+    root_ctx.resolve_action(
+        {
+            "functionCall": {
+                "@call": "mutateData",
+                "args": {"url": "https://mutated.test"},
+            }
+        },
+        is_user_activated=True,
+    )
+    root_sub.unsubscribe()
+    child_sub.unsubscribe()
+
+    assert calls == []
+    assert [e["code"] for e in errors] == ["EXPRESSION_ERROR", "EXPRESSION_ERROR"]
+    assert after_mutation_activated == [True]
