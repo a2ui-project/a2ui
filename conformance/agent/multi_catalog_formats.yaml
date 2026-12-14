@@ -694,19 +694,19 @@
             {
               "id": "root",
               "component": "Column",
-              "catalogId": "conformance/cat_a",
+              "@catalogId": "conformance/cat_a",
               "children": ["b1", "b2"]
             },
             {
               "id": "b1",
               "component": "Badge",
-              "catalogId": "conformance/cat_a",
+              "@catalogId": "conformance/cat_a",
               "label": "Active"
             },
             {
               "id": "b2",
               "component": "Badge",
-              "catalogId": "conformance/cat_b",
+              "@catalogId": "conformance/cat_b",
               "count": 42,
               "unit": "items"
             }
@@ -721,15 +721,15 @@
         components:
           - id: "root"
             component: "Column"
-            catalogId: "conformance/cat_a"
+            "@catalogId": "conformance/cat_a"
             children: ["b1", "b2"]
           - id: "b1"
             component: "Badge"
-            catalogId: "conformance/cat_a"
+            "@catalogId": "conformance/cat_a"
             label: "Active"
           - id: "b2"
             component: "Badge"
-            catalogId: "conformance/cat_b"
+            "@catalogId": "conformance/cat_b"
             count: 42
             unit: "items"
 
@@ -896,19 +896,19 @@
             {
               "id": "root",
               "component": "Column",
-              "catalogId": "conformance/simplified",
+              "@catalogId": "conformance/simplified",
               "children": ["header", "chart"]
             },
             {
               "id": "header",
               "component": "Text",
-              "catalogId": "conformance/simplified",
+              "@catalogId": "conformance/simplified",
               "text": "Revenue"
             },
             {
               "id": "chart",
               "component": "Chart",
-              "catalogId": "conformance/custom",
+              "@catalogId": "conformance/custom",
               "values": [5, 10],
               "caption": "H1"
             }
@@ -925,15 +925,15 @@
             components:
               - id: "root"
                 component: "Column"
-                catalogId: "conformance/simplified"
+                "@catalogId": "conformance/simplified"
                 children: ["header", "chart"]
               - id: "header"
                 component: "Text"
-                catalogId: "conformance/simplified"
+                "@catalogId": "conformance/simplified"
                 text: "Revenue"
               - id: "chart"
                 component: "Chart"
-                catalogId: "conformance/custom"
+                "@catalogId": "conformance/custom"
                 values: [5, 10]
                 caption: "H1"
 
