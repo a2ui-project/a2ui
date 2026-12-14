@@ -66,16 +66,16 @@ public struct A2UIRow: View {
 
   public var body: some View {
     let renderedChildren = children
-    let weights = renderedChildren.map(childWeight(for:))
+    let weightedChildren = renderedChildren.map { (node: $0, weight: childWeight(for: $0)) }
     Group {
-      if weights.contains(where: { $0 != nil }) {
+      if weightedChildren.contains(where: { $0.weight != nil }) {
         FlexRowLayout(align: align, justify: justify, gap: Self.defaultSpacing) {
-          ForEach(Array(renderedChildren.enumerated()), id: \.element.id) { index, childNode in
-            let weight = weights[index]
-            ComponentNodeView(node: childNode)
-              .frame(maxWidth: weight == nil ? nil : .infinity, alignment: .leading)
-              .environment(\.a2uiWeightedRowChildID, weight == nil ? nil : childNode.identity)
-              .layoutValue(key: FlexRowLayout.WeightKey.self, value: weight)
+          ForEach(weightedChildren, id: \.node.id) { child in
+            let isWeighted = child.weight != nil
+            ComponentNodeView(node: child.node)
+              .frame(maxWidth: isWeighted ? .infinity : nil, alignment: .leading)
+              .environment(\.a2uiWeightedRowChildID, isWeighted ? child.node.identity : nil)
+              .layoutValue(key: FlexRowLayout.WeightKey.self, value: child.weight)
           }
         }
       } else {

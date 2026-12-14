@@ -135,6 +135,7 @@ struct FlexRowLayout: Layout {
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard !subviews.isEmpty else { return .zero }
     let widths = resolveWidths(
       maxWidth: proposal.width,
       proposedHeight: proposal.height,
@@ -146,7 +147,8 @@ struct FlexRowLayout: Layout {
       }.max() ?? 0
     let totalGap = gap * CGFloat(max(0, widths.count - 1))
     let contentWidth = widths.reduce(0, +) + totalGap
-    let resolvedWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? contentWidth
+    let resolvedWidth =
+      proposal.width.flatMap { $0.isFinite ? max($0, contentWidth) : nil } ?? contentWidth
     return CGSize(width: resolvedWidth, height: height)
   }
 
@@ -158,7 +160,7 @@ struct FlexRowLayout: Layout {
   ) {
     guard !subviews.isEmpty else { return }
     let widths = resolveWidths(
-      maxWidth: bounds.width,
+      maxWidth: proposal.width.flatMap { $0.isFinite ? bounds.width : nil },
       proposedHeight: bounds.height,
       subviews: subviews
     )
