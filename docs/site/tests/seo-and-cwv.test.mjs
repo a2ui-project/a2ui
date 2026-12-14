@@ -32,7 +32,7 @@ import {
   sanitizeRedirectStubHtml,
 } from '../scripts/postbuild-seo.mjs';
 import {
-  buildDocJsonLd,
+  buildBreadcrumbJsonLd,
   buildRobotsTxt,
   DEFAULT_OG_IMAGE_PATH,
   GOOGLE_FONTS_URL,
@@ -100,33 +100,75 @@ test('buildRobotsTxt emits root allow/disallow/sitemap directives and blocks sub
   assert.equal(buildRobotsTxt({base: '/pr-preview/pr-999/'}), 'User-agent: *\nDisallow: /\n');
 });
 
-test('buildDocJsonLd emits TechArticle and BreadcrumbList payloads for Starlight docs', () => {
-  const {techArticle, breadcrumbList} = buildDocJsonLd({
+test('buildBreadcrumbJsonLd resolves canonical section targets, skips self/duplicate crumbs, and handles hyphens', () => {
+  const v1Schemas = buildBreadcrumbJsonLd({
     title: 'JSON Schemas',
-    description: 'v1.0 JSON schemas',
     url: 'https://a2ui.org/specification/v1.0/schemas/',
-    imageUrl: 'https://a2ui.org/assets/a2ui_gallery_examples.png',
   });
-  assert.equal(techArticle['@type'], 'TechArticle');
-  assert.equal(techArticle.headline, 'JSON Schemas');
-  assert.equal(techArticle.url, 'https://a2ui.org/specification/v1.0/schemas/');
-  assert.equal(breadcrumbList['@type'], 'BreadcrumbList');
-  assert.deepEqual(breadcrumbList.itemListElement, [
+  assert.equal(v1Schemas['@type'], 'BreadcrumbList');
+  assert.deepEqual(v1Schemas.itemListElement, [
     {'@type': 'ListItem', position: 1, name: 'A2UI', item: 'https://a2ui.org/'},
     {
       '@type': 'ListItem',
       position: 2,
       name: 'Specifications',
-      item: 'https://a2ui.org/specification/',
+      item: 'https://a2ui.org/specification/v1.0-a2ui/',
     },
-    {'@type': 'ListItem', position: 3, name: 'v1.0', item: 'https://a2ui.org/specification/v1.0/'},
     {
       '@type': 'ListItem',
-      position: 4,
+      position: 3,
       name: 'JSON Schemas',
       item: 'https://a2ui.org/specification/v1.0/schemas/',
     },
   ]);
+
+  const v091Schemas = buildBreadcrumbJsonLd({
+    title: 'JSON Schemas',
+    url: 'https://a2ui.org/specification/v0.9.1/schemas/',
+  });
+  assert.deepEqual(v091Schemas.itemListElement, [
+    {'@type': 'ListItem', position: 1, name: 'A2UI', item: 'https://a2ui.org/'},
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Specifications',
+      item: 'https://a2ui.org/specification/v1.0-a2ui/',
+    },
+    {
+      '@type': 'ListItem',
+      position: 3,
+      name: 'v0.9.1',
+      item: 'https://a2ui.org/specification/v0.9.1-a2ui/',
+    },
+    {
+      '@type': 'ListItem',
+      position: 4,
+      name: 'JSON Schemas',
+      item: 'https://a2ui.org/specification/v0.9.1/schemas/',
+    },
+  ]);
+
+  // Self-pointing section crumb (/ecosystem/ -> /ecosystem/renderers/) is skipped
+  const renderers = buildBreadcrumbJsonLd({
+    title: 'Community Projects',
+    url: 'https://a2ui.org/ecosystem/renderers/',
+  });
+  assert.deepEqual(renderers.itemListElement, [
+    {'@type': 'ListItem', position: 1, name: 'A2UI', item: 'https://a2ui.org/'},
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Community Projects',
+      item: 'https://a2ui.org/ecosystem/renderers/',
+    },
+  ]);
+
+  // Consecutive and leading/trailing hyphens do not produce double spaces
+  const hyphenated = buildBreadcrumbJsonLd({
+    title: 'Leaf Page',
+    url: 'https://a2ui.org/--foo--bar--/leaf/',
+  });
+  assert.equal(hyphenated.itemListElement[1].name, 'Foo Bar');
 });
 
 test('injectSitemapLastmod adds and replaces <lastmod> entries including pretty-printed XML', () => {
@@ -187,6 +229,10 @@ test('resolvePageLastmodMap resolves custom pages, frontmatter slugs, and litera
   git(['init']);
   fs.writeFileSync(path.join(siteDir, 'src/pages/index.astro'), '<html></html>');
   fs.writeFileSync(
+    path.join(siteDir, 'src/content/docs/index.md'),
+    '---\ntitle: Root Index\n---\n',
+  );
+  fs.writeFileSync(
     path.join(siteDir, 'src/content/docs/specification/v1.0-schemas.mdx'),
     '---\ntitle: Schemas\nslug: specification/v1.0/schemas\n---\n',
   );
@@ -222,6 +268,7 @@ test('resolvePageLastmodMap resolves custom pages, frontmatter slugs, and litera
     siteOrigin: 'https://a2ui.org',
   });
   assert.equal(lastmodMap.get('https://a2ui.org/'), '2026-11-01T10:00:00Z');
+  assert.equal(lastmodMap.has('https://a2ui.org/index/'), false);
   assert.equal(
     lastmodMap.get('https://a2ui.org/specification/v1.0/schemas/'),
     '2026-11-01T10:00:00Z',
@@ -595,17 +642,13 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
   assert.doesNotMatch(notFoundHtml, /<link\b[^>]*\brel="sitemap"/i);
   assert.doesNotMatch(notFoundHtml, /Playfair\+Display/i);
 
-  // Starlight docs page has canonical, og:image, TechArticle + BreadcrumbList JSON-LD, non-blocking fonts, and zero Playfair Display
+  // Starlight docs page has canonical, og:image, BreadcrumbList JSON-LD, non-blocking fonts, and zero Playfair Display
   const quickstartHtml = fs.readFileSync(path.join(distDir, 'quickstart/index.html'), 'utf8');
   assert.ok(quickstartHtml.includes('<link rel="canonical" href="https://a2ui.org/quickstart/"'));
   assert.ok(
     quickstartHtml.includes(
       '<meta property="og:image" content="https://a2ui.org/assets/a2ui_gallery_examples.png"',
     ),
-  );
-  assert.match(
-    quickstartHtml,
-    /<script type="application\/ld\+json">.*?"@type":"TechArticle".*?<\/script>/,
   );
   assert.match(
     quickstartHtml,

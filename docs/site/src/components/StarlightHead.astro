@@ -18,7 +18,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
 import config from 'virtual:starlight/user-config';
 
 import {
-  buildDocJsonLd,
+  buildBreadcrumbJsonLd,
   DEFAULT_OG_IMAGE_PATH,
   DEFAULT_SITE_ORIGIN,
   GOOGLE_FONTS_URL,
@@ -37,13 +37,11 @@ const description = data.description || config.description;
 const ogImageHref = new URL(`${base}${DEFAULT_OG_IMAGE_PATH}`, siteUrl).href;
 const faviconHref = `${base}${config.favicon.href.startsWith('/') ? '' : '/'}${config.favicon.href}`;
 const canonicalHref = !shouldNoindex ? new URL(Astro.url.pathname, siteUrl).href : undefined;
-const docJsonLd =
+const breadcrumbJsonLd =
   !shouldNoindex && canonicalHref
-    ? buildDocJsonLd({
+    ? buildBreadcrumbJsonLd({
         title: data.title,
-        description,
         url: canonicalHref,
-        imageUrl: ogImageHref,
         siteOrigin: siteUrl,
       })
     : undefined;
@@ -110,17 +108,11 @@ const filteredNoindexHeadEntries = userHeadEntries.filter(item => {
       {description && <meta name="twitter:description" content={description} />}
       {!hasCustomTwitterImage && <meta name="twitter:image" content={ogImageHref} />}
       {
-        docJsonLd && (
-          <>
-            <script
-              type="application/ld+json"
-              set:html={JSON.stringify(docJsonLd.techArticle).replace(/</g, '\\u003c')}
-            />
-            <script
-              type="application/ld+json"
-              set:html={JSON.stringify(docJsonLd.breadcrumbList).replace(/</g, '\\u003c')}
-            />
-          </>
+        breadcrumbJsonLd && (
+          <script
+            type="application/ld+json"
+            set:html={JSON.stringify(breadcrumbJsonLd).replace(/</g, '\\u003c')}
+          />
         )
       }
     </>

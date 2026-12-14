@@ -65,35 +65,29 @@ export function buildRobotsTxt({site = DEFAULT_SITE_ORIGIN, base = ''} = {}) {
   ].join('\n');
 }
 
-const SECTION_BREADCRUMB_LABELS = {
-  quickstart: 'Quickstart',
-  concepts: 'Concepts',
-  guides: 'Guides',
-  ecosystem: 'Ecosystem',
-  specification: 'Specifications',
-  'v1.0': 'v1.0',
-  'v0.9.1': 'v0.9.1',
+const SECTION_BREADCRUMB_TARGETS = {
+  '/quickstart/': {label: 'Quickstart', path: '/quickstart/'},
+  '/concepts/': {label: 'Concepts', path: '/concepts/overview/'},
+  '/guides/': {label: 'Guides', path: '/guides/client-integration/'},
+  '/ecosystem/': {label: 'Ecosystem', path: '/ecosystem/renderers/'},
+  '/specification/': {label: 'Specifications', path: '/specification/v1.0-a2ui/'},
+  '/specification/v1.0/': {label: 'v1.0', path: '/specification/v1.0-a2ui/'},
+  '/specification/v0.9.1/': {label: 'v0.9.1', path: '/specification/v0.9.1-a2ui/'},
 };
 
 /**
- * Builds `TechArticle` and `BreadcrumbList` JSON-LD payloads for a Starlight doc page.
+ * Builds a `BreadcrumbList` JSON-LD payload for a Starlight doc page.
+ * Intermediate section crumbs resolve to their canonical landing pages and are
+ * skipped when they would point to the current page or repeat the previous crumb.
  *
  * @param {{
  *   title: string,
- *   description?: string,
  *   url: string,
- *   imageUrl: string,
  *   siteOrigin?: string | URL,
  * }} options
- * @returns {{techArticle: Record<string, unknown>, breadcrumbList: Record<string, unknown>}}
+ * @returns {Record<string, unknown>}
  */
-export function buildDocJsonLd({
-  title,
-  description,
-  url,
-  imageUrl,
-  siteOrigin = DEFAULT_SITE_ORIGIN,
-}) {
+export function buildBreadcrumbJsonLd({title, url, siteOrigin = DEFAULT_SITE_ORIGIN}) {
   const originUrl = new URL('/', siteOrigin).href;
   const pageUrl = new URL(url, originUrl);
   const segments = pageUrl.pathname.split('/').filter(Boolean);
@@ -111,17 +105,24 @@ export function buildDocJsonLd({
   for (let i = 0; i < segments.length - 1; i++) {
     const seg = segments[i];
     const prefixPath = `/${segments.slice(0, i + 1).join('/')}/`;
+    const mapped = SECTION_BREADCRUMB_TARGETS[prefixPath];
     const label =
-      SECTION_BREADCRUMB_LABELS[seg] ||
+      mapped?.label ||
       seg
         .split('-')
-        .map(part => (part ? part[0].toUpperCase() + part.slice(1) : part))
+        .filter(Boolean)
+        .map(part => part[0].toUpperCase() + part.slice(1))
         .join(' ');
+    const targetHref = new URL(mapped?.path || prefixPath, originUrl).href;
+    const prevHref = breadcrumbItems[breadcrumbItems.length - 1]?.item;
+    if (!label || targetHref === pageUrl.href || targetHref === prevHref) {
+      continue;
+    }
     breadcrumbItems.push({
       '@type': 'ListItem',
       position: breadcrumbItems.length + 1,
       name: label,
-      item: new URL(prefixPath, originUrl).href,
+      item: targetHref,
     });
   }
 
@@ -132,25 +133,9 @@ export function buildDocJsonLd({
     item: pageUrl.href,
   });
 
-  const techArticle = {
-    '@context': 'https://schema.org',
-    '@type': 'TechArticle',
-    headline: title,
-    ...(description ? {description} : {}),
-    url: pageUrl.href,
-    image: imageUrl,
-    publisher: {
-      '@type': 'Organization',
-      name: SITE_NAME,
-      url: originUrl,
-    },
-  };
-
-  const breadcrumbList = {
+  return {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
     itemListElement: breadcrumbItems,
   };
-
-  return {techArticle, breadcrumbList};
 }

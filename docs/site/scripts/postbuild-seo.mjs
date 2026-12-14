@@ -266,7 +266,7 @@ export function resolvePageLastmodMap({
     const raw = fs.readFileSync(absFile, 'utf8');
     const rel = path.relative(docsDir, absFile).replace(/\\/g, '/');
     const slug = (
-      extractFrontmatterSlug(raw) || rel.replace(/\.(?:md|mdx)$/, '').replace(/\/index$/, '')
+      extractFrontmatterSlug(raw) || rel.replace(/\.(?:md|mdx)$/, '').replace(/(?:^|\/)index$/, '')
     ).replace(/^\/+|\/+$/g, '');
     if (!slug || slug === '404') continue;
     const sources = [absFile, ...extractIncludePaths(raw, repoRoot)];
