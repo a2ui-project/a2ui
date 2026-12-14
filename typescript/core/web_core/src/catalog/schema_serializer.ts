@@ -665,8 +665,9 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
     doc.functions = functions;
   }
 
-  // Any other top-level keys of the document, such as a v0.8 `styles` theme.
+  // Any other top-level keys of the document, such as a v0.8 `styles` theme or v1.0 `metadata`.
   for (const [key, value] of Object.entries(model.extensionFields)) {
+    if (isAtLeastV10 && key === 'theme') continue;
     if (!(key in doc)) doc[key] = deepCopyJson(value);
   }
 

@@ -487,6 +487,14 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
 
   final Map<String, C> components;
   final Map<String, F> functions;
+
+  /// Optional catalog-root metadata envelope (`{ 'extensions': ... }`, v1.0+).
+  Map<String, Object?>? get metadata {
+    final Object? raw = _otherFields['metadata'];
+    return raw is Map<String, Object?> ? raw : null;
+  }
+
+  /// Schema for the catalog's theme (pre-v1.0 only).
   final Schema? themeSchema;
 
   /// The agent functions registered on this catalog, keyed by name.
@@ -1041,9 +1049,21 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       allowedFunctions,
     );
 
+    final bool isAtLeastV1 =
+        version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false;
     final Object? topLevelTheme = json['theme'];
-    final bool themeInDefs = topLevelTheme == null && defs['theme'] != null;
-    final Object? theme = topLevelTheme ?? defs['theme'];
+    final Object? rawRootMetadata = json['metadata'];
+    if (isAtLeastV1 && rawRootMetadata != null) {
+      try {
+        validateMetadata(rawRootMetadata);
+      } on A2uiValidationError catch (e) {
+        throw A2uiCatalogError(e.message, catalogId: rawId);
+      }
+    }
+
+    final bool themeInDefs =
+        !isAtLeastV1 && topLevelTheme == null && defs['theme'] != null;
+    final Object? theme = isAtLeastV1 ? null : (topLevelTheme ?? defs['theme']);
 
     // A union is computed from the components and functions, so it is not
     // kept when it is exactly the one this catalog computes. Any other
@@ -2596,7 +2616,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   Map<String, Object?> _buildDocument() {
     final _DocumentLayout layout = _layout;
     final bool themeInDefs = layout.themeInDefs ?? true;
-    final Object? theme = themeSchema == null
+    final Object? theme = (_isAtLeastV1 || themeSchema == null)
         ? null
         : _asWritten(themeSchema!.value);
     final defs = <String, Object?>{

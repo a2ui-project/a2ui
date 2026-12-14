@@ -1702,7 +1702,15 @@ export function parseCatalogSchema(
     atLeastV10,
   );
 
-  const themeSchema = parseThemeSchema(catalogSchema, defs);
+  if (atLeastV10 && catalogSchema.metadata !== undefined) {
+    try {
+      validateMetadata(catalogSchema.metadata);
+    } catch (err) {
+      throw new A2uiCatalogError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const themeSchema = atLeastV10 ? undefined : parseThemeSchema(catalogSchema, defs);
 
   // The copy is frozen: the entries' definitions and the document fields
   // refer into it.

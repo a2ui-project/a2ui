@@ -159,8 +159,8 @@ describe('Catalog.validationSchema & schema_generator', () => {
     // Verify $defs
     const defs = schema['$defs'] as Record<string, any>;
     assert.ok(defs);
-    assert.ok(defs['theme']);
-    assert.ok(defs['theme'].properties.primaryColor);
+    // v1.0 catalogs do not carry a theme schema.
+    assert.strictEqual(defs['theme'], undefined);
 
     assert.deepStrictEqual(defs['anyComponent'], {
       oneOf: [{$ref: '#/components/Text'}, {$ref: '#/components/Container'}],
@@ -330,7 +330,7 @@ describe('Catalog.validationSchema & schema_generator', () => {
 
     const catalog = new Catalog(
       'https://example.com/theme-defs.json',
-      '1.0',
+      '0.9',
       [],
       [],
       ThemeWithSubDefs,
@@ -831,9 +831,27 @@ describe('Catalog.validationSchema & schema_generator', () => {
       pattern: '^.+@.+$',
     });
     assert.strictEqual(profile.properties.tags.uniqueItems, true);
-    const theme = (schema['$defs'] as Record<string, any>)['theme'];
-    assert.strictEqual(theme.description, 'Theme tokens.');
-    assert.strictEqual(theme.properties.accent.format, 'color');
+    // v1.0 catalogs do not carry a theme schema.
+    assert.strictEqual((schema['$defs'] as Record<string, any>)['theme'], undefined);
+
+    const v09Loaded = Catalog.fromJson({
+      catalogId: 'https://example.com/described-v09',
+      protocolVersion: '0.9',
+      components: {
+        Profile: {
+          type: 'object',
+          properties: {component: {const: 'Profile'}},
+        },
+      },
+      theme: {
+        type: 'object',
+        description: 'Theme tokens.',
+        properties: {accent: {type: 'string', format: 'color'}},
+      },
+    });
+    const v09Theme = (v09Loaded.validationSchema['$defs'] as Record<string, any>)['theme'];
+    assert.strictEqual(v09Theme.description, 'Theme tokens.');
+    assert.strictEqual(v09Theme.properties.accent.format, 'color');
   });
 
   it("describes standard references from the catalog's own protocol version", () => {

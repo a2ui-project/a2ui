@@ -574,6 +574,11 @@ export class Catalog<
   /** See {@link CatalogDocumentOptions.extensionFields}. Deeply frozen. */
   readonly extensionFields?: Readonly<Record<string, unknown>>;
 
+  /** Optional catalog-root metadata envelope (`{ extensions }`, v1.0+). */
+  get metadata(): A2uiMetadata | undefined {
+    return this.extensionFields?.['metadata'] as A2uiMetadata | undefined;
+  }
+
   /** See {@link CatalogDocumentOptions.commonTypesUri}. */
   readonly commonTypesUri?: string;
 

@@ -67,6 +67,9 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   /// Optional theme schema for this catalog.
   public var themeSchema: Schema?
 
+  /// Optional catalog-level metadata (`extensions` bag).
+  public var metadata: [String: JSONValue]?
+
   /// Optional Markdown design guidelines for this catalog, which agents add to the prompt
   /// alongside its components and functions.
   public var instructions: String?
@@ -86,11 +89,13 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     components: [Component],
     functions: [any FunctionImplementation] = [],
     themeSchema: Schema? = nil,
-    instructions: String? = nil
+    instructions: String? = nil,
+    metadata: [String: JSONValue]? = nil
   ) {
     self.id = id
     self.protocolVersion = protocolVersion
     self.instructions = instructions
+    self.metadata = metadata
     self.components = Dictionary(
       components.map { ($0.name, $0) },
       uniquingKeysWith: { _, last in last }
@@ -101,9 +106,12 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     )
     self.themeSchema = themeSchema
     self.functions = functionMap
-    if self.isAtLeastV10 && self.functions["@index"] == nil {
-      functionMap["@index"] = IndexFunction()
-      self.functions = functionMap
+    if self.isAtLeastV10 {
+      self.themeSchema = nil
+      if self.functions["@index"] == nil {
+        functionMap["@index"] = IndexFunction()
+        self.functions = functionMap
+      }
     }
   }
 
@@ -133,7 +141,8 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       },
       functions: Array(functions.values),
       themeSchema: themeSchema,
-      instructions: instructions
+      instructions: instructions,
+      metadata: metadata
     )
   }
 
@@ -202,7 +211,8 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       components: derivedComponents ?? Array(self.components.values),
       functions: derivedFunctions ?? Array(self.functions.values),
       themeSchema: themeSchema,
-      instructions: instructions
+      instructions: instructions,
+      metadata: metadata
     )
   }
 
@@ -213,7 +223,8 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     components: [Component],
     functions: [any FunctionImplementation] = [],
     themeSchema: Schema? = nil,
-    instructions: String? = nil
+    instructions: String? = nil,
+    metadata: [String: JSONValue]? = nil
   ) {
     self.init(
       id: id,
@@ -221,7 +232,8 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       components: components,
       functions: functions,
       themeSchema: themeSchema,
-      instructions: instructions
+      instructions: instructions,
+      metadata: metadata
     )
   }
 }

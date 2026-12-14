@@ -38,7 +38,7 @@ from ..common.uax31 import (
     assert_uax31_identifier as assert_uax31_identifier,
     is_valid_uax31_identifier as is_valid_uax31_identifier,
 )
-from ..exceptions import A2uiCatalogError
+from ..exceptions import A2uiCatalogError, A2uiValidationError
 from ..schema import ProtocolVersion
 from ..schema._dynamic_types import clean_schema_node
 from ..schema._json_schema import (
@@ -1768,10 +1768,13 @@ class Catalog(Generic[TComponent, TFunction]):
                     f"Invalid UAX #31 component identifier: '{c.name}'"
                 )
             if validate_identifiers and getattr(c, "metadata", None) is not None:
-                validate_metadata(
-                    c.metadata,
-                    context=f"component '{c.name}' metadata",
-                )
+                try:
+                    validate_metadata(
+                        c.metadata,
+                        context=f"component '{c.name}' metadata",
+                    )
+                except A2uiValidationError as exc:
+                    raise A2uiCatalogError(str(exc)) from exc
             self.components[c.name] = c
 
         system_impls = (
@@ -2266,6 +2269,12 @@ class Catalog(Generic[TComponent, TFunction]):
     # ==========================================================================
     # validation_schema
     # ==========================================================================
+
+    @property
+    def metadata(self) -> dict[str, Any] | None:
+        """Optional catalog-root metadata envelope (`{ 'extensions': ... }`, v1.0+)."""
+        meta = self.extras.get("metadata")
+        return copy.deepcopy(meta) if isinstance(meta, dict) else None
 
     @property
     def catalog_schema(self) -> dict[str, Any]:
@@ -2934,7 +2943,14 @@ class Catalog(Generic[TComponent, TFunction]):
             else:
                 doc["functions"] = function_docs
 
-        theme = self._theme_document(derived.theme, common_names)
+        is_at_least_v10 = is_at_least_version(
+            self.protocol_version, ProtocolVersion.V1_0
+        )
+        theme = (
+            None
+            if is_at_least_v10
+            else self._theme_document(derived.theme, common_names)
+        )
         if theme is not None and self.theme_location == "theme":
             doc["theme"] = theme
         elif theme is not None and self.theme_location == "styles":
@@ -3291,10 +3307,13 @@ class Catalog(Generic[TComponent, TFunction]):
 
             comp_metadata = schema.get("metadata")
             if validate_identifiers and comp_metadata is not None:
-                validate_metadata(
-                    comp_metadata,
-                    context=f"component '{name}' metadata",
-                )
+                try:
+                    validate_metadata(
+                        comp_metadata,
+                        context=f"component '{name}' metadata",
+                    )
+                except A2uiValidationError as exc:
+                    raise A2uiCatalogError(str(exc)) from exc
 
             if not permitted_names or name in permitted_names:
                 inlined_schema = _inline_leaf_catalog_defs(dict(schema), defs_map)
@@ -3383,17 +3402,31 @@ class Catalog(Generic[TComponent, TFunction]):
                     )
                 )
 
-        # The theme, in the first place a document may write it.
+        # Validate catalog-root metadata on v1.0+ documents.
+        raw_root_metadata = document.get("metadata")
+        if validate_identifiers and raw_root_metadata is not None:
+            try:
+                validate_metadata(
+                    raw_root_metadata,
+                    context=f"catalog '{catalog_id}' metadata",
+                )
+            except A2uiValidationError as exc:
+                raise A2uiCatalogError(str(exc)) from exc
+
+        # The theme, in the first place a document may write it (pre-v1.0 only).
         theme_location: ThemeLocation | None = None
         theme_schema: dict[str, Any] = {}
         styles = document.get("styles")
-        if isinstance(document.get("theme"), Mapping):
-            theme_location, theme_schema = "theme", dict(document["theme"])
-        elif isinstance(styles, Mapping) and styles and not _is_object_schema(styles):
-            theme_location = "styles"
-            theme_schema = {"type": "object", "properties": dict(styles)}
-        elif isinstance(defs_map.get("theme"), Mapping):
-            theme_location, theme_schema = "$defs", dict(defs_map.pop("theme"))
+        if not validate_identifiers:
+            if isinstance(document.get("theme"), Mapping):
+                theme_location, theme_schema = "theme", dict(document["theme"])
+            elif (
+                isinstance(styles, Mapping) and styles and not _is_object_schema(styles)
+            ):
+                theme_location = "styles"
+                theme_schema = {"type": "object", "properties": dict(styles)}
+            elif isinstance(defs_map.get("theme"), Mapping):
+                theme_location, theme_schema = "$defs", dict(defs_map.pop("theme"))
 
         # A union that lists the loaded entries is derived from them; any
         # other union is kept as written.
