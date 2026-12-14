@@ -172,9 +172,7 @@ void main() {
             properties: {
               'label': CommonSchemasV1.dynamicString,
               'value': CommonSchemasV1.dynamicNumber,
-              'onChanged': Schema.fromMap({
-                r'$ref': r'common_types.json#/$defs/Action',
-              }),
+              'onChanged': CommonSchemasV1.action,
             },
             required: ['value'],
           ),
@@ -308,11 +306,7 @@ void main() {
           ComponentImplementation(
             name: 'MetaBadge',
             schema: Schema.object(
-              properties: {
-                'onTap': Schema.fromMap({
-                  r'$ref': r'common_types.json#/$defs/Action',
-                }),
-              },
+              properties: {'onTap': CommonSchemasV1.action},
             ),
             builder: (context, node, props, buildChild) {
               final Map<String, Object?>? meta = node.metadata.value;
@@ -428,11 +422,7 @@ void main() {
             ComponentImplementation(
               name: 'Box',
               schema: Schema.object(
-                properties: {
-                  'children': Schema.fromMap({
-                    r'$ref': r'common_types.json#/$defs/ChildList',
-                  }),
-                },
+                properties: {'children': CommonSchemasV1.childList},
               ),
               allowedChildren: ['Rune'],
               builder: empty,

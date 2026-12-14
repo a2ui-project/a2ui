@@ -305,7 +305,7 @@ final rating = ComponentImplementation(
     properties: {
       'label': CommonSchemasV1.dynamicString,
       'value': CommonSchemasV1.dynamicNumber,
-      'onChanged': Schema.fromMap({r'$ref': r'common_types.json#/$defs/Action'}),
+      'onChanged': CommonSchemasV1.action,
     },
     required: ['value'],
   ),
@@ -339,11 +339,11 @@ final processor = MessageProcessor<ComponentImplementation>(
 );
 ```
 
-Declare dynamic values with `CommonSchemasV1`, and other shared types, such
-as `Action` above, with a `$ref` to `common_types.json`. Declare child references
-(`ComponentId`, `ChildList`) as top-level properties. Advertise the catalog by
-its id. An agent that does not use `a2ui_core` can be given its document,
-`jsonEncode(demoCatalog.toJson())`.
+Declare dynamic values, actions, and child references (`CommonSchemasV1.action`,
+`CommonSchemasV1.childList`, `CommonSchemasV1.componentId`) with
+`CommonSchemasV1`. Declare child references as top-level properties. Advertise
+the catalog by its id. An agent that does not use `a2ui_core` can be given its
+document, `jsonEncode(demoCatalog.toJson())`.
 
 ### Writing a builder
 

@@ -189,11 +189,240 @@ void main() {
         CommonSchemasV1.dynamicStringList,
         CommonSchemasV1.accessibilityAttributes,
         CommonSchemasV1.checkRule,
+        CommonSchemasV1.componentId,
+        CommonSchemasV1.childList,
+        CommonSchemasV1.action,
         CommonSchemasV1.componentCommon,
       ]) {
         expect(schema.value, isNotEmpty);
       }
     });
+
+    test('v1.0 ComponentId, ChildList, and Action validate v1.0 shapes', () {
+      void expectSchema(
+        Schema schema, {
+        required List<Object?> valid,
+        required List<Object?> invalid,
+      }) {
+        for (final value in valid) {
+          expect(schema.validateSync(value), isEmpty, reason: 'valid: $value');
+        }
+        for (final value in invalid) {
+          expect(
+            schema.validateSync(value),
+            isNotEmpty,
+            reason: 'invalid: $value',
+          );
+        }
+      }
+
+      expectSchema(
+        CommonSchemasV1.componentId,
+        valid: ['btn_1'],
+        invalid: [42],
+      );
+
+      expectSchema(
+        CommonSchemasV1.childList,
+        valid: [
+          ['a', 'b'],
+          <String>[],
+          {'componentId': 'item_card', 'path': '/items'},
+        ],
+        invalid: [
+          [1],
+          'a',
+          {'componentId': 'item_card'},
+          {'componentId': 'item_card', 'path': '/items', 'extra': true},
+        ],
+      );
+
+      expectSchema(
+        CommonSchemasV1.action,
+        valid: [
+          {
+            'event': {'name': 'submit'},
+          },
+          {
+            'event': {
+              'name': 'rate',
+              'userMessage': {'@path': '/label'},
+              'context': {
+                'stars': {'@path': '/stars'},
+                'tag': 'review',
+                'computed': {'@call': 'formatString'},
+              },
+            },
+          },
+          {
+            'functionCall': {
+              '@call': 'openUrl',
+              'args': {'url': 'https://example.com'},
+              'catalogId': BasicCatalog.v1_0Id,
+            },
+          },
+        ],
+        invalid: [
+          {
+            'functionCall': {'call': 'openUrl'},
+          },
+          {
+            'event': {'name': 'submit', 'unknown': true},
+          },
+          {
+            'event': {
+              'name': 'submit',
+              'context': {
+                'bad': {'@if': true},
+              },
+            },
+          },
+          {
+            'event': {'name': 'submit'},
+            'functionCall': {'@call': 'openUrl'},
+          },
+          <String, Object?>{},
+        ],
+      );
+    });
+
+    test(
+      'v1.0 custom catalog serializes and resolves CommonSchemasV1 refs',
+      () {
+        final catalog = Catalog<ComponentApi, FunctionImplementation>(
+          id: 'https://example.com/custom/v1/catalog.json',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: [
+            ComponentApi(
+              name: 'CustomCard',
+              schema: Schema.object(
+                properties: {
+                  'header': CommonSchemasV1.componentId,
+                  'items': CommonSchemasV1.childList,
+                  'onSelect': CommonSchemasV1.action,
+                },
+                required: ['onSelect'],
+              ),
+            ),
+            ComponentApi(
+              name: 'Leaf',
+              schema: Schema.object(
+                properties: {'text': CommonSchemasV1.dynamicString},
+              ),
+            ),
+          ],
+          functions: [BasicCatalog.v1_0().functions['openUrl']!],
+        );
+
+        final Map<String, Object?> doc = catalog.toJson();
+        final components = doc['components']! as Map<String, Object?>;
+        final card = components['CustomCard']! as Map<String, Object?>;
+        final props = card['properties']! as Map<String, Object?>;
+
+        for (final MapEntry<String, String> entry in const {
+          'header': r'common_types.json#/$defs/ComponentId',
+          'items': r'common_types.json#/$defs/ChildList',
+          'onSelect': r'common_types.json#/$defs/Action',
+        }.entries) {
+          expect(
+            (props[entry.key]! as Map<String, Object?>)[r'$ref'],
+            entry.value,
+            reason: entry.key,
+          );
+        }
+
+        final RefFields refs = catalog.refMap.fieldsFor('CustomCard');
+        expect(refs['header'], isA<SingleRef>());
+        expect(
+          refs['items'],
+          isA<ListRef>().having((r) => r.inferred, 'inferred', isFalse),
+        );
+
+        final processor = MessageProcessor<ComponentApi>(
+          catalogs: [catalog],
+          defaultVersion: A2uiProtocolVersion.v1_0,
+        );
+        addTearDown(processor.dispose);
+
+        void createCard(
+          String surfaceId, {
+          Object? header,
+          Object? items,
+          Object onSelect = const {
+            'event': {'name': 'picked'},
+          },
+          List<Map<String, Object?>> extra = const [],
+        }) {
+          processor.processMessages([
+            {
+              'version': '1.0',
+              'createSurface': {
+                'surfaceId': surfaceId,
+                'catalogId': catalog.id,
+                'components': [
+                  {
+                    'id': 'root',
+                    'component': 'CustomCard',
+                    'header': ?header,
+                    'items': ?items,
+                    'onSelect': onSelect,
+                  },
+                  ...extra,
+                ],
+              },
+            },
+          ]);
+        }
+
+        createCard(
+          's1',
+          header: 'hdr',
+          items: ['child_1'],
+          onSelect: {
+            'event': {'name': 'picked', 'userMessage': 'Picked'},
+          },
+          extra: [
+            {'id': 'hdr', 'component': 'Leaf', 'text': 'Header'},
+            {'id': 'child_1', 'component': 'Leaf', 'text': 'Item 1'},
+          ],
+        );
+        expect(processor.model.getSurface('s1'), isNotNull);
+
+        createCard(
+          's2',
+          onSelect: {
+            'functionCall': {
+              '@call': 'openUrl',
+              'args': {'url': 'https://example.com'},
+            },
+          },
+        );
+        expect(processor.model.getSurface('s2'), isNotNull);
+
+        expect(
+          () => createCard(
+            's3',
+            onSelect: {
+              'functionCall': {
+                'call': 'openUrl',
+                'args': {'url': 'https://example.com'},
+              },
+            },
+          ),
+          throwsA(isA<A2uiValidationError>()),
+        );
+
+        final Matcher throwsUax31Error = throwsA(
+          isA<A2uiValidationError>().having(
+            (e) => e.message,
+            'message',
+            contains('UAX #31'),
+          ),
+        );
+        expect(() => createCard('s4', header: 'bad-id'), throwsUax31Error);
+        expect(() => createCard('s5', items: ['bad-id']), throwsUax31Error);
+      },
+    );
 
     test('v1.0 DynamicValue rejects unknown single-@ keys', () {
       final Schema schema = CommonSchemasV1.dynamicValue;
@@ -221,6 +450,9 @@ void main() {
         'FunctionCall': CommonSchemasV1.functionCall,
         'DynamicString': CommonSchemasV1.dynamicString,
         'DynamicBoolean': CommonSchemasV1.dynamicBoolean,
+        'ComponentId': CommonSchemasV1.componentId,
+        'ChildList': CommonSchemasV1.childList,
+        'Action': CommonSchemasV1.action,
       };
       for (final MapEntry<String, Schema> entry in named.entries) {
         expect(

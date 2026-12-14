@@ -17,6 +17,7 @@ import 'dart:io';
 
 import 'package:a2ui_agent/a2ui_agent.dart';
 import 'package:a2ui_core/a2ui_core.dart';
+import 'package:json_schema_builder/json_schema_builder.dart';
 import 'package:test/test.dart';
 
 /// Express prompting and parsing against the published v0.9 basic catalog.
@@ -2603,6 +2604,71 @@ surface("s1")
       expect(
         RegExp(r'  - size: Font size in px\.').allMatches(undocSnippet).length,
         2,
+      );
+    });
+  });
+
+  group('CommonSchemasV1 hand-built catalog', () {
+    test('recognizes CommonSchemasV1 componentId, childList, and action in '
+        'hand-built catalogs for prompting, compiling, and decompiling', () {
+      final handBuilt = Catalog<ComponentApi, FunctionApi>(
+        id: 'https://example.com/hand_built_v1.json',
+        protocolVersion: A2uiProtocolVersion.v1_0,
+        components: [
+          ComponentApi(
+            name: 'CustomCard',
+            schema: Schema.object(
+              properties: {
+                'header': CommonSchemasV1.componentId,
+                'items': CommonSchemasV1.childList,
+                'onSelect': CommonSchemasV1.action,
+                'score': CommonSchemasV1.dynamicNumber,
+              },
+              required: ['onSelect'],
+            ),
+          ),
+          ComponentApi(
+            name: 'Leaf',
+            schema: Schema.object(
+              properties: {'text': CommonSchemasV1.dynamicString},
+            ),
+          ),
+        ],
+      );
+
+      final String snippet = ExpressPromptGenerator([handBuilt]).generate();
+      expect(
+        snippet,
+        contains(
+          '• CustomCard(header? (component ID), items?, '
+          'onSelect (action), score?)',
+        ),
+      );
+
+      final List<AgentToRendererMessage> compiled = ExpressCompiler([handBuilt])
+          .compile(
+            'hdr = Leaf("Title")\n'
+            'c1 = Leaf("Item 1")\n'
+            'root = CustomCard(hdr, [c1], Event("picked"), 5)',
+          );
+      final CreateSurfaceMessage created = compiled
+          .whereType<CreateSurfaceMessage>()
+          .single;
+      final Map<String, Object?> rootComp = created.components!.firstWhere(
+        (c) => c['id'] == 'root',
+      );
+      expect(rootComp['header'], 'hdr');
+      expect(rootComp['items'], ['c1']);
+      expect(rootComp['onSelect'], {
+        'event': {'name': 'picked'},
+      });
+      expect(rootComp['score'], 5);
+
+      final String decompiled = ExpressDecompiler([handBuilt])
+          .decompile(compiled);
+      expect(
+        decompiled,
+        contains('root = CustomCard(hdr, [c1], Event("picked"), 5)'),
       );
     });
   });
