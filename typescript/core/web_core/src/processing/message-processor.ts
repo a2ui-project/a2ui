@@ -311,9 +311,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   /**
    * Adds a catalog to the ones this processor holds.
    *
-   * `createSurface` messages, renderer function calls and
-   * `getRendererCapabilities` see the catalog from this call on. Surfaces
-   * created before the call keep the catalogs they were created with.
+   * Existing active surfaces whose protocol version is compatible with the
+   * added catalog, future `createSurface` messages, renderer function calls,
+   * and `getRendererCapabilities` see the catalog from this call on.
    *
    * @param catalog The catalog to add.
    * @throws {A2uiCatalogError} If the processor already holds a catalog with
@@ -325,6 +325,11 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     }
     // The RPC handler holds this same array, so it is updated in place.
     this.registeredCatalogs.push(catalog);
+    for (const surface of this.model.surfacesMap.values()) {
+      if (isCatalogVersionCompatible(catalog.protocolVersion, surface.protocolVersion)) {
+        surface.addCatalog(catalog);
+      }
+    }
   }
 
   /**

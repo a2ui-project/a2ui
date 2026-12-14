@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'dart:async';
+import 'dart:collection';
 
 import '../primitives/errors.dart';
 import '../primitives/event_notifier.dart';
@@ -71,9 +72,17 @@ class SurfaceModel<T extends ComponentApi> {
   /// item must name its catalog (see [resolveCatalog]).
   final Catalog<T, FunctionImplementation>? defaultCatalog;
 
+  final Map<String, Catalog<T, FunctionImplementation>> _availableCatalogs;
+
   /// Every catalog an item on this surface may name by `catalogId`, keyed by
   /// id, including [defaultCatalog].
-  final Map<String, Catalog<T, FunctionImplementation>> availableCatalogs;
+  Map<String, Catalog<T, FunctionImplementation>> get availableCatalogs =>
+      UnmodifiableMapView(_availableCatalogs);
+
+  /// Adds a version-compatible [catalog] to [availableCatalogs].
+  void addCatalog(Catalog<T, FunctionImplementation> catalog) {
+    _availableCatalogs[catalog.id] = catalog;
+  }
 
   /// Surface-level metadata from `createSurface`, holding at most an
   /// `extensions` object.
@@ -204,12 +213,10 @@ class SurfaceModel<T extends ComponentApi> {
     Map<String, Object?>? metadata,
     this._callAgentFunction,
     this.maxAgentCallCacheEntries = 256,
-  }) : availableCatalogs = Map.unmodifiable(
-         _indexCatalogs(id, protocolVersion, [
-           ?defaultCatalog,
-           ...availableCatalogs,
-         ]),
-       ),
+  }) : _availableCatalogs = _indexCatalogs(id, protocolVersion, [
+         ?defaultCatalog,
+         ...availableCatalogs,
+       ]),
        dataModel = DataModel(),
        componentsModel = SurfaceComponentsModel(catalog: defaultCatalog) {
     if (maxAgentCallCacheEntries < 1) {

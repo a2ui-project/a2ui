@@ -190,6 +190,9 @@ export class SurfaceModel<
   /** Read-only reactive signal reflecting the current surface metadata. */
   readonly metadataSignal: Signal<A2uiMetadata | undefined>;
 
+  /** Mutable backing map exposed as {@link availableCatalogs}. */
+  private readonly _availableCatalogs: Map<string, Catalog<T, F>>;
+
   /**
    * Catalogs available to this surface, keyed by catalog ID.
    *
@@ -411,9 +414,19 @@ export class SurfaceModel<
     if (defaultCatalog?.id && !catalogs.has(defaultCatalog.id)) {
       catalogs.set(defaultCatalog.id, defaultCatalog);
     }
+    this._availableCatalogs = catalogs;
     this.availableCatalogs = catalogs;
     this.dataModel = dataModel ?? new DataModel({});
     this.componentsModel = new SurfaceComponentsModel(defaultCatalog);
+  }
+
+  /**
+   * Adds a version-compatible catalog to this surface's available catalogs.
+   *
+   * @internal Called by {@link MessageProcessor.addCatalog}.
+   */
+  addCatalog(catalog: Catalog<T, F>): void {
+    this._availableCatalogs.set(catalog.id, catalog);
   }
 
   /**

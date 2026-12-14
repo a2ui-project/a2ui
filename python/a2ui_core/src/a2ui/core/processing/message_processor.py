@@ -263,9 +263,9 @@ class MessageProcessor:
     def add_catalog(self, catalog: CatalogApi) -> None:
         """Adds a catalog to the ones this processor holds.
 
-        `createSurface` messages, renderer function calls and
-        `get_renderer_capabilities` see the catalog from this call on. Surfaces
-        created before the call keep the catalogs they were created with.
+        Existing active surfaces whose protocol version is compatible with the
+        added catalog, future `createSurface` messages, renderer function calls,
+        and `get_renderer_capabilities` see the catalog from this call on.
 
         Args:
             catalog: The catalog to add.
@@ -278,6 +278,11 @@ class MessageProcessor:
             raise A2uiCatalogError(f"Catalog already registered: {catalog.catalog_id}")
         # The RPC handler holds this same list, so it is updated in place.
         self._catalogs.append(catalog)
+        for surface in self.model.surfaces.values():
+            if is_catalog_version_compatible(
+                catalog.protocol_version, surface.protocol_version
+            ):
+                surface.available_catalogs[catalog.catalog_id] = catalog
 
     def _extract_operations(
         self, messages: AgentToRendererMessagePayload

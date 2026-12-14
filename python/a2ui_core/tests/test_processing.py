@@ -313,7 +313,7 @@ async def test_message_processor_add_catalog_resolves_call_renderer_function():
     assert resp[0]["rendererFunctionResponse"]["value"] == "Hi Alice"
 
 
-def test_message_processor_add_catalog_call_on_earlier_surface_not_found():
+def test_message_processor_add_catalog_propagates_to_earlier_compatible_surface():
     processor = MessageProcessor(
         catalogs=[Catalog(catalog_id="cat1", protocol_version="1.0", components=[])]
     )
@@ -324,16 +324,31 @@ def test_message_processor_add_catalog_call_on_earlier_surface_not_found():
     processor.add_catalog(
         Catalog(catalog_id="late", protocol_version="1.0", components=[])
     )
+    processor.add_catalog(
+        Catalog(catalog_id="old_v09", protocol_version="0.9", components=[])
+    )
 
-    with pytest.raises(A2uiCatalogError, match="Catalog not found: late"):
+    processor.process_messages([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "root",
+                "component": "Text",
+                "text": {"@call": "fn", "catalogId": "late", "args": {}},
+            }],
+        },
+    }])
+
+    with pytest.raises(A2uiCatalogError, match="does not match|Catalog not found"):
         processor.process_messages([{
             "version": "1.0",
             "updateComponents": {
                 "surfaceId": "s1",
                 "components": [{
-                    "id": "root",
+                    "id": "bad",
                     "component": "Text",
-                    "text": {"@call": "fn", "catalogId": "late", "args": {}},
+                    "text": {"@call": "fn", "catalogId": "old_v09", "args": {}},
                 }],
             },
         }])

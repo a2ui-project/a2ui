@@ -203,7 +203,7 @@ export class ExpressionParser {
     }
     if (scanner.matchesKeyword('true')) return true;
     if (scanner.matchesKeyword('false')) return false;
-    if (scanner.matchesKeyword('null')) return '';
+    if (scanner.matchesKeyword('null')) return null as unknown as DynamicValue;
 
     // 2. Identifiers (Function calls or Path starts)
     const token = this.scanPathOrIdentifier(scanner);
