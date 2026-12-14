@@ -409,7 +409,15 @@ class SurfaceModel<T extends ComponentApi> {
       context = const <String, dynamic>{};
     }
 
-    final Object? catalogId = event['catalogId'] ?? payload['catalogId'];
+    Object? catalogId = event['catalogId'] ?? payload['catalogId'];
+    if (catalogId is! String || catalogId.isEmpty) {
+      final String? compCatalogId = componentsModel
+          .get(sourceComponentId)
+          ?.catalog;
+      if (compCatalogId != null && compCatalogId != defaultCatalog?.id) {
+        catalogId = compCatalogId;
+      }
+    }
     final action = A2uiRendererAction(
       name: name,
       surfaceId: id,

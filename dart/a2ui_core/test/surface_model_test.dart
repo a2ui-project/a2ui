@@ -382,6 +382,31 @@ void main() {
       expect(dispatched.map((a) => a.catalogId), ['b', 'c', null]);
     });
 
+    test('dispatchAction emits non-default component catalogId', () async {
+      final surface = SurfaceModel<ComponentApi>(
+        's1',
+        defaultCatalog: catalogNamed('a'),
+        availableCatalogs: [catalogNamed('b')],
+      );
+      surface.componentsModel.addComponent(
+        ComponentModel('default_btn', 'Button', const {}, catalog: 'a'),
+      );
+      surface.componentsModel.addComponent(
+        ComponentModel('custom_btn', 'Button', const {}, catalog: 'b'),
+      );
+      final dispatched = <A2uiRendererAction>[];
+      surface.onAction.subscribe(dispatched.add);
+
+      await surface.dispatchAction({
+        'event': {'name': 'tap_default'},
+      }, 'default_btn');
+      await surface.dispatchAction({
+        'event': {'name': 'tap_custom'},
+      }, 'custom_btn');
+
+      expect(dispatched.map((a) => a.catalogId), [null, 'b']);
+    });
+
     test('delivers warnings stamped with the surface id', () async {
       final surface = SurfaceModel<ComponentApi>(
         's1',
