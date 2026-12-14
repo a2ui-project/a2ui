@@ -742,7 +742,7 @@ export class ExpressPromptGenerator extends PromptGenerator {
     if (this.surfaceId !== DEFAULT_SURFACE_ID) {
       rules = rules.replaceAll(
         `\`"${DEFAULT_SURFACE_ID}"\``,
-        `\`${JSON.stringify(this.surfaceId)}\``,
+        () => `\`${JSON.stringify(this.surfaceId)}\``,
       );
     }
 

@@ -1570,5 +1570,17 @@ describe('ExpressPromptGenerator', () => {
         expect(filtered).not.toContain('`"main"`');
       }
     });
+
+    it('interpolates custom surfaceId containing $ replacement sequences literally', () => {
+      const specialSurfaceId = 'panel$&$$1';
+      const rules = new ExpressFormat([basicCatalogV10], {
+        surfaceId: specialSurfaceId,
+      }).promptGenerator.generateBaseRules();
+      expect(rules).toContain(
+        `Omit the argument (\`deleteSurface()\`) to delete the default \`"${specialSurfaceId}"\` surface:`,
+      );
+      expect(rules).toContain(`(omitting \`surface(...)\` defaults to \`"${specialSurfaceId}"\`)`);
+      expect(rules).not.toContain('`"main"`');
+    });
   });
 });
