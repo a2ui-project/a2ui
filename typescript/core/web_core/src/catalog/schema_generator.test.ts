@@ -1160,4 +1160,31 @@ describe('Catalog.validationSchema & schema_generator', () => {
       });
     }
   });
+
+  it('honors options.protocolVersion when deciding whether to emit $defs.theme', () => {
+    const themeSchema = z.object({primaryColor: z.string()});
+
+    const v09Catalog = new Catalog(
+      'https://example.com/v09-override.json',
+      '0.9',
+      [],
+      [],
+      themeSchema,
+    );
+    const v10Schema = generateValidationSchema(v09Catalog, {protocolVersion: '1.0'});
+    const v10Defs = (v10Schema['$defs'] ?? {}) as Record<string, unknown>;
+    assert.strictEqual(v10Defs['theme'], undefined);
+
+    const v10Catalog = new Catalog(
+      'https://example.com/v10-override.json',
+      '1.0',
+      [],
+      [],
+      themeSchema,
+    );
+    const v09Schema = generateValidationSchema(v10Catalog, {protocolVersion: '0.9'});
+    const v09Defs = v09Schema['$defs'] as Record<string, any>;
+    assert.ok(v09Defs['theme']);
+    assert.deepStrictEqual(v09Defs['theme'].properties.primaryColor, {type: 'string'});
+  });
 });

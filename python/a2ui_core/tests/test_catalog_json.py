@@ -1537,9 +1537,84 @@ def test_v10_omits_legacy_theme_in_from_json_to_json_derive_and_validation_schem
             "properties": {"primaryColor": {"type": "string"}},
         },
         defs={"theme": {"type": "object"}},
-        extras={"theme": {"type": "object"}},
+        extras={
+            "theme": {"type": "object"},
+            "styles": {"primaryColor": {"type": "string"}},
+            "themeSchema": {"type": "object"},
+        },
     )
+    assert "theme" not in code_built.extras
+    assert "styles" not in code_built.extras
+    assert "themeSchema" not in code_built.extras
     code_doc = code_built.to_json()
     assert "theme" not in code_doc
+    assert "styles" not in code_doc
+    assert "themeSchema" not in code_doc
     assert "theme" not in code_doc.get("$defs", {})
     assert "theme" not in code_built.validation_schema["$defs"]
+
+    # Even if legacy theme keys are mutated onto extras before serialization,
+    # _build_document / to_json() omits them on v1.0+.
+    mutated = Catalog(
+        catalog_id="https://example.com/v10-mutated-extras",
+        protocol_version="1.0",
+    )
+    mutated.extras["styles"] = {"font": {"type": "string"}}
+    mutated.extras["themeSchema"] = {"type": "object"}
+    mutated_doc = mutated.to_json()
+    assert "styles" not in mutated_doc
+    assert "themeSchema" not in mutated_doc
+
+    from_styles = Catalog.from_json({
+        "catalogId": "https://example.com/v10-styles-theme",
+        "protocolVersion": "1.0",
+        "styles": {"primaryColor": {"type": "string"}},
+        "themeSchema": {"type": "object"},
+        "components": {},
+    })
+    assert from_styles.theme_schema == {}
+    assert "styles" not in from_styles.extras
+    assert "themeSchema" not in from_styles.extras
+    assert "styles" not in from_styles.to_json()
+    assert "themeSchema" not in from_styles.to_json()
+    derived_styles_doc = from_styles.derive(
+        catalog_id="https://example.com/v10-derived-styles"
+    ).to_json()
+    assert "styles" not in derived_styles_doc
+    assert "themeSchema" not in derived_styles_doc
+
+
+def test_v10_init_validates_root_metadata_in_extras() -> None:
+    valid = Catalog(
+        catalog_id="https://example.com/init-valid-meta",
+        protocol_version="1.0",
+        extras={"metadata": {"extensions": {"com_acme_vendor": {"tier": "gold"}}}},
+    )
+    assert valid.metadata == {"extensions": {"com_acme_vendor": {"tier": "gold"}}}
+
+    with pytest.raises(A2uiCatalogError):
+        Catalog(
+            catalog_id="https://example.com/init-null-meta",
+            protocol_version="1.0",
+            extras={"metadata": None},
+        )
+    with pytest.raises(A2uiCatalogError):
+        Catalog(
+            catalog_id="https://example.com/init-bad-key-meta",
+            protocol_version="1.0",
+            extras={"metadata": {"extensions": {"x-invalid": True}}},
+        )
+    with pytest.raises(A2uiCatalogError):
+        Catalog(
+            catalog_id="https://example.com/init-bad-field-meta",
+            protocol_version="1.0",
+            extras={"metadata": {"displayName": "Disallowed"}},
+        )
+
+    # Pre-v1.0 catalogs do not enforce v1.0 root metadata constraints.
+    v09 = Catalog(
+        catalog_id="https://example.com/init-v09-meta",
+        protocol_version="0.9",
+        extras={"metadata": {"displayName": "Legacy"}},
+    )
+    assert v09.metadata == {"displayName": "Legacy"}

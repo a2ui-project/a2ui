@@ -402,6 +402,21 @@ _MODELED_DOCUMENT_KEYS: Final[frozenset[str]] = frozenset({
 # `$defs.theme`.
 ThemeLocation: TypeAlias = Literal["theme", "styles", "$defs"]
 _THEME_LOCATIONS: Final[frozenset[str]] = frozenset({"theme", "styles", "$defs"})
+# Legacy top-level theme keys omitted from v1.0+ catalogs.
+_LEGACY_THEME_DOCUMENT_KEYS: Final[frozenset[str]] = frozenset(
+    {"theme", "themeSchema", "styles"}
+)
+
+
+def _validate_catalog_metadata(metadata: Any, *, context: str) -> None:
+    """Validates catalog or component metadata, raising A2uiCatalogError on failure."""
+    if metadata is None:
+        raise A2uiCatalogError(f"Expected {context} to be a dictionary, got NoneType.")
+    try:
+        validate_metadata(metadata, context=context)
+    except A2uiValidationError as exc:
+        raise A2uiCatalogError(str(exc)) from exc
+
 
 # The forms of a catalog document's `functions` (`Catalog.functions_form`): a
 # map of name to definition, or the list of `{name, ...}` definitions of v0.9
@@ -1761,6 +1776,16 @@ class Catalog(Generic[TComponent, TFunction]):
             protocol_version, ProtocolVersion.V1_0
         )
 
+        if validate_identifiers:
+            for key in _LEGACY_THEME_DOCUMENT_KEYS:
+                self.extras.pop(key, None)
+
+        if validate_identifiers and "metadata" in self.extras:
+            _validate_catalog_metadata(
+                self.extras["metadata"],
+                context=f"catalog '{catalog_id}' metadata",
+            )
+
         self.components: dict[str, TComponent] = {}
         for c in components or []:
             if validate_identifiers and not is_valid_uax31_identifier(c.name):
@@ -1768,13 +1793,10 @@ class Catalog(Generic[TComponent, TFunction]):
                     f"Invalid UAX #31 component identifier: '{c.name}'"
                 )
             if validate_identifiers and getattr(c, "metadata", None) is not None:
-                try:
-                    validate_metadata(
-                        c.metadata,
-                        context=f"component '{c.name}' metadata",
-                    )
-                except A2uiValidationError as exc:
-                    raise A2uiCatalogError(str(exc)) from exc
+                _validate_catalog_metadata(
+                    c.metadata,
+                    context=f"component '{c.name}' metadata",
+                )
             self.components[c.name] = c
 
         system_impls = (
@@ -2920,7 +2942,7 @@ class Catalog(Generic[TComponent, TFunction]):
             self.protocol_version, ProtocolVersion.V1_0
         )
         for key, value in self.extras.items():
-            if is_at_least_v10 and key == "theme":
+            if is_at_least_v10 and key in _LEGACY_THEME_DOCUMENT_KEYS:
                 continue
             doc[key] = copy.deepcopy(value)
 
@@ -3313,18 +3335,10 @@ class Catalog(Generic[TComponent, TFunction]):
 
             comp_metadata = schema.get("metadata")
             if validate_identifiers and "metadata" in schema:
-                if comp_metadata is None:
-                    raise A2uiCatalogError(
-                        f"Expected component '{name}' metadata to be a dictionary, got"
-                        " NoneType."
-                    )
-                try:
-                    validate_metadata(
-                        comp_metadata,
-                        context=f"component '{name}' metadata",
-                    )
-                except A2uiValidationError as exc:
-                    raise A2uiCatalogError(str(exc)) from exc
+                _validate_catalog_metadata(
+                    comp_metadata,
+                    context=f"component '{name}' metadata",
+                )
 
             if not permitted_names or name in permitted_names:
                 inlined_schema = _inline_leaf_catalog_defs(dict(schema), defs_map)
@@ -3415,19 +3429,10 @@ class Catalog(Generic[TComponent, TFunction]):
 
         # Validate catalog-root metadata on v1.0+ documents.
         if validate_identifiers and "metadata" in document:
-            raw_root_metadata = document["metadata"]
-            if raw_root_metadata is None:
-                raise A2uiCatalogError(
-                    f"Expected catalog '{catalog_id}' metadata to be a dictionary, got"
-                    " NoneType."
-                )
-            try:
-                validate_metadata(
-                    raw_root_metadata,
-                    context=f"catalog '{catalog_id}' metadata",
-                )
-            except A2uiValidationError as exc:
-                raise A2uiCatalogError(str(exc)) from exc
+            _validate_catalog_metadata(
+                document["metadata"],
+                context=f"catalog '{catalog_id}' metadata",
+            )
 
         # The theme, in the first place a document may write it (pre-v1.0 only).
         theme_location: ThemeLocation | None = None
@@ -3476,7 +3481,10 @@ class Catalog(Generic[TComponent, TFunction]):
             )
             or (key == "$defs" and not isinstance(raw_defs, Mapping))
         }
-        if theme_location == "styles":
+        if validate_identifiers:
+            for key in _LEGACY_THEME_DOCUMENT_KEYS:
+                extras.pop(key, None)
+        elif theme_location == "styles":
             extras.pop("styles", None)
 
         def _metadata(key: str) -> str | None:

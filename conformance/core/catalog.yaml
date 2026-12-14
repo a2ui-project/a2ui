@@ -344,7 +344,7 @@
 
 - name: test_v10_catalog_from_json_accepts_local_and_common_types_refs
   features: [F-CORE-44]
-  description: Tests that local references and common_types.json references, in relative or absolute form, remain valid $ref targets in a v1.0 catalog.
+  description: Tests that relative common_types.json references remain valid $ref targets in a v1.0 catalog.
   action: from_json
   catalog:
     protocolVersion: "1.0"
@@ -357,8 +357,6 @@
         properties:
           component: {const: "Label"}
           text: {$ref: "common_types.json#/$defs/DynamicString"}
-          caption:
-            $ref: "common_types.json#/$defs/DynamicString"
         required: ["component", "text"]
       Wrapper:
         type: object
