@@ -18,6 +18,10 @@ import BasicCatalog
 import OrderedJSON
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var weightedRowChild: ObjectIdentifier? = nil
+}
+
 // MARK: - Component Implementation
 
 @MainActor
@@ -35,6 +39,8 @@ public struct A2UIRow: View {
 
   @Environment(\.a2uiCatalogs) private var catalogs
   @Environment(\.a2uiDefaultCatalogID) private var defaultCatalogID
+
+  private let childGap: CGFloat = 8
 
   public init(node: Node) {
     self.node = node
@@ -58,6 +64,28 @@ public struct A2UIRow: View {
 
   public var body: some View {
     let renderedChildren = children
+    let weights = renderedChildren.map { child -> Double? in
+      let value = child.double(for: "weight") ?? child.int(for: "weight").map(Double.init)
+      guard let value, value.isFinite, value >= 0 else { return nil }
+      return value
+    }
+    Group {
+      if weights.contains(where: { $0 != nil }) {
+        WeightedRowLayout(align: align, justify: justify, gap: childGap) {
+          ForEach(Array(renderedChildren.enumerated()), id: \.element.id) { index, child in
+            ComponentNodeView(node: child)
+              .environment(\.weightedRowChild, weights[index] == nil ? nil : child.identity)
+              .layoutValue(key: WeightedRowLayout.Weight.self, value: weights[index])
+          }
+        }
+      } else {
+        unweightedRow(renderedChildren)
+      }
+    }
+    .a2uiAccessibilityElement(for: node, children: .contain)
+  }
+
+  private func unweightedRow(_ renderedChildren: [Node]) -> some View {
     HStack(alignment: verticalAlignment, spacing: spacing) {
       if justify == "end" || justify == "center" || justify == "spaceAround"
         || justify == "spaceEvenly"
@@ -66,10 +94,8 @@ public struct A2UIRow: View {
       }
 
       ForEach(Array(renderedChildren.enumerated()), id: \.element.id) { index, childNode in
-        let isWeighted =
-          childNode.double(for: "weight") != nil || childNode.int(for: "weight") != nil
         ComponentNodeView(node: childNode)
-          .frame(maxWidth: (isWeighted || justify == "stretch") ? .infinity : nil)
+          .frame(maxWidth: (justify == "stretch") ? .infinity : nil)
 
         if isDistributed, index < renderedChildren.count - 1 {
           Spacer(minLength: 0)
@@ -81,7 +107,6 @@ public struct A2UIRow: View {
       }
     }
     .frame(maxWidth: (isDistributed || justify == "stretch") ? .infinity : nil)
-    .a2uiAccessibilityElement(for: node, children: .contain)
   }
 
   private var verticalAlignment: VerticalAlignment {
@@ -97,6 +122,6 @@ public struct A2UIRow: View {
     if isDistributed {
       return 0
     }
-    return 8
+    return childGap
   }
 }

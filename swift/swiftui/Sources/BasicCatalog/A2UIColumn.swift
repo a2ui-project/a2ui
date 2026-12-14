@@ -33,6 +33,7 @@ extension BasicCatalogImplementation {
 public struct A2UIColumn: View {
   public let node: Node
 
+  @Environment(\.weightedRowChild) private var weightedRowChild
   @Environment(\.a2uiCatalogs) private var catalogs
   @Environment(\.a2uiDefaultCatalogID) private var defaultCatalogID
 
@@ -78,7 +79,10 @@ public struct A2UIColumn: View {
         Spacer(minLength: 0)
       }
     }
-    .frame(maxWidth: align == "stretch" ? .infinity : nil, alignment: frameAlignment)
+    .frame(
+      maxWidth: align == "stretch" || weightedRowChild == node.identity ? .infinity : nil,
+      alignment: frameAlignment
+    )
     .a2uiAccessibilityElement(for: node, children: .contain)
   }
 
