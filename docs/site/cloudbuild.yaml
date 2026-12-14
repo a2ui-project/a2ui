@@ -32,15 +32,24 @@ steps:
   - id: deploy
     name: node:22
     entrypoint: bash
+    # Pass the substitution via env so bash never parses its value as script text.
+    env:
+      - "CHANNEL=$_CHANNEL"
     args:
       - -c
       - |
         set -euo pipefail
         # Pinned firebase-tools, fetched by npx (not a docs/site dependency).
-        if [ "$_CHANNEL" = "live" ]; then
+        if [ "$$CHANNEL" = "live" ]; then
           npx --yes firebase-tools@15.30.2 deploy --only hosting --config docs/site/firebase.hosting.json --project a2ui-org-prod --non-interactive
         else
-          npx --yes firebase-tools@15.30.2 hosting:channel:deploy "$_CHANNEL" --config docs/site/firebase.hosting.json --project a2ui-org-prod --expires 7d --non-interactive
+          case "$$CHANNEL" in
+            ""|-*|*[!A-Za-z0-9._-]*)
+              echo "Invalid _CHANNEL value: $$CHANNEL" >&2
+              exit 1
+              ;;
+          esac
+          npx --yes firebase-tools@15.30.2 hosting:channel:deploy "$$CHANNEL" --config docs/site/firebase.hosting.json --project a2ui-org-prod --expires 7d --non-interactive
         fi
 options:
   logging: CLOUD_LOGGING_ONLY

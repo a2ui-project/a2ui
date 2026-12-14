@@ -7,7 +7,12 @@
     "ignore": ["CNAME", "**/.*"],
     "redirects": [
       {
-        "source": "/specification/extensions/a2a/docs/a2ui_extension_specification.md{,/}",
+        "source": "/specification/extensions/a2a/docs/a2ui_extension_specification.md",
+        "destination": "/specification/v1.0-a2ui-extension-specification/",
+        "type": 301
+      },
+      {
+        "source": "/specification/extensions/a2a/docs/a2ui_extension_specification.md/",
         "destination": "/specification/v1.0-a2ui-extension-specification/",
         "type": 301
       }
