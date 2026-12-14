@@ -93,15 +93,15 @@
             surfaceId: "s_v10"
             catalogId: "conformance/simplified"
     - addCatalogPaths:
-        - "catalogs/basic/v0_9/catalog.json"
-      messages:
+        - "conformance/test_data/catalogs/list_item_action_catalog_v09.json"
+    - messages:
         - version: "1.0"
           updateComponents:
             surfaceId: "s_v10"
             components:
               - id: "root"
                 component: "Text"
-                "@catalogId": "https://a2ui.org/specification/v0_9/basic_catalog.json"
+                "@catalogId": "conformance/list_item_action"
                 text: "incompatible"
       expectError:
         category: "CatalogError"
