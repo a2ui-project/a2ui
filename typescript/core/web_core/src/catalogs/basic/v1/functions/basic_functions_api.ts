@@ -71,16 +71,23 @@ export const RegexApi = {
 };
 
 /**
- * Checks string length constraints.
+ * Checks string or array length constraints.
  */
 export const LengthApi = {
   name: 'length' as const,
   returnType: 'validationResult' as const,
-  description: 'Checks string length constraints.',
+  description: 'Checks string or array length constraints.',
   schema: spec(
     z
       .object({
-        'value': DynamicStringSchema.describe('REF:#/$defs/DynamicString'),
+        'value': z
+          .union([
+            z.string(),
+            z.array(z.any()),
+            DataBindingSchema.describe('REF:#/$defs/DataBinding'),
+            FunctionCallSchema.describe('REF:#/$defs/FunctionCall'),
+          ])
+          .describe('The string or array whose length to check.'),
         'min': z.number().int().min(0).describe('The minimum allowed length.').optional(),
         'max': z.number().int().min(0).describe('The maximum allowed length.').optional(),
       })

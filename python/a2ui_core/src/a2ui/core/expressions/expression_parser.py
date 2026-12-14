@@ -17,6 +17,7 @@ import re
 from typing import Any, Final
 import regex
 
+from a2ui.core.common.uax31 import is_valid_uax31_identifier
 from a2ui.core.exceptions import A2uiExpressionError
 
 MAX_EXPRESSION_TEMPLATE_LENGTH: Final[int] = 10_000
@@ -259,18 +260,28 @@ class ExpressionParser:
     def parse_function_call(
         self, func_name: str, scanner: Scanner, depth: int
     ) -> dict[str, Any]:
+        if (
+            func_name
+            and not func_name.startswith("@")
+            and not is_valid_uax31_identifier(func_name)
+        ):
+            raise A2uiExpressionError(f"Invalid function name '{func_name}'")
         scanner.match("(")
         scanner.skip_whitespace()
 
         args = {}
 
         while not scanner.is_at_end() and scanner.peek() != ")":
-            arg_name = self.scan_identifier(scanner)
+            arg_name = self._scan_argument_name(scanner)
             scanner.skip_whitespace()
             if not scanner.match(":"):
                 raise A2uiExpressionError(
                     f"Expected ':' after argument name '{arg_name}' in function"
                     f" '{func_name}'"
+                )
+            if not arg_name:
+                raise A2uiExpressionError(
+                    f"Expected argument name before ':' in function '{func_name}'"
                 )
             scanner.skip_whitespace()
 
@@ -287,6 +298,15 @@ class ExpressionParser:
             )
 
         return {"call": func_name, "args": args, "returnType": "any"}
+
+    def _scan_argument_name(self, scanner: Scanner) -> str:
+        if scanner.is_at_end() or not is_valid_uax31_identifier(scanner.peek()):
+            return ""
+        start = scanner.pos
+        scanner.advance()
+        while not scanner.is_at_end() and _is_id_continue(scanner.peek()):
+            scanner.advance()
+        return scanner.input[start : scanner.pos]
 
     def scan_identifier(self, scanner: Scanner) -> str:
         start = scanner.pos

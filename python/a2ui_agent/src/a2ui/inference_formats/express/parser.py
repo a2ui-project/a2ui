@@ -157,6 +157,7 @@ class ExpressParser(Parser):
             string_delimiters={'"'},
             single_line_comments={"#", "//", "--"},
             block_comments=[("/*", "*/")],
+            raw_string_prefixes={"r", "R"},
         )
         return lexer.tokenize(content)
 

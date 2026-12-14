@@ -769,7 +769,7 @@ void main() {
 
     test('does not flag a fresh assigned external PR, whoever spoke last', () {
       final Item item = pr(
-        createdAt: daysAgo(prStaleDays),
+        createdAt: daysAgo(StaleCase.externalPrInactive.days),
         assignees: 1,
         comments: 1,
       );
@@ -820,54 +820,6 @@ void main() {
           pings: [ping(staleCase, staleCase.graceDays + 0.5)],
         ),
         flaggedFor('did not act on the staleness ping'),
-      );
-    });
-
-    // Step 4 keeps a team member's PR off the queue until someone outside
-    // the team is left waiting on it.
-    test("flags a team member's assigned PR only while an out-of-team "
-        'comment is unanswered', () {
-      final Item item = pr(
-        createdAt: daysAgo(prStaleDays + 10),
-        assignees: 1,
-        association: 'MEMBER',
-        comments: 1,
-      );
-      expect(flagReason(item, [], now), isNull);
-      expect(flagReason(item, [memberComment(prStaleDays + 1)], now), isNull);
-      expect(
-        flagReason(item, [prComment(prStaleDays + 1)], now),
-        flaggedFor('no human activity'),
-      );
-    });
-
-    // Reviews and review comments arrive as contributions too.
-    test("measures a team member's assigned PR from its latest human "
-        'contribution', () {
-      final Item item = pr(
-        createdAt: daysAgo(prStaleDays + 10),
-        assignees: 1,
-        association: 'MEMBER',
-        comments: 1,
-      );
-      expect(flagReason(item, [prComment(prStaleDays)], now), isNull);
-      expect(
-        flagReason(item, [prComment(prStaleDays + 1)], now),
-        flaggedFor('no human activity'),
-      );
-    });
-
-    test("does not let a bot comment reset the clock on a team member's "
-        'assigned PR', () {
-      final Item item = pr(
-        createdAt: daysAgo(prStaleDays + 10),
-        assignees: 1,
-        association: 'MEMBER',
-        comments: 2,
-      );
-      expect(
-        flagReason(item, [prComment(prStaleDays + 1), botComment(0)], now),
-        flaggedFor('no human activity'),
       );
     });
 
@@ -926,14 +878,44 @@ void main() {
       }
     });
 
-    test('flags an unassigned maintainer-authored PR with an unanswered '
-        'out-of-team comment', () {
-      final Item item = pr(
-        createdAt: daysAgo(5),
-        association: 'MEMBER',
-        comments: 1,
-      );
-      expect(flagReason(item, [prComment(1)], now), flaggedFor('no assignee'));
+    // Step 0 runs before every other step, so nothing below flags a team
+    // member's PR.
+    test("never flags a team member's PR, whatever else would flag it", () {
+      const StaleCase assignment = StaleCase.assignedForTriage;
+      for (final association in ['OWNER', 'MEMBER', 'COLLABORATOR']) {
+        Item teamPr({List<String> labels = const [], int assignees = 0}) => pr(
+          createdAt: daysAgo(30),
+          association: association,
+          labels: labels,
+          assignees: assignees,
+        );
+
+        // Regression: an out-of-team comment flagged the PR for having no
+        // assignee.
+        expect(
+          flagReason(teamPr(), [prComment(1)], now),
+          isNull,
+          reason: '$association, unassigned',
+        );
+        expect(
+          flagReason(teamPr(labels: [assignedForTriageLabel]), [], now),
+          isNull,
+          reason: '$association, assigned for triage to nobody',
+        );
+        expect(
+          flagReason(
+            teamPr(labels: [assignedForTriageLabel], assignees: 1),
+            [],
+            now,
+            assignedForTriageSince: daysAgo(
+              assignment.days + assignment.graceDays + 1,
+            ),
+            pings: [ping(assignment, assignment.graceDays + 0.5)],
+          ),
+          isNull,
+          reason: '$association, expired ping',
+        );
+      }
     });
   });
 

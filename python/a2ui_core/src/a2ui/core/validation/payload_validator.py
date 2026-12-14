@@ -53,7 +53,7 @@ class ValidationConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    root_id: str = "root"
+    root_id: str | None = None
     allow_orphan_components: bool = False
     allow_dangling_references: bool = False
     allow_missing_root: bool = False

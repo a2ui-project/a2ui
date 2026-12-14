@@ -158,6 +158,21 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
       });
     });
 
+    it('length accepts array values and rejects numbers', () => {
+      assert.deepStrictEqual(invoke('length', {value: ['A', 'B'], min: 2, max: 3}), {
+        valid: true,
+      });
+      assert.deepStrictEqual(invoke('length', {value: [], min: 2, max: 3}), {
+        valid: false,
+        message: 'Minimum length is 2.',
+      });
+      assert.deepStrictEqual(invoke('length', {value: ['A', 'B', 'C', 'D'], min: 2, max: 3}), {
+        valid: false,
+        message: 'Maximum length is 3.',
+      });
+      assert.throws(() => invoke('length', {value: 42, min: 1}), A2uiExpressionError);
+    });
+
     it('numeric reports which bound was crossed', () => {
       assert.deepStrictEqual(invoke('numeric', {value: 10, min: 5, max: 15}), {valid: true});
       assert.deepStrictEqual(invoke('numeric', {value: 3, min: 5}), {
@@ -297,6 +312,56 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
       // The argument schema rejects NaN, so the guard is only reachable by
       // calling the implementation directly.
       assert.strictEqual(FormatNumberImplementation.execute({value: Number.NaN}, context), '');
+    });
+
+    it('accepts numeric strings on value while keeping decimals and numeric strict', () => {
+      assert.strictEqual(invoke('formatNumber', {value: '1234.5', decimals: 2}), '1,234.50');
+      assert.strictEqual(invoke('formatNumber', {value: 'Infinity', decimals: 2}), '');
+      assert.strictEqual(
+        invoke('formatCurrency', {value: '1234.5', currency: 'USD', decimals: 2}),
+        '$1,234.50',
+      );
+      assert.strictEqual(invoke('pluralize', {value: '1', one: 'item', other: 'items'}), 'item');
+      assert.deepStrictEqual(invoke('numeric', {value: '3', min: 1, max: 10}), {valid: true});
+      assert.strictEqual(
+        (invoke('numeric', {value: 'Infinity', min: 0}) as {valid: boolean}).valid,
+        false,
+      );
+      // Resolved null and undefined on value (from null/unset bindings) reach the function instead
+      // of throwing EXPRESSION_ERROR, while omitting the required value key still throws.
+      assert.strictEqual(
+        (invoke('numeric', {value: null, min: 0}) as {valid: boolean}).valid,
+        false,
+      );
+      assert.strictEqual(
+        (invoke('numeric', {value: undefined, min: 0}) as {valid: boolean}).valid,
+        false,
+      );
+      assert.strictEqual(invoke('formatNumber', {value: null, decimals: 2}), '');
+      assert.strictEqual(invoke('formatNumber', {value: undefined, decimals: 2}), '');
+      assert.strictEqual(invoke('formatCurrency', {value: null, currency: 'USD', decimals: 2}), '');
+      assert.strictEqual(
+        invoke('pluralize', {value: null, zero: 'none', one: 'item', other: 'items'}),
+        'items',
+      );
+      assert.strictEqual(
+        invoke('pluralize', {value: undefined, zero: 'none', one: 'item', other: 'items'}),
+        'items',
+      );
+      assert.throws(() => invoke('numeric', {min: 1}), {name: 'A2uiExpressionError'});
+      // decimals stays strictly DynamicNumber; unknown keys and missing min/max still fail.
+      assert.throws(() => invoke('formatNumber', {value: '1234.5', decimals: '2'}), {
+        name: 'A2uiExpressionError',
+      });
+      assert.throws(() => invoke('numeric', {value: '3'}), {name: 'A2uiExpressionError'});
+      assert.throws(() => invoke('numeric', {value: '3', min: 1, extra: 1}), {
+        name: 'A2uiExpressionError',
+      });
+      // Static fn.schema remains strict (rejects string value on the wire).
+      assert.strictEqual(
+        FormatNumberImplementation.schema.safeParse({value: '1234.5'}).success,
+        false,
+      );
     });
   });
 

@@ -504,6 +504,10 @@ class ContactAgent:
             stream_failed = False
 
             async def token_stream():
+                # In SSE mode, ADK sends a response's text in partial events,
+                # and then the whole text again in a final event. The final
+                # event is skipped, so each character is read once.
+                saw_partial = False
                 async for event in runner.run_async(
                     user_id=self._user_id,
                     session_id=session.id,
@@ -512,6 +516,11 @@ class ContactAgent:
                     ),
                     new_message=current_message,
                 ):
+                    if event.partial:
+                        saw_partial = True
+                    elif saw_partial:
+                        saw_partial = False
+                        continue
                     if event.content and event.content.parts:
                         for p in event.content.parts:
                             if p.text:

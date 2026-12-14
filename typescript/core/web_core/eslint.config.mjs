@@ -35,4 +35,33 @@ export default [
       ],
     },
   },
+  {
+    files: ['src/**/*.ts'],
+    ignores: [
+      'src/universal/a2ui-controller.ts',
+      'src/universal/a2ui-lit-element.ts',
+      'src/universal/render-a2ui-node.ts',
+      'src/universal/basic_catalog/**',
+      '**/*.test.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@a2ui/web_core', '@a2ui/web_core/*'],
+              message:
+                'Use relative imports within @a2ui/web_core instead of self-importing the package.',
+            },
+            {
+              regex: '^(lit|lit-html|lit-element|@lit)(/.*)?$',
+              message:
+                'Keep Lit imports isolated to Lit-backed universal modules so generic @a2ui/web_core and universal/host entry points stay Lit-free.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 ];

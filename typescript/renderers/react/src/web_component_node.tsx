@@ -20,7 +20,7 @@ import {
   isWebComponentImplementation,
   registerUniversalElement,
   type A2uiWebComponentElement,
-} from '@a2ui/web_core/universal';
+} from '@a2ui/web_core/universal/host';
 import {type HostOwner, markReactRendered} from './host_registry';
 
 interface ControllableElement extends Element {

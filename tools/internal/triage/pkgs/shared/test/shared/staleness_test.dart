@@ -88,6 +88,14 @@ void main() {
         ),
         ('draft PR', item(pullRequest: true, draft: true)),
         ("team member's PR", item(pullRequest: true, association: 'MEMBER')),
+        (
+          "team member's PR, assigned for triage",
+          item(
+            pullRequest: true,
+            association: 'MEMBER',
+            labels: [assignedForTriageLabel],
+          ),
+        ),
         ('P2 issue', item(labels: ['P2'])),
         ('issue without priority', item()),
       ]) {

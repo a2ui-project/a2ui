@@ -22,7 +22,7 @@ import {readFileSync} from 'fs';
 import {basename} from 'path';
 
 import {AgentToRendererMessage, InMemoryCatalogProvider} from '../../src/index.js';
-import {CatalogApi} from '../../src/internal/web-core.js';
+import {CatalogApi, compareSemVer, toCanonicalVersion} from '../../src/internal/web-core.js';
 import {LoadedCase} from './loader.js';
 import {conformancePath} from './suite-helpers.js';
 
@@ -74,6 +74,12 @@ export const V1_ONLY_CASES: Readonly<Record<string, string>> = {
     NO_SYSTEM_FUNCTIONS,
   test_decompile_express_system_function_with_catalog_id_is_a_validation_error: NO_SYSTEM_FUNCTIONS,
   test_decompile_express_unknown_system_function_is_a_validation_error: NO_SYSTEM_FUNCTIONS,
+  test_renderer_state_express_index_at_root_rejected: NO_SYSTEM_FUNCTIONS,
+  test_renderer_state_direct_json_index_on_static_child_rejected: NO_SYSTEM_FUNCTIONS,
+  test_renderer_state_shared_template_and_static_child_index_rejected: NO_SYSTEM_FUNCTIONS,
+  test_renderer_state_template_and_nested_static_child_index_accepted_and_orphan_preserved:
+    NO_SYSTEM_FUNCTIONS,
+  test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface: ONE_CATALOG_PER_SURFACE,
   test_compile_express_event_user_message: NO_USER_MESSAGE,
   test_compile_express_event_user_message_binding_with_context: NO_USER_MESSAGE,
   test_decompile_express_event_action_with_user_message: NO_USER_MESSAGE,
@@ -84,8 +90,6 @@ export const V1_ONLY_CASES: Readonly<Record<string, string>> = {
   test_decompile_express_two_surfaces_in_two_catalogs: ONE_CATALOG_PER_SURFACE,
   test_decompile_express_event_action_with_nested_context:
     "A v0.9 DynamicValue holds no map, so a map in an event's context runs as written in v1.0 only.",
-  test_decompile_express_non_identifier_id_before_v1_0_derives_a_variable:
-    'Already written against a v0.9 catalog to test pre-v1.0 component id derivation, so it runs as written without lowering.',
   test_decompile_express_non_identifier_id_from_v1_0_is_a_validation_error:
     'Before v1.0, component ids that are not UAX 31 identifiers are derived into variables rather than rejected.',
   test_compile_express_non_identifier_id_from_v1_0_is_a_validation_error:
@@ -518,6 +522,19 @@ export function liftParts<T>(
   });
 }
 
+/**
+ * Whether the case's catalog already targets a pre-1.0 protocol version, so lowering
+ * does not apply and the case has no `v0.9-lowered` variant.
+ */
+export function targetsPreV1(testCase: LoadedCase): boolean {
+  const catVer =
+    caseCatalogVersion(testCase.args) ??
+    caseCatalogVersion(testCase as unknown as Record<string, unknown>);
+  if (catVer === undefined) return false;
+  const canonical = toCanonicalVersion(catVer);
+  return canonical !== null && compareSemVer(canonical, '1.0.0') < 0;
+}
+
 /** Returns a skip reason if the case cannot run lowered to v0.9, or undefined. */
 export function v09SkipReason(testCase: LoadedCase): string | undefined {
   if (testCase.name in V1_ONLY_CASES) {
@@ -528,10 +545,6 @@ export function v09SkipReason(testCase: LoadedCase): string | undefined {
   }
   const args = testCase.args;
   const catalogSource = args ?? (testCase as unknown as Record<string, unknown>);
-  const catVer = caseCatalogVersion(catalogSource);
-  if (catVer === '0.8' || catVer === 'v0.8' || catVer === '0.9' || catVer === 'v0.9') {
-    return `Case already targets protocol version ${catVer}.`;
-  }
 
   const catalogs = catalogSource['catalogs'];
   const formats: string[] = [];

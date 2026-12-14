@@ -83,6 +83,7 @@ const OUTER_LEADING_FENCE_INLINE_PREFIX_RE = /^(?:`+|\s*`{0,2}|\s*```[a-zA-Z0-9_
 const TRAILING_FENCE_CLOSE_RE = /\s*```[a-zA-Z0-9_-]*[ \t]*\r?\n?$/;
 const IDENT_RE = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 const DATA_ASSIGN_RE = /^\s*\$([a-zA-Z0-9_/]*)\s*=(?!=)/;
+const TRAILING_IDENT_CHAR_RE = /\p{XID_Continue}$/u;
 
 /** Parser interface required by `ExpressResponseStream`. */
 export interface ExpressStreamSource {
@@ -144,6 +145,19 @@ export function scanExpressBlock(content: string): [number | undefined, number] 
   return [closeStart, readableEnd];
 }
 
+function hasPrecedingIdentChar(source: string, i: number): boolean {
+  return i > 0 && TRAILING_IDENT_CHAR_RE.test(source.slice(Math.max(0, i - 2), i));
+}
+
+function isRawStringStart(source: string, i: number, n: number): boolean {
+  return (
+    (source[i] === 'r' || source[i] === 'R') &&
+    i + 1 < n &&
+    source[i + 1] === '"' &&
+    !hasPrecedingIdentChar(source, i)
+  );
+}
+
 function scanExpressBlockFrom(
   content: string,
   startPos: number,
@@ -168,18 +182,14 @@ function scanExpressBlockFrom(
     i += 1;
   }
   const lastChar = n > 0 ? content[n - 1] : '';
-  const resumePos =
-    lastChar === 'r' || lastChar === 'R' || lastChar === '/' || lastChar === '-' ? n - 1 : n;
+  const trailingRawPrefix =
+    (lastChar === 'r' || lastChar === 'R') && !hasPrecedingIdentChar(content, n - 1);
+  const resumePos = trailingRawPrefix || lastChar === '/' || lastChar === '-' ? n - 1 : n;
   return {closeStart: undefined, readableEnd: n, resumePos};
 }
 
 function skipBlockLiteralOrComment(content: string, i: number, n: number): [number, boolean] {
-  if (
-    (content[i] === 'r' || content[i] === 'R') &&
-    i + 1 < n &&
-    content[i + 1] === '"' &&
-    (i === 0 || !/[a-zA-Z0-9_]/.test(content[i - 1]))
-  ) {
+  if (isRawStringStart(content, i, n)) {
     const end = skipStringLiteral(content, i + 1, n, true);
     if (end !== undefined) {
       if (end === n && end - (i + 1) === 2) {
@@ -309,7 +319,7 @@ export function splitCompleteStatements(source: string, isFinal = false): [strin
 }
 
 function stepStringOrComment(source: string, i: number, n: number): [number, boolean] {
-  if ((source[i] === 'r' || source[i] === 'R') && i + 1 < n && source[i + 1] === '"') {
+  if (isRawStringStart(source, i, n)) {
     const end = scanDoubleQuoted(source, i + 1, n, true);
     if (end !== undefined) {
       if (end === n && end - (i + 1) === 2) {
@@ -511,8 +521,7 @@ function tryScanFragmentString(
   n: number,
   st: FragmentScanState,
 ): {nextI: number; unclosed?: UnclosedStringState} | undefined {
-  const isRaw =
-    (fragment[i] === 'r' || fragment[i] === 'R') && i + 1 < n && fragment[i + 1] === '"';
+  const isRaw = isRawStringStart(fragment, i, n);
   if (!isRaw && fragment[i] !== '"') {
     return undefined;
   }

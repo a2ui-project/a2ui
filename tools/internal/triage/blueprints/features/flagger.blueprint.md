@@ -8,7 +8,7 @@ A [triage bot](../core.blueprint.md#contributors) comment, which starts with `**
 
 The flagger uses the following rules to decide if a PR or issue should get **the label `status: needs-triage`**:
 
-0. Is the item **a draft PR**?
+0. Is the item **a draft PR** or **a team member's PR**?
 
    - If yes: **NO LABEL**. A draft PR is still in its author's hands, so it is not triage work until the author marks it ready for review.
    - If no: continue processing.
@@ -18,19 +18,19 @@ The flagger uses the following rules to decide if a PR or issue should get **the
    - If yes: **NO LABEL**.
    - If no: continue processing.
 
-2. Is the item [stale](triage_bot/staleness_ping.blueprint.md#stale-items), and either has an [expired staleness ping](triage_bot/staleness_ping.blueprint.md#staleness-pings), or is [overdue](triage_bot/staleness_ping.blueprint.md#staleness-pings) with no current ping? The staleness pinger asked its assignees to act and the grace period passed, or nobody pinged them while they could.
+2. Is the item [stale](triage_bot/staleness_ping.blueprint.md#stale-items), and either has an [expired staleness ping](triage_bot/staleness_ping.blueprint.md#staleness-pings), or is [overdue](triage_bot/staleness_ping.blueprint.md#staleness-pings) with no current ping?
 
-   - If yes: **LABEL**, whoever opened the item, since a ping says that the item goes back to triage. Stale items get pings only while someone runs the [triage bot](../../../../../.agents/skills/a2ui-triage-bot/SKILL.md), so an overdue item, such as a stale `P0`, goes back without a ping in weeks when nobody runs it.
+   - If yes: **LABEL**.
    - If no: continue processing.
 
 3. Does the item have `status: assigned-for-triage`?
 
    - If yes:
      - **LABEL** when it has no assignee.
-     - **NO LABEL** otherwise. An assignment that stays open too long is flagged by step 2.
+     - **NO LABEL** otherwise.
    - If no: continue processing.
 
-4. Was the item opened by a team member, with no unanswered contribution from an out-of-team contributor? A contribution (a comment, a PR review or a review comment) is unanswered while it is the latest human contribution, so a reply or review from a team member answers it.
+4. Is it issue opened by a team member, with no unanswered contribution from an out-of-team comment?
 
    - If yes: **NO LABEL**.
    - If no: continue processing.
@@ -39,7 +39,7 @@ The flagger uses the following rules to decide if a PR or issue should get **the
 
    - If yes, is it assigned?
      - If assigned:
-       - **LABEL** when it has no priority label (`P0`–`P3`). A stale `P0` or `P1` issue is flagged by step 2.
+       - **LABEL** when it has no priority label (`P0`–`P3`).
        - **NO LABEL** otherwise.
      - If not assigned:
        - **LABEL** when one of the following is true:
@@ -53,14 +53,10 @@ The flagger uses the following rules to decide if a PR or issue should get **the
 6. Is the item **a PR**?
 
    - If yes:
-     - **LABEL** when one of the following is true:
-       - It has no assignee.
-       - It was opened by a team member, has an assignee, and has been stale for more than 7 days. A stale PR from an out-of-team contributor is flagged by step 2.
+     - **LABEL** when it has no assignee.
      - **NO LABEL** otherwise.
 
 The opening post does not count as a comment.
-
-In step 6, staleness is calculated from the last human contribution (a comment, a PR review or review comment, or the item's creation) rather than `updated_at` to avoid bot edits resetting the timer. Pushing commits to a PR does not count as a contribution.
 
 If an item's comments, reviews or label history fail to load, the flagger leaves the item's labels as they are, and a later run judges it: the rules, applied to part of the history, could flag or unflag it wrongly.
 

@@ -64,8 +64,12 @@ final class AnalysisPayload {
     final List<Map<String, Object?>> components = [
       for (final AgentToRendererMessage message in messages)
         ...switch (message) {
-          CreateSurfaceMessage(:final components?) => components,
-          UpdateComponentsMessage(:final components) => components,
+          CreateSurfaceMessage(:final List<Map<String, Object?>> components?) =>
+            components,
+          UpdateComponentsMessage(
+            :final List<Map<String, Object?>> components,
+          ) =>
+            components,
           _ => const <Map<String, Object?>>[],
         },
     ];

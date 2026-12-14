@@ -56,9 +56,9 @@ CATALOG = Catalog.from_json(
                 "allowedParents": ["Strict", "Box", "Surface"],
             },
             "Header": {"type": "object", "allowedParents": ["Box"]},
-            # A type with no reference fields, whose children are guessed from
-            # its properties (the legacy v0.8 heuristic): `note` names a child
-            # when it names a component the surface holds.
+            # A type with no reference fields, whose children are read from its
+            # properties (the legacy v0.8 heuristic). `note` is a plain string,
+            # which is not a child even when it names a component.
             "Leaf": {
                 "type": "object",
                 "properties": {"note": {"type": "string"}},
@@ -489,14 +489,20 @@ def test_v08_matches_whole_surface_check(seed: int) -> None:
         assert _components(incremental) == _components(whole), (seed, step)
 
 
-# A v0.8 `Text` has no reference fields, so its references are guessed: a
-# string property naming a component the surface holds is one. Here `a`'s
-# `usageHint` names `h1` once the surface holds a component with that id.
+# v0.8 catalogs declare no reference fields, so references are read by property
+# name. `a` is a `Card` whose `child` names `h1`, so it refers to `h1` before
+# and after the surface holds a component with that id.
 V08_ROOT = {
     "id": "root",
     "component": {"Column": {"children": {"explicitList": ["a"]}}},
 }
 V08_A = {
+    "id": "a",
+    "component": {"Card": {"child": "h1"}},
+}
+# A plain string that names a component is not a reference: `usageHint` is an
+# enum whose value `h1` is also the id of a component.
+V08_A_HINT = {
     "id": "a",
     "component": {"Text": {"text": {"literalString": "A"}, "usageHint": "h1"}},
 }
@@ -528,14 +534,14 @@ def _v08_message(components: list[dict[str, Any]]) -> dict[str, Any]:
     return {"surfaceUpdate": {"surfaceId": "s1", "components": components}}
 
 
-def test_v08_guessed_reference_closes_cycle_under_strict_config() -> None:
+def test_v08_reference_closes_cycle_under_strict_config() -> None:
     processor = _v08_processor(STRICT_VALIDATION)
     with pytest.raises(A2uiRecursionError):
         processor.process_messages([_v08_message([V08_ROOT, V08_A, V08_H1_COLUMN])])
 
 
 @pytest.mark.parametrize("config_name", sorted(CONFIGS))
-def test_v08_guessed_reference_closes_cycle_under_deferred_config(
+def test_v08_reference_closes_cycle_under_deferred_config(
     config_name: str,
 ) -> None:
     processor = _v08_processor(CONFIGS[config_name])
@@ -545,29 +551,54 @@ def test_v08_guessed_reference_closes_cycle_under_deferred_config(
     assert "h1" not in processor.model.get_surface("s1").components_model
 
 
-def test_v08_guessed_reference_makes_component_reachable_under_strict_config() -> None:
+def test_v08_reference_makes_component_reachable_under_strict_config() -> None:
     processor = _v08_processor(STRICT_VALIDATION)
     processor.process_messages([_v08_message([V08_ROOT, V08_A, V08_H1_TEXT])])
     assert "h1" in processor.model.get_surface("s1").components_model
 
 
+def test_v08_plain_string_naming_a_component_is_not_a_reference() -> None:
+    processor = _v08_processor(STRICT_VALIDATION)
+    with pytest.raises(A2uiError, match="h1"):
+        processor.process_messages([_v08_message([V08_ROOT, V08_A_HINT, V08_H1_TEXT])])
+    assert "h1" not in processor.model.get_surface("s1").components_model
+
+
+def test_v08_plain_string_naming_an_ancestor_does_not_close_cycle() -> None:
+    processor = _v08_processor(STRICT_VALIDATION)
+    root = {
+        "id": "root",
+        "component": {"Column": {"children": {"explicitList": ["h1"]}}},
+    }
+    h1 = {
+        "id": "h1",
+        "component": {"Column": {"children": {"explicitList": ["a"]}}},
+    }
+    processor.process_messages([_v08_message([root, h1, V08_A_HINT])])
+    assert "a" in processor.model.get_surface("s1").components_model
+
+
 @pytest.mark.parametrize("config_name", sorted(CONFIGS))
+@pytest.mark.parametrize("a", [V08_A, V08_A_HINT], ids=["card", "usage_hint"])
 @pytest.mark.parametrize("h1", [V08_H1_COLUMN, V08_H1_TEXT], ids=["column", "text"])
 @pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
-def test_v08_guessed_reference_matches_whole_surface_check(
-    config_name: str, h1: dict[str, Any], order: tuple[int, ...]
+def test_v08_reference_matches_whole_surface_check(
+    config_name: str,
+    a: dict[str, Any],
+    h1: dict[str, Any],
+    order: tuple[int, ...],
 ) -> None:
-    """The incremental check reads the guessed references a whole check reads.
+    """The incremental check reads the v0.8 references a whole check reads.
 
-    The components arrive one per message in every order, so the reference
-    is guessed both before and after the component it names arrives.
+    The components arrive one per message in every order, so a reference is
+    read both before and after the component it names arrives.
     """
     config = CONFIGS[config_name]
     incremental = _v08_processor(config)
     whole = _v08_processor(config)
     model = whole.model.get_surface("s1").components_model
     model.components_update_applied = lambda _: None  # type: ignore[method-assign]
-    components = [V08_ROOT, V08_A, h1]
+    components = [V08_ROOT, a, h1]
     for index in order:
         message = _v08_message([components[index]])
         expected = _outcome(whole, message)

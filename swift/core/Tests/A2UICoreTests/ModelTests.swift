@@ -229,6 +229,27 @@ struct NodeTests {
     #expect(missingNode.string(for: "text") == nil)
   }
 
+  @Test func stringAccessorWritesNumbersLikeJavaScript() {
+    let node = Node(
+      id: "n1",
+      type: "text",
+      properties: [
+        "double": 3.0,
+        "small": 0.00001,
+        "json": JSONValue.number(1e20),
+        "jsonInteger": JSONValue.integer(42),
+        "binding": DataBinding<JSONValue>(identity: .path("/n"), value: .number(1e-7)),
+        "array": JSONValue.array([.number(1)]),
+      ]
+    )
+    #expect(node.string(for: "double") == "3")
+    #expect(node.string(for: "small") == "0.00001")
+    #expect(node.string(for: "json") == "100000000000000000000")
+    #expect(node.string(for: "jsonInteger") == "42")
+    #expect(node.string(for: "binding") == "1e-7")
+    #expect(node.string(for: "array") == nil)
+  }
+
   @Test func doubleAccessorUnwrapsLiteralAndBinding() {
     let doubleNode = Node(id: "n1", type: "slider", properties: ["max": 100.5])
     #expect(doubleNode.double(for: "max") == 100.5)

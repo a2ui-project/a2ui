@@ -21,6 +21,7 @@ import 'schema_helper.dart';
 final RegExp _xidContinueChar = RegExp(r'^\p{XID_Continue}$', unicode: true);
 final RegExp _pathText = RegExp(r'^[a-zA-Z0-9_/]*$');
 final RegExp _pathSegment = RegExp(r'^[a-zA-Z0-9_]+$');
+final RegExp _tripleQuoteEscape = RegExp(r'"(?="|$)');
 
 /// Words the lexer reads as something other than an identifier.
 const Set<String> _keywords = {'_', 'null', 'true', 'false'};
@@ -905,24 +906,25 @@ String _double(double value) {
   return '$value';
 }
 
-/// A string literal: raw when that keeps backslashes single, and escaped
-/// otherwise.
+/// A string literal: raw triple-quoted across lines, raw on one line when that
+/// keeps backslashes single, and escaped otherwise.
 String _string(String value) {
-  final bool hasBackslash = value.contains(r'\');
-  if (hasBackslash && !value.contains(RegExp('["\n\r]'))) return 'r"$value"';
-  // Across lines a raw string is triple-quoted, and ends at the first `"""`.
-  if (hasBackslash &&
-      value.contains('\n') &&
-      !value.contains('\r') &&
-      !value.contains('"""') &&
-      !value.endsWith('"')) {
-    return 'r"""$value"""';
+  // A raw string ends at the first `"""`, so a multi-line value that contains
+  // one or ends in `"` is escaped instead: every `"` that starts a `""` pair
+  // or ends the value is written `\"`.
+  if (value.contains('\n') || value.contains('\r')) {
+    if (!value.contains('"""') && !value.endsWith('"')) {
+      return 'r"""$value"""';
+    }
+    final String escaped = value
+        .replaceAll(r'\', r'\\')
+        .replaceAll(_tripleQuoteEscape, r'\"');
+    return '"""$escaped"""';
   }
+  if (value.contains(r'\') && !value.contains('"')) return 'r"$value"';
   final String escaped = value
       .replaceAll(r'\', r'\\')
       .replaceAll('"', r'\"')
-      .replaceAll('\n', r'\n')
-      .replaceAll('\r', r'\r')
       .replaceAll('\t', r'\t');
   return '"$escaped"';
 }

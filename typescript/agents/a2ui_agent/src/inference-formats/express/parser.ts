@@ -85,6 +85,7 @@ export class ExpressParser extends Parser {
       EXPRESS_PAYLOAD_START_RE,
       false,
       [['/*', '*/']],
+      new Set(['r', 'R']),
     );
     this.decompiler = new ExpressDecompiler(this.catalogs, this.version);
   }

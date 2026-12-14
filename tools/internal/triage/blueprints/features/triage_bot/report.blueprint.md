@@ -14,7 +14,7 @@ Changes are net: adding a label and removing it in the period cancel out, and so
 
 The script finds the items through GitHub search, which requires a query to name the kind of item, so it searches issues and PRs apart. It searches for the items updated from the start of the period until now, not until the end of the period: an item that the person triaged in the period and that someone updated after it would be missed otherwise.
 
-The report starts with the period and the numbers: how many items the person triaged, how many of them were issues and PRs, how many items they sent to the team by adding `status: needs-team-input`, and, as "Remaining", how many open items still need triage.
+The report starts with the period and the numbers: how many items the person triaged, how many of them were issues and PRs, how many items they set `status: needs-team-input` on, and, as "Remaining", how many open items still need triage.
 
 The **Assigned for triage:** section follows: every open item with `status: assigned-for-triage`, except draft PRs, grouped by assignee, so that the team sees who still has triage to finish. Each group starts with the assignee's login after `@`, as in **@octocat**. The groups are in the order of the logins, and the items in each group in the order of their numbers. An item with several assignees is in the group of each, and items with no assignee are last, under **Nobody**. Each item has its URL and title. When no open item is assigned for triage, the section is the line "Assigned for triage: none".
 
@@ -26,7 +26,7 @@ The chat space does not render Markdown, so the report is plain text, and the tr
 Triage report for octocat, 2026-11-05 to 2026-11-11
 
 Triaged 4 items: 3 issues and 1 PR.
-Sent 1 issue to the team.
+Set "status: needs-team-input" on 1 issue.
 Remaining: 4.
 
 Assigned for triage:

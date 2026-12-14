@@ -18,12 +18,14 @@ import {A2uiCatalogError} from '../../errors.js';
 import {
   AgentToRendererMessage,
   CatalogApi,
+  isAtLeastVersion,
   normalizeVersionString,
 } from '../../internal/web-core.js';
 import {
   A2UI_SCHEMA_BLOCK_END,
   A2UI_SCHEMA_BLOCK_START,
   DEFAULT_WORKFLOW_RULES,
+  V1_0_COMPONENT_ID_RULE,
 } from '../../parser/constants.js';
 import {PromptGenerator} from '../../prompt/generator.js';
 import {
@@ -105,7 +107,10 @@ export class DirectJsonPromptGenerator extends PromptGenerator {
       sections.push(`### Common Types Schema:\n${JSON.stringify(commonTypesSchema)}`);
     }
 
-    return `${DEFAULT_WORKFLOW_RULES}\n\n${schemaBlock(sections)}`;
+    const rules = isAtLeastVersion(version, '1.0')
+      ? `${DEFAULT_WORKFLOW_RULES}${V1_0_COMPONENT_ID_RULE}\n`
+      : DEFAULT_WORKFLOW_RULES;
+    return `${rules}\n\n${schemaBlock(sections)}`;
   }
 
   /** A schema block holding one catalog's serialized JSON document (`catalog.toJson()`). */

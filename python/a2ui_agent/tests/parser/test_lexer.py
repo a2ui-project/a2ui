@@ -151,6 +151,35 @@ class TestBlockLexer(unittest.TestCase):
         with self.assertRaises(ValueError):
             BlockLexer(block_comments=[("/*", "")])
 
+    def test_lexer_raw_string_ending_in_backslash(self):
+        """Verify raw strings do not let a trailing backslash escape the closing quote."""
+        lexer = BlockLexer(string_delimiters={'"'}, raw_string_prefixes={"r", "R"})
+        content = '<a2ui>\na = r"""line\nC:\\"""\nb = R"D:\\"\n</a2ui>\nAfter'
+        parts = lexer.tokenize(content)
+
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(parts[0].part.a2ui_raw, 'a = r"""line\nC:\\"""\nb = R"D:\\"')
+        self.assertTrue(parts[0].is_final)
+        self.assertEqual(parts[1].part.text, "After")
+
+    def test_lexer_raw_prefix_requires_identifier_boundary(self):
+        """Verify an `r` at the end of an identifier does not open a raw string."""
+        lexer = BlockLexer(string_delimiters={'"'}, raw_string_prefixes={"r", "R"})
+        content = '<a2ui>\nbar"escaped \\"</a2ui>\\""\n</a2ui>\nAfter'
+        parts = lexer.tokenize(content)
+
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(parts[0].part.a2ui_raw, 'bar"escaped \\"</a2ui>\\""')
+        self.assertTrue(parts[0].is_final)
+        self.assertEqual(parts[1].part.text, "After")
+
+    def test_lexer_rejects_non_single_char_raw_string_prefixes(self):
+        """Verify empty or multi-character raw string prefixes are rejected."""
+        with self.assertRaises(ValueError):
+            BlockLexer(raw_string_prefixes={""})
+        with self.assertRaises(ValueError):
+            BlockLexer(raw_string_prefixes={"rb"})
+
 
 if __name__ == "__main__":
     unittest.main()
