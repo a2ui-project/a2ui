@@ -1434,6 +1434,25 @@ def test_v10_from_json_rejects_invalid_root_metadata() -> None:
             "metadata": {"displayName": "Disallowed"},
             "components": {},
         })
+    with pytest.raises(A2uiCatalogError):
+        Catalog.from_json({
+            "catalogId": "https://example.com/null-root-meta",
+            "protocolVersion": "1.0",
+            "metadata": None,
+            "components": {},
+        })
+    with pytest.raises(A2uiCatalogError):
+        Catalog.from_json({
+            "catalogId": "https://example.com/null-comp-meta",
+            "protocolVersion": "1.0",
+            "components": {
+                "Text": {
+                    "type": "object",
+                    "metadata": None,
+                    "properties": {"component": {"const": "Text"}},
+                }
+            },
+        })
 
 
 def test_catalog_metadata_returns_defensive_copy_and_propagates_on_derive() -> None:

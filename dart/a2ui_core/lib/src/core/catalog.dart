@@ -570,15 +570,17 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   /// function name starts with `@`, which the protocol reserves for its own
   /// functions, when a function declares [A2uiReturnType.validationResult]
   /// on a catalog whose effective protocol version is below 1.0 (an omitted
-  /// [protocolVersion] is pre-v1.0), or when an [AgentFunction]'s local
+  /// [protocolVersion] is pre-v1.0), when an [AgentFunction]'s local
   /// `$defs` defines a name differently from [definitions] or from another
-  /// agent function's local `$defs`. Identical definitions are accepted.
+  /// agent function's local `$defs` (identical definitions are accepted), or
+  /// when [metadata] is invalid for a v1.0 or later catalog.
   ///
   /// [toJson] writes [protocolVersion] as the document's `protocolVersion`
   /// unless [declaresProtocolVersion] is false, as for a catalog published
   /// before the field existed. [definitions] are the shared `$defs` the
-  /// component and function schemas reference, and [schemaDialect] is the
-  /// document's `$schema`.
+  /// component and function schemas reference, [schemaDialect] is the
+  /// document's `$schema`, and [metadata] is the optional catalog-root
+  /// metadata envelope (`{ 'extensions': ... }`, v1.0+).
   Catalog({
     required String id,
     required List<C> components,
@@ -592,6 +594,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     String? instructions,
     String? schemaDialect = jsonSchemaDialect,
     Map<String, Object?> definitions = const {},
+    Map<String, Object?>? metadata,
   }) : this._(
          id: id,
          components: components,
@@ -607,9 +610,25 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
              : null,
          instructions: instructions,
          definitions: definitions,
-         otherFields: const {},
+         otherFields: _constructorOtherFields(id, protocolVersion, metadata),
          layout: const _DocumentLayout(),
        );
+
+  static Map<String, Object?> _constructorOtherFields(
+    String catalogId,
+    A2uiProtocolVersion? protocolVersion,
+    Map<String, Object?>? metadata,
+  ) {
+    if (metadata == null) return const {};
+    if (protocolVersion?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false) {
+      try {
+        validateMetadata(metadata);
+      } on A2uiValidationError catch (e) {
+        throw A2uiCatalogError(e.message, catalogId: catalogId);
+      }
+    }
+    return {'metadata': metadata};
+  }
 
   Catalog._({
     required this.id,
@@ -1012,11 +1031,14 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       _checkExternalRefs(json, rawId);
     }
 
+    final bool isAtLeastV1 =
+        version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false;
+
     // Expanding the local references checks that each names something, and
     // lets the identifier check see names reached through them. The
     // expanded copy is not kept: the model holds the schemas as written.
     final inlined = inlineLocalRefs(json, json)! as Map<String, Object?>;
-    if (version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false) {
+    if (isAtLeastV1) {
       _checkIdentifiers(inlined, rawId);
     }
 
@@ -1036,9 +1058,10 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       rawId,
       allowedComponents,
       defs,
+      isAtLeastV1: isAtLeastV1,
     );
     final Object? rawFunctions = json['functions'];
-    if (version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false) {
+    if (isAtLeastV1) {
       // Before `$defs.anyFunction` filters the functions, as Python and
       // TypeScript do, so a left-out function cannot hide an invalid pair.
       _checkAllUserActivationCallers(rawFunctions, rawId);
@@ -1049,11 +1072,15 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       allowedFunctions,
     );
 
-    final bool isAtLeastV1 =
-        version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false;
     final Object? topLevelTheme = json['theme'];
-    final Object? rawRootMetadata = json['metadata'];
-    if (isAtLeastV1 && rawRootMetadata != null) {
+    if (isAtLeastV1 && json.containsKey('metadata')) {
+      final Object? rawRootMetadata = json['metadata'];
+      if (rawRootMetadata == null) {
+        throw A2uiCatalogError(
+          'Invalid metadata: expected a JSON object.',
+          catalogId: rawId,
+        );
+      }
       try {
         validateMetadata(rawRootMetadata);
       } on A2uiValidationError catch (e) {
@@ -1373,9 +1400,10 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   static List<ComponentApi> _parseComponents(
     Object? raw,
     String catalogId,
-    Set<String>? allowed, [
-    Map<String, Object?> defs = const {},
-  ]) {
+    Set<String>? allowed,
+    Map<String, Object?> defs, {
+    bool isAtLeastV1 = false,
+  }) {
     if (raw == null) return const [];
     if (raw is! Map) {
       throw A2uiCatalogError(
@@ -1404,11 +1432,20 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       final Object? parents = compVal['allowedParents'];
       final Object? children = compVal['allowedChildren'];
       final Object? rawMetadata = compVal['metadata'];
-      if (rawMetadata != null) {
-        try {
-          validateMetadata(rawMetadata);
-        } on A2uiValidationError catch (e) {
-          throw A2uiCatalogError(e.message, catalogId: catalogId);
+      if (compVal.containsKey('metadata')) {
+        if (rawMetadata == null) {
+          if (isAtLeastV1) {
+            throw A2uiCatalogError(
+              'Invalid metadata: expected a JSON object.',
+              catalogId: catalogId,
+            );
+          }
+        } else {
+          try {
+            validateMetadata(rawMetadata);
+          } on A2uiValidationError catch (e) {
+            throw A2uiCatalogError(e.message, catalogId: catalogId);
+          }
         }
       }
       final rawSchema = <String, Object?>{

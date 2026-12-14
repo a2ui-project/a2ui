@@ -1883,6 +1883,31 @@ describe('v1.0 catalog metadata and theme omission', () => {
         }),
       A2uiCatalogError,
     );
+    assert.throws(
+      () =>
+        Catalog.fromJson({
+          catalogId: 'https://example.com/null-root-meta',
+          protocolVersion: '1.0',
+          metadata: null,
+          components: {},
+        }),
+      A2uiCatalogError,
+    );
+    assert.throws(
+      () =>
+        Catalog.fromJson({
+          catalogId: 'https://example.com/null-comp-meta',
+          protocolVersion: '1.0',
+          components: {
+            Text: {
+              type: 'object',
+              metadata: null,
+              properties: {component: {const: 'Text'}},
+            },
+          },
+        }),
+      A2uiCatalogError,
+    );
   });
 
   it('exposes frozen Catalog.metadata on CatalogInterface and guards non-object values', () => {

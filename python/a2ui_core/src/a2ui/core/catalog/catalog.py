@@ -3312,7 +3312,12 @@ class Catalog(Generic[TComponent, TFunction]):
                         )
 
             comp_metadata = schema.get("metadata")
-            if validate_identifiers and comp_metadata is not None:
+            if validate_identifiers and "metadata" in schema:
+                if comp_metadata is None:
+                    raise A2uiCatalogError(
+                        f"Expected component '{name}' metadata to be a dictionary, got"
+                        " NoneType."
+                    )
                 try:
                     validate_metadata(
                         comp_metadata,
@@ -3409,8 +3414,13 @@ class Catalog(Generic[TComponent, TFunction]):
                 )
 
         # Validate catalog-root metadata on v1.0+ documents.
-        raw_root_metadata = document.get("metadata")
-        if validate_identifiers and raw_root_metadata is not None:
+        if validate_identifiers and "metadata" in document:
+            raw_root_metadata = document["metadata"]
+            if raw_root_metadata is None:
+                raise A2uiCatalogError(
+                    f"Expected catalog '{catalog_id}' metadata to be a dictionary, got"
+                    " NoneType."
+                )
             try:
                 validate_metadata(
                     raw_root_metadata,

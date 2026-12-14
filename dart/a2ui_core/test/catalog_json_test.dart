@@ -2640,6 +2640,71 @@ void main() {
           }),
           throwsA(isA<A2uiCatalogError>()),
         );
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/null-root-meta',
+            'protocolVersion': '1.0',
+            'metadata': null,
+            'components': <String, Object?>{},
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/null-comp-meta',
+            'protocolVersion': '1.0',
+            'components': {
+              'Text': {
+                'type': 'object',
+                'metadata': null,
+                'properties': {
+                  'component': {'const': 'Text'},
+                },
+              },
+            },
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+      },
+    );
+
+    test(
+      'accepts and validates metadata in the public Catalog constructor',
+      () {
+        final Map<String, Object?> inputMeta = {
+          'extensions': {
+            'com_acme_vendor': {'tier': 'gold'},
+          },
+        };
+        final Catalog<ComponentApi, FunctionApi> catalog = Catalog(
+          id: 'https://example.com/ctor-meta',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: const [],
+          metadata: inputMeta,
+        );
+        expect(catalog.metadata, equals(inputMeta));
+        expect(
+          () => (catalog.metadata!['extensions']! as Map)['injected'] = true,
+          throwsUnsupportedError,
+        );
+        expect(catalog.toJson()['metadata'], equals(inputMeta));
+        expect(catalog.copyWith().metadata, equals(inputMeta));
+        expect(
+          catalog.derive(catalogId: 'https://example.com/derived').metadata,
+          equals(inputMeta),
+        );
+
+        expect(
+          () => Catalog<ComponentApi, FunctionApi>(
+            id: 'https://example.com/ctor-bad-meta',
+            protocolVersion: A2uiProtocolVersion.v1_0,
+            components: const [],
+            metadata: const {
+              'extensions': {'x-invalid': true},
+            },
+          ),
+          throwsA(isA<A2uiCatalogError>()),
+        );
       },
     );
 
