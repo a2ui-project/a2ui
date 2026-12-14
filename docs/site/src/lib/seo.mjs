@@ -48,6 +48,13 @@ export function buildRobotsTxt({site = DEFAULT_SITE_ORIGIN, base = ''} = {}) {
   }
   const sitemapHref = new URL('/sitemap-index.xml', site || DEFAULT_SITE_ORIGIN).href;
   return [
+    'User-agent: Googlebot',
+    'Allow: /',
+    'Disallow: /pr-preview/',
+    'Disallow: /*.md$',
+    'Disallow: /llms-full.txt',
+    'Disallow: /specification/*.json$',
+    '',
     'User-agent: *',
     'Allow: /',
     'Disallow: /pr-preview/',
@@ -55,4 +62,94 @@ export function buildRobotsTxt({site = DEFAULT_SITE_ORIGIN, base = ''} = {}) {
     `Sitemap: ${sitemapHref}`,
     '',
   ].join('\n');
+}
+
+const SECTION_BREADCRUMB_LABELS = {
+  quickstart: 'Quickstart',
+  concepts: 'Concepts',
+  guides: 'Guides',
+  ecosystem: 'Ecosystem',
+  specification: 'Specifications',
+  'v1.0': 'v1.0',
+  'v0.9.1': 'v0.9.1',
+};
+
+/**
+ * Builds `TechArticle` and `BreadcrumbList` JSON-LD payloads for a Starlight doc page.
+ *
+ * @param {{
+ *   title: string,
+ *   description?: string,
+ *   url: string,
+ *   imageUrl: string,
+ *   siteOrigin?: string | URL,
+ * }} options
+ * @returns {{techArticle: Record<string, unknown>, breadcrumbList: Record<string, unknown>}}
+ */
+export function buildDocJsonLd({
+  title,
+  description,
+  url,
+  imageUrl,
+  siteOrigin = DEFAULT_SITE_ORIGIN,
+}) {
+  const originUrl = new URL('/', siteOrigin).href;
+  const pageUrl = new URL(url, originUrl);
+  const segments = pageUrl.pathname.split('/').filter(Boolean);
+
+  const breadcrumbItems = [
+    {
+      '@type': 'ListItem',
+      position: 1,
+      name: SITE_NAME,
+      item: originUrl,
+    },
+  ];
+
+  // Add intermediate section segments (all segments except the leaf page itself).
+  for (let i = 0; i < segments.length - 1; i++) {
+    const seg = segments[i];
+    const prefixPath = `/${segments.slice(0, i + 1).join('/')}/`;
+    const label =
+      SECTION_BREADCRUMB_LABELS[seg] ||
+      seg
+        .split('-')
+        .map(part => (part ? part[0].toUpperCase() + part.slice(1) : part))
+        .join(' ');
+    breadcrumbItems.push({
+      '@type': 'ListItem',
+      position: breadcrumbItems.length + 1,
+      name: label,
+      item: new URL(prefixPath, originUrl).href,
+    });
+  }
+
+  breadcrumbItems.push({
+    '@type': 'ListItem',
+    position: breadcrumbItems.length + 1,
+    name: title,
+    item: pageUrl.href,
+  });
+
+  const techArticle = {
+    '@context': 'https://schema.org',
+    '@type': 'TechArticle',
+    headline: title,
+    ...(description ? {description} : {}),
+    url: pageUrl.href,
+    image: imageUrl,
+    publisher: {
+      '@type': 'Organization',
+      name: SITE_NAME,
+      url: originUrl,
+    },
+  };
+
+  const breadcrumbList = {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: breadcrumbItems,
+  };
+
+  return {techArticle, breadcrumbList};
 }

@@ -24,11 +24,13 @@ import {fileURLToPath} from 'node:url';
 import {
   buildPreviewRedirectStubHtml,
   extractMetaRefreshTarget,
+  injectSitemapLastmod,
   isMetaRefreshHtml,
   runPostbuildSeo,
   sanitizeRedirectStubHtml,
 } from '../scripts/postbuild-seo.mjs';
 import {
+  buildDocJsonLd,
   buildRobotsTxt,
   DEFAULT_OG_IMAGE_PATH,
   GOOGLE_FONTS_URL,
@@ -57,6 +59,13 @@ test('buildRobotsTxt emits root allow/disallow/sitemap directives and blocks sub
   assert.equal(
     buildRobotsTxt(),
     [
+      'User-agent: Googlebot',
+      'Allow: /',
+      'Disallow: /pr-preview/',
+      'Disallow: /*.md$',
+      'Disallow: /llms-full.txt',
+      'Disallow: /specification/*.json$',
+      '',
       'User-agent: *',
       'Allow: /',
       'Disallow: /pr-preview/',
@@ -68,6 +77,13 @@ test('buildRobotsTxt emits root allow/disallow/sitemap directives and blocks sub
   assert.equal(
     buildRobotsTxt({site: 'https://docs.example.com', base: '/'}),
     [
+      'User-agent: Googlebot',
+      'Allow: /',
+      'Disallow: /pr-preview/',
+      'Disallow: /*.md$',
+      'Disallow: /llms-full.txt',
+      'Disallow: /specification/*.json$',
+      '',
       'User-agent: *',
       'Allow: /',
       'Disallow: /pr-preview/',
@@ -80,7 +96,49 @@ test('buildRobotsTxt emits root allow/disallow/sitemap directives and blocks sub
   assert.equal(buildRobotsTxt({base: '/pr-preview/pr-999/'}), 'User-agent: *\nDisallow: /\n');
 });
 
-test('sanitizeRedirectStubHtml strips #fragments from canonicals on root builds and drops canonicals on ASTRO_BASE builds', () => {
+test('buildDocJsonLd emits TechArticle and BreadcrumbList payloads for Starlight docs', () => {
+  const {techArticle, breadcrumbList} = buildDocJsonLd({
+    title: 'JSON Schemas',
+    description: 'v1.0 JSON schemas',
+    url: 'https://a2ui.org/specification/v1.0/schemas/',
+    imageUrl: 'https://a2ui.org/assets/a2ui_gallery_examples.png',
+  });
+  assert.equal(techArticle['@type'], 'TechArticle');
+  assert.equal(techArticle.headline, 'JSON Schemas');
+  assert.equal(techArticle.url, 'https://a2ui.org/specification/v1.0/schemas/');
+  assert.equal(breadcrumbList['@type'], 'BreadcrumbList');
+  assert.deepEqual(breadcrumbList.itemListElement, [
+    {'@type': 'ListItem', position: 1, name: 'A2UI', item: 'https://a2ui.org/'},
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: 'Specifications',
+      item: 'https://a2ui.org/specification/',
+    },
+    {'@type': 'ListItem', position: 3, name: 'v1.0', item: 'https://a2ui.org/specification/v1.0/'},
+    {
+      '@type': 'ListItem',
+      position: 4,
+      name: 'JSON Schemas',
+      item: 'https://a2ui.org/specification/v1.0/schemas/',
+    },
+  ]);
+});
+
+test('injectSitemapLastmod adds and replaces <lastmod> entries for matching URLs', () => {
+  const sitemapXml =
+    '<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>https://a2ui.org/</loc></url><url><loc>https://a2ui.org/quickstart/</loc></url></urlset>';
+  const {xml, updatedCount} = injectSitemapLastmod(sitemapXml, {
+    'https://a2ui.org/': '2026-12-10T00:00:00Z',
+  });
+  assert.equal(updatedCount, 1);
+  assert.ok(
+    xml.includes('<url><loc>https://a2ui.org/</loc><lastmod>2026-12-10T00:00:00Z</lastmod></url>'),
+  );
+  assert.ok(xml.includes('<url><loc>https://a2ui.org/quickstart/</loc></url>'));
+});
+
+test('sanitizeRedirectStubHtml strips noindex and #fragments on root builds and drops canonicals on ASTRO_BASE builds', () => {
   assert.equal(
     stripHashFromUrl('https://a2ui.org/concepts/sdks/#agent-sdk'),
     'https://a2ui.org/concepts/sdks/',
@@ -97,6 +155,7 @@ test('sanitizeRedirectStubHtml strips #fragments from canonicals on root builds 
   ].join('');
 
   const rootSanitized = sanitizeRedirectStubHtml(astroRedirect);
+  assert.doesNotMatch(rootSanitized, /<meta\b[^>]*\bname=["']?robots/i);
   assert.match(
     rootSanitized,
     /<link rel="canonical" href="https:\/\/a2ui\.org\/concepts\/sdks\/">/,
@@ -112,11 +171,12 @@ test('sanitizeRedirectStubHtml strips #fragments from canonicals on root builds 
     /<link href='https:\/\/a2ui\.org\/get-help\/' rel='canonical'>/,
   );
 
-  // Subpath preview builds drop <link rel="canonical"> completely on redirect stubs
+  // Subpath preview builds drop <link rel="canonical"> and keep noindex on redirect stubs
   const previewSanitized = sanitizeRedirectStubHtml(astroRedirect, {
     basePrefix: '/pr-preview/pr-999/',
   });
   assert.doesNotMatch(previewSanitized, /rel\s*=\s*["']?canonical/i);
+  assert.match(previewSanitized, /<meta name="robots" content="noindex">/);
   assert.match(previewSanitized, /content="0;url=\/concepts\/sdks\/#agent-sdk"/);
 
   // Non-redirect pages are left untouched
@@ -137,7 +197,10 @@ test('runPostbuildSeo copies sitemap.xml, sanitizes redirect canonicals, and emi
 
   const sitemapXml =
     '<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></sitemapindex>';
+  const sitemapZeroXml =
+    '<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>https://a2ui.org/quickstart/</loc></url></urlset>';
   fs.writeFileSync(path.join(tempDir, 'sitemap-index.xml'), sitemapXml, 'utf8');
+  fs.writeFileSync(path.join(tempDir, 'sitemap-0.xml'), sitemapZeroXml, 'utf8');
   fs.writeFileSync(path.join(tempDir, 'index.html'), '<!doctype html><html></html>', 'utf8');
   fs.writeFileSync(path.join(tempDir, '404.html'), '<!doctype html><html></html>', 'utf8');
   fs.writeFileSync(
@@ -166,24 +229,34 @@ test('runPostbuildSeo copies sitemap.xml, sanitizes redirect canonicals, and emi
     'utf8',
   );
 
-  const summary = runPostbuildSeo({distDir: tempDir, base: '', siteOrigin: 'https://a2ui.org'});
+  const summary = runPostbuildSeo({
+    distDir: tempDir,
+    base: '',
+    siteOrigin: 'https://a2ui.org',
+    lastmodByUrl: {'https://a2ui.org/quickstart/': '2026-12-10T12:00:00Z'},
+  });
   assert.equal(summary.copiedSitemapAlias, true);
-  assert.equal(summary.sanitizedRedirects, 1);
+  assert.equal(summary.sitemapLastmodUpdated, 1);
+  assert.equal(summary.sanitizedRedirects, 3);
   assert.equal(summary.previewRedirectsCreated, 4);
 
   assert.equal(fs.readFileSync(path.join(tempDir, 'sitemap.xml'), 'utf8'), sitemapXml);
-  assert.match(
-    fs.readFileSync(path.join(tempDir, 'consultants/index.html'), 'utf8'),
-    /<link rel="canonical" href="https:\/\/a2ui\.org\/get-help\/">/,
+  assert.ok(
+    fs
+      .readFileSync(path.join(tempDir, 'sitemap-0.xml'), 'utf8')
+      .includes('<loc>https://a2ui.org/quickstart/</loc><lastmod>2026-12-10T12:00:00Z</lastmod>'),
   );
+  const consultantsHtml = fs.readFileSync(path.join(tempDir, 'consultants/index.html'), 'utf8');
+  assert.match(consultantsHtml, /<link rel="canonical" href="https:\/\/a2ui\.org\/get-help\/">/);
+  assert.doesNotMatch(consultantsHtml, /noindex/i);
 
-  // /preview/quickstart/ -> 1-hop to /quickstart/
+  // /preview/quickstart/ -> 1-hop to /quickstart/ without conflicting noindex
   const previewQuickstart = fs.readFileSync(
     path.join(tempDir, 'preview/quickstart/index.html'),
     'utf8',
   );
   assert.equal(extractMetaRefreshTarget(previewQuickstart), '/quickstart/');
-  assert.match(previewQuickstart, /<meta name="robots" content="noindex, nofollow">/);
+  assert.doesNotMatch(previewQuickstart, /noindex/i);
   assert.match(
     previewQuickstart,
     /<link rel="canonical" href="https:\/\/a2ui\.org\/quickstart\/">/,
@@ -343,10 +416,7 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
   }
 
   // Root production build assertions
-  assert.match(
-    robotsTxt,
-    /^User-agent: \*\nAllow: \/\nDisallow: \/pr-preview\/\n\nSitemap: https:\/\/a2ui\.org\/sitemap-index\.xml\n$/,
-  );
+  assert.equal(robotsTxt, buildRobotsTxt());
 
   const sitemapIndexPath = path.join(distDir, 'sitemap-index.xml');
   const sitemapAliasPath = path.join(distDir, 'sitemap.xml');
@@ -366,9 +436,12 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
     'https://a2ui.org/get-help/',
     'https://a2ui.org/quickstart/',
   ]) {
-    assert.ok(
-      sitemapZero.includes(`<loc>${expectedLoc}</loc>`),
-      `Missing ${expectedLoc} in sitemap-0.xml`,
+    assert.match(
+      sitemapZero,
+      new RegExp(
+        `<loc>${expectedLoc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</loc><lastmod>\\d{4}-\\d{2}-\\d{2}T`,
+      ),
+      `Missing ${expectedLoc} with <lastmod> in sitemap-0.xml`,
     );
   }
   assert.doesNotMatch(sitemapZero, /<loc>https:\/\/a2ui\.org\/404\/?<\/loc>/);
@@ -427,7 +500,7 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
   assert.doesNotMatch(notFoundHtml, /<link\b[^>]*\brel="sitemap"/i);
   assert.doesNotMatch(notFoundHtml, /Playfair\+Display/i);
 
-  // Starlight docs page has canonical, og:image, non-blocking fonts, and zero Playfair Display
+  // Starlight docs page has canonical, og:image, TechArticle + BreadcrumbList JSON-LD, non-blocking fonts, and zero Playfair Display
   const quickstartHtml = fs.readFileSync(path.join(distDir, 'quickstart/index.html'), 'utf8');
   assert.ok(quickstartHtml.includes('<link rel="canonical" href="https://a2ui.org/quickstart/"'));
   assert.ok(
@@ -435,9 +508,17 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
       '<meta property="og:image" content="https://a2ui.org/assets/a2ui_gallery_examples.png"',
     ),
   );
+  assert.match(
+    quickstartHtml,
+    /<script type="application\/ld\+json">.*?"@type":"TechArticle".*?<\/script>/,
+  );
+  assert.match(
+    quickstartHtml,
+    /<script type="application\/ld\+json">.*?"@type":"BreadcrumbList".*?<\/script>/,
+  );
   assert.doesNotMatch(quickstartHtml, /Playfair\+Display/i);
 
-  // Every redirect stub in dist/ has noindex and a fragmentless canonical
+  // Every redirect stub in dist/ on root builds omits conflicting noindex and has a fragmentless canonical
   const allHtmlFiles = walkFiles(distDir, '.html');
   let redirectCount = 0;
   for (const htmlFile of allHtmlFiles) {
@@ -445,10 +526,10 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
     if (!isMetaRefreshHtml(html)) continue;
     redirectCount++;
     const rel = path.relative(distDir, htmlFile);
-    assert.match(
+    assert.doesNotMatch(
       html,
       /<meta\b[^>]*\bname="robots"[^>]*\bcontent="noindex/i,
-      `${rel} missing noindex`,
+      `${rel} must not combine noindex with meta-refresh redirect`,
     );
     const canonicalMatch = html.match(/<link\b[^>]*\brel="canonical"[^>]*\bhref="([^"]+)"/i);
     assert.ok(canonicalMatch, `${rel} missing canonical`);
@@ -463,13 +544,24 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
     `Expected >50 redirect stubs including /preview/*, got ${redirectCount}`,
   );
 
-  // Key legacy /preview/* and /a2a-extension/* redirects exist and resolve cleanly
+  // Key legacy /preview/*, /a2a-extension/*, legacy 404, and section-root redirects exist and resolve cleanly
   for (const [stubRel, expectedTarget] of [
     ['preview/quickstart/index.html', '/quickstart/'],
     ['preview/showcase/index.html', '/built-with-a2ui/'],
     ['preview/concepts/macros/index.html', '/guides/macros/'],
     ['a2a-extension/a2ui/v1.0/index.html', '/specification/v1.0-a2ui-extension-specification/'],
     ['a2a-extension/a2ui/v0.9.1/index.html', '/specification/v0.9.1-a2ui-extension-specification/'],
+    ['guides/custom-components/index.html', '/guides/defining-a-catalog/'],
+    [
+      'specification/v0_9/docs/a2ui_custom_functions/index.html',
+      '/concepts/actions-and-functions/',
+    ],
+    ['concepts/index.html', '/concepts/overview/'],
+    ['guides/index.html', '/guides/client-integration/'],
+    ['specification/index.html', '/specification/v1.0-a2ui/'],
+    ['specification/v1.0/index.html', '/specification/v1.0-a2ui/'],
+    ['specification/v0.9.1/index.html', '/specification/v0.9.1-a2ui/'],
+    ['ecosystem/index.html', '/ecosystem/renderers/'],
   ]) {
     const fullStub = path.join(distDir, stubRel);
     assert.ok(fs.existsSync(fullStub), `Missing expected redirect stub ${stubRel}`);
