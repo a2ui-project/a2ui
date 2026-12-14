@@ -45,6 +45,18 @@ link works before the PR is merged:
 `#L<n>` or `#L<n>-L<m>` when a line matters. A bare path in backticks is only
 for a file that does not exist yet.
 
+Write each issue and the PR description to a file first, and before posting
+it search the file for a backticked path:
+
+```bash
+grep -nE '`[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`' <file>
+```
+
+Turn every match into a link, and check that each link resolves, for example
+with `curl -s -o /dev/null -w '%{http_code}' <url>`. Then post the file with
+`gh issue create --body-file`, `gh pr edit --body-file` or
+`gh api ... -F body=@<file>`.
+
 ## Videos
 
 Record a video of each refreshed app with the
