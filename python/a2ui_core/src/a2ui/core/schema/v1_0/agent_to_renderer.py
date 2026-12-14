@@ -135,10 +135,7 @@ class UpdateComponents(StrictBaseModel):
     surface_id: str = Field(
         ...,
         alias="surfaceId",
-        description=(
-            "The unique identifier for the UI surface to be updated. It must be"
-            " globally unique for the renderer's lifetime."
-        ),
+        description="The unique identifier for the UI surface to be updated.",
     )
     components: ComponentsList = Field(...)
 
@@ -161,8 +158,8 @@ class UpdateDataModel(StrictBaseModel):
         ...,
         alias="surfaceId",
         description=(
-            "The unique identifier for the UI surface this data model update applies"
-            " to. It must be globally unique for the renderer's lifetime."
+            "The unique identifier for the UI surface this data model update"
+            " applies to."
         ),
     )
     path: str | None = Field(
@@ -190,7 +187,7 @@ class UpdateDataModelMessage(StrictBaseModel):
 
 
 class DeleteSurface(StrictBaseModel):
-    """Signals the renderer to delete the surface identified by 'surfaceId'. The createSurface message MUST have been previously sent for this surfaceId."""
+    """Signals the renderer to delete the surface identified by 'surfaceId'. Deleting an unknown or already-deleted surfaceId is a no-op."""
 
     model_config = ConfigDict(
         populate_by_name=True, json_schema_extra={INLINE_DEF_MARKER: True}
@@ -198,10 +195,7 @@ class DeleteSurface(StrictBaseModel):
     surface_id: str = Field(
         ...,
         alias="surfaceId",
-        description=(
-            "The unique identifier for the UI surface to be deleted. It must be"
-            " globally unique for the renderer's lifetime."
-        ),
+        description="The unique identifier for the UI surface to be deleted.",
     )
 
 

@@ -311,9 +311,7 @@ export const V10_STANDARD_DEFS: Record<string, unknown> = {
             'properties': {
               '@call': {
                 'type': 'string',
-                'not': {
-                  'pattern': '^@',
-                },
+                'pattern': '^[^@]',
               },
               'catalogId': {
                 'type': 'string',

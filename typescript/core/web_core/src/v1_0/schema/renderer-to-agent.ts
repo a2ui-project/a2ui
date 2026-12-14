@@ -17,7 +17,12 @@
 // AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
 // Generated from specification/v1.0/json/ via src/v1_0/scripts/generate-schemas.mjs
 import {z} from 'zod';
-import {CallIdSchema, ExtensionsSchema, FunctionResponseSchema} from './common-types.js';
+import {
+  CallIdSchema,
+  ExtensionsSchema,
+  FunctionCallSchema,
+  FunctionResponseSchema,
+} from './common-types.js';
 
 export const ActionMessageSchema = z
   .object({
@@ -74,23 +79,17 @@ export const CallAgentFunctionMessageSchema = z
         'surfaceId': z.string().describe('The surface ID where the call originated.'),
         'functionCallId': CallIdSchema,
         'callFunction': z
-          .object({
-            '@call': z
-              .any()
-              .refine(
-                value => !z.any().safeParse(value).success,
-                'Invalid input: Should NOT be valid against schema',
-              )
-              .describe('The name of the function to invoke on the agent.'),
-            'catalogId': z.string().describe('The resolved catalog ID for this function call.'),
-            'args': z
-              .record(z.string(), z.any())
-              .describe('Resolved JSON-serializable argument values for the function call.')
-              .optional(),
-          })
-          .strict()
+          .intersection(
+            FunctionCallSchema,
+            z.object({
+              '@call': z
+                .string()
+                .regex(new RegExp('^[^@]'))
+                .describe('The name of the function to invoke on the agent.'),
+            }),
+          )
           .describe(
-            'The resolved agent function invocation. Reserved @-prefixed system functions MUST NOT be routed to the agent, and catalogId MUST be set to the resolved catalog.',
+            'The resolved agent function invocation. Reserved @-prefixed system functions MUST NOT be routed to the agent, and renderers MUST set catalogId to the resolved catalog.',
           ),
       })
       .strict()
@@ -112,11 +111,7 @@ export const ErrorMessageSchema = z
         z
           .object({
             'code': z.enum(['VALIDATION_FAILED', 'UNALLOWED_PARENT', 'UNALLOWED_CHILD']),
-            'surfaceId': z
-              .string()
-              .describe(
-                "The id of the surface where the error occurred. It must be globally unique for the renderer's lifetime.",
-              ),
+            'surfaceId': z.string().describe('The id of the surface where the error occurred.'),
             'path': z
               .string()
               .describe(
@@ -143,9 +138,7 @@ export const ErrorMessageSchema = z
               .describe('A short one or two sentence description of why the error occurred.'),
             'surfaceId': z
               .string()
-              .describe(
-                "The id of the surface where the error occurred. It must be globally unique for the renderer's lifetime.",
-              )
+              .describe('The id of the surface where the error occurred.')
               .optional(),
             'functionCallId': CallIdSchema.optional(),
           })

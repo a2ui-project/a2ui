@@ -246,9 +246,7 @@
               "additionalProperties": false,
               "properties": {
                 "@call": {
-                  "not": {
-                    "pattern": "^@"
-                  },
+                  "pattern": "^[^@]",
                   "type": "string"
                 },
                 "args": {

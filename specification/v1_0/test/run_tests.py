@@ -28,6 +28,8 @@ SCHEMA_DIR = os.path.join(SPEC_DIR, "json")
 CASES_DIR = os.path.join(TEST_DIR, "cases")
 TEMP_FILE = os.path.join(TEST_DIR, "temp_data.json")
 TEMP_CATALOG_FILE = os.path.join(TEST_DIR, "catalog.json")
+TEMP_AGENT_TO_RENDERER_FILE = os.path.join(TEST_DIR, "temp_agent_to_renderer.json")
+TEMP_COMMON_TYPES_FILE = os.path.join(TEST_DIR, "temp_common_types.json")
 # Catalogs are versioned independently of the protocol and live under the
 # top-level catalogs/ directory.
 BASIC_CATALOG_FILE = os.path.join(REPO_ROOT, "catalogs/basic/v1/catalog.json")
@@ -59,8 +61,8 @@ NON_SCHEMA_KEYS = ("metadata", "examples", "const", "default", "enum", "descript
 # Map of schema filenames to their full paths
 # Note: catalog.json is dynamically created from catalogs/basic/v1/catalog.json
 SCHEMAS = {
-    "agent_to_renderer.json": os.path.join(SCHEMA_DIR, "agent_to_renderer.json"),
-    "common_types.json": os.path.join(SCHEMA_DIR, "common_types.json"),
+    "agent_to_renderer.json": TEMP_AGENT_TO_RENDERER_FILE,
+    "common_types.json": TEMP_COMMON_TYPES_FILE,
     "catalog.json": TEMP_CATALOG_FILE,
     "renderer_to_agent.json": os.path.join(SCHEMA_DIR, "renderer_to_agent.json"),
     "catalog_definition.json": os.path.join(SCHEMA_DIR, "catalog_definition.json"),
@@ -112,10 +114,50 @@ def setup_catalog_alias(catalog_file=None):
     with open(TEMP_CATALOG_FILE, "w") as f:
         json.dump(catalog, f, indent=2)
 
+    # Compose catalog.json#/$defs/anyComponent and anyFunction into temporary
+    # copies of agent_to_renderer.json and common_types.json for single-catalog
+    # validation suites (the published wire schemas are catalog-agnostic).
+    with open(os.path.join(SCHEMA_DIR, "agent_to_renderer.json"), "r") as f:
+        agent_to_renderer = json.load(f)
+    a2r_defs = agent_to_renderer.get("$defs", {})
+    if "Component" in a2r_defs:
+        a2r_defs["Component"] = {
+            "allOf": [
+                a2r_defs["Component"],
+                {"$ref": "catalog.json#/$defs/anyComponent"},
+            ],
+            "unevaluatedProperties": False,
+        }
+    with open(TEMP_AGENT_TO_RENDERER_FILE, "w") as f:
+        json.dump(agent_to_renderer, f, indent=2)
+
+    with open(os.path.join(SCHEMA_DIR, "common_types.json"), "r") as f:
+        common_types = json.load(f)
+    ct_defs = common_types.get("$defs", {})
+    if "FunctionCall" in ct_defs:
+        ct_defs["FunctionCall"] = {
+            "allOf": [
+                ct_defs["FunctionCall"],
+                {
+                    "oneOf": [
+                        {"$ref": "#/$defs/IndexSystemFunction"},
+                        {"$ref": "catalog.json#/$defs/anyFunction"},
+                    ]
+                },
+            ]
+        }
+    with open(TEMP_COMMON_TYPES_FILE, "w") as f:
+        json.dump(common_types, f, indent=2)
+
 
 def cleanup_catalog_alias():
-    if os.path.exists(TEMP_CATALOG_FILE):
-        os.remove(TEMP_CATALOG_FILE)
+    for path in (
+        TEMP_CATALOG_FILE,
+        TEMP_AGENT_TO_RENDERER_FILE,
+        TEMP_COMMON_TYPES_FILE,
+    ):
+        if os.path.exists(path):
+            os.remove(path)
 
 
 def validate_ajv(schema_path, data_path, all_schemas):

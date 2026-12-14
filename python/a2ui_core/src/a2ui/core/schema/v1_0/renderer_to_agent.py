@@ -16,7 +16,7 @@
 from __future__ import annotations
 from typing import Any, Literal
 from pydantic import BaseModel, Field, ConfigDict
-from .common_types import StrictBaseModel, CallId, Extensions, FunctionResponse
+from .common_types import StrictBaseModel, CallId, Extensions, FunctionCall, FunctionResponse
 from .constants import PROTOCOL_VERSION, PROTOCOL_VERSION_TYPE
 
 
@@ -106,13 +106,13 @@ class CallAgentFunction(StrictBaseModel):
             " ID into the return response."
         ),
     )
-    call_function: CallFunctionItem = Field(
+    call_function: FunctionCall = Field(
         ...,
         alias="callFunction",
         description=(
             "The resolved agent function invocation. Reserved @-prefixed system"
-            " functions MUST NOT be routed to the agent, and catalogId MUST be set to"
-            " the resolved catalog."
+            " functions MUST NOT be routed to the agent, and renderers MUST set"
+            " catalogId to the resolved catalog."
         ),
     )
 
@@ -137,10 +137,7 @@ class A2uiValidationError(StrictBaseModel):
     surface_id: str = Field(
         ...,
         alias="surfaceId",
-        description=(
-            "The id of the surface where the error occurred. It must be globally unique"
-            " for the renderer's lifetime."
-        ),
+        description="The id of the surface where the error occurred.",
     )
     path: str = Field(
         ...,
@@ -167,10 +164,7 @@ class A2uiGenericError(BaseModel):
     surface_id: str | None = Field(
         default=None,
         alias="surfaceId",
-        description=(
-            "The id of the surface where the error occurred. It must be globally unique"
-            " for the renderer's lifetime."
-        ),
+        description="The id of the surface where the error occurred.",
     )
     function_call_id: str | None = Field(
         default=None,

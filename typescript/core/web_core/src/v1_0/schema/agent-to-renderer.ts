@@ -71,11 +71,7 @@ export const UpdateComponentsMessageSchema = z
     'version': z.literal('1.0'),
     'updateComponents': z
       .object({
-        'surfaceId': z
-          .string()
-          .describe(
-            "The unique identifier for the UI surface to be updated. It must be globally unique for the renderer's lifetime.",
-          ),
+        'surfaceId': z.string().describe('The unique identifier for the UI surface to be updated.'),
         'components': ComponentsListSchema,
       })
       .strict()
@@ -93,9 +89,7 @@ export const UpdateDataModelMessageSchema = z
       .object({
         'surfaceId': z
           .string()
-          .describe(
-            "The unique identifier for the UI surface this data model update applies to. It must be globally unique for the renderer's lifetime.",
-          ),
+          .describe('The unique identifier for the UI surface this data model update applies to.'),
         'path': z
           .string()
           .describe(
@@ -121,15 +115,11 @@ export const DeleteSurfaceMessageSchema = z
     'version': z.literal('1.0'),
     'deleteSurface': z
       .object({
-        'surfaceId': z
-          .string()
-          .describe(
-            "The unique identifier for the UI surface to be deleted. It must be globally unique for the renderer's lifetime.",
-          ),
+        'surfaceId': z.string().describe('The unique identifier for the UI surface to be deleted.'),
       })
       .strict()
       .describe(
-        "Signals the renderer to delete the surface identified by 'surfaceId'. The createSurface message MUST have been previously sent for this surfaceId.",
+        "Signals the renderer to delete the surface identified by 'surfaceId'. Deleting an unknown or already-deleted surfaceId is a no-op.",
       ),
   })
   .strict();

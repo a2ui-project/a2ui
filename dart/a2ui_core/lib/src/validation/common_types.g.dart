@@ -598,9 +598,7 @@ const String commonTypesV1_0Json = r'''
               "properties": {
                 "@call": {
                   "type": "string",
-                  "not": {
-                    "pattern": "^@"
-                  }
+                  "pattern": "^[^@]"
                 },
                 "catalogId": {
                   "type": "string"

@@ -726,7 +726,6 @@ Below is an annotated, fully compliant `catalog.json` schema template (written i
         },
       },
       "required": ["@call", "args"],
-      "additionalProperties": false,
     },
   },
 
@@ -1654,7 +1653,7 @@ Capabilities carried per message are scoped to that message's turn, and omitting
 **Properties:**
 
 - `1.0` (object, required): The capability structure for version 1.0 of the A2UI protocol.
-  - `supportedCatalogIds` (array of strings, required): The string identifiers of supported component and function catalogs.
+  - `supportedCatalogIds` (array of strings, required): The string identifiers of supported component and function catalogs, ordered by renderer preference (preferred first).
   - `inlineCatalogs` (array, optional): An array of custom catalog definitions provided inline by the renderer. Functions defined within inline catalogs support declaring authorized callers (`allowedCallers: "rendererOnly" | "agentOnly" | "rendererOrAgent"`) to statically specify remote invocation safety.
 
 ### Renderer data model

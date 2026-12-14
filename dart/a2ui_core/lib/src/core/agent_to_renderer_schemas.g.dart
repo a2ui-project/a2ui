@@ -396,7 +396,7 @@ const String agentToRendererV1_0Json = r'''
           "properties": {
             "surfaceId": {
               "type": "string",
-              "description": "The unique identifier for the UI surface to be updated. It must be globally unique for the renderer's lifetime."
+              "description": "The unique identifier for the UI surface to be updated."
             },
             "components": {
               "$ref": "#/$defs/ComponentsList"
@@ -421,7 +421,7 @@ const String agentToRendererV1_0Json = r'''
           "properties": {
             "surfaceId": {
               "type": "string",
-              "description": "The unique identifier for the UI surface this data model update applies to. It must be globally unique for the renderer's lifetime."
+              "description": "The unique identifier for the UI surface this data model update applies to."
             },
             "path": {
               "type": "string",
@@ -446,11 +446,11 @@ const String agentToRendererV1_0Json = r'''
         },
         "deleteSurface": {
           "type": "object",
-          "description": "Signals the renderer to delete the surface identified by 'surfaceId'. The createSurface message MUST have been previously sent for this surfaceId.",
+          "description": "Signals the renderer to delete the surface identified by 'surfaceId'. Deleting an unknown or already-deleted surfaceId is a no-op.",
           "properties": {
             "surfaceId": {
               "type": "string",
-              "description": "The unique identifier for the UI surface to be deleted. It must be globally unique for the renderer's lifetime."
+              "description": "The unique identifier for the UI surface to be deleted."
             }
           },
           "required": ["surfaceId"],

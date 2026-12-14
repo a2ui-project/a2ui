@@ -94,10 +94,7 @@ class FunctionCall(SpecBaseModel):
                             {
                                 "type": "object",
                                 "properties": {
-                                    "@call": {
-                                        "type": "string",
-                                        "not": {"pattern": "^@"},
-                                    },
+                                    "@call": {"type": "string", "pattern": "^[^@]"},
                                     "catalogId": {"type": "string"},
                                     "args": {
                                         "type": "object",

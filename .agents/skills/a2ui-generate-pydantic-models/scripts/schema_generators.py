@@ -1740,7 +1740,9 @@ def generate_renderer_to_agent(
                 payload_type = codegen.map_json_type_to_python(prop_name, prop_spec)
             else:
                 payload_type = to_pascal_case(prop_name)
-                r2a_blocks.append(codegen.compile_object_def(payload_type, prop_spec))
+                payload_block = codegen.compile_object_def(payload_type, prop_spec)
+                _flush_inline_objects()
+                r2a_blocks.append(payload_block)
                 r2a_names.append(payload_type)
 
             msg_cls = f"{to_pascal_case(prop_name)}Message"
