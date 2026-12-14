@@ -2032,4 +2032,37 @@ describe('v1.0 catalog metadata and theme omission', () => {
     });
     assert.deepStrictEqual(valid.metadata, {extensions: {com_acme_vendor: 'acme'}});
   });
+
+  it('strips legacy theme keys from extensionFields and defs on v1.0+ constructor and copyWith', () => {
+    const direct = new Catalog('https://example.com/v10-theme-direct', '1.0', [], [], {
+      extensionFields: {
+        theme: {primaryColor: {type: 'string'}},
+        themeSchema: {type: 'object'},
+        styles: {font: {type: 'string'}},
+        metadata: {extensions: {com_acme_vendor: 'acme'}},
+      },
+      defs: {
+        theme: {type: 'object'},
+        SharedType: {type: 'string'},
+      },
+    });
+    assert.deepStrictEqual(direct.extensionFields, {
+      metadata: {extensions: {com_acme_vendor: 'acme'}},
+    });
+    assert.deepStrictEqual(direct.defs, {SharedType: {type: 'string'}});
+
+    const v09 = new Catalog('https://example.com/v09-theme-upgrade', '0.9', [], [], {
+      extensionFields: {
+        theme: {$ref: '#/$defs/ThemeOnlyDef'},
+        styles: {font: {type: 'string'}},
+      },
+      defs: {
+        theme: {type: 'object'},
+        ThemeOnlyDef: {type: 'string'},
+      },
+    });
+    const upgraded = v09.copyWith({protocolVersion: '1.0'});
+    assert.strictEqual(upgraded.extensionFields, undefined);
+    assert.strictEqual(upgraded.defs, undefined);
+  });
 });

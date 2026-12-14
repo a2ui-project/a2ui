@@ -614,6 +614,20 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
          layout: const _DocumentLayout(),
        );
 
+  static void _validateCatalogMetadata(Object? metadata, String catalogId) {
+    if (metadata == null) {
+      throw A2uiCatalogError(
+        'Invalid metadata: expected a JSON object.',
+        catalogId: catalogId,
+      );
+    }
+    try {
+      validateMetadata(metadata);
+    } on A2uiValidationError catch (e) {
+      throw A2uiCatalogError(e.message, catalogId: catalogId);
+    }
+  }
+
   static Map<String, Object?> _constructorOtherFields(
     String catalogId,
     A2uiProtocolVersion? protocolVersion,
@@ -621,11 +635,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   ) {
     if (metadata == null) return const {};
     if (protocolVersion?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false) {
-      try {
-        validateMetadata(metadata);
-      } on A2uiValidationError catch (e) {
-        throw A2uiCatalogError(e.message, catalogId: catalogId);
-      }
+      _validateCatalogMetadata(metadata, catalogId);
     }
     return {'metadata': metadata};
   }
@@ -1074,18 +1084,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
 
     final Object? topLevelTheme = json['theme'];
     if (isAtLeastV1 && json.containsKey('metadata')) {
-      final Object? rawRootMetadata = json['metadata'];
-      if (rawRootMetadata == null) {
-        throw A2uiCatalogError(
-          'Invalid metadata: expected a JSON object.',
-          catalogId: rawId,
-        );
-      }
-      try {
-        validateMetadata(rawRootMetadata);
-      } on A2uiValidationError catch (e) {
-        throw A2uiCatalogError(e.message, catalogId: rawId);
-      }
+      _validateCatalogMetadata(json['metadata'], rawId);
     }
 
     final bool themeInDefs =
@@ -1435,17 +1434,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       final Object? children = compVal['allowedChildren'];
       final Object? rawMetadata = compVal['metadata'];
       if (isAtLeastV1 && compVal.containsKey('metadata')) {
-        if (rawMetadata == null) {
-          throw A2uiCatalogError(
-            'Invalid metadata: expected a JSON object.',
-            catalogId: catalogId,
-          );
-        }
-        try {
-          validateMetadata(rawMetadata);
-        } on A2uiValidationError catch (e) {
-          throw A2uiCatalogError(e.message, catalogId: catalogId);
-        }
+        _validateCatalogMetadata(rawMetadata, catalogId);
       }
       final rawSchema = <String, Object?>{
         for (final MapEntry<Object?, Object?> property in compVal.entries)
@@ -3471,18 +3460,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     final bool nextIsAtLeastV1 =
         nextVersion?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false;
     if (nextIsAtLeastV1 && _otherFields.containsKey('metadata')) {
-      final Object? rawMetadata = _otherFields['metadata'];
-      if (rawMetadata == null) {
-        throw A2uiCatalogError(
-          'Invalid metadata: expected a JSON object.',
-          catalogId: id,
-        );
-      }
-      try {
-        validateMetadata(rawMetadata);
-      } on A2uiValidationError catch (e) {
-        throw A2uiCatalogError(e.message, catalogId: id);
-      }
+      _validateCatalogMetadata(_otherFields['metadata'], id);
     }
     final Map<String, Object?> nextOtherFields = nextIsAtLeastV1
         ? {

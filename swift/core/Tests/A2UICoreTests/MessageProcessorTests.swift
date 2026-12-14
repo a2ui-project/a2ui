@@ -563,6 +563,34 @@ struct MessageProcessorTests {
     )
   }
 
+  @Test func getRendererCapabilitiesRejectsInvalidV10CatalogMetadata() throws {
+    let schema = try Schema(instance: "{\"type\": \"object\"}")
+    for invalidMetadata: [String: JSONValue] in [
+      ["displayName": .string("Legacy")],
+      ["extensions": .object(["com.acme.dotted": .bool(true)])],
+    ] {
+      let catalog = Catalog(
+        id: "cat-bad-metadata",
+        protocolVersion: .v10,
+        components: [AnyComponentAPI(name: "Text", schema: schema)],
+        metadata: invalidMetadata
+      )
+      let processor = MessageProcessor(catalogs: [catalog])
+      #expect(throws: A2UICatalogError.self) {
+        _ = try processor.getRendererCapabilities(
+          options: MessageProcessor.CapabilitiesOptions(
+            protocolVersion: .v10,
+            includeInlineCatalogs: true
+          )
+        )
+      }
+      // Without inline catalogs nothing is advertised, so nothing is checked.
+      _ = try processor.getRendererCapabilities(
+        options: MessageProcessor.CapabilitiesOptions(protocolVersion: .v10)
+      )
+    }
+  }
+
   @Test func getRendererCapabilitiesGeneratesFunctionsAndThemeSchema() throws {
     let funcSchema = try Schema(
       instance: """

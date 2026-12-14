@@ -289,9 +289,17 @@ public final class MessageProcessor: ObservableObject {
       if options.includeInlineCatalogs {
         if version.isAtLeastV10 {
           // The v1.0 `catalog_definition.json` rejects a function that requires user
-          // activation unless only the renderer may call it, so don't advertise one.
+          // activation unless only the renderer may call it, and enforces the root
+          // `metadata` envelope shape, so don't advertise an invalid inline catalog.
           for catalog in compatibleCatalogs {
             try catalog.validateFunctionCallerConstraints()
+            if let metadata = catalog.metadata {
+              do {
+                _ = try MetadataValidator.validate(metadata)
+              } catch let error as A2UIValidationError {
+                throw A2UICatalogError(error.message, details: error.details)
+              }
+            }
           }
         }
         let inlineCatalogs = compatibleCatalogs.map {

@@ -199,6 +199,7 @@ export function retainedDefs(
   before: ReadonlyArray<ComponentApi | FunctionApi>,
   after: ReadonlyArray<ComponentApi | FunctionApi>,
   extensionFields?: Readonly<JsonObject>,
+  beforeExtraRoots?: ReadonlyArray<unknown>,
 ): Readonly<JsonObject> | undefined {
   if (!defs) return defs;
   const definitions = (entries: ReadonlyArray<ComponentApi | FunctionApi>) =>
@@ -208,7 +209,10 @@ export function retainedDefs(
           entryDefinition(entry, defs) ?? (isAgentFunction(entry) ? entry.jsonSchema : undefined),
       )
       .filter(d => d !== undefined);
-  const reachedBefore = reachableDefs(definitions(before), defs);
+  const reachedBefore = reachableDefs(
+    [...definitions(before), ...(beforeExtraRoots ?? [extensionFields])],
+    defs,
+  );
   const unconditional = Object.keys(defs).filter(name => !reachedBefore.has(name));
   const reachedAfter = reachableDefs(
     [...definitions(after), extensionFields, ...unconditional.map(name => defs[name])],
@@ -223,7 +227,8 @@ export function retainedDefs(
       dropped = true;
     }
   }
-  return dropped ? kept : defs;
+  if (!dropped) return defs;
+  return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
 /**
