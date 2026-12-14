@@ -567,7 +567,7 @@ struct MessageProcessorTests {
     let schema = try Schema(instance: "{\"type\": \"object\"}")
     for invalidMetadata: [String: JSONValue] in [
       ["displayName": .string("Legacy")],
-      ["extensions": .object(["com.acme.dotted": .bool(true)])],
+      ["extensions": .object(["com.acme.dotted": .boolean(true)])],
     ] {
       let catalog = Catalog(
         id: "cat-bad-metadata",
