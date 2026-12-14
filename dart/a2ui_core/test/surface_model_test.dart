@@ -389,6 +389,9 @@ void main() {
         availableCatalogs: [catalogNamed('b')],
       );
       surface.componentsModel.addComponent(
+        ComponentModel('implicit_btn', 'Button', const {}),
+      );
+      surface.componentsModel.addComponent(
         ComponentModel('default_btn', 'Button', const {}, catalog: 'a'),
       );
       surface.componentsModel.addComponent(
@@ -398,14 +401,38 @@ void main() {
       surface.onAction.subscribe(dispatched.add);
 
       await surface.dispatchAction({
+        'event': {'name': 'tap_implicit'},
+      }, 'implicit_btn');
+      await surface.dispatchAction({
         'event': {'name': 'tap_default'},
       }, 'default_btn');
       await surface.dispatchAction({
         'event': {'name': 'tap_custom'},
       }, 'custom_btn');
 
-      expect(dispatched.map((a) => a.catalogId), [null, 'b']);
+      expect(dispatched.map((a) => a.catalogId), [null, null, 'b']);
     });
+
+    test(
+      'dispatchAction emits component catalogId on a defaultless surface',
+      () async {
+        final surface = SurfaceModel<ComponentApi>(
+          's2',
+          availableCatalogs: [catalogNamed('b')],
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('b_btn', 'Button', const {}, catalog: 'b'),
+        );
+        final dispatched = <A2uiRendererAction>[];
+        surface.onAction.subscribe(dispatched.add);
+
+        await surface.dispatchAction({
+          'event': {'name': 'tap_b'},
+        }, 'b_btn');
+
+        expect(dispatched.map((a) => a.catalogId), ['b']);
+      },
+    );
 
     test('delivers warnings stamped with the surface id', () async {
       final surface = SurfaceModel<ComponentApi>(

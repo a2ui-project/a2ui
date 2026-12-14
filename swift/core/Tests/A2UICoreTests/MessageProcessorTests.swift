@@ -1722,6 +1722,137 @@ struct MessageProcessorTests {
       #expect(error.details.first?.path == "@catalogId")
     }
   }
+
+  @Test func outboundActionEmitsCatalogIDOnlyForNonDefaultComponents() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let containerSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "component": { "type": "string" },
+            "children": {
+              "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/ChildList"
+            }
+          }
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let catA = Catalog(
+      id: "cat-a",
+      protocolVersion: .v10,
+      components: [
+        AnyComponentAPI(name: "Container", schema: containerSchema),
+        AnyComponentAPI(name: "Button", schema: openSchema),
+      ]
+    )
+    let catB = Catalog(
+      id: "cat-b",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Button", schema: openSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [catA, catB])
+    var capturedActions: [RendererAction] = []
+    processor.outboundListener = { message in
+      MainActor.assumeIsolated {
+        if case .action(let action) = message {
+          capturedActions.append(action)
+        }
+      }
+    }
+
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        [
+          {
+            "version": "1.0",
+            "createSurface": { "surfaceId": "s1", "catalogId": "cat-a" }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Container",
+                  "children": ["explicit_default", "custom_btn"]
+                },
+                { "id": "explicit_default", "component": "Button", "@catalogId": "cat-a" },
+                { "id": "custom_btn", "component": "Button", "@catalogId": "cat-b" }
+              ]
+            }
+          }
+        ]
+        """
+      )
+    )
+
+    let surface = try #require(processor.surfaceGroupModel["s1"])
+    surface.componentsModel.addComponent(
+      ComponentModel(id: "empty_cat_btn", type: "Button", catalogID: "", properties: [:])
+    )
+
+    let eventPayload: JSONValue = .object(["event": .object(["name": .string("tap")])])
+    try surface.dispatchAction(eventPayload, sourceComponentID: "root")
+    try surface.dispatchAction(eventPayload, sourceComponentID: "explicit_default")
+    try surface.dispatchAction(eventPayload, sourceComponentID: "custom_btn")
+    try surface.dispatchAction(eventPayload, sourceComponentID: "empty_cat_btn")
+
+    #expect(capturedActions.map(\.catalogID) == [nil, nil, "cat-b", nil])
+  }
+
+  @Test func outboundActionEmitsCatalogIDOnDefaultlessSurface() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let catB = Catalog(
+      id: "cat-b",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Button", schema: openSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [catB])
+    var capturedActions: [RendererAction] = []
+    processor.outboundListener = { message in
+      MainActor.assumeIsolated {
+        if case .action(let action) = message {
+          capturedActions.append(action)
+        }
+      }
+    }
+
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        [
+          {
+            "version": "1.0",
+            "createSurface": { "surfaceId": "s2" }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s2",
+              "components": [
+                { "id": "root", "component": "Button", "@catalogId": "cat-b" }
+              ]
+            }
+          }
+        ]
+        """
+      )
+    )
+
+    let surface = try #require(processor.surfaceGroupModel["s2"])
+    try surface.dispatchAction(
+      .object(["event": .object(["name": .string("tap")])]),
+      sourceComponentID: "root"
+    )
+
+    #expect(capturedActions.count == 1)
+    #expect(capturedActions.first?.catalogID == "cat-b")
+  }
 }
 
 private struct TestAddFunction: FunctionImplementation {

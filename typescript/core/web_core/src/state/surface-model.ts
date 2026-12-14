@@ -61,9 +61,10 @@ export interface ActionPayload {
   /** Context parameters or arguments passed with the action. */
   context: Record<string, unknown>;
   /**
-   * Identifier of the catalog that declares the invoked function, when the
-   * payload named one explicitly. Absent when the surface's default catalog
-   * resolved the call.
+   * Identifier of the catalog associated with the action, emitted when named
+   * explicitly in the payload or when the source component belongs to a catalog
+   * other than the surface's default catalog. Absent when resolved to the
+   * surface's default catalog.
    */
   catalogId?: string;
   /** Optional user-facing message explaining the action. */
@@ -732,9 +733,15 @@ export class SurfaceModel<
       context,
     };
 
-    // Only set the key when the payload named a catalog, so listeners can
-    // distinguish an explicit override from default-catalog resolution.
-    const catalogId = eventPayload.catalogId ?? payload.catalogId;
+    // Emit catalogId when named explicitly on the payload or when the source
+    // component belongs to a catalog other than the surface's default catalog.
+    let catalogId = eventPayload.catalogId ?? payload.catalogId;
+    if (typeof catalogId !== 'string' || !catalogId) {
+      const compCatalogId = this.componentsModel.get(sourceComponentId)?.catalog?.id;
+      if (compCatalogId && compCatalogId !== this.defaultCatalog?.id) {
+        catalogId = compCatalogId;
+      }
+    }
     if (typeof catalogId === 'string' && catalogId) {
       actionToDispatch.catalogId = catalogId;
     }

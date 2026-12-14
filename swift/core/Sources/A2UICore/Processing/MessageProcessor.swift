@@ -1983,6 +1983,7 @@ public final class MessageProcessor: ObservableObject {
       let sourceCatalogID: String?
       if let componentID = action.sourceComponentID,
         let compCatalogID = surface?.componentsModel.get(componentID)?.catalogID,
+        !compCatalogID.isEmpty,
         compCatalogID != surface?.defaultCatalogID
       {
         sourceCatalogID = compCatalogID

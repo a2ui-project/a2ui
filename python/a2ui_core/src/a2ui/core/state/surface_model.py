@@ -515,7 +515,6 @@ class SurfaceModel:
         import datetime
 
         event_payload = payload
-        catalog_id: str | None = payload.get("catalogId")
         if "event" in payload and isinstance(payload["event"], dict):
             event_payload = payload["event"]
         elif "name" in payload:
@@ -528,8 +527,22 @@ class SurfaceModel:
         if not name or not isinstance(name, str):
             return
 
-        if not catalog_id:
-            catalog_id = event_dict.get("catalogId")
+        catalog_id: Any = event_dict.get("catalogId")
+        if not isinstance(catalog_id, str) or not catalog_id:
+            catalog_id = payload.get("catalogId")
+        if not isinstance(catalog_id, str) or not catalog_id:
+            source_comp = self.components_model.get(source_component_id)
+            comp_catalog = source_comp.catalog if source_comp is not None else None
+            comp_catalog_id = comp_catalog.id if comp_catalog is not None else None
+            default_catalog_id = (
+                self.default_catalog.id if self.default_catalog is not None else None
+            )
+            if (
+                isinstance(comp_catalog_id, str)
+                and comp_catalog_id
+                and comp_catalog_id != default_catalog_id
+            ):
+                catalog_id = comp_catalog_id
 
         raw_context = event_dict.get("context")
         raw_user_message = event_dict.get("userMessage")

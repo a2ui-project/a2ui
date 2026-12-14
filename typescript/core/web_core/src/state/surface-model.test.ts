@@ -16,7 +16,7 @@
 
 import * as assert from 'node:assert';
 import {describe, it, beforeEach} from 'node:test';
-import {SurfaceModel} from './surface-model.js';
+import {ActionPayload, SurfaceModel} from './surface-model.js';
 import {DataModel} from './data-model.js';
 import {Catalog, ComponentApi} from '../catalog/types.js';
 import {ComponentModel} from './component-model.js';
@@ -149,6 +149,63 @@ describe('SurfaceModel', () => {
     await surface.dispatchAction({event: {name: 'click'}}, 'comp-1');
     assert.strictEqual(actions.length, 1);
     assert.ok(!('catalogId' in actions[0]));
+  });
+
+  it('emits source component catalogId only when it differs from defaultCatalog', async () => {
+    const otherCatalog = new Catalog('other-catalog', '1.0', []);
+    const multiSurface = new SurfaceModel<ComponentApi>(
+      'surface-multi',
+      catalog,
+      new Map([[otherCatalog.id, otherCatalog]]),
+      {},
+    );
+    const multiActions: ActionPayload[] = [];
+    multiSurface.onAction.subscribe(action => {
+      multiActions.push(action);
+    });
+
+    multiSurface.componentsModel.addComponent(
+      new ComponentModel('default-btn', 'Button', {}, catalog),
+    );
+    multiSurface.componentsModel.addComponent(
+      new ComponentModel('other-btn', 'Button', {}, otherCatalog),
+    );
+    multiSurface.componentsModel.addComponent(new ComponentModel('no-cat-btn', 'Button', {}));
+
+    await multiSurface.dispatchAction({event: {name: 'tapDefault'}}, 'default-btn');
+    await multiSurface.dispatchAction({event: {name: 'tapOther'}}, 'other-btn');
+    await multiSurface.dispatchAction({event: {name: 'tapNoCat'}}, 'no-cat-btn');
+    await multiSurface.dispatchAction(
+      {event: {name: 'tapOverride', catalogId: 'override-cat'}},
+      'other-btn',
+    );
+
+    assert.strictEqual(multiActions.length, 4);
+    assert.ok(!('catalogId' in multiActions[0]));
+    assert.strictEqual(multiActions[1].catalogId, 'other-catalog');
+    assert.ok(!('catalogId' in multiActions[2]));
+    assert.strictEqual(multiActions[3].catalogId, 'override-cat');
+  });
+
+  it('emits source component catalogId on a defaultless surface', async () => {
+    const otherCatalog = new Catalog('other-catalog', '1.0', []);
+    const defaultless = new SurfaceModel<ComponentApi>(
+      'surface-defaultless',
+      undefined,
+      new Map([[otherCatalog.id, otherCatalog]]),
+      {},
+    );
+    const dispatched: ActionPayload[] = [];
+    defaultless.onAction.subscribe(action => {
+      dispatched.push(action);
+    });
+    defaultless.componentsModel.addComponent(
+      new ComponentModel('other-btn', 'Button', {}, otherCatalog),
+    );
+
+    await defaultless.dispatchAction({event: {name: 'tap'}}, 'other-btn');
+    assert.strictEqual(dispatched.length, 1);
+    assert.strictEqual(dispatched[0].catalogId, 'other-catalog');
   });
 
   it('does not dispatch onAction for functionCall actions', async () => {
