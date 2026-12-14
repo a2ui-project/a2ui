@@ -46,6 +46,7 @@ from .function_apis import (
 )
 
 from ...expressions.expression_parser import ExpressionParser
+from .._email_validation import is_valid_email
 from ..locale_formatting import apply_currency_spacing, get_locale
 from babel.numbers import format_decimal, format_currency, get_currency_symbol
 import re as _re
@@ -168,21 +169,12 @@ def _numeric_execute(
 NumericImplementation = create_function_implementation(NumericApi, _numeric_execute)
 
 
-_EMAIL_REGEX = re.compile(
-    r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+"
-    r"(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
-    r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+"
-    r"[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?"
-)
-
-
 def _email_execute(
     args: dict[str, Any],
     context: Any = None,
     abort_signal: Any | None = None,
 ) -> bool:
-    val = args.get("value")
-    return isinstance(val, str) and bool(_EMAIL_REGEX.fullmatch(val))
+    return is_valid_email(args.get("value"))
 
 
 EmailImplementation = create_function_implementation(EmailApi, _email_execute)

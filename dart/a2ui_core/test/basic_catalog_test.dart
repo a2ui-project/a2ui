@@ -766,8 +766,18 @@ void main() {
     );
 
     test('email validates address syntax', () {
+      const invalidEmail = ValidationResult(
+        valid: false,
+        code: 'INVALID_EMAIL',
+        message: 'Please enter a valid email address (e.g. user@example.com).',
+        severity: 'error',
+      );
       expect(_call(v09, 'email', {'value': 'user@example.com'}), isTrue);
       expect(_call(v09, 'email', {'value': "o'brien@example.com"}), isTrue);
+      expect(
+        _call(v09, 'email', {'value': r"user!#$%&'*+/=?^_`{|}~-@example.com"}),
+        isTrue,
+      );
       expect(_call(v09, 'email', {'value': 'user@example.x'}), isTrue);
       expect(_call(v09, 'email', {'value': 'invalid-email'}), isFalse);
       expect(_call(v09, 'email', {'value': 'a..b@example.com'}), isFalse);
@@ -775,23 +785,26 @@ void main() {
       expect(_call(v09, 'email', {'value': 'user.@example.com'}), isFalse);
       expect(_call(v09, 'email', {'value': 'user@-example.com'}), isFalse);
       expect(_call(v09, 'email', {'value': 'user@example-.com'}), isFalse);
+      expect(_call(v09, 'email', {'value': 'user@localhost'}), isFalse);
+      expect(_call(v09, 'email', {'value': 'user@example.com\n'}), isFalse);
+      expect(_call(v09, 'email', {'value': 'café@example.com'}), isFalse);
       expect(_call(v09, 'email', {'value': 42}), isFalse);
+      expect(_call(v10, 'email', {'value': 'nope'}), invalidEmail);
       expect(
-        _call(v10, 'email', {'value': 'nope'}),
-        const ValidationResult(
-          valid: false,
-          code: 'INVALID_EMAIL',
-          message:
-              'Please enter a valid email address (e.g. user@example.com).',
-          severity: 'error',
-        ),
+        _call(v10, 'email', {'value': 'user@example.com\n'}),
+        invalidEmail,
       );
+      expect(_call(v10, 'email', {'value': 'café@example.com'}), invalidEmail);
       expect(
         _call(v10, 'email', {'value': 'a.b+c@d.io'}),
         const ValidationResult(valid: true),
       );
       expect(
         _call(v10, 'email', {'value': "o'brien@example.com"}),
+        const ValidationResult(valid: true),
+      );
+      expect(
+        _call(v10, 'email', {'value': r"user!#$%&'*+/=?^_`{|}~-@example.com"}),
         const ValidationResult(valid: true),
       );
       expect(

@@ -273,7 +273,13 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 **Description:** Validates an email address (RFC 5321 mailbox without quoted local parts or IP literals).
 
-**Logic:** Test `args.value` against the RFC 5321 / JSON Schema `"format": "email"` pattern ``^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$`` (see [The `email` function](../../../specification/v1_0/docs/a2ui_protocol.md#the-email-function)). Non-string values fail validation.
+**Logic:** Validates that `args.value` is a string matching RFC 5321 mailbox syntax without quoted local parts or IP address literals, aligning with JSON Schema `"format": "email"` (`ajv-formats` full mode):
+
+- **Local part:** One or more dot-separated atoms made of ASCII RFC 5322 `atext` characters (`A-Z`, `a-z`, `0-9`, and ``!#$%&'*+/=?^_`{|}~-``). Leading, trailing, and consecutive dots (such as `.user@example.com`, `user.@example.com`, and `a..b@example.com`) are rejected.
+- **Domain part:** Two or more dot-separated labels of ASCII letters, digits, and hyphens where each label starts and ends with an ASCII letter or digit (including single-character labels such as `user@example.x`). Leading or trailing hyphens in labels (such as `user@-example.com` or `user@example-.com`), single-label domains without a dot (`user@localhost`), and bracketed IP address literals (`user@[192.0.2.1]`) are rejected. All-numeric dotted domains (such as `user@192.0.2.1`) match as hostnames.
+- **Reference pattern:** ``^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$``
+- **Matching rules:** Renderers MUST perform a full-string match without multiline mode; `$` MUST NOT match before a trailing newline (use `fullmatch` or `\A...\z` in engines where `$` permits a trailing `\n`). Non-string values fail validation. RFC 5321 byte and label length limits (64/63/254/255) are not enforced. Although the pattern runs in linear time, callers should use `email` rather than copying the pattern into `regex` (which disallows nested quantifiers).
+- **Return value:** Returns `{"valid": true}` when valid (or `true` in v0.9). On failure, v1.0 implementations return `{"valid": false, "code": "INVALID_EMAIL", "message": "Please enter a valid email address (e.g. user@example.com).", "severity": "error"}` (or `false` in v0.9).
 
 ### `formatNumber`
 
