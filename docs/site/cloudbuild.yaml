@@ -36,11 +36,11 @@ steps:
       - -c
       - |
         set -euo pipefail
-        # firebase-tools is pinned in docs/site/package.json and installed by `npm ci` above.
+        # Pinned firebase-tools, fetched by npx (not a docs/site dependency).
         if [ "$_CHANNEL" = "live" ]; then
-          npx --prefix docs/site firebase deploy --only hosting --config docs/site/firebase.hosting.json --project a2ui-org-prod --non-interactive
+          npx --yes firebase-tools@15.30.2 deploy --only hosting --config docs/site/firebase.hosting.json --project a2ui-org-prod --non-interactive
         else
-          npx --prefix docs/site firebase hosting:channel:deploy "$_CHANNEL" --config docs/site/firebase.hosting.json --project a2ui-org-prod --expires 7d --non-interactive
+          npx --yes firebase-tools@15.30.2 hosting:channel:deploy "$_CHANNEL" --config docs/site/firebase.hosting.json --project a2ui-org-prod --expires 7d --non-interactive
         fi
 options:
   logging: CLOUD_LOGGING_ONLY
