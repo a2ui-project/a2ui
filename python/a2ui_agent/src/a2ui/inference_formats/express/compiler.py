@@ -1622,11 +1622,9 @@ class ExpressCompiler:
                     )
                     units.append(current_scope)
                 elif name == _DELETE_SURFACE_STATEMENT:
-                    target = _string_call_arg(parsed_val, 0, "surfaceId", name)
-                    if target is None:
-                        raise ExpressValidationError(
-                            "deleteSurface() requires the id of the surface to delete."
-                        )
+                    target = (
+                        _string_call_arg(parsed_val, 0, "surfaceId", name) or surface_id
+                    )
                     units.append(_DeleteSurface(target))
                 else:
                     units.append(_StandaloneCall(parsed_val, current_scope))

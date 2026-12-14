@@ -923,6 +923,13 @@ class TestExpressEventAndNestedActionSlots(unittest.TestCase):
             {"path": "/file"},
         )
 
+    def test_parameterless_delete_surface_uses_default_surface_id(self):
+        msgs = to_message_dicts(
+            self.compiler.compile("deleteSurface()", surface_id="main")
+        )
+        self.assertEqual(len(msgs), 1)
+        self.assertEqual(msgs[0]["deleteSurface"], {"surfaceId": "main"})
+
 
 if __name__ == "__main__":
     unittest.main()

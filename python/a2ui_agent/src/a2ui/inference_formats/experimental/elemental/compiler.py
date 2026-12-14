@@ -766,7 +766,7 @@ class ElementalCompiler:
         call_count = 0
         for op in operations:
             if op.tag == f"{TAG_PREFIX}delete-surface":
-                surf_id = op.attrs.get("surface-id", "")
+                surf_id = op.attrs.get("surface-id") or surface_id
                 messages.append(
                     self._envelope({SurfaceOperation.DELETE: {"surfaceId": surf_id}})
                 )

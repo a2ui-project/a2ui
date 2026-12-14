@@ -1073,3 +1073,14 @@ def test_atom_decompiler_ignores_at_envelope_when_custom_property_shares_name() 
     atom_src = decompiler.decompile(payload)
     assert atom_src.count(":metadata") == 1
     assert ':metadata "custom-value"' in atom_src
+
+
+def test_parameterless_delete_surface_and_default_surface_prompt(
+    basic: CatalogApi,
+) -> None:
+    fmt = AtomFormat([basic])
+    rules = fmt.prompt_generator.generate_base_rules()
+    assert '"main"' in rules
+    assert "(deleteSurface)" in rules
+    msgs = to_message_dicts(fmt.create_parser().compile("(deleteSurface)"))
+    assert msgs == [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}]

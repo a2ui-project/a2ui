@@ -70,10 +70,10 @@ You MUST surround the entire A2UI Atom block with sentinel tags `<a2ui>` and `</
    - Actions use (Event "action_name" :param1 $/value). Interactive controls with action attributes MUST provide an action expression, e.g., (ActionComponent :child (ChildComponent "Text") :action (Event "click_action")).
 
 9. Surfaces & Standalone Operations:
-   - A block normally creates the surface. To name it or set surface options, start with (surface "surface_id").
+   - A block normally creates the surface with the default ID "main". To name it or set surface options, start with (surface "surface_id").
    - Update existing components: start with (updateComponents "surface_id"), then give each changed component with its `:id`.
    - Update data: (updateDataModel "surface_id" :path "/path" :value "new value"). Omit :path to replace the whole data model.
-   - Delete surface: (deleteSurface "surface_id")
+   - Delete surface: (deleteSurface "surface_id"), or (deleteSurface) to delete the default "main" surface.
    - Call a client function: (callFunction "function_name" :arg1 "value1")
 
 10. Syntax Structure Examples (Abstract Grammar):
