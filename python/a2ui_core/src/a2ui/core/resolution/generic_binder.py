@@ -67,9 +67,24 @@ def _coerce_dynamic_string(value: Any) -> Any:
             return "-Infinity" if value < 0 else "Infinity"
         if value == 0:
             return "0"
-        if value.is_integer() and abs(value) < 1e21:
-            return str(int(value))
-        return str(value)
+        s = str(value)
+        if "e+" in s:
+            mantissa, exp_str = s.split("e+")
+            exp = int(exp_str)
+            if exp < 21:
+                sign = "-" if mantissa.startswith("-") else ""
+                digits = mantissa.lstrip("-").replace(".", "")
+                return f"{sign}{digits}{'0' * (exp + 1 - len(digits))}"
+            return s
+        if "e-" in s:
+            mantissa, exp_str = s.split("e-")
+            exp = int(exp_str)
+            if exp <= 6:
+                sign = "-" if mantissa.startswith("-") else ""
+                digits = mantissa.lstrip("-").replace(".", "")
+                return f"{sign}0.{'0' * (exp - 1)}{digits}"
+            return f"{mantissa}e-{exp}"
+        return s[:-2] if s.endswith(".0") else s
     if isinstance(value, int):
         return str(value)
     return value

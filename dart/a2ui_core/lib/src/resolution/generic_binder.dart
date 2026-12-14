@@ -623,7 +623,10 @@ class GenericBinder {
       'DynamicNumber',
       'DynamicStringList',
     ].any((type) => _schemaReader.referencesType(schemasToInspect, type))) {
-      return BehaviorNode(Behavior.dynamic);
+      return BehaviorNode(
+        Behavior.dynamic,
+        isString: _isAllOfStringRefinement(schema, propertyName, ancestors),
+      );
     }
 
     // A component's own schema, the only one scraped without ancestors, is
@@ -685,6 +688,37 @@ class GenericBinder {
     }
 
     return BehaviorNode(Behavior.static);
+  }
+
+  bool _isAllOfStringRefinement(
+    Object? schema,
+    String? propertyName,
+    Set<Object>? ancestors,
+  ) {
+    final branchAncestors = Set<Object>.identity()
+      ..addAll(ancestors ?? const {});
+    var current = schema;
+    while (current is Map && branchAncestors.add(current)) {
+      final Object? allOf = current['allOf'];
+      if (allOf is List &&
+          allOf.any(
+            (Object? branch) => _scrapeSchemaBehavior(
+              branch,
+              propertyName,
+              branchAncestors,
+            ).isString,
+          )) {
+        return true;
+      }
+      final Object? ref = current[r'$ref'];
+      if (ref is! String) return false;
+      final List<Map<String, Object?>> resolved = _schemaReader.schemas({
+        r'$ref': ref,
+      });
+      if (resolved.length <= 1) return false;
+      current = resolved[1];
+    }
+    return false;
   }
 
   bool _isDynamicBranch(

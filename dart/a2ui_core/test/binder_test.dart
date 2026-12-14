@@ -1198,6 +1198,12 @@ void main() {
                   {'type': 'null'},
                 ],
               },
+              'allOfRefined': {
+                'allOf': [
+                  {r'$ref': r'common_types.json#/$defs/DynamicValue'},
+                  {r'$ref': r'common_types.json#/$defs/DynamicString'},
+                ],
+              },
               'mixedDynamic': {
                 'oneOf': [
                   {r'$ref': r'common_types.json#/$defs/DynamicString'},
@@ -1226,6 +1232,7 @@ void main() {
       );
       v1Surface.dataModel.set('/val', true);
       v1Surface.dataModel.set('/nullable', 7);
+      v1Surface.dataModel.set('/allof', false);
       v1Surface.dataModel.set('/num', 42);
       v1Surface.dataModel.set('/a11yLabel', true);
       v1Surface.dataModel.set('/a11yDesc', 3.5);
@@ -1234,6 +1241,7 @@ void main() {
         'text': {'@path': '/val'},
         'nullableInline': {'@path': '/nullable'},
         'nullableDynamic': {'@path': '/nullable'},
+        'allOfRefined': {'@path': '/allof'},
         'mixedDynamic': {'@path': '/num'},
         'mixedLiteral': {'@path': '/num'},
         '@accessibility': {
@@ -1259,6 +1267,7 @@ void main() {
       expect(readProp('text'), 'true');
       expect(readProp('nullableInline'), '7');
       expect(readProp('nullableDynamic'), '7');
+      expect(readProp('allOfRefined'), 'false');
       // Mixed unions must not coerce numeric values into strings.
       expect(readProp('mixedDynamic'), 42);
       expect(readProp('mixedLiteral'), 42);
@@ -1273,6 +1282,9 @@ void main() {
         (1.0, '1'),
         (-42, '-42'),
         (3.14, '3.14'),
+        (1e-5, '0.00001'),
+        (1e-6, '0.000001'),
+        (1e-7, '1e-7'),
         (double.nan, 'NaN'),
         (double.infinity, 'Infinity'),
         (double.negativeInfinity, '-Infinity'),
