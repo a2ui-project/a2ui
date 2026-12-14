@@ -264,13 +264,13 @@ system_prompt = processor.prompt_snippet  # Append to your model's system instru
 
 ### Step 4: Parse model output and expand macros
 
-After your model responds, parse the response with `await processor.aparse_response(...)`. Macros may be `async def`, so a processor with macros parses asynchronously; it expands every macro and validates the expanded messages before returning them:
+After your model responds, process the response with `await processor.process_response(...)`. Macros may be `async def`, so a processor with a transformer pipeline runs asynchronously; it expands every macro and validates the expanded messages before returning them:
 
 ```python title="agent.py (continued)"
 from a2ui.parser import A2uiPart, TextPart, to_message_dicts
 
 # llm_output = call_your_model(system_prompt, user_message)
-parts = await processor.aparse_response(llm_output)
+parts = await processor.process_response(llm_output)
 
 text_reply = [part.text for part in parts if isinstance(part, TextPart)]
 wire_payload = [
@@ -281,7 +281,7 @@ wire_payload = [
 ]
 ```
 
-Send `wire_payload` over your transport to the renderer alongside any conversational text in `text_reply`. To stream, use `processor.aopen_stream()`, which holds back each macro call until it is complete and then expands it. In ADK agents, `SendA2uiToClientToolset` runs the processor for you.
+Send `wire_payload` over your transport to the renderer alongside any conversational text in `text_reply`. To stream, use `processor.create_stream()`, which holds back each macro call until it is complete and then expands it. In ADK agents, `SendA2uiToClientToolset` runs the processor for you.
 
 ## Macros with custom catalogs
 
@@ -420,7 +420,7 @@ processor = A2uiRequestProcessor(
 system_prompt = processor.prompt_snippet
 
 # After receiving llm_output from the model:
-parts = await processor.aparse_response(llm_output)
+parts = await processor.process_response(llm_output)
 transport_messages = [
     msg for part in parts if isinstance(part, A2uiPart) for msg in part.a2ui
 ]
