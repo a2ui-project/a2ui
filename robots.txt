@@ -1,3 +1,11 @@
+User-agent: Googlebot
+Allow: /
+Allow: /specification/extensions/a2a/docs/a2ui_extension_specification.md$
+Disallow: /pr-preview/
+Disallow: /*.md$
+Disallow: /llms-full.txt
+Disallow: /specification/*.json$
+
 User-agent: *
 Allow: /
 Disallow: /pr-preview/
