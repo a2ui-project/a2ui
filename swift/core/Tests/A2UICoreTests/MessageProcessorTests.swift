@@ -986,6 +986,41 @@ struct MessageProcessorTests {
     #expect(card == expectedCard)
   }
 
+  @Test func v10InlineCatalogEmitsRootMetadata() throws {
+    let catalog = Catalog(
+      id: "urn:a2ui:test:root-metadata",
+      protocolVersion: .v10,
+      components: [
+        AnyComponentAPI(
+          name: "Box",
+          schema: try Schema(instance: #"{"type": "object"}"#)
+        )
+      ],
+      metadata: [
+        "extensions": .object([
+          "com_acme_vendor": .string("acme")
+        ])
+      ]
+    )
+    let processor = MessageProcessor(catalogs: [catalog])
+    let capabilities = try processor.getRendererCapabilities(
+      options: MessageProcessor.CapabilitiesOptions(
+        protocolVersion: .v10,
+        includeInlineCatalogs: true
+      )
+    )
+
+    let inlineCatalog = try #require(
+      capabilities["1.0"]?["inlineCatalogs"]?.arrayValue?.first
+    )
+    let expectedMetadata: JSONValue = .object([
+      "extensions": .object([
+        "com_acme_vendor": .string("acme")
+      ])
+    ])
+    #expect(inlineCatalog["metadata"] == expectedMetadata)
+  }
+
   // MARK: - RPC DataContext, Outbound Transport & Lifecycle
 
   @Test func callRendererFunctionResolvesArgsAgainstActiveSurfaceDataModel() async throws {

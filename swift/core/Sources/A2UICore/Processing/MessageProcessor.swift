@@ -328,9 +328,16 @@ public final class MessageProcessor: ObservableObject {
       catalogDictionary["protocolVersion"] = .string(semver)
     }
     catalogDictionary["catalogId"] = .string(catalog.id)
-    // Only v1.0 `catalog_definition.json` defines `instructions`.
+    // Only v1.0 `catalog_definition.json` defines `instructions` and root `metadata`.
     if version.isAtLeastV10, let instructions = catalog.instructions {
       catalogDictionary["instructions"] = .string(instructions)
+    }
+    if version.isAtLeastV10, let metadata = catalog.metadata {
+      var orderedMetadata: OrderedDictionary<String, JSONValue> = [:]
+      for key in metadata.keys.sorted() {
+        orderedMetadata[key] = metadata[key]
+      }
+      catalogDictionary["metadata"] = .object(orderedMetadata)
     }
     if !componentsDictionary.isEmpty {
       catalogDictionary["components"] = .object(componentsDictionary)

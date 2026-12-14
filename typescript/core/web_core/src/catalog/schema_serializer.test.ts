@@ -2005,4 +2005,31 @@ describe('v1.0 catalog metadata and theme omission', () => {
       );
     }
   });
+
+  it('validates extensionFields.metadata in Catalog constructor and copyWith upgrades on v1.0+', () => {
+    for (const invalidMetadata of [
+      null,
+      ['not-an-object'],
+      {displayName: 'Legacy'},
+      {extensions: {'com.acme.dotted': true}},
+    ]) {
+      assert.throws(
+        () =>
+          new Catalog('https://example.com/v10-invalid-meta', '1.0', [], [], {
+            extensionFields: {metadata: invalidMetadata},
+          }),
+        A2uiCatalogError,
+      );
+    }
+
+    const v09 = new Catalog('https://example.com/v09-meta', '0.9', [], [], {
+      extensionFields: {metadata: {displayName: 'Legacy'}},
+    });
+    assert.throws(() => v09.copyWith({protocolVersion: '1.0'}), A2uiCatalogError);
+
+    const valid = new Catalog('https://example.com/v10-valid-meta', '1.0', [], [], {
+      extensionFields: {metadata: {extensions: {com_acme_vendor: 'acme'}}},
+    });
+    assert.deepStrictEqual(valid.metadata, {extensions: {com_acme_vendor: 'acme'}});
+  });
 });

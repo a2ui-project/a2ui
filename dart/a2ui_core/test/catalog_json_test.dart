@@ -2754,8 +2754,59 @@ void main() {
               'components': <String, Object?>{},
             });
         expect(preV10NonMap.metadata, isNull);
+        expect(
+          () =>
+              preV10NonMap.copyWith(protocolVersion: A2uiProtocolVersion.v1_0),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+
+        final Catalog<ComponentApi, FunctionApi> preV10LegacyCompMeta =
+            Catalog.fromJson({
+              'catalogId': 'https://example.com/v09-comp-meta',
+              'protocolVersion': '0.9',
+              'components': {
+                'Card': {
+                  'type': 'object',
+                  'metadata': {'displayName': 'Legacy Card'},
+                  'properties': {
+                    'component': {'const': 'Card'},
+                  },
+                },
+              },
+            });
+        expect(preV10LegacyCompMeta.components.containsKey('Card'), isTrue);
       },
     );
+
+    test('strips legacy styles and themeSchema on v1.0 catalogs', () {
+      final Catalog<ComponentApi, FunctionApi> loaded = Catalog.fromJson({
+        'catalogId': 'https://example.com/v10-legacy-keys',
+        'protocolVersion': '1.0',
+        'styles': {
+          'primaryColor': {'type': 'string'},
+        },
+        'themeSchema': {'type': 'object'},
+        'components': <String, Object?>{},
+      });
+      final Map<String, Object?> doc = loaded.toJson();
+      expect(doc.containsKey('styles'), isFalse);
+      expect(doc.containsKey('themeSchema'), isFalse);
+
+      final Catalog<ComponentApi, FunctionApi> v09 = Catalog.fromJson({
+        'catalogId': 'https://example.com/v09-legacy-keys',
+        'protocolVersion': '0.9',
+        'styles': {
+          'primaryColor': {'type': 'string'},
+        },
+        'themeSchema': {'type': 'object'},
+        'components': <String, Object?>{},
+      });
+      final Map<String, Object?> upgradedDoc = v09
+          .copyWith(protocolVersion: A2uiProtocolVersion.v1_0)
+          .toJson();
+      expect(upgradedDoc.containsKey('styles'), isFalse);
+      expect(upgradedDoc.containsKey('themeSchema'), isFalse);
+    });
 
     test('omits legacy theme and \$defs.theme on v1.0 catalogs', () {
       final Catalog<ComponentApi, FunctionApi> fromTopLevel = Catalog.fromJson({

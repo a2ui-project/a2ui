@@ -1136,7 +1136,9 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       },
       otherFields: {
         for (final MapEntry<String, Object?> entry in json.entries)
-          if (!_documentKeys.contains(entry.key)) entry.key: entry.value,
+          if (!_documentKeys.contains(entry.key) &&
+              !(isAtLeastV1 && _legacyThemeKeys.contains(entry.key)))
+            entry.key: entry.value,
       },
       layout: _DocumentLayout(
         writesCatalogId: json.containsKey('catalogId'),
@@ -1432,20 +1434,17 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       final Object? parents = compVal['allowedParents'];
       final Object? children = compVal['allowedChildren'];
       final Object? rawMetadata = compVal['metadata'];
-      if (compVal.containsKey('metadata')) {
+      if (isAtLeastV1 && compVal.containsKey('metadata')) {
         if (rawMetadata == null) {
-          if (isAtLeastV1) {
-            throw A2uiCatalogError(
-              'Invalid metadata: expected a JSON object.',
-              catalogId: catalogId,
-            );
-          }
-        } else {
-          try {
-            validateMetadata(rawMetadata);
-          } on A2uiValidationError catch (e) {
-            throw A2uiCatalogError(e.message, catalogId: catalogId);
-          }
+          throw A2uiCatalogError(
+            'Invalid metadata: expected a JSON object.',
+            catalogId: catalogId,
+          );
+        }
+        try {
+          validateMetadata(rawMetadata);
+        } on A2uiValidationError catch (e) {
+          throw A2uiCatalogError(e.message, catalogId: catalogId);
         }
       }
       final rawSchema = <String, Object?>{
@@ -2698,9 +2697,17 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       if (theme != null && !themeInDefs) 'theme': theme,
       if (layout.writesDefs || defs.isNotEmpty) r'$defs': defs,
       for (final MapEntry<String, Object?> entry in _otherFields.entries)
-        entry.key: _deepCopyValue(entry.value),
+        if (!(_isAtLeastV1 && _legacyThemeKeys.contains(entry.key)))
+          entry.key: _deepCopyValue(entry.value),
     };
   }
+
+  /// Legacy pre-v1.0 top-level theme keys omitted from v1.0+ catalog documents.
+  static const Set<String> _legacyThemeKeys = {
+    'theme',
+    'styles',
+    'themeSchema',
+  };
 
   /// The top-level keys of a catalog document that [toJson] writes from the
   /// model's fields.
@@ -3463,6 +3470,26 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
         protocolVersion ?? this.protocolVersion;
     final bool nextIsAtLeastV1 =
         nextVersion?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false;
+    if (nextIsAtLeastV1 && _otherFields.containsKey('metadata')) {
+      final Object? rawMetadata = _otherFields['metadata'];
+      if (rawMetadata == null) {
+        throw A2uiCatalogError(
+          'Invalid metadata: expected a JSON object.',
+          catalogId: id,
+        );
+      }
+      try {
+        validateMetadata(rawMetadata);
+      } on A2uiValidationError catch (e) {
+        throw A2uiCatalogError(e.message, catalogId: id);
+      }
+    }
+    final Map<String, Object?> nextOtherFields = nextIsAtLeastV1
+        ? {
+            for (final MapEntry<String, Object?> entry in _otherFields.entries)
+              if (!_legacyThemeKeys.contains(entry.key)) entry.key: entry.value,
+          }
+        : _otherFields;
     final Map<String, Object?> nextDefs = _definitionsFor(
       newComponents,
       newFunctions,
@@ -3489,7 +3516,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
               (!functionsChanged || entry.key != 'anyFunction'))
             entry.key: entry.value,
       },
-      otherFields: _otherFields,
+      otherFields: nextOtherFields,
       layout: _DocumentLayout(
         writesCatalogId: _layout.writesCatalogId,
         writesComponents: _layout.writesComponents,

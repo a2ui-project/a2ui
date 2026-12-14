@@ -25,7 +25,7 @@ import {
 import type {SurfaceModel} from '../state/surface-model.js';
 import {Signal} from '../reactivity/signals.js';
 import {A2uiCatalogError, A2uiExpressionError} from '../errors.js';
-import {A2uiMetadata, jsonValueEquals} from '../common/metadata.js';
+import {A2uiMetadata, jsonValueEquals, validateMetadata} from '../common/metadata.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.js';
 import {assertUax31Identifier} from '../common/uax31.js';
@@ -1014,6 +1014,17 @@ export class Catalog<
     this.functionsLayout = options.functionsLayout;
     this.unions = options.unions ? Object.freeze({...options.unions}) : undefined;
     this.defs = defs;
+    if (
+      isAtLeastVersion(this.protocolVersion, SpecVersion.V1_0) &&
+      options.extensionFields &&
+      Object.prototype.hasOwnProperty.call(options.extensionFields, 'metadata')
+    ) {
+      try {
+        validateMetadata(options.extensionFields['metadata']);
+      } catch (err) {
+        throw new A2uiCatalogError(err instanceof Error ? err.message : String(err));
+      }
+    }
     this.extensionFields = frozenJson(options.extensionFields);
     this.commonTypesUri = options.commonTypesUri;
     this.themeLocation = options.themeLocation;
