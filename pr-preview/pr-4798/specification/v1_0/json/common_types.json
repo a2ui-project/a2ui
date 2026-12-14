@@ -267,9 +267,7 @@
               "properties": {
                 "@call": {
                   "type": "string",
-                  "not": {
-                    "pattern": "^@"
-                  }
+                  "pattern": "^[^@]"
                 },
                 "catalogId": {
                   "type": "string"
