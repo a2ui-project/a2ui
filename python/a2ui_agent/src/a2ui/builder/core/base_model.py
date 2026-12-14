@@ -40,12 +40,13 @@ class BuilderBaseModel(BaseModel):
         validate_by_name=True,
     )
 
+    # Omit return annotation so Pydantic preserves each subclass's serialization JSON schema.
     @model_serializer(mode="wrap")
-    def _preserve_required_none(
+    def _preserve_required_none(  # type: ignore[no-untyped-def]
         self,
         handler: SerializerFunctionWrapHandler,
         info: SerializationInfo,
-    ) -> dict[str, Any]:
+    ):
         """Preserves explicit ``None`` values on required nullable fields during ``exclude_none=True`` dumps."""
         data: dict[str, Any] = handler(self)
         if not info.exclude_none:

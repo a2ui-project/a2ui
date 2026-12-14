@@ -659,8 +659,30 @@ void main() {
                   {'minimum': 10, 'maximum': 90},
                 ],
               },
+              'strictLabel': {
+                'allOf': [
+                  {
+                    'type': ['string', 'null'],
+                  },
+                  {'type': 'string'},
+                ],
+              },
+              'nullableBounded': {
+                'allOf': [
+                  {
+                    'type': ['string', 'null'],
+                  },
+                  {'minLength': 1},
+                ],
+              },
             },
-            'required': ['component', 'stars', 'note'],
+            'required': [
+              'component',
+              'stars',
+              'note',
+              'strictLabel',
+              'nullableBounded',
+            ],
           },
         },
         'functions': {
@@ -711,6 +733,18 @@ void main() {
       expect(code, contains('ge=1, le=9'));
       expect(code, contains('ge=10, le=90'));
       expect(code, isNot(contains('ge=0, le=90')));
+      // allOf nullability is an intersection across typed branches, ignoring
+      // constraint-only branches.
+      expect(
+        code,
+        contains('    strict_label: str = Field(alias="strictLabel")\n'),
+      );
+      expect(
+        code,
+        contains(
+          '    nullable_bounded: Optional[str] = Field(alias="nullableBounded")\n',
+        ),
+      );
     });
   });
 }

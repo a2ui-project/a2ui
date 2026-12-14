@@ -984,6 +984,7 @@ def test_required_nullable_serialization_and_v09_basic_catalog_parity():
         Tabs,
         basic as v0_9_basic,
     )
+    from a2ui.builder.v1_0 import Text as TextV1_0
 
     class NullableWidget(ComponentBuilderNode):
         component: Literal["NullableWidget"] = "NullableWidget"
@@ -1002,6 +1003,12 @@ def test_required_nullable_serialization_and_v09_basic_catalog_parity():
         _fields_set={"component"}, component="NullableWidget", note=None
     )
     assert "note" not in unset_widget.model_dump(exclude_none=True, exclude_unset=True)
+    assert "note" in NullableWidget.model_json_schema(mode="serialization").get(
+        "properties", {}
+    )
+    assert "text" in TextV1_0.model_json_schema(mode="serialization").get(
+        "properties", {}
+    )
 
     with pytest.raises(ValidationError):
         Text(text=123)  # type: ignore[arg-type]

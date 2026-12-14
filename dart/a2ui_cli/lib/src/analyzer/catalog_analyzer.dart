@@ -320,7 +320,7 @@ class CatalogAnalyzer {
       TypeDescriptor? resolvedType;
       var mergedDescription = cleanDescription;
       var mergedDefault = defaultValue;
-      var mergedNullable = false;
+      bool? mergedNullable;
       var mergedMin = minimum;
       var mergedMax = maximum;
       var mergedMinItems = minItems;
@@ -347,12 +347,12 @@ class CatalogAnalyzer {
         final bool isAny =
             resolved.type is PrimitiveType &&
             (resolved.type as PrimitiveType).primitive == PrimitiveKind.any;
-        if (!isAny && resolvedType == null) {
-          resolvedType = resolved.type;
+        if (!isAny) {
+          resolvedType ??= resolved.type;
+          mergedNullable = (mergedNullable ?? true) && resolved.isNullable;
         }
         mergedDescription ??= resolved.description;
         mergedDefault ??= resolved.defaultValue;
-        mergedNullable = mergedNullable || resolved.isNullable;
         // allOf is an intersection, so the tightest bound wins.
         mergedMin = _tighterLower(mergedMin, resolved.minimum);
         mergedMax = _tighterUpper(mergedMax, resolved.maximum);
@@ -374,7 +374,7 @@ class CatalogAnalyzer {
           isRequired: isRequired,
         );
         resolvedType = outer.type;
-        mergedNullable = mergedNullable || outer.isNullable;
+        mergedNullable = outer.isNullable;
       }
       if (resolvedType != null) {
         return PropertyDescriptor(
@@ -383,7 +383,7 @@ class CatalogAnalyzer {
           description: mergedDescription,
           defaultValue: mergedDefault,
           isRequired: isRequired,
-          isNullable: mergedNullable,
+          isNullable: mergedNullable ?? false,
           minimum: mergedMin,
           maximum: mergedMax,
           minItems: mergedMinItems,

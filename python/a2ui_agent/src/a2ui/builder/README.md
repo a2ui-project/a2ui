@@ -38,6 +38,8 @@ Calling `flatten_component_tree(tree)` or `tree.flatten()` converts the nested t
 2. Replaces nested child objects with their allocated ID strings.
 3. Emits children before their parents, so every reference in the list resolves to a component that already appeared.
 
+`node.flatten()` and `flatten_component_tree()` treat the input as a composable subtree (such as macro output) and namespace explicit child `id`s under the root prefix (`<scope>__<id>`). For a full wire surface whose explicit IDs must stay verbatim and round-trip without re-prefixing, wrap the root in `ComponentTree(root=...).flatten()` or pass `flatten_component_tree(node, preserve_ids=True)`.
+
 The traversal itself is Pydantic's. Child resolution is attached to the `Child` slot type as a serializer rather than performed by a separate reflective walk over the object graph, so aliases, defaults, `exclude_none` and nested models behave exactly as they do everywhere else in Pydantic. The builder only supplies the ID allocator and the flat output list.
 
 ```python
