@@ -129,6 +129,10 @@ export class HostRegistry {
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
+      if (listeners.size === 0) {
+        this.listeners.delete(owner);
+        this.snapshots.delete(owner);
+      }
     };
   }
 
@@ -151,6 +155,10 @@ export class HostRegistry {
   }
 
   private publish(owner: HostOwner | null): void {
+    if (!this.listeners.has(owner)) {
+      this.snapshots.delete(owner);
+      return;
+    }
     this.snapshots.set(owner, this.compute(owner));
     for (const listener of this.listeners.get(owner) ?? []) listener();
   }

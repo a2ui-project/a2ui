@@ -998,6 +998,32 @@ describe('host elements', () => {
 
     expect(HostRegistry.forSurface(surface).entries()).toHaveLength(0);
   });
+
+  it('releases every owner on unmount, under StrictMode too', async () => {
+    const surface = setupWithLitList();
+    add(surface, 'root', 'List', {children: ['kid']});
+    add(surface, 'kid', 'Text', {text: 'kid'});
+    const registry = HostRegistry.forSurface(surface) as unknown as {
+      listeners: Map<unknown, unknown>;
+      snapshots: Map<unknown, unknown>;
+    };
+
+    for (let i = 0; i < 3; i++) {
+      const {container, unmount} = render(
+        <React.StrictMode>
+          <A2uiSurface surface={surface} />
+        </React.StrictMode>,
+      );
+      await flushMicrotasks();
+      expect(container.querySelector(tagOf(TextImpl))).toHaveTextContent('kid');
+
+      unmount();
+      await flushMicrotasks();
+    }
+
+    expect(registry.listeners.size).toBe(0);
+    expect(registry.snapshots.size).toBe(0);
+  });
 });
 
 describe('React context across hosts', () => {
