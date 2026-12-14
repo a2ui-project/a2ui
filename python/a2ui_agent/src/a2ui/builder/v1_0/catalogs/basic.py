@@ -379,12 +379,12 @@ class Regex(FunctionCall):
 
 
 class Length(FunctionCall):
-    r"""Checks string length constraints."""
+    r"""Checks string or array length constraints."""
 
     def __init__(
         self,
         *,
-        value: DynamicString,
+        value: str | Sequence[Any] | DataBinding | FunctionCall,
         min: Optional[int] = None,
         max: Optional[int] = None,
         **kwargs: Any,

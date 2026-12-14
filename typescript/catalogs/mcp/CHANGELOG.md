@@ -1,7 +1,9 @@
-## Unreleased
+## 0.3.0
 
-- **BREAKING CHANGE**: `McpApp` now stops embedded apps that navigate or reload their own inner iframe (disconnecting the bridge, hiding the frame behind a `role="alert"` message styled with `--a2ui-sandboxed-frame-error-padding` and `--a2ui-sandboxed-frame-error-color`, and dispatching `a2ui-sandbox-error`). Recommended migration: manage in-app navigation via component state or `location.hash`, and use `ui/open-link` for external links instead of `location.href` or `location.reload()`. [#4479](https://github.com/a2ui-project/a2ui/pull/4479)
-- **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling a copy in `@a2ui/catalog-mcp/sandbox/`; remove the `SandboxConfig` type re-export from `@a2ui/catalog-mcp`. Recommended migration: import `SandboxConfig` from `@a2ui/sandbox` if referenced directly, and update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (under strict `node_modules` layouts such as pnpm or Yarn PnP, resolve `@a2ui/sandbox/sandbox/sandbox.html` from `@a2ui/catalog-mcp`'s module context or add `@a2ui/sandbox` at a matching version). [#4503](https://github.com/a2ui-project/a2ui/pull/4503)
+<!-- release-notes: catalog-mcp 0.3.0 range npm/catalog-mcp/v0.2.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
+
+- **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling `@a2ui/catalog-mcp/sandbox/`, removing the `SandboxConfig` type re-export from `@a2ui/catalog-mcp`. Migration: import `SandboxConfig` from `@a2ui/sandbox` instead of `@a2ui/catalog-mcp` (under strict `node_modules` layouts such as pnpm or Yarn PnP, add `@a2ui/sandbox` directly at a matching version), and update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (resolving `@a2ui/sandbox/sandbox/sandbox.html` from `@a2ui/catalog-mcp`'s module context under strict layouts) ([#4503](https://github.com/a2ui-project/a2ui/pull/4503)).
+- Bump peer dependency for compatibility with `@a2ui/web_core: ^0.18.0`.
 
 ## 0.2.0
 

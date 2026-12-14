@@ -185,11 +185,7 @@ def test_chat_trace_import_builds_schema_valid_entry(tmp_path: Path) -> None:
         "function": "get_profile",
         "arguments": {"user": "u1"},
     }]
-    assert entry["assertions"] == {
-        "required_components": ["Button", "Column", "TextField"],
-        "required_bindings": ["/form/name"],
-        "required_actions": ["submit_form"],
-    }
+    assert entry["assertions"] == {"requires_action": True}
     assert entry["target"] == entry["description"]
 
 
@@ -220,11 +216,7 @@ def test_adk_event_trace_maps_tool_calls_and_responses(tmp_path: Path) -> None:
         {"role": "user", "content": "Render them as a list."},
     ]
     assert "system_prompt" not in entry
-    assert entry["assertions"]["required_components"] == [
-        "Button",
-        "Column",
-        "TextField",
-    ]
+    assert entry["assertions"]["requires_action"] is True
 
 
 def test_adk_event_trace_preserves_string_function_response(
@@ -345,7 +337,7 @@ def test_eval_log_import(tmp_path: Path) -> None:
     ]
     assert entry["messages"][1]["tool_calls"][0]["function"] == "fetch"
     assert entry["messages"][2]["tool_call_id"] == "c1"
-    assert entry["assertions"]["required_bindings"] == ["/form/name"]
+    assert entry["assertions"] == {"requires_action": True}
 
 
 def test_append_same_name_requires_force(tmp_path: Path, capsys: Any) -> None:
@@ -419,7 +411,7 @@ def test_derive_assertions_extracts_nested_data_model_paths() -> None:
             },
         },
     ]
-    assertions = import_trace.derive_assertions(payload)
+    assertions = import_trace.derive_assertions(payload, strict_components=True)
     assert assertions == {
         "required_components": ["Text"],
         "required_bindings": [
@@ -430,6 +422,32 @@ def test_derive_assertions_extracts_nested_data_model_paths() -> None:
             "/user/email",
         ],
     }
+    semantic = import_trace.derive_assertions(payload)
+    assert semantic == {"required_data_values": ["Ada"]}
+    semantic_raw = import_trace.derive_assertions(payload, sanitize=False)
+    assert semantic_raw == {"required_data_values": ["ada@example.com", "Ada"]}
+
+
+def test_import_trace_cli_split_category_and_strict_flags(tmp_path: Path) -> None:
+    trace = _write_json(tmp_path, "trace.json", CHAT_TRACE)
+    output = tmp_path / "out.yaml"
+    argv = _import_args(trace, output) + [
+        "--split",
+        "held_out",
+        "--cuj-category",
+        "form_validation",
+        "--strict-component-assertions",
+    ]
+    assert import_trace.main(argv) == 0
+    entry = yaml.safe_load(output.read_text())[0]
+    jsonschema.validate([entry], SCHEMA)
+    assert entry["split"] == "held_out"
+    assert entry["cuj_category"] == "form_validation"
+    assert entry["assertions"]["required_components"] == [
+        "Button",
+        "Column",
+        "TextField",
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -603,3 +621,36 @@ def test_check_output_location_requires_yaml_under_datasets(
     ):
         with pytest.raises(error, match=r"must be \.yaml files"):
             module.check_output_location(rejected)
+
+
+def test_import_trace_skips_booleans_and_compiles_express_golden() -> None:
+    payload = [{
+        "version": "1.0",
+        "updateDataModel": {
+            "surfaceId": "main",
+            "path": "/state",
+            "value": {"loading": False, "active": True, "title": "Order Ready"},
+        },
+    }]
+    assert import_trace.derive_assertions(payload) == {
+        "required_data_values": ["Order Ready"]
+    }
+
+    express_trace = [
+        {"role": "user", "content": "Show a confirmation card."},
+        {
+            "role": "assistant",
+            "content": (
+                '<a2ui>\nroot = Column(children=[Text("Confirmed 9912")])\n</a2ui>'
+            ),
+        },
+    ]
+    entry = import_trace.build_entry(
+        express_trace,
+        name="express_golden",
+        dataset="cuj_v1_0",
+        catalog="catalogs/basic/v1/catalog.json",
+        description=None,
+        tags=[],
+    )
+    assert entry.get("assertions", {}).get("required_data_values") == ["Confirmed 9912"]

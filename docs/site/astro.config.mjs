@@ -184,6 +184,10 @@ export default defineConfig({
               slug: 'quickstart/step-by-step',
             },
             {
+              label: 'When to Use A2UI',
+              slug: 'when-to-use-a2ui',
+            },
+            {
               label: 'Playground ↗',
               link: 'https://go.copilotkit.ai/a2ui-playground',
               attrs: {target: '_blank', rel: 'noopener noreferrer'},
@@ -251,6 +255,11 @@ export default defineConfig({
               slug: 'guides/extending-the-agent-sdk',
             },
             {
+              label: 'How to Use Decision Models',
+              slug: 'guides/decision-models',
+              badge: {text: 'Experimental', variant: 'caution'},
+            },
+            {
               label: 'Model Context Protocol (MCP)',
               collapsed: true,
               items: [
@@ -288,6 +297,10 @@ export default defineConfig({
             {
               label: 'Roadmap',
               slug: 'roadmap',
+            },
+            {
+              label: 'Agent SDK Extensions',
+              slug: 'ecosystem/extensions',
             },
             {
               label: 'Community Projects',
