@@ -89,7 +89,7 @@ On the first active run whose `stderr` is attached to a terminal, the CLI prints
 
 ### Data Sent
 
-Only allowlisted fields and fixed value sets are sent:
+Only these fields are sent:
 
 | Scope                     | Field                  | Values                                                                                                                                                                          |
 | :------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -98,6 +98,8 @@ Only allowlisted fields and fixed value sets are sent:
 |                           | `duration_ms`          | Non-negative integer command duration in milliseconds                                                                                                                           |
 |                           | `lang`                 | `codegen` only: `python` or `other` (unrecognized values become `other`)                                                                                                        |
 |                           | `fatal_warnings`       | `lint` only: boolean (`true` or `false`)                                                                                                                                        |
+|                           | `exception_type`       | Only when an exception ended the command: the exception's class name (for example `A2uiCatalogError` or `StateError`)                                                           |
+|                           | `exception_frame`      | Only when an exception ended the command: a library and line number in the CLI, a package it uses, or the Dart SDK (for example `package:a2ui_cli/src/cli.dart:232`)            |
 | Event `analytics_enabled` | `enabled`              | Boolean (`true` on opt-in, `false` on opt-out)                                                                                                                                  |
 | Every event               | `cli_version`          | Compiled CLI version string (for example `0.6.0`)                                                                                                                               |
 |                           | `os`                   | `linux`, `macos`, `windows`, or `other`                                                                                                                                         |
@@ -113,10 +115,10 @@ Only allowlisted fields and fixed value sets are sent:
 
 The CLI never sends:
 
-- Values of `--catalog`, `--out`, `--base-import`, or `--catalog-name`, or any file path, file name, module name, or catalog name.
+- Values of `--catalog`, `--out`, `--base-import`, or `--catalog-name`, or any of your file paths, file names, module names, or catalog names.
 - Unrecognized commands or flags.
 - Catalog contents, component names, generated code, or prompts.
-- Error message text or stack traces.
+- Error message text, or any part of a stack trace other than the one library and line number described above.
 - Environment variable values. Detection checks only known variable presence or fixed values, and free-text `AGENT` or `AI_AGENT` values become `other`.
 - User names, email addresses, host names, working directories, git remotes, or API keys.
 

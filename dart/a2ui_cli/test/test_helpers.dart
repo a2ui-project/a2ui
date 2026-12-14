@@ -45,3 +45,20 @@ String get dartExecutable {
   }
   return dartBin;
 }
+
+/// A sink whose writes throw, to make a command fail with an exception the
+/// CLI does not expect.
+final class ThrowingSink implements StringSink {
+  @override
+  void write(Object? object) => throw StateError('sink is broken');
+
+  @override
+  void writeAll(Iterable<Object?> objects, [String separator = '']) =>
+      throw StateError('sink is broken');
+
+  @override
+  void writeCharCode(int charCode) => throw StateError('sink is broken');
+
+  @override
+  void writeln([Object? object = '']) => throw StateError('sink is broken');
+}
