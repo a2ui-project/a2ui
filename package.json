@@ -24,6 +24,7 @@
     "samples/vegachart",
     "specification/*/test",
     "tools/*",
+    ".agents/skills/record-app-video/tools",
     "!**/dist"
   ],
   "scripts": {

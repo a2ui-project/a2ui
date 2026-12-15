@@ -13,9 +13,7 @@
         {
           "component": "Column",
           "id": "multi_1__column_1",
-          "children": ["multi_1__text_1", "action_btn_1", "action_btn_2"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["multi_1__text_1", "action_btn_1", "action_btn_2"]
         },
         {
           "component": "Card",

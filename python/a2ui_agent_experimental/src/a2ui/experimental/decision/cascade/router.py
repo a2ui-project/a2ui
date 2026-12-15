@@ -1293,3 +1293,73 @@ class DecisionCascadeRouter(Generic[TemplateT]):
             exceeds_max_components=exceeds_max_components,
             exceeds_max_questions=exceeds_max_questions,
         )
+
+
+@experimental
+def build_cascade_batch(
+    *,
+    prompt: str,
+    catalogs: Sequence[CatalogApi],
+    graph: CatalogDecisionGraph | None,
+    templates: Sequence[SurfaceTemplateSpec],
+    config: CascadeConfig,
+    latency_budget_ms: float | None,
+    allow_sandbox_app: bool,
+    include_tier: bool,
+    include_prune: bool,
+    context: Mapping[str, Any] | None,
+    conversation: Sequence[ConversationTurn],
+    input_parts: Sequence[InputPart],
+) -> DecisionBatch:
+    """Builds the default `DecisionCascadeRouter` routing `DecisionBatch`.
+
+    Custom `CascadeBatchFormatter` implementations can wrap this helper to
+    append extra questions while preserving every required cascade question.
+    """
+    return _build_cascade_batch(
+        prompt=prompt,
+        catalogs=catalogs,
+        graph=graph,
+        templates=templates,
+        config=config,
+        latency_budget_ms=latency_budget_ms,
+        allow_sandbox_app=allow_sandbox_app,
+        include_tier=include_tier,
+        include_prune=include_prune,
+        context=context,
+        conversation=conversation,
+        input_parts=input_parts,
+    )
+
+
+def _prune_catalogs_from_answers(
+    catalogs: Sequence[CatalogApi],
+    answers: Sequence[DecisionAnswer],
+    config: CascadeConfig | None = None,
+) -> tuple[CatalogApi, ...] | None:
+    """Internal undecorated helper for `prune_catalogs_from_answers`."""
+    if not catalogs:
+        return None
+    _validate_route_catalogs(catalogs)
+    answer_map = {ans.question_id: ans for ans in answers}
+    for cid_idx, catalog in enumerate(catalogs):
+        for comp_name in catalog.components:
+            if f"prune:{cid_idx}:{comp_name}" not in answer_map:
+                return None
+    cfg = config if config is not None else CascadeConfig()
+    graph = _build_catalog_decision_graph(catalogs)
+    return _prune_catalogs(catalogs, graph, answer_map, cfg)
+
+
+@experimental
+def prune_catalogs_from_answers(
+    catalogs: Sequence[CatalogApi],
+    answers: Sequence[DecisionAnswer],
+    config: CascadeConfig | None = None,
+) -> tuple[CatalogApi, ...] | None:
+    """Prunes `catalogs` using `prune:<cid_idx>:<comp_name>` answers in `answers`.
+
+    Returns `None` when `catalogs` is empty, any expected `prune:*` answer is
+    absent, or pruning leaves no `"Surface"`-eligible root.
+    """
+    return _prune_catalogs_from_answers(catalogs, answers, config)

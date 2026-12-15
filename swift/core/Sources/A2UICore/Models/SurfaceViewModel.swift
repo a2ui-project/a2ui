@@ -29,8 +29,14 @@ public final class SurfaceViewModel: ObservableObject {
   // MARK: - Properties
 
   public let surfaceID: String
-  public let catalogs: [String: AnyCatalog]
+  public private(set) var catalogs: [String: AnyCatalog]
   public let defaultCatalogID: String?
+
+  /// Adds a version-compatible catalog to this surface and its node resolver.
+  package func addCatalog(_ catalog: AnyCatalog) {
+    catalogs[catalog.id] = catalog
+    nodeResolver.addCatalog(catalog)
+  }
 
   /// The default catalog of this surface, or an empty catalog when it has none.
   ///

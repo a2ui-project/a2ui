@@ -14,8 +14,7 @@
         {
           "component": "Text",
           "id": "hero_card__hero_txt",
-          "text": "A2UI",
-          "variant": "body"
+          "text": "A2UI"
         },
         {
           "component": "Card",
