@@ -214,7 +214,7 @@ export enum ProtocolVersion {
   V0_8 = 'v0.8',
   V0_9 = 'v0.9',
   V0_9_1 = 'v0.9.1',
-  V1_0 = '1.0',
+  V1_0 = '1.0', // v1.0+ wire version strings intentionally omit the leading 'v' prefix.
 }
 
 export class Catalog<
@@ -329,6 +329,7 @@ interface FunctionApi {
   readonly allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
   readonly requiresUserActivation?: boolean;
   readonly deprecated?: boolean;
+  /** Serialized as `"x-deprecated-reason"` in `catalog_definition.json` (which enforces `unevaluatedProperties: false`). */
   readonly deprecatedReason?: string;
 }
 
