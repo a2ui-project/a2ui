@@ -77,6 +77,19 @@ describe('v1.0 Validation Functions (returnType: validationResult)', () => {
       valid: false,
       message: 'Maximum length is 5.',
     });
+
+    assert.deepStrictEqual(
+      LengthV1Point0Implementation.execute({value: 'Thumbs 👍', max: 8}, dummyContext),
+      {valid: true},
+    );
+    assert.deepStrictEqual(
+      LengthV1Point0Implementation.execute({value: '👍🏽', min: 2, max: 2}, dummyContext),
+      {valid: true},
+    );
+    assert.deepStrictEqual(
+      LengthV1Point0Implementation.execute({value: '👍🏽', max: 1}, dummyContext),
+      {valid: false, message: 'Maximum length is 1.'},
+    );
   });
 
   it('NumericV1Point0 returns valid ValidationResult object', () => {

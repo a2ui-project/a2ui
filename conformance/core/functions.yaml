@@ -718,6 +718,114 @@
     min: 1
   expect: false
 
+- name: test_evaluate_function_length_string_astral_emoji_max_valid
+  description: >-
+    Verifies length counts Unicode code points rather than UTF-16 code units
+    for astral characters at the max bound.
+  action: evaluate_function
+  function: length
+  args:
+    value: "Thumbs 👍"
+    max: 8
+  expect: true
+
+- name: test_evaluate_function_length_string_astral_emoji_max_exceeded
+  description: >-
+    Verifies length rejects a string with an astral character that exceeds max
+    by one Unicode code point.
+  action: evaluate_function
+  function: length
+  args:
+    value: "Thumbs 👍!"
+    max: 8
+  expect: false
+
+- name: test_evaluate_function_length_string_skin_tone_emoji_code_points
+  description: >-
+    Verifies length counts a multi-code-point emoji sequence as Unicode code
+    points (2), not UTF-16 code units (4) or grapheme clusters (1).
+  action: evaluate_function
+  function: length
+  args:
+    value: "👍🏽"
+    min: 2
+    max: 2
+  expect: true
+
+- name: test_evaluate_function_length_string_skin_tone_emoji_exceeds_max_one
+  description: >-
+    Verifies length does not collapse a two-code-point grapheme cluster to
+    length 1.
+  action: evaluate_function
+  function: length
+  args:
+    value: "👍🏽"
+    max: 1
+  expect: false
+
+- name: test_evaluate_function_length_string_combining_mark_code_points
+  description: >-
+    Verifies length counts a base letter plus combining mark as 2 Unicode code
+    points rather than 1 grapheme cluster.
+  action: evaluate_function
+  function: length
+  args:
+    value: "e\u0301"
+    min: 2
+    max: 2
+  expect: true
+
+- name: test_evaluate_function_v10_length_string_astral_emoji_max_valid
+  description: >-
+    Verifies v1.0 length counts Unicode code points for astral characters at
+    the max bound.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  function: length
+  args:
+    value: "Thumbs 👍"
+    max: 8
+  expect:
+    valid: true
+
+- name: test_evaluate_function_v10_length_string_skin_tone_emoji_code_points
+  description: >-
+    Verifies v1.0 length counts a multi-code-point emoji sequence as 2 Unicode
+    code points.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  function: length
+  args:
+    value: "👍🏽"
+    min: 2
+    max: 2
+  expect:
+    valid: true
+
+- name: test_evaluate_function_v10_length_string_skin_tone_emoji_exceeds_max_one
+  description: >-
+    Verifies v1.0 length rejects a two-code-point emoji sequence when max is 1.
+  action: evaluate_function
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  surface:
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  function: length
+  args:
+    value: "👍🏽"
+    max: 1
+  expect:
+    valid: false
+
 # --- NumericFunction (D23) ---
 - name: test_evaluate_function_numeric_valid_float
   features: [F-CORE-22]

@@ -379,7 +379,7 @@ class Regex(FunctionCall):
 
 
 class Length(FunctionCall):
-    r"""Checks string or array length constraints."""
+    r"""Checks string (Unicode code points) or array length constraints."""
 
     def __init__(
         self,

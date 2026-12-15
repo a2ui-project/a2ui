@@ -775,7 +775,8 @@ List<FunctionApi> basicFunctionSignaturesV1_0() => [
   ),
   FunctionApi(
     name: 'length',
-    description: 'Checks string or array length constraints.',
+    description:
+        'Checks string (Unicode code points) or array length constraints.',
     returnType: A2uiReturnType.validationResult,
     argumentSchema: Schema.fromMap(const <String, Object?>{
       'type': 'object',

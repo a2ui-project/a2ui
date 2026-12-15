@@ -259,9 +259,14 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 ### `length`
 
-**Description:** Validates string or array length constraints.
+**Description:** Validates string (Unicode code points) or array length constraints.
 
-**Logic:** Measure the length of `args.value` (character count for strings, element count for arrays) and ensure it is `>= args.min` (if `min` is provided) and `<= args.max` (if `max` is provided).
+**Logic:** Validates that the length of `args.value` satisfies inclusive `min` (`>= args.min`, if provided) and `max` (`<= args.max`, if provided) bounds, where `min` and `max` are non-negative integers (`minimum: 0`) and at least one of `min` or `max` MUST be provided:
+
+- **Strings:** Length is counted in Unicode code points, matching JSON Schema Draft 2020-12 `minLength` and `maxLength` (counting characters as defined by RFC 8259), not UTF-16 code units or extended grapheme clusters. For example, `"Thumbs 👍"` has length 8 and `"👍🏽"` (U+1F44D followed by U+1F3FD) has length 2.
+- **Arrays:** Length is the number of elements in the array.
+- **Other types:** `args.value` is required and MUST resolve to a string or array; non-string, non-array values (numbers, booleans, objects) fail v1.0 argument validation (`EXPRESSION_ERROR`).
+- **Return value:** Returns `{"valid": true}` when within bounds, or `{"valid": false}` with a message when out of bounds (or `true` / `false` in v0.9).
 
 ### `numeric`
 

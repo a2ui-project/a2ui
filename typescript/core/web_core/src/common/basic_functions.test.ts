@@ -82,6 +82,15 @@ describe('Common Basic Functions', () => {
       assert.strictEqual(validateLength('abc', 2, 5).valid, true);
       assert.strictEqual(validateLength('a', 2, 5).valid, false);
       assert.strictEqual(validateLength('abcdef', 2, 5).valid, false);
+      // Counts Unicode code points, not UTF-16 code units or grapheme clusters.
+      assert.strictEqual(validateLength('Thumbs 👍', undefined, 8).valid, true);
+      assert.strictEqual(validateLength('Thumbs 👍!', undefined, 8).valid, false);
+      assert.strictEqual(validateLength('👍🏽', 2, 2).valid, true);
+      assert.strictEqual(validateLength('👍🏽', 3, undefined).valid, false);
+      assert.strictEqual(validateLength('👍🏽', undefined, 1).valid, false);
+      assert.strictEqual(validateLength('𠀀', 1, 1).valid, true);
+      assert.strictEqual(validateLength('e\u0301', 2, 2).valid, true);
+      assert.strictEqual(validateLength(['👍', '🏽'], 2, 2).valid, true);
     });
 
     it('validateNumeric', () => {

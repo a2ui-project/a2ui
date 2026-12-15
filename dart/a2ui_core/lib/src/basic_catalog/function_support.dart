@@ -174,11 +174,12 @@ ValidationResult validateRegex(Object? value, Object? pattern) {
       : _invalid('Value does not match required pattern.');
 }
 
-/// Checks that the length of a string, or the number of elements in a list,
-/// is within [min] and [max]. Any other value has length 0.
+/// Checks that the length of a string (in Unicode code points), or the number
+/// of elements in a list, is within [min] and [max]. Any other value has
+/// length 0.
 ValidationResult validateLength(Object? value, Object? min, Object? max) {
   final int length = switch (value) {
-    final String s => s.length,
+    final String s => s.runes.length,
     final List<Object?> l => l.length,
     _ => 0,
   };

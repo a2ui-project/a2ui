@@ -71,12 +71,12 @@ export const RegexApi = {
 };
 
 /**
- * Checks string or array length constraints.
+ * Checks string (Unicode code points) or array length constraints.
  */
 export const LengthApi = {
   name: 'length' as const,
   returnType: 'validationResult' as const,
-  description: 'Checks string or array length constraints.',
+  description: 'Checks string (Unicode code points) or array length constraints.',
   schema: spec(
     z
       .object({
