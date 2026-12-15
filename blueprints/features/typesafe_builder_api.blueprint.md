@@ -13,9 +13,9 @@ date_added: 2026-09-22
 
 The A2UI wire format represents user interfaces as a flat array of sibling component objects linked by string IDs (`"child": "text_1"`, `"children": ["btn_1", "btn_2"]`). That flat layout suits streaming and incremental updates, but authoring flat JSON arrays by hand in application code is verbose and error-prone.
 
-The Typesafe Builder API provides a typed authoring layer for constructing A2UI component trees and serializing them into protocol-valid wire payloads:
+The Typesafe Builder API provides a typed authoring and wire-deserialization layer for constructing, inspecting, mutating, and serializing A2UI component trees:
 
-1. Hierarchical readability: developers author UI layouts as nested component trees (for example, a `Card` containing a `Column` of `Text` and `Button` children), and the builder flattens the tree into the post-order component array required on the wire.
+1. Hierarchical readability: developers author UI layouts as nested component trees (for example, a `Card` containing a `Column` of `Text` and `Button` children), and the builder flattens the tree into the post-order component array required on the wire—or reconstructs a typed tree from flat wire payloads.
 2. Early error detection: authoring mistakes (unknown component or property names, invalid enum values, wrong primitive types, mismatched function return types, invalid union combinations, or colliding component IDs) fail at compile time, construction time, or flattening time.
 3. Idiomatic host design: each SDK uses standard constructs of its language without heavy wrapper frameworks.
 4. Schema parity: wire output matches the formal JSON Schemas under [`specification/v1_0/json/`](../../specification/v1_0/json/) and catalog definitions under [`catalogs/`](../../catalogs/) and validates against `a2ui_core`.
@@ -34,12 +34,13 @@ flowchart LR
     Models --> Macros["Macro Expansion"]
     Models --> Hybrid["Tree Inspection & Mutation"]
     Direct & Macros & Hybrid -->|"flatten()"| Envelopes["a2ui_core Message Envelopes"]
+    Envelopes -->|"deserialize()"| Hybrid
 ```
 
 1. Deterministic layouts without a language model: a server or tool builds a typed component tree in code, flattens it, and passes the result into `a2ui_core` message envelopes (`CreateSurfaceMessage`, `UpdateComponentsMessage`).
 2. Parameterized fragments and macros: reusable builders construct subtrees and splice them into larger surfaces using root anchoring, scope prefixing, and collision avoidance against caller-reserved IDs.
 3. Stateless multi-catalog composition: generated v1.0 catalog builders self-stamp their catalog ID (`@catalogId` on components, `catalogId` on catalog function calls), so fragments from multiple catalogs combine on surfaces without a default catalog ID.
-4. Round-trip inspection and mutation ([Phase 2, #2571](https://github.com/a2ui-project/a2ui/issues/2571)): middleware deserializes flat wire components into a `ComponentTree`, mutates nodes with static typing, and re-flattens while keeping existing IDs verbatim. Phase 2 wire deserialization APIs (`fromWire` and tree deflattening) are specified separately in #2571; this blueprint specifies Phase 1 authoring and flattening plus the data-model choices needed to keep Phase 2 clean.
+4. Round-trip inspection and mutation: middleware deserializes flat wire components or message envelopes into a `ComponentTree`, inspects or mutates nodes with static typing, and re-flattens while keeping existing wire IDs verbatim.
 
 ### Non-normative illustration (Python v1.0)
 
@@ -83,10 +84,10 @@ def build_order_card(order_id: str) -> CreateSurfaceMessage:
 
 Before implementing this feature in a new language, settle four host-specific decisions:
 
-1. Traversal and serialization strategy: generated components must not hand-write custom per-component serialization loops. Prefer an explicit two-pass walker in the runtime when the host serializer is 1:1 or reflection-free (generated nodes supply a declarative property and slot descriptor to one shared runtime encoder). Use contextual serializer hooks when the host serializer carries mutable traversal state directly on field serializers.
+1. Traversal, serialization, and deserialization strategy: generated components must not hand-write custom per-component traversal loops. Prefer an explicit two-pass walker in the runtime when the host serializer is 1:1 or reflection-free (generated nodes supply declarative property/slot descriptors for flattening and wire decoders receiving a shared slot-resolver callback for deserialization). Use contextual serializer and validator hooks when the host library carries mutable traversal state directly on field annotations.
 2. Authoring idioms and validation timing: pick the host construct that gives named optional arguments and IDE completion without redundant wrapper functions (structs, immutable classes, or factory functions paired with same-named types in TypeScript so callers avoid `new` noise; tagged unions for mutually exclusive types like `Action`). Keep every accepted authoring form visible in static signatures without hidden runtime coercions. Structural and type errors fail at compile time where the host type system supports it, or at construction time in dynamically typed or structurally erased languages. Runtime-only value checks (numeric and array bounds, UAX #31 extension keys, literal-object key rules, non-finite numbers, ID collisions, and cycles) must fail before wire output leaves the builder, either eagerly at construction time or at `flatten()` time (idiomatic in languages with checked errors like Swift so nested tree literals stay free of `try`).
 3. Core integration and packaging: flattened component arrays plug directly into `a2ui_core` message envelopes (`CreateSurfaceMessage`, `UpdateComponentsMessage`, `UpdateDataModelMessage`) without builder-only message wrappers. Audit `a2ui_core` envelopes and shared models to verify they do not materialize unauthored defaults (such as `sendDataModel: false` or `AccessibilityAttributes.live: "off"`). Reuse `a2ui_core` wire models directly only when their shapes match builder authoring needs (skip direct reuse when `a2ui_core` models represent renderer-resolved bindings or schema-only validators); otherwise define builder models and verify flattened output passes `a2ui_core` schema validation. Keep hand-written runtime code separate from auto-generated catalog outputs (single-file or multi-file per host conventions) and expose versioned public facades.
-4. Forward-compatible string enums: catalog string enums must stay closed for authoring so compilers and IDEs reject typos. To support Phase 2 wire parsing ([#2571](https://github.com/a2ui-project/a2ui/issues/2571)) without weakening authoring safety, represent generated string enums so an opt-in lenient parser mode can preserve unrecognized strings from newer catalog revisions (for example, closed value structs or classes with static constants in Swift and Dart, annotated literals with a parser flag in Python, or branded string unions in TypeScript), rather than widening authoring types to plain `string`.
+4. Forward-compatible string enums: catalog string enums must stay closed for authoring so compilers and IDEs reject typos. To support lenient wire deserialization without weakening authoring safety, represent generated string enums so an opt-in lenient parser mode can preserve unrecognized strings from newer catalog revisions (for example, closed value structs or classes with static constants in Swift and Dart, annotated literals with a parser flag in Python, or branded string unions in TypeScript), rather than widening authoring types to plain `string`.
 
 ---
 
@@ -146,6 +147,75 @@ Ordering and collision invariants:
 3. If `root` is present and anonymous, `ComponentTree` assigns it wire ID `"root"`, which counts as an explicit root ID under collision checking (matching the A2UI surface root convention; note the intentional distinction from `flatten_component_tree(Divider())` producing `"root__divider_1"` and `flatten_component_tree([Divider()])` producing `"root_0"`).
 4. Each node in `dangling_components` keeps its explicit `id` verbatim (scoping its anonymous children under `item.id`). An anonymous node in `dangling_components` receives an auto-allocated wire ID under `base_prefix` and also scopes its anonymous children under `base_prefix`.
 5. When `root` is absent and `dangling_components` is empty, `flatten()` returns `[]`.
+
+---
+
+## Bidirectional wire deserialization
+
+Wire deserialization is the inverse of flattening: it reconstructs a strongly-typed, mutable `ComponentTree` from flat wire components or message envelopes so middleware can inspect, mutate, and re-flatten payloads while preserving original wire IDs (`ComponentTree.flatten()` uses `preserve_ids=true`).
+
+### Entry point and accepted inputs
+
+The conceptual entry point is `deserialize(payload, catalogs, root_id, surface_id, catalog_id, strict)` (or an idiomatic `ComponentTree.fromWire(...)` factory), where every parameter after `payload` is optional and versioned facades default `catalogs` to that protocol version's Basic Catalog. Core runtimes expose a version-agnostic variant taking an explicit catalog registry.
+
+Accepted `payload` shapes:
+
+1. A JSON string (malformed JSON raises a validation error).
+2. A single wire component object or a flat sequence of component objects (an empty sequence returns an empty `ComponentTree`; duplicate component IDs within one flat list raise a validation error).
+3. A single `createSurface` or `updateComponents` envelope (plain object or typed `a2ui_core` message model) or a sequence of envelopes:
+   1. Reject unsupported v0.8 envelopes (`beginRendering`, `surfaceUpdate`, `dataModelUpdate`) and envelopes whose `version` contradicts the versioned facade.
+   2. Reject envelopes targeting multiple distinct `surfaceId` values unless `surface_id` is supplied to filter to one surface.
+   3. `createSurface` records `surface_id` and `catalog_id`, resets prior accumulated components for that surface, and ingests any inline v1.0 `components` (rejecting duplicate IDs within the same message).
+   4. `updateComponents` merges components in sequence order: a later message defining an existing `id` replaces the earlier definition, while duplicate IDs within a single message fail validation.
+   5. `deleteSurface` clears accumulated components and `catalog_id` for that surface; non-component messages (`updateDataModel`, function RPCs) are ignored.
+4. Every wire component object must carry a non-empty string `id` and a non-empty string `component`.
+
+### `UnknownComponent` versus `ComponentRef`
+
+Deserialization preserves two orthogonal fallback concepts:
+
+| Type               | In payload? | Represents                                                                                    | Behavior on `flatten()`                                                               |
+| :----------------- | :---------- | :-------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| `UnknownComponent` | Yes         | Wire component with no matching builder type (unknown name, unregistered catalog, or overlap) | Emits `component`, `id`, and all captured wire properties (including explicit `null`) |
+| `ComponentRef`     | No          | Existing surface component referenced only by string ID in a typed child slot                 | Emits its literal `id` string in the parent slot; never emits a component object      |
+
+`UnknownComponent` requires a non-empty `component` name and never guesses which of its extra string fields are child IDs. Any known components in the payload referenced only by an `UnknownComponent` therefore have zero known incoming references and are preserved as strongly-typed subtrees in `ComponentTree.dangling_components`.
+
+### Multi-catalog resolution
+
+Catalog registries map `(catalog_id, component_name)` pairs (plus any unscoped custom component types) to concrete builder types or decoders:
+
+1. Compute `effective_catalog_id`: in v1.0, read `component["@catalogId"]` (an empty string raises a validation error), else the explicit `catalog_id` override, else `createSurface.catalogId`; in pre-1.0, use the explicit `catalog_id` override, else `createSurface.catalogId`.
+2. When `effective_catalog_id` is present: look up strictly within that catalog. If the catalog is unregistered or does not define `component_name`, never fall back to a component with the same name in a different catalog—treat it as unknown (`UnknownComponent` in lenient mode, or raise a validation error when `strict` is `true`).
+3. When `effective_catalog_id` is absent: resolve `component_name` across registered catalogs when exactly one distinct builder type matches; zero matches or ambiguous multi-catalog matches are treated as unknown (`UnknownComponent` when lenient, validation error when `strict` is `true`).
+
+### Schema-aware slot resolution, DAGs, and cycles
+
+1. Schema-aware resolution: only typed child slots (`Child`, `ChildList`, `DynamicChildList.template`, child slots inside promoted item models such as `TabItem.child`, and custom `Child` fields) resolve wire string IDs. Plain string fields (such as `Text.text`) never resolve as component references even if their value matches a component ID. An empty string `""` in a child slot raises a validation error.
+2. Single-pass memoized DFS: traverse every component ID in the payload in input order with an active ancestor set and a memoized resolved map so every component validates at most once and cycles anywhere (including inside disconnected subtrees) fail immediately:
+   - An ID in the active ancestor set raises a validation error naming the cycle path.
+   - An already-resolved ID returns the cached node (preserving shared object identity in reference-type hosts so diamond DAGs deduplicate back to one wire component on `flatten()`; value-type hosts such as Swift may clone or represent shared targets with `ComponentRef`).
+   - An ID absent from the payload resolves to `ComponentRef(id)`.
+3. Track every resolved in-payload child edge in `referenced_ids` to obtain exact schema-aware incoming references across all slot names (`child`, `children`, `trigger`, `content`, `tabs[*].child`, `componentId`, and custom slots).
+
+### Root discovery and `dangling_components`
+
+Let `zero_in_degree` be all component IDs in the payload not present in `referenced_ids`, in input order:
+
+1. Empty payload: return `ComponentTree(root=null, dangling_components=[], surface_id, catalog_id)` (raising a validation error if an explicit `root_id` was requested).
+2. Primary `root` selection priority: (a) explicit `root_id` (must exist in the payload, else raise a validation error), (b) `"root"` if present in `zero_in_degree`, (c) the sole entry if `zero_in_degree` has length 1 (covering single-subtree updates and `flatten_component_tree` outputs), (d) absent (`null`) when multiple non-`"root"` zero-in-degree roots exist (multi-root incremental patch).
+3. All remaining `zero_in_degree` nodes land in `dangling_components` in input order as nested subtrees.
+
+### Lenient versus strict catalog evolution
+
+Deserialization defaults to forward-compatible lenient mode (`strict=false`) without weakening Phase 1 authoring strictness:
+
+| Wire condition                                                         | Authoring | `deserialize(..., strict=false)`                                             | `deserialize(..., strict=true)` |
+| :--------------------------------------------------------------------- | :-------- | :--------------------------------------------------------------------------- | :------------------------------ |
+| Unknown string enum value                                              | Rejected  | Accepted via open-enum parser mode; preserved verbatim across mutations      | Rejected                        |
+| Unknown component, unregistered catalog, or ambiguous unscoped name    | N/A       | Deserialized as `UnknownComponent` preserving all wire properties            | Rejected                        |
+| Unrecognized extra property on a known component or promoted item      | Rejected  | Captured and preserved across field mutations and `flatten()` (incl. `null`) | Rejected                        |
+| Invalid type, missing required field, bounds error, cycle, or bad JSON | Rejected  | **Always rejected**                                                          | **Always rejected**             |
 
 ---
 
@@ -224,7 +294,7 @@ SDKs that also ship a pre-1.0 builder package apply eight deltas relative to v1.
 [`dart/a2ui_cli`](../../dart/a2ui_cli/) is the shared cross-language code generator for catalog builders. Its [`CatalogAnalyzer`](../../dart/a2ui_cli/lib/src/analyzer/catalog_analyzer.dart) must parse catalog JSON Schemas into a language-agnostic `AnalysedCatalog` IR resolving canonical `$ref` types, `allOf` bounds, `oneOf`/`anyOf` branches (without adding `FunctionCall` to `DataBinding`-only unions such as `Icon.name`), nullability, inline object models, and function `returnKind`. Each target language adds an emitter under `dart/a2ui_cli/lib/src/emitters/<lang>/` meeting six requirements:
 
 1. Generated header and isolation: stamp every generated file with a generated-file header naming the catalog ID and `a2ui_cli`, keep generated output(s) (single-file or multi-file per host conventions) separate from hand-written runtime code, and never edit generated outputs by hand.
-2. Exports and metadata: export `CATALOG_ID` (string constant), all generated enums, promoted inline item models (`TabItem`, `ChoicePickerOption`, `IconNameSvgPath`), component types, return-typed function types, and the versioned builder runtime facade. In hosts supporting dynamic construction or wire parsing, also export a catalog component lookup registry keyed by wire component name (reflection-free hosts may defer factory registries to Phase 2 #2571 once `fromWire` decoders exist).
+2. Exports and metadata: export `CATALOG_ID` (string constant), all generated enums, promoted inline item models (`TabItem`, `ChoicePickerOption`, `IconNameSvgPath`), component types, return-typed function types, a catalog component lookup registry (or decoder table) keyed by wire component name for multi-catalog deserialization, and the versioned builder runtime facade (including `UnknownComponent` and `deserialize` where catalog modules re-export the runtime vocabulary).
 3. Identifier sanitization: sanitize names colliding with host keywords, standard-library prelude types (such as `List` in Dart), enum member keywords (such as `"default"` in `Button.variant`), base-model members, and v1.0 envelope or function keys (`catalogId`, `accessibility`, `metadata`, `extensions`, `checks`, `call`, `args`), while always emitting the exact catalog wire string. Strip leading `@` if emitting a system function type name while keeping the literal `"@..."` wire call name.
 4. Optional defaults and bounds: emit optional schema defaults as unset/absent with schema defaults recorded in doc comments or runtime schema metadata; emit literal numeric and array bounds where supported.
 5. Return-typed functions and v1.0 self-stamping: map all eight `A2uiReturnType` variants to their return-typed host representations (mapping `validationResult` to boolean on pre-1.0), and bind `CATALOG_ID` on v1.0 components and non-system functions when `catalogId` is non-empty.
@@ -236,28 +306,30 @@ SDKs that also ship a pre-1.0 builder package apply eight deltas relative to v1.
 
 ### Cross-language golden suite
 
-Positive authoring and flattening cases live in [`conformance/agent/builder/builder.yaml`](../../conformance/agent/builder/builder.yaml) with goldens in [`conformance/agent/builder/golden/`](../../conformance/agent/builder/golden/) (see [`builder_suite.py`](../../python/a2ui_agent/tests/conformance/builder_suite.py)). Every conformance runner must verify two checks per case:
+Positive authoring and flattening cases live in [`conformance/agent/builder/builder.yaml`](../../conformance/agent/builder/builder.yaml) with goldens in [`conformance/agent/builder/golden/`](../../conformance/agent/builder/golden/) (see [`builder_suite.py`](../../python/a2ui_agent/tests/conformance/builder_suite.py)). Every conformance runner must verify three checks per case:
 
 1. Golden equality: serialized envelope lists match the golden JSON structurally. Both pre-1.0 and v1.0 goldens omit unauthored schema defaults, and v1.0 goldens include `@catalogId` self-stamping on generated components. `{call: ...}` AST entries in `builder.yaml` (such as under `functionCall` and `condition`) construct untyped `FunctionCall` instances, so they do not self-stamp `catalogId`.
 2. `a2ui_core` schema and integrity validation: output passes `a2ui_core` validation, honoring per-case `validation:` relaxations (`allow_missing_root`, `allow_orphan_components`, `allow_dangling_references`) and pre-seeding the surface catalog on update-only cases.
+3. Deserialization round-trip: deserializing each golden envelope list and calling `tree.flatten()` reproduces the golden component map losslessly while preserving `surface_id` and `catalog_id`.
 
 ### Local unit test coverage
 
 Because the golden suite tests only valid positive trees, each SDK must maintain local unit tests (see [`test_pydantic_builders.py`](../../python/a2ui_agent/tests/test_pydantic_builders.py), [`test_pydantic_builders_v1_0.py`](../../python/a2ui_agent/tests/test_pydantic_builders_v1_0.py), and [`codegen_test.dart`](../../dart/a2ui_cli/test/codegen_test.dart)) covering the areas below. Where a compiled host type system enforces a rule statically (such as unknown properties, wrong primitive types, invalid `Action` unions, or mismatched function return types), verify via compile-time or static-type tests rather than unreachable runtime authoring tests.
 
-| Verification area                    | Required checks                                                                                                                                                                                                                                                                                                                                                                  |
-| :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| Type strictness and bounds           | Unknown properties, closed enums, non-coercing `Dynamic*` primitives, non-integral floats on integer properties (e.g. `1.5`), non-finite floats (`NaN`/`Infinity`), `minimum`/`maximum`/`minItems`/`maxItems`, `LiteralObject` `^@([^@]                                                                                                                                          | $)`keys,`Action` mutual exclusion |
-| Defaults and nullability             | Unauthored optional defaults omitted (including falsy `false`/`0` and renamed or envelope keys); explicit values emitted; required nullable `null` emits JSON `null`                                                                                                                                                                                                             |
-| Flattening, IDs, and `ComponentTree` | Two-pass reservation, `root_id` override (ignored `root.id`; same-type descendant starts at `_1`), multi-root `root_<n>` shifting, duplicate explicit ID and external (`reserved_ids`/`ComponentRef`) collision errors, empty-ID rejection, cycle rejection (reference hosts), identity DAG deduplication (reference hosts), `ComponentTree` empty/dangling/verbatim-ID behavior |
-| Return-typed function calls          | Static (and, where applicable, runtime) assignability across the full slot table (including `VoidFunctionCall` rejection in `DynamicValue`, v1.0 `ValidationResult` in `DynamicBoolean`/`CheckRule`, untyped `FunctionCall`, and pre-1.0 explicit `returnType` conflicts)                                                                                                        |
-| v1.0 self-stamping and envelopes     | Default `@catalogId`/`catalogId` emission, per-instance opt-out (omitted, not `null`) and override (rejecting `""`), custom-type default binding, no stamping on system/empty/pre-1.0 types, `@`-prefixed envelope keys, custom bare property disambiguation, UAX #31 extension keys                                                                                             |
-| Codegen parity and freshness         | CLI analyzer/emitter coverage of all eight return kinds, `allOf` bounds, nullable branch bounds, non-string enums, keyword/prelude sanitization, `CATALOG_ID`, lookup registry (where supported), and byte-for-byte regeneration check                                                                                                                                           |
+| Verification area                    | Required checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| :----------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Type strictness and bounds           | Unknown properties, closed enums, non-coercing `Dynamic*` primitives, non-integral floats on integer properties (e.g. `1.5`), non-finite floats (`NaN`/`Infinity`), `minimum`/`maximum`/`minItems`/`maxItems`, `LiteralObject` `^@([^@]\|$)` keys, `Action` mutual exclusion                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Defaults and nullability             | Unauthored optional defaults omitted (including falsy `false`/`0` and renamed or envelope keys); explicit values emitted; required nullable `null` emits JSON `null`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Flattening, IDs, and `ComponentTree` | Two-pass reservation, `root_id` override (ignored `root.id`; same-type descendant starts at `_1`), multi-root `root_<n>` shifting, duplicate explicit ID and external (`reserved_ids`/`ComponentRef`) collision errors, empty-ID rejection, cycle rejection (reference hosts), identity DAG deduplication (reference hosts), `ComponentTree` empty/dangling/verbatim-ID behavior                                                                                                                                                                                                                                                                                                   |
+| Deserialization and round-tripping   | Envelope ingestion (JSON string, flat list, single/multi-message `createSurface`/`updateComponents`/`deleteSurface`, version mismatch, v0.8 rejection, multi-surface filter), multi-catalog `@catalogId` disambiguation and cross-catalog isolation, schema-aware slots (`Modal`, `Tabs`, `DynamicChildList`, custom `Child`, non-slot string immunity), diamond DAG identity, direct/indirect/disconnected cycle rejection, `UnknownComponent` vs `ComponentRef`, root/dangling discovery, lenient vs `strict=true` (open enums, extra fields surviving mutation and `flatten()`, malformed known fields always failing), mutation + anonymous insertion + `a2ui_core` validation |
+| Return-typed function calls          | Static (and, where applicable, runtime) assignability across the full slot table (including `VoidFunctionCall` rejection in `DynamicValue`, v1.0 `ValidationResult` in `DynamicBoolean`/`CheckRule`, untyped `FunctionCall`, and pre-1.0 explicit `returnType` conflicts)                                                                                                                                                                                                                                                                                                                                                                                                          |
+| v1.0 self-stamping and envelopes     | Default `@catalogId`/`catalogId` emission, per-instance opt-out (omitted, not `null`) and override (rejecting `""`), custom-type default binding, no stamping on system/empty/pre-1.0 types, `@`-prefixed envelope keys, custom bare property disambiguation, UAX #31 extension keys                                                                                                                                                                                                                                                                                                                                                                                               |
+| Codegen parity and freshness         | CLI analyzer/emitter coverage of all eight return kinds, `allOf` bounds, nullable branch bounds, non-string enums, keyword/prelude sanitization, `CATALOG_ID`, lookup registry/decoders, and byte-for-byte regeneration check                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ### Rollout checklist
 
 1. Audit `a2ui_core` envelopes and shared models for unauthored-default omission and finalize the four host-language design decisions.
-2. Implement the core flattening runtime (`ComponentRef`, `flatten_component_tree`, `ComponentTree`).
-3. Implement the v1.0 protocol layer (and v0.9/v0.9.1 if supported) with strict `Dynamic*` types, return-typed function calls, self-stamping, and envelopes.
-4. Add the language emitter under `dart/a2ui_cli/lib/src/emitters/<lang>/`, generate the basic catalog, and verify byte-for-byte regeneration freshness.
-5. Pass `conformance/agent/builder/builder.yaml`, the local unit test matrix, and `python3 blueprints/validate_blueprints.py` after updating the codebase blueprint.
+2. Implement the core flattening and deserialization runtime (`ComponentRef`, `UnknownComponent`, `flatten_component_tree`, `ComponentTree`, and multi-catalog `deserialize` with schema-aware slot resolution, cycle/DAG handling, and lenient/strict catalog evolution).
+3. Implement the v1.0 protocol layer (and v0.9/v0.9.1 if supported) with strict `Dynamic*` types, return-typed function calls, self-stamping, envelopes, and versioned `deserialize` facades.
+4. Add the language emitter under `dart/a2ui_cli/lib/src/emitters/<lang>/`, generate the basic catalog (including its component lookup registry/decoders), and verify byte-for-byte regeneration freshness.
+5. Pass `conformance/agent/builder/builder.yaml` (flattening and deserialization round-trip), the local unit test matrix, and `python3 blueprints/validate_blueprints.py` after updating the codebase blueprint.
