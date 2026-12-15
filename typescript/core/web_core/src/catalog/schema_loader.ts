@@ -31,7 +31,7 @@ import {
   deepFreeze,
   THEME_DOCUMENT_KEYS,
 } from './schema_serializer.js';
-import {spec} from './spec_shape.js';
+import {spec} from './spec_annotations.js';
 import type {CatalogDocumentOptions, ComponentApi, FunctionApi} from './types.js';
 
 /**
