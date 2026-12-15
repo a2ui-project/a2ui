@@ -15,6 +15,7 @@
  */
 
 import {z} from 'zod';
+import {markUrlContext, urlContextOfDef} from '../security/url_schema.js';
 
 /**
  * A JSON Schema object, as written in a catalog document.
@@ -79,7 +80,12 @@ function cloneSchema<T extends z.ZodTypeAny>(
 ): T {
   const describeFn =
     rawDescribeMethods.get(schema) ?? z.ZodType?.prototype?.describe ?? schema.describe;
-  return describeFn.call(schema, description as string) as T;
+  const copy = describeFn.call(schema, description as string) as T;
+  const urlContext = urlContextOfDef(schema?._def);
+  if (urlContext !== undefined) {
+    markUrlContext(copy, urlContext);
+  }
+  return copy;
 }
 
 function cloneWithDefAnnotation<T extends z.ZodTypeAny>(

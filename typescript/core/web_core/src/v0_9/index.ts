@@ -225,6 +225,7 @@ export {
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
   SurfaceModel,
+  type SurfaceModelOptions,
 } from '../state/surface-model.js';
 export {
   type A2uiErrorDetail,
@@ -237,6 +238,7 @@ export {
   A2uiCatalogError,
   A2uiIntegrityError,
   A2uiRecursionError,
+  A2uiUrlBlockedError,
 } from '../errors.js';
 export type {ResolvedChildRef} from '../resolution/index.js';
 export type {DataBindingType, FunctionCallType} from '../types/common-types.js';
@@ -370,6 +372,77 @@ export {
   type RegexNode,
   type RegexRejection,
 } from '../common/regex_subset.js';
+import type {z} from 'zod';
+import {
+  embedUrl as coreEmbedUrl,
+  mediaUrl as coreMediaUrl,
+  navigationUrl as coreNavigationUrl,
+  nonUrl as coreNonUrl,
+  type UrlSchema,
+  type UrlSchemaOptions,
+  type UrlString,
+  type UrlValue,
+} from '../security/url_schema.js';
+import {DynamicStringSchema as V09DynamicStringSchema} from './schema/common-types.js';
+
+function withV09Base<T extends z.ZodTypeAny>(
+  options?: string | UrlSchemaOptions<T>,
+): UrlSchemaOptions<T> {
+  if (typeof options === 'string') {
+    return {base: V09DynamicStringSchema as unknown as T, description: options};
+  }
+  return {
+    base: (options?.base ?? V09DynamicStringSchema) as T,
+    description: options?.description,
+  };
+}
+
+/** v0.9-bound {@link coreMediaUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function mediaUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  options?: string | UrlSchemaOptions<T>,
+): UrlSchema<T> {
+  return coreMediaUrl(withV09Base(options));
+}
+
+/** v0.9-bound {@link coreNavigationUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function navigationUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  options?: string | UrlSchemaOptions<T>,
+): UrlSchema<T> {
+  return coreNavigationUrl(withV09Base(options));
+}
+
+/** v0.9-bound {@link coreEmbedUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function embedUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  options?: string | UrlSchemaOptions<T>,
+): UrlSchema<T> {
+  return coreEmbedUrl(withV09Base(options));
+}
+
+/** v0.9-bound {@link coreNonUrl} defaulting `base` to the v0.9 `DynamicStringSchema`. */
+export function nonUrl<T extends z.ZodTypeAny = typeof V09DynamicStringSchema>(
+  options?: string | UrlSchemaOptions<T>,
+): T {
+  return coreNonUrl(withV09Base(options));
+}
+
+export type {UrlSchema, UrlSchemaOptions, UrlString, UrlValue};
+
+export {
+  AllowlistUrlSecurityPolicy,
+  type AllowlistUrlSecurityPolicyOptions,
+  applyUrlSecurityPolicy,
+  PermissiveUrlSecurityPolicy,
+  redactUrl,
+  URL_CONTEXT_KEYWORD,
+  URL_CONTEXTS,
+  type UrlCheckInfo,
+  type UrlContext,
+  type UrlContextAnnotation,
+  type UrlPropertyMap,
+  type UrlRewriteHook,
+  type UrlSecurityPolicy,
+  type UrlSecurityPolicyOptions,
+} from '../security/index.js';
 export {
   getComponentReferences,
   validateRecursionAndPaths,

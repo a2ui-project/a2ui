@@ -14,8 +14,21 @@
  * limitations under the License.
  */
 
+import {z} from 'zod';
 import {zodToJsonSchema} from 'zod-to-json-schema';
-import {SurfaceModel, ActionListener, type ActionPayload} from '../state/surface-model.js';
+import {
+  reportBlockedSurfaceUrl,
+  SurfaceModel,
+  ActionListener,
+  type ActionPayload,
+  type SurfaceModelOptions,
+} from '../state/surface-model.js';
+import {urlContextOf} from '../security/url_schema.js';
+import {
+  applyUrlSecurityPolicy,
+  DEFAULT_URL_SECURITY_POLICY,
+  type UrlSecurityPolicy,
+} from '../security/url_security_policy.js';
 import {Catalog, ComponentApi} from '../catalog/types.js';
 import {exclusiveUnionOverride} from '../catalog/exclusive_union.js';
 import {cleanSchemaNode} from '../catalog/schema_generator.js';
@@ -203,6 +216,13 @@ export interface MessageProcessorOptions {
    * Requires `outboundListener`.
    */
   unifiedOutbound?: boolean;
+  /**
+   * Decides which URLs components and functions may load, open, or embed on
+   * every surface this processor creates. Defaults to
+   * `PermissiveUrlSecurityPolicy`, which applies only the built-in baseline
+   * checks.
+   */
+  urlSecurityPolicy?: UrlSecurityPolicy;
 }
 
 import {formatZodIssue} from './format-zod-issue.js';
@@ -236,6 +256,10 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   /** Whether outbound messages, and so `callAgentFunction`, can reach the agent. */
   private readonly hasOutboundListener: boolean;
   private disposed = false;
+  /** The URL security policy of the surfaces this processor creates. */
+  private readonly urlSecurityPolicy: UrlSecurityPolicy;
+  /** The URL security options of the surfaces this processor creates. */
+  private readonly surfaceOptions: SurfaceModelOptions;
   /**
    * What the last check of each surface's components found, under a config
    * that defers the reference and reachability checks, with the number of
@@ -281,10 +305,15 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     this.reportErrorsOnly = options?.reportErrorsOnly ?? false;
     this.outboundListener = options?.outboundListener;
     this.unifiedOutbound = Boolean(options?.unifiedOutbound);
+    this.urlSecurityPolicy = options?.urlSecurityPolicy ?? DEFAULT_URL_SECURITY_POLICY;
+    this.surfaceOptions = {
+      urlSecurityPolicy: this.urlSecurityPolicy,
+    };
     this.rpc = new RpcHandler({
       catalogs: this.registeredCatalogs,
       outboundListener: options?.outboundListener,
       defaultTimeoutMs: options?.defaultTimeoutMs,
+      surfaceOptions: this.surfaceOptions,
     });
     this.hasOutboundListener = Boolean(options?.outboundListener);
     this.validationConfig = options?.validationConfig
@@ -1114,21 +1143,20 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     if (targetCatalog) {
       availableCatalogs.set(targetCatalog.id, targetCatalog);
     }
-    return new DataContext(
-      new SurfaceModel(
-        fallbackSurfaceId,
-        targetCatalog,
-        availableCatalogs,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        this.maxAgentCallCacheEntries,
-      ),
-      '/',
+    const fallbackSurface = new SurfaceModel(
+      fallbackSurfaceId,
+      targetCatalog,
+      availableCatalogs,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      this.maxAgentCallCacheEntries,
+      this.surfaceOptions,
     );
+    return new DataContext(fallbackSurface, '/');
   }
 
   /**
@@ -1186,6 +1214,60 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
 
     this.withValidationConfig(context, () => this.applyStateOperation(op));
     return null;
+  }
+
+  /**
+   * Passes marked URL properties on a surface theme through the URL security
+   * policy. Blocked URLs are removed from the theme and returned for
+   * reporting; rewritten URLs replace the original.
+   *
+   * @param theme The validated theme.
+   * @param catalog The surface's default catalog.
+   * @param surfaceId The surface's identifier.
+   */
+  private sanitizeThemeUrls(
+    theme: unknown,
+    catalog: Catalog<T> | undefined,
+    surfaceId: string,
+  ): {
+    theme: unknown;
+    blockedUrls: Array<{
+      url: string;
+      context: 'media' | 'navigation' | 'embed';
+      propertyName: string;
+    }>;
+  } {
+    if (!catalog || !isRecord(theme)) return {theme, blockedUrls: []};
+    const themeShape = extractThemeShape(catalog.themeSchema);
+    if (!themeShape) return {theme, blockedUrls: []};
+    let nextTheme: Record<string, unknown> | undefined;
+    const blockedUrls: Array<{
+      url: string;
+      context: 'media' | 'navigation' | 'embed';
+      propertyName: string;
+    }> = [];
+    for (const [key, propSchema] of Object.entries(themeShape)) {
+      const markedContext = urlContextOf(propSchema);
+      const context = markedContext === 'none' ? undefined : markedContext;
+      if (!context) continue;
+      const rawUrl = theme[key];
+      if (typeof rawUrl !== 'string') continue;
+      const propertyName = `theme.${key}`;
+      const allowed = applyUrlSecurityPolicy(this.urlSecurityPolicy, rawUrl, context, {
+        surfaceId,
+        catalogId: catalog.id,
+        propertyName,
+      });
+      if (allowed === rawUrl) continue;
+      nextTheme ??= {...theme};
+      if (allowed === undefined) {
+        delete nextTheme[key];
+        blockedUrls.push({url: rawUrl, context, propertyName});
+      } else {
+        nextTheme[key] = allowed;
+      }
+    }
+    return {theme: nextTheme ?? theme, blockedUrls};
   }
 
   private validateSurfaceTheme(
@@ -1261,6 +1343,11 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     }
 
     const validatedTheme = this.validateSurfaceTheme(theme, catalog, surfaceId);
+    const {theme: surfaceTheme, blockedUrls} = this.sanitizeThemeUrls(
+      validatedTheme,
+      catalog,
+      surfaceId,
+    );
 
     const surfaceVersion = msgVersion ?? catalog?.protocolVersion;
 
@@ -1277,13 +1364,14 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       surfaceId,
       catalog,
       availableCatalogs,
-      validatedTheme,
+      surfaceTheme,
       sendDataModel ?? false,
       undefined,
       op.rootId ?? 'root',
       op.metadata,
       surfaceVersion,
       this.maxAgentCallCacheEntries,
+      this.surfaceOptions,
     );
     // From v1.0, a function the renderer does not implement runs on the agent.
     // Without an outbound listener there is no way to reach it, so such calls
@@ -1302,6 +1390,14 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
             );
     }
     this.model.addSurface(surface);
+    for (const blocked of blockedUrls) {
+      // Reports each blocked URL on the new surface's warning stream without
+      // asking the policy again.
+      reportBlockedSurfaceUrl(surface, blocked.url, blocked.context, {
+        catalogId: catalog?.id,
+        propertyName: blocked.propertyName,
+      });
+    }
 
     try {
       if (dataModel) {
@@ -1912,4 +2008,61 @@ function withStrictDefaults(config: ValidationConfig): ValidationConfig {
     allowUnknownElements: false,
     ...config,
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Extracts the property shape of a theme schema, unwrapping wrappers
+ * (`optional`, `nullable`, `default`, `effects`, `lazy`, `branded`, `readonly`,
+ * `catch`) and merging `ZodIntersection` branches.
+ */
+function extractThemeShape(
+  schema: z.ZodTypeAny | undefined,
+  visited = new Set<z.ZodTypeAny>(),
+): Record<string, z.ZodTypeAny> | undefined {
+  if (!schema || visited.has(schema)) return undefined;
+  const nextVisited = new Set(visited);
+  nextVisited.add(schema);
+  if (schema instanceof z.ZodObject) {
+    return schema.shape as Record<string, z.ZodTypeAny>;
+  }
+  const def = schema._def as
+    | {
+        typeName?: string;
+        innerType?: z.ZodTypeAny;
+        schema?: z.ZodTypeAny;
+        type?: z.ZodTypeAny;
+        getter?: () => z.ZodTypeAny;
+        left?: z.ZodTypeAny;
+        right?: z.ZodTypeAny;
+        shape?: () => Record<string, z.ZodTypeAny>;
+      }
+    | undefined;
+  switch (def?.typeName) {
+    case 'ZodObject':
+      return def.shape?.();
+    case 'ZodOptional':
+    case 'ZodNullable':
+    case 'ZodDefault':
+    case 'ZodReadonly':
+    case 'ZodCatch':
+      return extractThemeShape(def.innerType, nextVisited);
+    case 'ZodEffects':
+      return extractThemeShape(def.schema, nextVisited);
+    case 'ZodBranded':
+      return extractThemeShape(def.type, nextVisited);
+    case 'ZodLazy':
+      return extractThemeShape(def.getter?.(), nextVisited);
+    case 'ZodIntersection': {
+      const left = extractThemeShape(def.left, nextVisited);
+      const right = extractThemeShape(def.right, nextVisited);
+      if (!left && !right) return undefined;
+      return {...left, ...right};
+    }
+    default:
+      return undefined;
+  }
 }

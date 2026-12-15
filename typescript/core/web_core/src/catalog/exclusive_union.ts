@@ -17,6 +17,8 @@
 
 import {z} from 'zod';
 import {ignoreOverride, parseDef, type OverrideCallback} from 'zod-to-json-schema';
+import {URL_CONTEXT_KEYWORD} from '../security/url_security_policy.js';
+import {urlContextOfDef} from '../security/url_schema.js';
 
 /**
  * The definitions of the guards that make a union exclusive. A JSON Schema
@@ -66,5 +68,11 @@ export const exclusiveUnionOverride: OverrideCallback = (def, refs) => {
       parseDef(option._def, {...refs, currentPath: [...refs.currentPath, 'oneOf', `${index}`]}),
     )
     .filter(branch => branch !== undefined);
-  return def.description === undefined ? {oneOf} : {oneOf, description: def.description};
+  const result: Record<string, unknown> =
+    def.description === undefined ? {oneOf} : {oneOf, description: def.description};
+  const urlContext = urlContextOfDef(def);
+  if (urlContext !== undefined) {
+    result[URL_CONTEXT_KEYWORD] = urlContext;
+  }
+  return result;
 };

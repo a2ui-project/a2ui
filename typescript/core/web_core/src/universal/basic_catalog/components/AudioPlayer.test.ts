@@ -171,12 +171,7 @@ describe('AudioPlayer Component', () => {
       });
 
       const audio = el.querySelector('audio');
-      assert.notStrictEqual(audio, null);
-      assert.strictEqual(
-        audio?.getAttribute('src'),
-        null,
-        `Expected src to be omitted for ${badUrl}`,
-      );
+      assert.strictEqual(audio, null, `Expected audio not to render for ${badUrl}`);
     }
   });
 

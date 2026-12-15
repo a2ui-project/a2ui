@@ -19,8 +19,9 @@ import {consume} from '@lit/context';
 import {getAccessibilityDescription, getAccessibilityLabel} from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
 import type {TextSupportedApis} from './supported_apis.js';
+import type {MarkdownRenderer, MarkdownRendererOptions} from '../../../common/markdown.js';
+import type {ComponentContext} from '../../../resolution/component-context.js';
 import {Context} from '../context/context.js';
-import type {MarkdownRenderer} from '../context/markdown.js';
 import {markdown} from '../directives/directives.js';
 
 const NON_MARKDOWN_VARIANTS = new Set<string>(['h1', 'h2', 'h3', 'h4', 'h5', 'caption']);
@@ -114,6 +115,20 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
   @consume({context: Context.markdown, subscribe: true})
   markdownRenderer: MarkdownRenderer | undefined;
 
+  private lastSanitizeContext?: ComponentContext;
+  private cachedSanitizeUrl?: MarkdownRendererOptions['sanitizeUrl'];
+
+  private getSanitizeUrl(): MarkdownRendererOptions['sanitizeUrl'] {
+    if (this.context !== this.lastSanitizeContext || !this.cachedSanitizeUrl) {
+      const ctx = this.context;
+      this.lastSanitizeContext = ctx;
+      this.cachedSanitizeUrl = ctx
+        ? (url, context) => ctx.sanitizeUrl(url, context, {propertyName: 'text'})
+        : undefined;
+    }
+    return this.cachedSanitizeUrl;
+  }
+
   override render() {
     const props = this.controller.props;
     if (!props) return nothing;
@@ -169,7 +184,11 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
       >`;
     }
 
-    const renderedMarkdown = markdown(text, this.markdownRenderer);
+    // Renderers that support links and images check each URL against the
+    // surface's URL security policy.
+    const renderedMarkdown = markdown(text, this.markdownRenderer, {
+      sanitizeUrl: this.getSanitizeUrl(),
+    });
     return html`<span
       class="a2ui-text a2ui-text-${variant}"
       style=${flexStyle}

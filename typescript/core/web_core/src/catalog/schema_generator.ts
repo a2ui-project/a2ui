@@ -15,11 +15,13 @@
  * limitations under the License.
  */
 
-import {zodToJsonSchema, type PostProcessCallback} from 'zod-to-json-schema';
+import {zodToJsonSchema} from 'zod-to-json-schema';
 
 import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
 import {CommonSchemas} from '../types/common-types.js';
 import {exclusiveUnionOverride} from './exclusive_union.js';
+import {withUrlContextKeyword} from './schema_serializer.js';
+import {URL_CONTEXT_KEYWORD} from '../security/url_security_policy.js';
 import {
   catalogDocumentModel,
   deepCopyJson,
@@ -27,7 +29,6 @@ import {
   type CatalogDocumentModel,
 } from './schema_serializer.js';
 import {isShorthandParameterMap} from './schema_loader.js';
-import {getSpecAnnotation} from './spec_annotations.js';
 import {schemaRequiresArgs, standardDefsForVersion} from './spec_shape.js';
 import type {CatalogInterface, ComponentApi, FunctionApi} from './types.js';
 
@@ -94,13 +95,13 @@ function transformRefDescriptionNode(obj: Record<string, unknown>): boolean {
   const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
 
   const savedDefault = obj.default;
-  const savedUrlContext = obj['x-a2ui-url-context'];
+  const savedUrlContext = obj[URL_CONTEXT_KEYWORD];
   for (const key of Object.keys(obj)) {
     delete obj[key];
   }
   obj['$ref'] = ref.startsWith('#') ? ref : localizeExternalDefRef(ref);
   if (savedUrlContext !== undefined) {
-    obj['x-a2ui-url-context'] = savedUrlContext;
+    obj[URL_CONTEXT_KEYWORD] = savedUrlContext;
   }
   if (savedDefault !== undefined) {
     obj['default'] = savedDefault;
@@ -110,16 +111,6 @@ function transformRefDescriptionNode(obj: Record<string, unknown>): boolean {
   }
   return true;
 }
-
-const specUrlContextPostProcess: PostProcessCallback = (jsonSchema, def) => {
-  if (jsonSchema && def) {
-    const kw = getSpecAnnotation(def)?.keywords;
-    if (kw && typeof kw['x-a2ui-url-context'] === 'string') {
-      (jsonSchema as Record<string, unknown>)['x-a2ui-url-context'] = kw['x-a2ui-url-context'];
-    }
-  }
-  return jsonSchema;
-};
 
 /**
  * Normalizes property schema structures like allOf and additionalProperties.
@@ -244,7 +235,7 @@ const REF_ANNOTATION_KEYWORDS = new Set([
   'readOnly',
   'writeOnly',
   'examples',
-  'x-a2ui-url-context',
+  URL_CONTEXT_KEYWORD,
 ]);
 
 /** Keys of the component envelope, which the validation schema declares itself. */
@@ -556,7 +547,7 @@ function processTheme(
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
     override: exclusiveUnionOverride,
-    postProcess: specUrlContextPostProcess,
+    postProcess: withUrlContextKeyword,
   }) as JsonObject;
   cleanSchemaNode(themeRaw);
   mergeGeneratedDefs(themeRaw, defs, generated);
@@ -620,7 +611,7 @@ function extractZodComponentSchema(
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
     override: exclusiveUnionOverride,
-    postProcess: specUrlContextPostProcess,
+    postProcess: withUrlContextKeyword,
   }) as JsonObject;
   cleanSchemaNode(rawZod);
   mergeGeneratedDefs(rawZod, defs, generated);
@@ -797,7 +788,7 @@ function buildFunctionArgsSchema(
       target: 'jsonSchema2019-09',
       $refStrategy: 'none',
       override: exclusiveUnionOverride,
-      postProcess: specUrlContextPostProcess,
+      postProcess: withUrlContextKeyword,
     }) as JsonObject;
     cleanSchemaNode(rawZod);
     mergeGeneratedDefs(rawZod, defs, generated);

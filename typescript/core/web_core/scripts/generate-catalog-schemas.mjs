@@ -441,10 +441,18 @@ export function annotationFor(actual, prediction) {
  *     unannotated code and prediction, when the caller generated them.
  */
 function annotatedNode(schema, ctx, generated = generateNode(schema, ctx)) {
-  if (ctx.commonTypesUri === undefined) return {code: generated.code, prediction: schema};
-  const annotation = annotationFor(schema, generated.prediction);
-  if (!annotation) return {code: generated.code, prediction: schema};
-  return {code: `spec(${generated.code}, ${literal(annotation)})`, prediction: schema};
+  const urlContext =
+    schema && typeof schema === 'object' ? schema['x-a2ui-url-context'] : undefined;
+  let code = generated.code;
+  let prediction = generated.prediction;
+  if (typeof urlContext === 'string') {
+    code = `markUrlContext(${code}, '${escapeStr(urlContext)}')`;
+    prediction = {...prediction, 'x-a2ui-url-context': urlContext};
+  }
+  if (ctx.commonTypesUri === undefined) return {code, prediction: schema};
+  const annotation = annotationFor(schema, prediction);
+  if (!annotation) return {code, prediction: schema};
+  return {code: `spec(${code}, ${literal(annotation)})`, prediction: schema};
 }
 
 /**
@@ -693,6 +701,10 @@ export function generateComponentsFile(version, catalogJson, commonDefs, options
   const commonTypesImportPath = options.commonTypesImportPath || '../../schema/common-types.js';
   const typesImportPath = options.typesImportPath || '../../../catalog/types.js';
   const specImportPath = typesImportPath.replace(/types\.js$/, 'spec_annotations.js');
+  const urlSchemaImportPath = typesImportPath.replace(
+    /catalog\/types\.js$/,
+    'security/url_schema.js',
+  );
   const commonTypesUri = options.reproduceDocument ? commonTypesUriOf(catalogJson) : undefined;
   const ctx = {commonDefs, catalogDefs, referencedCatalogDefs, usedImports, commonTypesUri};
   const reproduce = commonTypesUri !== undefined;
@@ -817,11 +829,12 @@ export function generateComponentsFile(version, catalogJson, commonDefs, options
     }
   }
 
+  const usesUrlMarks = bodyCode.includes('markUrlContext(') || defsCode.includes('markUrlContext(');
   let out = HEADER;
   out += `import {z} from 'zod';
 
 ${reproduce ? `import {${defsCode ? 'spec, specDef' : 'spec'}} from '${specImportPath}';\n` : ''}import {${reproduce ? 'CatalogDocumentOptions, ' : ''}ComponentApi} from '${typesImportPath}';
-import {
+${usesUrlMarks ? `import {markUrlContext} from '${urlSchemaImportPath}';\n` : ''}import {
   ${Array.from(usedImports).sort().join(',\n  ')},
 } from '${commonTypesImportPath}';
 

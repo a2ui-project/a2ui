@@ -15,7 +15,11 @@
  */
 
 import {ComponentApi, type InferredComponentApiSchemaType} from '../../../catalog/types.js';
-import type {ResolveA2uiProps} from '../../../resolution/generic-binder.js';
+import {
+  resolvedUrlContextForProperty,
+  type ResolveA2uiProps,
+} from '../../../resolution/generic-binder.js';
+import {checkUrlBaseline} from '../../../security/url_security_policy.js';
 import {A2uiLitElement} from '../../index.js';
 import {computeColorVariant, injectBasicCatalogStyles} from '../styles/default.js';
 import {isValidCssColor} from '../theme.js';
@@ -48,6 +52,36 @@ export abstract class BasicCatalogA2uiLitElement<Api extends ComponentApi> exten
   Api,
   ResolveA2uiProps<InferredComponentApiSchemaType<Api>>
 > {
+  /**
+   * Checks a media URL prop before the element loads it.
+   *
+   * When the binder already checked the property via its schema or host
+   * `urlProperties` (or when the schema explicitly opted out with `'none'`),
+   * this runs only the built-in baseline so a proxy-rewritten URL is not
+   * checked against the allowlist a second time. When the schema carries no
+   * URL annotation (for example, a custom JSON catalog reusing the basic
+   * elements without `x-a2ui-url-context`), this delegates to
+   * `this.context.sanitizeUrl(url, 'media', {propertyName})` so the surface's
+   * policy is still enforced.
+   *
+   * @param url The resolved prop value.
+   * @param propertyName Name of the component property (defaults to `'url'`).
+   * @return The URL, or `undefined` if blocked.
+   */
+  protected checkedMediaUrl(url: unknown, propertyName = 'url'): string | undefined {
+    const context = this.context;
+    const binderUrlContext = context
+      ? resolvedUrlContextForProperty(context, propertyName)
+      : undefined;
+    if (binderUrlContext === undefined && context) {
+      return typeof url === 'string'
+        ? context.sanitizeUrl(url, 'media', {propertyName})
+        : undefined;
+    }
+    const policy = context?.dataContext?.surface?.urlSecurityPolicy;
+    return checkUrlBaseline(url, 'media', policy?.allowedMediaDataTypes, policy?.allowRelative);
+  }
+
   /**
    * Lifecycle hook invoked when the element is connected to the DOM.
    * Injects global basic catalog CSS.
