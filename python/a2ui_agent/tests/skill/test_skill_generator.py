@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock
 
+import yaml
+
 from a2ui.core import A2uiValidationError, Catalog
 from a2ui.inference_formats.direct_json import DirectJsonFormat
 from a2ui.inference_formats.express import ExpressFormat
@@ -65,6 +67,24 @@ class TestSkillGenerator(unittest.TestCase):
         self.assertIn("a2ui-basic/SKILL.md", skill_obj.filename)
         content = skill_obj.to_markdown()
         self.assertIn("Positional Component Signatures", content)
+
+    def test_generate_catalog_skill_names_catalog_from_id(self):
+        """A last id segment is skipped only when it is a version, such as `v1`."""
+        for catalog_id, name in [
+            (
+                "https://a2ui.org/specification/v1_0/catalogs/vegachart/catalog.json",
+                "a2ui-vegachart",
+            ),
+            ("catalogs/video/v0_9/catalog.json", "a2ui-video"),
+            ("https://example.com/forms/v1.0", "a2ui-forms"),
+            ("https://example.com/forms/v2", "a2ui-forms"),
+        ]:
+            with self.subTest(catalog_id=catalog_id):
+                catalog = Catalog(catalog_id=catalog_id, protocol_version="1.0")
+                skill_obj = SkillGenerator(
+                    ExpressFormat([catalog])
+                ).generate_catalog_skill()
+                self.assertEqual(skill_obj.name, name)
 
     def test_generate_core_skill(self):
         """Verifies SkillGenerator.generate_core_skill() creating base grammar skill."""
@@ -349,6 +369,60 @@ class TestSkillGenerator(unittest.TestCase):
         snippet = fmt.prompt_generator.generate()
         self.assertEqual(snippet.count(a2r), 1)
         self.assertEqual(snippet.count(catalog_section), 2)
+
+
+class TestSkillFrontmatter(unittest.TestCase):
+    """Tests the YAML frontmatter that Skill.to_markdown() writes."""
+
+    def test_to_markdown_double_quotes_frontmatter_strings(self):
+        """Strings a YAML 1.2 parser would read as numbers are written quoted."""
+        skill_obj = Skill(
+            name="a2ui",
+            description="1e3",
+            content="body",
+            metadata={"version": "0o17"},
+        )
+
+        self.assertEqual(
+            skill_obj.to_markdown(),
+            '---\nname: "a2ui"\ndescription: "1e3"\nmetadata:\n'
+            '  "version": "0o17"\n---\n\nbody\n',
+        )
+
+    def test_to_markdown_writes_long_description_on_one_line(self):
+        """A long value is not folded across lines."""
+        description = " ".join(["Builds flight search and booking screens."] * 6)
+        self.assertGreater(len(description), 200)
+
+        markdown = Skill(
+            name="a2ui", description=description, content="body"
+        ).to_markdown()
+
+        self.assertIn(f'description: "{description}"\n', markdown)
+
+    def test_to_markdown_frontmatter_round_trips(self):
+        """Every value reads back unchanged, and only strings are quoted."""
+        description = 'Use when building:\na "quoted" value and a \\ backslash'
+        metadata = {
+            "ratio": "1.5e3",
+            "tags": ["a", "2026-01-01"],
+            "nested": {"count": 3, "enabled": True},
+        }
+
+        markdown = Skill(
+            name="a2ui", description=description, content="body", metadata=metadata
+        ).to_markdown()
+        header = markdown.split("---\n")[1]
+
+        self.assertEqual(
+            yaml.safe_load(header),
+            {"name": "a2ui", "description": description, "metadata": metadata},
+        )
+        self.assertIn('  "ratio": "1.5e3"\n', header)
+        self.assertIn('    "count": 3\n', header)
+        self.assertIn('    "enabled": true\n', header)
+        # The quoting is private to the skill writer.
+        self.assertEqual(yaml.dump({"a": "1e3"}), "a: 1e3\n")
 
 
 if __name__ == "__main__":

@@ -20,7 +20,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ...resolution.data_context import DataContext
+from ...resolution.validation_result_coercion import coerce_dynamic_boolean
 from ...common.events import AbortSignal
+from ...common.regex_subset import regex_test
 from ...exceptions import A2uiExpressionError
 from ...catalog.functions import (
     FunctionImplementation,
@@ -49,7 +51,17 @@ from babel.numbers import format_decimal, format_currency, get_currency_symbol
 import re as _re
 
 
+_DECIMAL_NUMBER_RE = re.compile(
+    r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"
+)
+
+
 def _to_float(val: Any) -> float:
+    if isinstance(val, str):
+        trimmed = val.strip()
+        if not _DECIMAL_NUMBER_RE.fullmatch(trimmed):
+            raise ValueError(f"Cannot convert to number: {val}")
+        val = trimmed
     try:
         return float(val)
     except (ValueError, TypeError):
@@ -98,10 +110,8 @@ def _regex_execute(
 ) -> bool:
     pattern = _to_str(args.get("pattern", ""))
     val = _to_str(args.get("value", ""))
-    try:
-        return bool(re.search(pattern, val))
-    except re.error as e:
-        raise A2uiExpressionError(f"Invalid regex pattern '{pattern}': {e}") from e
+    matched = regex_test(pattern, val)
+    return False if matched is None else matched
 
 
 RegexImplementation = create_function_implementation(RegexApi, _regex_execute)
@@ -135,6 +145,8 @@ def _numeric_execute(
     try:
         val = _to_float(args["value"])
     except (ValueError, TypeError):
+        return False
+    if not math.isfinite(val):
         return False
     min_val = args.get("min")
     if min_val is not None:
@@ -229,7 +241,12 @@ def create_format_number_implementation(
         context: DataContext,
         abort_signal: AbortSignal | None = None,
     ) -> str:
-        val = _to_float(args.get("value", 0))
+        try:
+            val = _to_float(args.get("value", 0))
+        except (ValueError, TypeError):
+            return ""
+        if not math.isfinite(val):
+            return ""
         decimals = int(args["decimals"]) if args.get("decimals") is not None else None
         grouping = True if args.get("grouping") is None else bool(args["grouping"])
         return _format_numeric_locale(val, decimals, grouping, locale)
@@ -248,7 +265,12 @@ def create_format_currency_implementation(
         context: DataContext,
         abort_signal: AbortSignal | None = None,
     ) -> str:
-        val = _to_float(args.get("value", 0))
+        try:
+            val = _to_float(args.get("value", 0))
+        except (ValueError, TypeError):
+            return ""
+        if not math.isfinite(val):
+            return ""
         currency = str(args.get("currency", "USD")).upper()
         decimals = int(args["decimals"]) if args.get("decimals") is not None else 2
         grouping = True if args.get("grouping") is None else bool(args["grouping"])
@@ -363,7 +385,10 @@ def create_pluralize_implementation(
         context: DataContext,
         abort_signal: AbortSignal | None = None,
     ) -> str:
-        val = _to_float(args.get("value", 0))
+        try:
+            val = _to_float(args.get("value", 0))
+        except (ValueError, TypeError):
+            val = math.nan
         loc = get_locale(locale)
 
         category = "other"
@@ -373,6 +398,8 @@ def create_pluralize_implementation(
             category = "one"
         elif val == 2 and "two" in args:
             category = "two"
+        elif not math.isfinite(val):
+            category = "other"
         else:
             category = loc.plural_form(val)
 
@@ -419,7 +446,7 @@ def _and_execute(
     values = args.get("values")
     if not isinstance(values, list) or len(values) < 2:
         raise A2uiExpressionError("AndFunction requires at least 2 values")
-    return all(_to_bool(v) for v in values)
+    return all(coerce_dynamic_boolean(v) for v in values)
 
 
 AndImplementation = create_function_implementation(AndApi, _and_execute)
@@ -433,7 +460,7 @@ def _or_execute(
     values = args.get("values")
     if not isinstance(values, list) or len(values) < 2:
         raise A2uiExpressionError("OrFunction requires at least 2 values")
-    return any(_to_bool(v) for v in values)
+    return any(coerce_dynamic_boolean(v) for v in values)
 
 
 OrImplementation = create_function_implementation(OrApi, _or_execute)
@@ -444,7 +471,7 @@ def _not_execute(
     context: Any = None,
     abort_signal: Any | None = None,
 ) -> bool:
-    return not _to_bool(args.get("value"))
+    return not coerce_dynamic_boolean(args.get("value"))
 
 
 NotImplementation = create_function_implementation(NotApi, _not_execute)

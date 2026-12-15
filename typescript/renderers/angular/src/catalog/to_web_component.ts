@@ -15,7 +15,8 @@
  */
 
 import {Type} from '@angular/core';
-import {WebComponentImplementation} from '@a2ui/web_core/v0_9/universal';
+import {ComponentApi} from '@a2ui/web_core';
+import {WebComponentImplementation} from '@a2ui/web_core/universal';
 import type {AngularComponentImplementation} from './types';
 import {AngularWcHost} from './angular_wc_host';
 
@@ -36,6 +37,20 @@ function computeTagName(name: string): string {
 }
 
 /**
+ * Copies the `ComponentApi` fields of `api`, leaving out the fields of a richer entry such as
+ * `component`, `tagName` and `element`.
+ */
+export function componentApiFields(api: ComponentApi): ComponentApi {
+  return {
+    name: api.name,
+    schema: api.schema,
+    allowedParents: api.allowedParents,
+    allowedChildren: api.allowedChildren,
+    ...(api.metadata !== undefined ? {metadata: api.metadata} : {}),
+  };
+}
+
+/**
  * Wraps an Angular `@Component` class declaration (`AngularComponentImplementation`) into a
  * W3C Custom Element (`WebComponentImplementation`).
  *
@@ -47,7 +62,7 @@ function computeTagName(name: string): string {
  * Calling this twice with the same component class returns the same implementation.
  *
  * @param componentImpl The AngularComponentImplementation combining the ComponentApi schema and component class.
- * @returns The WebComponentImplementation representation.
+ * @return The WebComponentImplementation representation.
  */
 export function toWebComponent(
   componentImpl: AngularComponentImplementation,
@@ -65,8 +80,7 @@ export function toWebComponent(
   const element = class extends AngularWcHost {};
 
   const implementation: WebComponentImplementation = {
-    name: componentImpl.name,
-    schema: componentImpl.schema,
+    ...componentApiFields(componentImpl),
     tagName,
     element,
   };

@@ -65,7 +65,7 @@ jobs:
 
   report-failure:
     needs: [test, lint]
-    if: failure() && github.event_name == 'schedule'
+    if: failure() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -73,6 +73,20 @@ jobs:
       issues: write
     steps:
       - run: ./scripts/create_issue.sh "Example CI" "ci_failure"
+"""
+
+# The tests save this under the file name of a workflow that EXEMPT lists.
+EXEMPT_AT_0215 = """
+on:
+  schedule:
+    - cron: "15 2 * * *"
+jobs: {}
+"""
+
+CANCELLING_GROUP = """
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}
+  cancel-in-progress: true
 """
 
 
@@ -101,6 +115,21 @@ class CheckWorkflowsTest(unittest.TestCase):
     def test_exempt_workflow_is_skipped(self) -> None:
         self.assertEqual(self.check(triage="on: issues\njobs: {}\n"), [])
 
+    def test_exempt_workflow_reserves_its_daily_time(self) -> None:
+        errors = self.check(example=VALID, e2e_test=EXEMPT_AT_0215)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("example.yml: runs at 02:15 UTC, as e2e_test.yml", errors[0])
+
+    def test_exempt_scheduled_workflow_without_event_name_fails(self) -> None:
+        content = EXEMPT_AT_0215 + CANCELLING_GROUP
+        errors = self.check(e2e_test=content)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("e2e_test.yml: concurrency group does not include", errors[0])
+
+    def test_exempt_workflow_without_schedule_may_cancel(self) -> None:
+        content = "on: pull_request\njobs: {}\n" + CANCELLING_GROUP
+        self.assertEqual(self.check(pr_lint=content), [])
+
     def test_reusable_workflow_is_skipped(self) -> None:
         self.assertEqual(self.check(reusable="on: workflow_call\njobs: {}\n"), [])
 
@@ -110,11 +139,15 @@ class CheckWorkflowsTest(unittest.TestCase):
 
     def test_hourly_cron_fails(self) -> None:
         content = VALID.replace('"15 2 * * *"', '"15 * * * *"')
-        self.assert_one_error(content, "is not once a day")
+        self.assert_one_error(content, "to run once a day")
 
-    def test_cron_on_the_hour_fails(self) -> None:
-        content = VALID.replace('"15 2 * * *"', '"0 2 * * *"')
-        self.assert_one_error(content, "starts on the hour")
+    def test_cron_minute_out_of_range_fails(self) -> None:
+        content = VALID.replace('"15 2 * * *"', '"60 2 * * *"')
+        self.assert_one_error(content, "to run once a day")
+
+    def test_cron_hour_out_of_range_fails(self) -> None:
+        content = VALID.replace('"15 2 * * *"', '"15 24 * * *"')
+        self.assert_one_error(content, "to run once a day")
 
     def test_missing_workflow_dispatch_fails(self) -> None:
         content = VALID.replace("  workflow_dispatch:\n", "")
@@ -122,6 +155,13 @@ class CheckWorkflowsTest(unittest.TestCase):
 
     def test_concurrency_without_event_name_fails(self) -> None:
         content = VALID.replace("-${{ github.event_name }}", "")
+        self.assert_one_error(content, "does not include `github.event_name`")
+
+    def test_concurrency_that_cancels_some_events_needs_event_name(self) -> None:
+        content = VALID.replace("-${{ github.event_name }}", "").replace(
+            "cancel-in-progress: true",
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+        )
         self.assert_one_error(content, "does not include `github.event_name`")
 
     def test_concurrency_without_cancel_in_progress_passes(self) -> None:
@@ -153,11 +193,19 @@ class CheckWorkflowsTest(unittest.TestCase):
         )
         self.assert_one_error(content, "does not have `if: failure()")
 
+    def test_report_job_without_repository_check_fails(self) -> None:
+        content = VALID.replace(" && github.repository == 'a2ui-project/a2ui'", "")
+        self.assert_one_error(content, "does not have `if: failure()")
+
     def test_report_job_waits_for_ancestors(self) -> None:
         # `changes` is needed by `test`, so waiting for `test` covers it.
         self.assertEqual(self.check(example=VALID), [])
         content = VALID.replace("needs: [test, lint]", "needs: test")
         self.assert_one_error(content, "does not wait for: lint")
+
+    def test_report_job_without_contents_permission_fails(self) -> None:
+        content = VALID.replace("      contents: read\n", "")
+        self.assert_one_error(content, "lacks `contents: read` permission")
 
     def test_report_job_without_issues_permission_fails(self) -> None:
         content = VALID.replace("      issues: write\n", "")
@@ -167,11 +215,14 @@ class CheckWorkflowsTest(unittest.TestCase):
         content = VALID.replace('"ci_failure"', '"eval_failure"')
         self.assert_one_error(content, "does not run ./scripts/create_issue.sh")
 
-    def test_shared_cron_fails(self) -> None:
-        other = VALID.replace('"Example CI"', '"Other CI"')
+    def test_shared_time_fails(self) -> None:
+        # A leading zero does not make it another time.
+        other = VALID.replace('"Example CI"', '"Other CI"').replace(
+            '"15 2 * * *"', '"15 02 * * *"'
+        )
         errors = self.check(example=VALID, other=other)
         self.assertEqual(len(errors), 1, errors)
-        self.assertIn("is the same as in example.yml", errors[0])
+        self.assertIn("other.yml: runs at 02:15 UTC, as example.yml", errors[0])
 
     def test_shared_issue_name_fails(self) -> None:
         other = VALID.replace('"15 2 * * *"', '"30 2 * * *"')

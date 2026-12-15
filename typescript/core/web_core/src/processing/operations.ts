@@ -15,6 +15,7 @@
  */
 
 import type {ProtocolVersion} from './adapters/base.js';
+import type {ErrorEnvelopeContext} from './message-error-mapper.js';
 
 /**
  * Generic component representation within internal processing operations.
@@ -136,13 +137,16 @@ export interface InternalAgentFunctionResponseOp {
 /**
  * Union of all normalized internal operations processed by the message pipeline.
  */
-export type InternalOperation =
+export type InternalOperation = (
   | InternalCreateSurfaceOp
   | InternalUpdateComponentsOp
   | InternalUpdateDataModelOp
   | InternalDeleteSurfaceOp
   | InternalCallRendererFunctionOp
-  | InternalAgentFunctionResponseOp;
+  | InternalAgentFunctionResponseOp
+) & {
+  envelopeContext?: ErrorEnvelopeContext;
+};
 
 /**
  * All supported internal operation type discriminator strings.
@@ -165,7 +169,7 @@ export type InternalOperationType = (typeof INTERNAL_OPERATION_TYPES)[number];
  * Determines whether a given value is a valid {@link InternalOperation}.
  *
  * @param payload The candidate value to inspect.
- * @returns `true` if the payload conforms to an internal operation structure; otherwise `false`.
+ * @return `true` if the payload conforms to an internal operation structure; otherwise `false`.
  */
 export function isInternalOperation(payload: unknown): payload is InternalOperation {
   return (

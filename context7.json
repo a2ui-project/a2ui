@@ -1,0 +1,45 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "url": "https://context7.com/a2ui-project/a2ui",
+  "public_key": "pk_j60Nf3uNhwMEyGUfa4zvW",
+  "projectTitle": "A2UI (Agent-to-User Interface)",
+  "description": "Open protocol and renderers for agent-generated UI: agents stream layout data, apps render it with native React, Angular, Lit, Flutter, SwiftUI and Jetpack Compose components.",
+  "folders": [
+    "docs/site/src/content/docs",
+    "specification/v0_9_1/docs",
+    "specification/v1_0/docs",
+    "specification/v1_0/extensions",
+    "specification/inference_formats",
+    "catalogs",
+    "typescript/core/web_core",
+    "typescript/renderers",
+    "typescript/agents",
+    "python/a2ui_core",
+    "python/a2ui_agent",
+    "python/a2ui_a2a",
+    "python/a2ui_adk",
+    "dart/a2ui_core",
+    "dart/a2ui_agent",
+    "dart/a2ui_flutter",
+    "swift/core",
+    "swift/swiftui",
+    "samples/client",
+    "samples/agent",
+    "skills"
+  ],
+  "excludeFolders": [
+    "samples/community",
+    "docs/contributing",
+    "docs/proposals",
+    "eval",
+    "conformance",
+    ".agents"
+  ],
+  "excludeFiles": ["CHANGELOG.md", "v0.8-a2ui.md", "v0.8-a2a-extension.md"],
+  "rules": [
+    "Current protocol is v1.0 (v0.9.1 and v0.9 are previous, v0.8 is deprecated). Import renderers and MessageProcessor from the package root (@a2ui/react, @a2ui/lit, @a2ui/angular, @a2ui/web_core); for v1.0 the web basic catalog is @a2ui/web_core/catalogs/basic/v1 (Angular: BasicCatalog from @a2ui/angular). Use versioned paths such as @a2ui/web_core/v0_9 only for v0.9 apps.",
+    "On Flutter, use a2ui_flutter with a2ui_core (flutter pub add a2ui_flutter a2ui_core), plus a2ui_agent if the app calls the model itself. These replace the discontinued genui, genui_a2a, genui_a2ui and flutter_genui packages.",
+    "Web renderers need @a2ui/web_core plus one of @a2ui/react, @a2ui/angular or @a2ui/lit.",
+    "Agents send layout data that references components from the client's catalog; never generate executable UI code."
+  ]
+}

@@ -13,35 +13,85 @@
 // limitations under the License.
 
 import 'package:a2ui_core/a2ui_core.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'child_slots.dart';
 import 'component_implementation.dart';
 import 'component_props.dart';
+import 'fallbacks.dart';
+import 'fallbacks_scope.dart';
 import 'signal_state.dart';
 
 /// Renders one [ComponentNode] and rebuilds when the node's own props change.
 ///
 /// A resolved node renders through its implementation's builder, under the
-/// semantics its `accessibility` attributes give. A pending node renders a
-/// [LoadingPlaceholder], and an unknown-type or cyclic node a short
-/// diagnostic.
+/// semantics its `accessibility` attributes give. A pending, unknown-type or
+/// cyclic node renders the surface's matching fallback, or nothing: the
+/// resolver has already reported unknown types and cycles to the surface,
+/// and a pending node is replaced in place when its component arrives.
 class NodeView extends StatefulWidget {
-  /// Creates a view of [node], keyed by its instance id.
-  NodeView(this.node) : super(key: NodeKey(node.instanceId));
+  /// Creates a view of [node], keyed by its instance id. [parentComponentType]
+  /// is the type of the node whose child this is, null for the root.
+  /// [fallback], when given, is the surface's fallback for an unresolved
+  /// [node], already built.
+  NodeView(this.node, {this.parentComponentType, this.fallback})
+    : super(key: NodeKey(node.instanceId));
 
   /// The node to render.
   final ComponentNode<ComponentImplementation> node;
+
+  /// The type of the node whose child [node] is; null for the root.
+  final String? parentComponentType;
+
+  /// The fallback to show while [node] is unresolved; when null, this view
+  /// builds it.
+  final Widget? fallback;
 
   @override
   State<NodeView> createState() => _NodeViewState();
 }
 
 class _NodeViewState extends State<NodeView> with SignalState {
-  late void Function() _unsubscribe;
+  late void Function() _unsubscribeProps;
+  final List<void Function()> _accessibilityUnsubscribes = [];
 
   void _subscribe() {
-    _unsubscribe = listenAfterFirst(widget.node.props, (_) => signalChanged());
+    _unsubscribeProps = listenAfterFirst(widget.node.props, (_) {
+      _subscribeAccessibility();
+      signalChanged();
+    });
+    _subscribeAccessibility();
+  }
+
+  void _unsubscribe() {
+    _unsubscribeProps();
+  }
+
+  void _subscribeAccessibility() {
+    _unsubscribeAccessibility();
+    final ComponentContext? context = widget.node.context;
+    final props = ComponentProps(widget.node.props.peek());
+    final Object? attributes =
+        props.value('@accessibility') ?? props.value('accessibility');
+    if (context == null || attributes is! Map) return;
+    for (final Object? raw in attributes.values) {
+      final Object? unwrapped = ComponentProps.unwrap(raw);
+      if (unwrapped is Map) {
+        _accessibilityUnsubscribes.add(
+          listenAfterFirst(
+            context.dataContext.resolveSignal(unwrapped),
+            (_) => signalChanged(),
+          ),
+        );
+      }
+    }
+  }
+
+  void _unsubscribeAccessibility() {
+    for (final void Function() dispose in _accessibilityUnsubscribes) {
+      dispose();
+    }
+    _accessibilityUnsubscribes.clear();
   }
 
   @override
@@ -54,6 +104,7 @@ class _NodeViewState extends State<NodeView> with SignalState {
   void didUpdateWidget(NodeView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.node, widget.node)) {
+      _unsubscribeAccessibility();
       _unsubscribe();
       _subscribe();
     }
@@ -61,6 +112,7 @@ class _NodeViewState extends State<NodeView> with SignalState {
 
   @override
   void dispose() {
+    _unsubscribeAccessibility();
     _unsubscribe();
     super.dispose();
   }
@@ -68,16 +120,89 @@ class _NodeViewState extends State<NodeView> with SignalState {
   @override
   Widget build(BuildContext context) {
     final ComponentNode<ComponentImplementation> node = widget.node;
-    return switch (node.state) {
-      NodeState.resolved => _buildResolved(context, node),
-      NodeState.pending => const LoadingPlaceholder(),
-      NodeState.unknownType => _Diagnostic(
-        'Unknown component type "${node.type}"',
+    if (node.state != NodeState.resolved) {
+      return widget.fallback ??
+          buildFallback(context, node, widget.parentComponentType) ??
+          const SizedBox.shrink();
+    }
+    return _buildResolved(context, node);
+  }
+}
+
+/// The surface's fallback for [node] as a child of a [parentComponentType]
+/// node, or null when it shows nothing, including when [node] is resolved.
+Widget? buildFallback(
+  BuildContext context,
+  ComponentNode<ComponentImplementation> node,
+  String? parentComponentType,
+) {
+  final A2uiFallbacks? fallbacks = FallbacksScope.maybeOf(context);
+  if (fallbacks == null) return null;
+  return switch (node.state) {
+    NodeState.resolved => null,
+    NodeState.pending => runFallback(
+      context,
+      fallbacks.pending,
+      A2uiPendingInfo(
+        componentId: node.componentId,
+        parentComponentType: parentComponentType,
       ),
-      NodeState.cyclic => _Diagnostic(
-        'Cyclic reference to "${node.componentId}"',
+    ),
+    NodeState.unknownType || NodeState.cyclic => runFallback(
+      context,
+      fallbacks.error,
+      A2uiErrorInfo(
+        componentId: node.componentId,
+        parentComponentType: parentComponentType,
+        error: A2uiFallbackError(
+          type: node.state.jsonValue,
+          componentType: node.state == NodeState.unknownType ? node.type : null,
+        ),
       ),
-    };
+    ),
+  };
+}
+
+/// The view of [child] as a child of a [parentComponentType] node, or null
+/// when it renders nothing. The fallback of an unresolved child is built
+/// once, here, and handed to its view.
+Widget? _buildChildOrNull(
+  BuildContext context,
+  ComponentNode<ComponentImplementation> child,
+  String parentComponentType,
+) {
+  if (!child.isPlaceholder) {
+    return NodeView(child, parentComponentType: parentComponentType);
+  }
+  final Widget? fallback = buildFallback(context, child, parentComponentType);
+  return fallback == null
+      ? null
+      : NodeView(
+          child,
+          parentComponentType: parentComponentType,
+          fallback: fallback,
+        );
+}
+
+/// Runs [builder] on [info], logging what it throws as showing nothing.
+Widget? runFallback<I>(
+  BuildContext context,
+  A2uiFallbackBuilder<I>? builder,
+  I info,
+) {
+  if (builder == null) return null;
+  try {
+    return builder(context, info);
+  } catch (exception, stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: exception,
+        stack: stack,
+        library: 'a2ui_flutter',
+        context: ErrorDescription('while building the fallback for $info'),
+      ),
+    );
+    return null;
   }
 }
 
@@ -92,65 +217,123 @@ Widget _buildResolved(
   ComponentNode<ComponentImplementation> node,
 ) {
   final props = ComponentProps(node.props.peek());
-  final Object? attributes = props.value('accessibility');
-  Object? read(String key) => attributes is Map ? attributes[key] : null;
-  String? text(String key) {
-    final String? text = ComponentProps.asString(read(key));
-    return text == null || text.isEmpty ? null : text;
-  }
-
-  final String? label = text('label');
-  final String? description = text('description');
+  final Object? attributes =
+      props.value('@accessibility') ?? props.value('accessibility');
+  final String? label = _readAccessibilityString(node, attributes, 'label');
+  final String? description = _readAccessibilityString(
+    node,
+    attributes,
+    'description',
+  );
   // Null rather than false, so a node that is not live adds no flag.
-  final bool? live = switch (text('live')) {
+  final bool? live = switch (_readAccessibilityString(
+    node,
+    attributes,
+    'live',
+  )) {
     'polite' || 'assertive' => true,
     _ => null,
   };
+  final bool hidden = _readAccessibilityBool(node, attributes, 'hidden');
   return ExcludeSemantics(
-    excluding: ComponentProps.asBoolean(read('hidden')) ?? false,
+    excluding: hidden,
     child: Semantics(
-      container: label != null || description != null || live != null,
+      container: label != null || description != null || live != null || hidden,
       label: label,
       hint: description,
       liveRegion: live,
+      hidden: hidden ? true : null,
       // A type or catalog change keeps the instance id, so the implementation
       // keys the subtree.
       child: KeyedSubtree(
         key: ObjectKey(node.impl),
-        child: node.impl!.builder(context, node, props, NodeView.new),
+        child: ChildSlotsScope(
+          buildChildOrNull: (context, child) =>
+              _buildChildOrNull(context, child, node.type),
+          child: _ComponentBody(node: node, props: props),
+        ),
       ),
     ),
   );
 }
 
-/// A small progress indicator that stands in for a component that has not
-/// arrived.
-class LoadingPlaceholder extends StatelessWidget {
-  const LoadingPlaceholder({super.key});
+/// Runs the builder of a resolved [node] below its [ChildSlotsScope], so the
+/// builder's context reaches [buildChildOrNull], and rebuilds when a signal
+/// the builder read changes.
+class _ComponentBody extends StatefulWidget {
+  const _ComponentBody({required this.node, required this.props});
+
+  final ComponentNode<ComponentImplementation> node;
+  final ComponentProps props;
 
   @override
-  Widget build(BuildContext context) => const Align(
-    alignment: AlignmentDirectional.centerStart,
-    widthFactor: 1,
-    heightFactor: 1,
-    child: Padding(
-      padding: EdgeInsets.all(4),
-      child: SizedBox.square(
-        dimension: 16,
-        child: CircularProgressIndicator(strokeWidth: 2),
-      ),
-    ),
-  );
+  State<_ComponentBody> createState() => _ComponentBodyState();
 }
 
-class _Diagnostic extends StatelessWidget {
-  const _Diagnostic(this.message);
-
-  final String message;
+class _ComponentBodyState extends State<_ComponentBody> with SignalState {
+  void Function()? _disposeBuildEffect;
 
   @override
-  Widget build(BuildContext context) => Text(
-    message,
-    style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12),
+  void dispose() {
+    _disposeBuildEffect?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _disposeBuildEffect?.call();
+    final ComponentNode<ComponentImplementation> node = widget.node;
+    late final Widget built;
+    var isInitialBuild = true;
+    _disposeBuildEffect = effect(() {
+      if (isInitialBuild) {
+        built = node.impl!.builder(
+          context,
+          node,
+          widget.props,
+          (child) => NodeView(child, parentComponentType: node.type),
+        );
+        isInitialBuild = false;
+      } else {
+        signalChanged();
+      }
+    });
+    return built;
+  }
+}
+
+Object? _resolveAccessibilityValue(
+  ComponentNode<ComponentImplementation> node,
+  Object? raw,
+) {
+  final Object? unwrapped = ComponentProps.unwrap(raw);
+  final ComponentContext? context = node.context;
+  if (unwrapped is Map && context != null) {
+    return context.dataContext.resolveDynamicValue(unwrapped);
+  }
+  return unwrapped;
+}
+
+String? _readAccessibilityString(
+  ComponentNode<ComponentImplementation> node,
+  Object? attributes,
+  String key,
+) {
+  if (attributes is! Map) return null;
+  final String? text = ComponentProps.asString(
+    _resolveAccessibilityValue(node, attributes[key]),
   );
+  return text == null || text.isEmpty ? null : text;
+}
+
+bool _readAccessibilityBool(
+  ComponentNode<ComponentImplementation> node,
+  Object? attributes,
+  String key,
+) {
+  if (attributes is! Map) return false;
+  return ComponentProps.asBoolean(
+        _resolveAccessibilityValue(node, attributes[key]),
+      ) ??
+      false;
 }

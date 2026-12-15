@@ -40,6 +40,14 @@ const ValidationConfig _inProgressValidation = ValidationConfig(
 /// Undoes one change to the state.
 typedef _Undo = void Function();
 
+typedef _BaselineEntry = ({
+  int position,
+  String type,
+  Map<String, dynamic> properties,
+  String? catalog,
+  Map<String, Object?>? metadata,
+});
+
 /// The agent's mirror of the surfaces a renderer holds.
 ///
 /// The state wraps one `MessageProcessor` and runs the agent's outbound
@@ -74,7 +82,8 @@ typedef _Undo = void Function();
 ///
 /// The state holds the surfaces as they now stand, not the messages that
 /// built them. An update to a surface the state never saw created is
-/// rejected, as the renderer would reject it.
+/// rejected, as the renderer would reject it, unless the state is made with
+/// `assumeUnknownSurfaces`.
 ///
 /// The state is authoritative for surfaces and their components. The data
 /// model values it holds can drift from the renderer's, since the user edits
@@ -88,10 +97,33 @@ class RendererState {
   ///
   /// Each surface is checked against the catalog its `catalogId` names.
   ///
+  /// With [assumeUnknownSurfaces], an update to a surface the state never saw
+  /// created is accepted, such as one a sub-agent sends to a surface another
+  /// agent created. The state then makes an empty placeholder for the
+  /// surface, on the first catalog that defines the components of the
+  /// payload's updates to it and accepts all of them. Those components are
+  /// still checked, but the surface's tree is not: references to components
+  /// the state never saw and a missing root are accepted there. A surface
+  /// that the state saw deleted is not assumed again until it is created, nor
+  /// is one that a later message of the payload creates.
+  ///
+  /// [surfaceCatalogIds] gives the catalog id of each surface that another
+  /// agent created, keyed by surface id. It is only read with
+  /// [assumeUnknownSurfaces]. A surface without one uses the catalog that fits
+  /// the first payload that updates it, for as long as the state lives, so
+  /// pass the ids when several catalogs are active.
+  ///
   /// Throws [A2uiCatalogError] if [catalogs] is empty, or if they target
   /// protocol versions whose messages differ, such as v0.9 and v1.0.
-  RendererState(List<CatalogApi> catalogs)
-    : this._(catalogs, assumesUnknownSurfaces: false);
+  RendererState(
+    List<CatalogApi> catalogs, {
+    bool assumeUnknownSurfaces = false,
+    Map<String, String> surfaceCatalogIds = const {},
+  }) : this._(
+         catalogs,
+         assumesUnknownSurfaces: assumeUnknownSurfaces,
+         surfaceCatalogIds: surfaceCatalogIds,
+       );
 
   /// Creates the state of a renderer that renders from [processor].
   ///
@@ -121,11 +153,12 @@ class RendererState {
 
   RendererState._(
     List<CatalogApi> catalogs, {
-    required bool assumesUnknownSurfaces,
+    required this._assumesUnknownSurfaces,
+    Map<String, String> surfaceCatalogIds = const {},
     MessageProcessor<ComponentApi>? processor,
   }) : catalogs = List.unmodifiable(catalogs),
+       _surfaceCatalogIds = Map.unmodifiable(surfaceCatalogIds),
        _protocolVersion = _checkCatalogs(catalogs),
-       _assumesUnknownSurfaces = assumesUnknownSurfaces,
        _sharesProcessor = processor != null {
     _processor =
         processor ??
@@ -142,9 +175,11 @@ class RendererState {
   final A2uiProtocolVersion _protocolVersion;
 
   /// Whether an update to a surface the state never saw created makes an
-  /// empty placeholder for it instead of being rejected. Only a state that
-  /// checks one payload on its own, with no record of earlier ones, sets it.
+  /// empty placeholder for it instead of being rejected.
   final bool _assumesUnknownSurfaces;
+
+  /// The catalog ids of surfaces another agent created, keyed by surface id.
+  final Map<String, String> _surfaceCatalogIds;
 
   late final MessageProcessor<ComponentApi> _processor;
 
@@ -159,9 +194,17 @@ class RendererState {
   /// The surfaces created as placeholders, whose trees are not checked.
   final Set<String> _assumed = {};
 
+  /// The surfaces the state saw deleted and not created since, which it does
+  /// not assume.
+  final Set<String> _deleted = {};
+
   /// The components each surface added or replaced since its tree was last
   /// checked.
   final Map<String, Set<String>> _changed = {};
+
+  /// The pre-turn state of each component touched since its surface's tree was
+  /// last checked (`null` when the component did not exist before the turn).
+  final Map<String, Map<String, _BaselineEntry?>> _baseline = {};
 
   /// How to undo each change made since the outermost open [apply] or
   /// transaction began.
@@ -181,9 +224,96 @@ class RendererState {
       surface.id,
   ];
 
+  /// A snapshot mapping each tracked surface id to its default catalog id, or
+  /// `null` when the surface has no default catalog.
+  Map<String, String?> get surfaceCatalogs =>
+      Map<String, String?>.unmodifiable({
+        for (final String surfaceId in surfaceIds)
+          surfaceId: getSurface(surfaceId)?.defaultCatalog?.id,
+      });
+
   /// The surface with [surfaceId], or null. Callers must not modify it.
   SurfaceModel<ComponentApi>? getSurface(String surfaceId) =>
       _processor.model.getSurface(surfaceId);
+
+  /// Applies and topology-checks [messages] atomically, rolling back on error.
+  ///
+  /// Equivalent to running [apply] and [checkTopology] inside [transaction].
+  /// Returns the ids of the surfaces the messages create, update, or delete,
+  /// in the order the messages first name them.
+  ///
+  /// Throws [A2uiValidationError] if any message or resulting surface topology
+  /// is invalid; the state is rolled back unchanged.
+  List<String> commit(Iterable<AgentToRendererMessage> messages) =>
+      transaction(() {
+        final List<String> touched = apply(messages);
+        checkTopology(touched);
+        return touched;
+      });
+
+  /// Removes or restores a provisional component on [surfaceId] when a later
+  /// statement in the same scope supersedes its wire ID.
+  void dropProvisionalComponent(String surfaceId, String componentId) {
+    final SurfaceModel<ComponentApi>? surface = _processor.model.getSurface(
+      surfaceId,
+    );
+    if (surface == null) return;
+    final Map<String, _BaselineEntry?>? baseMap = _baseline[surfaceId];
+    if (baseMap == null || !baseMap.containsKey(componentId)) return;
+    final _BaselineEntry? baseEntry = baseMap.remove(componentId);
+    _record(() => baseMap[componentId] = baseEntry);
+
+    final SurfaceComponentsModel components = surface.componentsModel;
+    final ComponentModel? existing = components.get(componentId);
+    if (existing != null) {
+      int position = components.size;
+      for (final (int idx, String id) in components.keys.indexed) {
+        if (id == componentId) {
+          position = idx;
+          break;
+        }
+      }
+      final savedProperties =
+          _deepCopy(existing.properties)! as Map<String, dynamic>;
+      final savedMetadata =
+          _deepCopy(existing.metadata) as Map<String, Object?>?;
+      final String savedType = existing.type;
+      final String? savedCatalog = existing.catalog;
+      components.removeComponent(componentId);
+      if (baseEntry != null) {
+        components.insertComponent(
+          baseEntry.position.clamp(0, components.size),
+          ComponentModel(
+            componentId,
+            baseEntry.type,
+            _deepCopy(baseEntry.properties)! as Map<String, dynamic>,
+            catalog: baseEntry.catalog,
+            metadata: _deepCopy(baseEntry.metadata) as Map<String, Object?>?,
+          ),
+        );
+      }
+      _record(() {
+        final SurfaceComponentsModel? current = getSurface(surfaceId)
+            ?.componentsModel;
+        if (current == null) return;
+        current.removeComponent(componentId);
+        current.insertComponent(
+          position.clamp(0, current.size),
+          ComponentModel(
+            componentId,
+            savedType,
+            savedProperties,
+            catalog: savedCatalog,
+            metadata: savedMetadata,
+          ),
+        );
+      });
+    }
+    final Set<String>? changedSet = _changed[surfaceId];
+    if (changedSet != null && changedSet.remove(componentId)) {
+      _record(() => changedSet.add(componentId));
+    }
+  }
 
   /// Checks [messages] against the state and applies them.
   ///
@@ -225,12 +355,16 @@ class RendererState {
   ///
   /// The surface must have its root, and every reference must resolve. Every
   /// component added or replaced since the surface's tree was last checked
-  /// must be reachable from the root, within the depth limit. A component
-  /// that an update left unreachable, by rewriting its parent's children, is
-  /// accepted: the protocol has no message that removes one component, so
-  /// replacing part of a canvas always leaves such components behind. A
-  /// surface with no components yet passes, since its components may arrive
-  /// later. Surfaces that are deleted or assumed are skipped.
+  /// must be reachable from the root, within the depth limit. On a v1.0
+  /// surface, no component reachable from the root without crossing a list
+  /// template may contain a `{"@call": "@index"}` function call (string
+  /// arguments evaluated at render time by catalog functions such as
+  /// `formatString` are not parsed). A component that an update left
+  /// unreachable, by rewriting its parent's children, is accepted: the protocol
+  /// has no message that removes one component, so replacing part of a canvas
+  /// always leaves such components behind. A surface with no components yet
+  /// passes, since its components may arrive later. Surfaces that are deleted
+  /// or assumed are skipped.
   ///
   /// Throws [A2uiValidationError] if a surface's tree is incomplete or
   /// invalid.
@@ -259,6 +393,7 @@ class RendererState {
           componentIds: unreachable,
         );
       }
+      _checkIndexTemplateScope(surface, _protocolVersion, rootId);
     }
     // An assumed surface was not checked, so what changed on it stays
     // recorded for the check after it is created.
@@ -272,9 +407,10 @@ class RendererState {
   /// such as a stream that failed after it emitted them: no message removes a
   /// component, so a component the renderer already holds can't be made
   /// reachable later, and the later turns are not held to it. Dangling
-  /// references and a missing root are still reported, since [checkTopology]
-  /// checks those on the whole surface. Like any other change, this is undone
-  /// when the transaction it was made in fails.
+  /// references, a missing root, and v1.0 out-of-scope `{"@call": "@index"}`
+  /// function calls are still reported, since [checkTopology] checks those on
+  /// the whole surface. Like any other change, this is undone when the
+  /// transaction it was made in fails.
   void markChecked(Iterable<String> surfaceIds) {
     for (final surfaceId in LinkedHashSet<String>.of(surfaceIds)) {
       _forgetChanged(surfaceId);
@@ -327,11 +463,17 @@ class RendererState {
 
   /// Hands the function calls held back to the renderer's processor, in the
   /// order they were applied.
+  ///
+  /// Uses [MessageProcessor.processMessagesWithErrors] so that a call whose
+  /// target surface was deleted later in the same frame does not throw after
+  /// commit or drop the held calls after it. The calls were checked when they
+  /// were held, so they run under the processor's own config, and the
+  /// renderer answers such a call as it answers any call on a missing surface.
   void _runCalls() {
     if (_calls.isEmpty) return;
     final List<CallRendererFunctionMessage> calls = [..._calls];
     _calls.clear();
-    _processUnlogged(calls);
+    _processor.processMessagesWithErrors(calls);
   }
 
   /// Checks [message] and holds it back until the outermost [apply] or
@@ -341,20 +483,70 @@ class RendererState {
   /// included, so that a call it hands over is not rejected once nothing
   /// can be rolled back.
   void _holdCall(CallRendererFunctionMessage message) {
-    if (message.surfaceId case final String surfaceId
-        when getSurface(surfaceId) == null) {
+    _checkCall(message);
+    _calls.add(message);
+    _record(_calls.removeLast);
+  }
+
+  /// Checks [message] as the processor would, without running it.
+  ///
+  /// The surface it names must exist, unless [assumesSurface], for a call on
+  /// a surface the state assumes (see [_assumesCallSurface]). A call nested
+  /// in the arguments that names no catalog runs in the default catalog of
+  /// that surface, which the state knows only for a surface it did not
+  /// assume, or whose catalog the caller gave: a placeholder's catalog is
+  /// otherwise a guess.
+  void _checkCall(
+    CallRendererFunctionMessage message, {
+    bool assumesSurface = false,
+  }) {
+    final String? surfaceId = message.surfaceId;
+    if (surfaceId != null && !assumesSurface && getSurface(surfaceId) == null) {
       throw A2uiValidationError(
         "Function call '${message.functionCallId}' names surface "
         "'$surfaceId', which does not exist.",
       );
     }
-    _asValidationError(() {
-      _processor.checkRendererFunctionCall(message);
+    final bool assumed = assumesSurface || _assumed.contains(surfaceId);
+    final CatalogApi? given = surfaceId != null && assumed
+        ? _givenCatalog(surfaceId)
+        : null;
+    void check() => _asValidationError(() {
+      _processor.checkRendererFunctionCall(
+        message,
+        assumesSurface: assumed && given == null,
+      );
       checkPathsAndRecursion(message.toJson());
     });
-    _calls.add(message);
-    _record(_calls.removeLast);
+    if (given == null || getSurface(surfaceId!) != null) return check();
+    // The core reads the default catalog from a surface, so the call is
+    // checked against a placeholder, deleted right after.
+    _processUnlogged([_placeholder(surfaceId, given, message.version)]);
+    try {
+      check();
+    } finally {
+      _processor.model.deleteSurface(surfaceId);
+    }
   }
+
+  /// Whether a payload state assumes the surface [message], the message at
+  /// [index] of [payload], names: one the state lacks, or holds only as a
+  /// placeholder.
+  ///
+  /// As for an update (see [_assumes]), an earlier payload may have created
+  /// a surface the payload never named before. A call does not create the
+  /// surface, so it is checked as on a surface that exists, whose default
+  /// catalog is unknown.
+  bool _assumesCallSurface(
+    CallRendererFunctionMessage message,
+    List<AgentToRendererMessage> payload,
+    int index,
+  ) => switch (message.surfaceId) {
+    final String surfaceId =>
+      _assumed.contains(surfaceId) ||
+          getSurface(surfaceId) == null && _assumes(surfaceId, payload, index),
+    null => false,
+  };
 
   /// Undoes the changes logged after [mark], latest first.
   ///
@@ -386,6 +578,74 @@ class RendererState {
     }
   }
 
+  void _setDeleted(String surfaceId, bool deleted) {
+    if (!_assumesUnknownSurfaces || _deleted.contains(surfaceId) == deleted) {
+      return;
+    }
+    if (deleted) {
+      _deleted.add(surfaceId);
+      _record(() => _deleted.remove(surfaceId));
+    } else {
+      _deleted.remove(surfaceId);
+      _record(() => _deleted.add(surfaceId));
+    }
+  }
+
+  /// Snapshots components on [surfaceId] before their first change since last
+  /// check.
+  void _noteBaseline(String surfaceId, Iterable<String> componentIds) {
+    final List<String> ids = componentIds.toList();
+    if (ids.isEmpty) return;
+    Map<String, _BaselineEntry?>? baseMap = _baseline[surfaceId];
+    if (baseMap == null) {
+      baseMap = _baseline[surfaceId] = {};
+      _record(() => _baseline.remove(surfaceId));
+    }
+    final Map<String, _BaselineEntry?> map = baseMap;
+    final List<String> unseen = [
+      for (final String id in ids)
+        if (!map.containsKey(id)) id,
+    ];
+    if (unseen.isEmpty) return;
+    final SurfaceModel<ComponentApi>? surface = _assumed.contains(surfaceId)
+        ? null
+        : getSurface(surfaceId);
+    final SurfaceComponentsModel? components = surface?.componentsModel;
+    final positions = <String, int>{};
+    if (components != null) {
+      final Set<String> wanted = {
+        for (final String id in unseen)
+          if (components.has(id)) id,
+      };
+      if (wanted.isNotEmpty) {
+        for (final (int position, String id) in components.keys.indexed) {
+          if (!wanted.contains(id)) continue;
+          positions[id] = position;
+          if (positions.length == wanted.length) break;
+        }
+      }
+    }
+    for (final id in unseen) {
+      final ComponentModel? existing = components?.get(id);
+      if (existing == null) {
+        map[id] = null;
+      } else {
+        map[id] = (
+          position: positions[id] ?? components!.size,
+          type: existing.type,
+          properties: _deepCopy(existing.properties)! as Map<String, dynamic>,
+          catalog: existing.catalog,
+          metadata: _deepCopy(existing.metadata) as Map<String, Object?>?,
+        );
+      }
+    }
+    _record(() {
+      for (final id in unseen) {
+        map.remove(id);
+      }
+    });
+  }
+
   /// Records components a surface added or replaced since its tree was last
   /// checked.
   void _noteChanged(String surfaceId, Iterable<String> componentIds) {
@@ -405,8 +665,13 @@ class RendererState {
   /// Stops holding what a surface changed against its next tree check.
   void _forgetChanged(String surfaceId) {
     final Set<String>? changed = _changed.remove(surfaceId);
-    if (changed == null) return;
-    _record(() => _changed[surfaceId] = changed);
+    if (changed != null) {
+      _record(() => _changed[surfaceId] = changed);
+    }
+    final Map<String, _BaselineEntry?>? baseMap = _baseline.remove(surfaceId);
+    if (baseMap != null) {
+      _record(() => _baseline[surfaceId] = baseMap);
+    }
   }
 
   /// Runs [message] through the processor, logging what it replaces.
@@ -506,9 +771,8 @@ class RendererState {
       }
     }
     return () {
-      final SurfaceComponentsModel? components = getSurface(
-        surfaceId,
-      )?.componentsModel;
+      final SurfaceComponentsModel? components = getSurface(surfaceId)
+          ?.componentsModel;
       if (components == null) return;
       final recreated = <(int?, ComponentModel)>[];
       for (final _ComponentRecord record in previous.reversed) {
@@ -569,8 +833,15 @@ class RendererState {
   ) {
     final Object? type = component['component'];
     if (type != null && type != existing.type) return true;
+    if (!component.containsKey('@catalogId') &&
+        component.containsKey('catalogId') &&
+        existing.catalog != null) {
+      return true;
+    }
     final Object? catalogId =
-        component['catalogId'] ?? (type == null ? existing.catalog : null);
+        component['@catalogId'] ??
+        component['catalogId'] ??
+        (type == null ? existing.catalog : null);
     return catalogId != existing.catalog;
   }
 
@@ -684,20 +955,28 @@ class RendererState {
     final AgentToRendererMessage message = payload[index];
     final String? surfaceId = _target(message);
     if (surfaceId == null) {
-      if (_sharesProcessor && message is CallRendererFunctionMessage) {
+      if (message is CallRendererFunctionMessage && _sharesProcessor) {
         _holdCall(message);
+      } else if (message is CallRendererFunctionMessage &&
+          _assumesCallSurface(message, payload, index)) {
+        _checkCall(message, assumesSurface: true);
       } else {
         _process(message);
       }
       return null;
     }
+    if (message is! DeleteSurfaceMessage) {
+      _noteBaseline(surfaceId, _componentIds(message));
+    }
     switch (message) {
       case CreateSurfaceMessage():
         _checkCatalogActive(message);
         _process(message);
+        _setDeleted(surfaceId, false);
       case DeleteSurfaceMessage():
         _deleteSurface(message);
         _setAssumed(surfaceId, false);
+        _setDeleted(surfaceId, true);
         _forgetChanged(surfaceId);
         return surfaceId;
       case _
@@ -724,17 +1003,17 @@ class RendererState {
 
   /// Whether an update to a surface the state lacks assumes the surface.
   ///
-  /// A payload state assumes a surface the payload never named before, but
-  /// not one that an earlier message of the payload deleted, nor one that a
-  /// later message creates before any message deletes it: a renderer rejects
-  /// updates to either, since the surface does not exist yet when they
-  /// arrive.
+  /// A state that assumes unknown surfaces assumes a surface the payload never
+  /// named before, but not one that it saw deleted, in this payload or an
+  /// earlier one, nor one that a later message creates before any message
+  /// deletes it: a renderer rejects updates to either, since the surface does
+  /// not exist yet when they arrive.
   bool _assumes(
     String surfaceId,
     List<AgentToRendererMessage> payload,
     int index,
   ) {
-    if (!_assumesUnknownSurfaces) return false;
+    if (!_assumesUnknownSurfaces || _deleted.contains(surfaceId)) return false;
     if (payload.take(index).any((m) => _target(m) == surfaceId)) return false;
     for (final AgentToRendererMessage later in payload.skip(index + 1)) {
       if (_target(later) != surfaceId) continue;
@@ -765,17 +1044,20 @@ class RendererState {
       index,
     );
     final Set<String> types = _componentTypes(updates);
-    final List<CatalogApi> fitting = [
-      for (final CatalogApi catalog in catalogs)
-        if (types.every(catalog.components.containsKey)) catalog,
-    ];
+    final CatalogApi? given = _givenCatalog(surfaceId);
+    final List<CatalogApi> fitting = given != null
+        ? [given]
+        : [
+            for (final CatalogApi catalog in catalogs)
+              if (types.every(catalog.components.containsKey)) catalog,
+          ];
     final errors = <A2uiValidationError>[];
     for (final CatalogApi catalog
         in fitting.isEmpty ? [catalogs.first] : fitting) {
-      final placeholder = CreateSurfaceMessage(
-        version: message.version,
-        surfaceId: surfaceId,
-        catalogId: catalog.id,
+      final CreateSurfaceMessage placeholder = _placeholder(
+        surfaceId,
+        catalog,
+        message.version,
       );
       try {
         // A trial on a surface deleted right after, which needs no undo.
@@ -793,6 +1075,30 @@ class RendererState {
     }
     throw errors.first;
   }
+
+  /// The catalog the caller gave for [surfaceId], or null if it gave none.
+  CatalogApi? _givenCatalog(String surfaceId) {
+    final String? catalogId = _surfaceCatalogIds[surfaceId];
+    if (catalogId == null) return null;
+    for (final CatalogApi catalog in catalogs) {
+      if (catalog.id == catalogId) return catalog;
+    }
+    throw A2uiValidationError(
+      "Surface '$surfaceId' uses catalog '$catalogId', which isn't one of the "
+      'active catalogs.',
+    );
+  }
+
+  /// The message that creates an empty placeholder for [surfaceId].
+  CreateSurfaceMessage _placeholder(
+    String surfaceId,
+    CatalogApi catalog,
+    String version,
+  ) => CreateSurfaceMessage(
+    version: version,
+    surfaceId: surfaceId,
+    catalogId: catalog.id,
+  );
 
   /// Throws if [message] states a version its catalogs do not accept, or
   /// adds an empty list of components.
@@ -819,17 +1125,6 @@ class RendererState {
     }
   }
 }
-
-/// A state that checks one payload on its own, with no record of earlier
-/// ones: an update to a surface it never saw created makes an empty
-/// placeholder for it, on the first catalog that defines the components of
-/// the payload's updates to it and accepts all of them. A surface that an
-/// earlier message of the payload deleted is not assumed again, nor is one
-/// that a later message creates before any message deletes it.
-///
-/// For `validatePayload`; not exported.
-RendererState createPayloadState(List<CatalogApi> catalogs) =>
-    RendererState._(catalogs, assumesUnknownSurfaces: true);
 
 /// The protocol version [catalogs] target.
 A2uiProtocolVersion _checkCatalogs(List<CatalogApi> catalogs) {
@@ -914,7 +1209,8 @@ List<AgentToRendererMessage> _surfaceUpdates(
 Set<String> _componentTypes(List<AgentToRendererMessage> messages) => {
   for (final AgentToRendererMessage message in messages)
     for (final Map<String, Object?> component in _components(message))
-      if (!component.containsKey('catalogId'))
+      if (!component.containsKey('@catalogId') &&
+          !component.containsKey('catalogId'))
         if (component['component'] case final String type) type,
 };
 
@@ -1002,3 +1298,124 @@ Object? _deepCopy(Object? value) => switch (value) {
   ],
   _ => value,
 };
+
+/// Whether [value] is a `ChildList` template (`{componentId, path}`).
+bool _isTemplateChildList(Object? value) =>
+    value is Map<Object?, Object?> &&
+    value['componentId'] is String &&
+    value['path'] is String;
+
+/// Static child component IDs in [item], an entry of a [NestedRef] list.
+Iterable<String> _staticIdsInNestedItem(
+  Map<Object?, Object?> item,
+  Map<String, RefKind> fields,
+) sync* {
+  for (final MapEntry<Object?, Object?> entry in item.entries) {
+    if (entry.key case final String subKey) {
+      if (fields[subKey] case final RefKind subKind) {
+        yield* _staticIdsInSlot(entry.value, subKind);
+      }
+    }
+  }
+}
+
+/// Static child component IDs in [value] for a non-inferred [ListRef].
+Iterable<String> _staticIdsInListSlot(Object? value) sync* {
+  if (value case final String id when id.isNotEmpty) {
+    yield id;
+    return;
+  }
+  if (_isTemplateChildList(value) || value is! List<Object?>) return;
+  for (final Object? item in value) {
+    if (item case final String id when id.isNotEmpty) yield id;
+  }
+}
+
+/// Static child component IDs in [value] for a [NestedRef].
+Iterable<String> _staticIdsInNestedListSlot(
+  Object? value,
+  Map<String, RefKind> fields,
+  bool includesIds,
+) sync* {
+  if (_isTemplateChildList(value) || value is! List<Object?>) return;
+  for (final Object? item in value) {
+    if (includesIds && item is String && item.isNotEmpty) {
+      yield item;
+    } else if (!_isTemplateChildList(item) && item is Map<Object?, Object?>) {
+      yield* _staticIdsInNestedItem(item, fields);
+    }
+  }
+}
+
+/// Static child component IDs in [value] for a property of [kind].
+Iterable<String> _staticIdsInSlot(Object? value, RefKind kind) =>
+    switch (kind) {
+      SingleRef() =>
+        value is String && value.isNotEmpty
+            ? <String>[value]
+            : const <String>[],
+      ListRef(inferred: true) => const <String>[],
+      ListRef(inferred: false) => _staticIdsInListSlot(value),
+      NestedRef(:final Map<String, RefKind> fields, :final bool includesIds) =>
+        _staticIdsInNestedListSlot(value, fields, includesIds),
+    };
+
+/// Child component IDs [component] references statically (outside `_template`).
+Iterable<String> _staticChildIds(
+  SurfaceModel<ComponentApi> surface,
+  ComponentModel component,
+) sync* {
+  final Catalog<ComponentApi, FunctionImplementation> catalog;
+  try {
+    catalog = surface.resolveCatalog(component.catalog);
+  } on A2uiError {
+    return;
+  }
+  final RefFields fields = catalog.refMap.fieldsFor(component.type);
+  if (fields.isEmpty) return;
+  for (final MapEntry<String, dynamic> entry in component.properties.entries) {
+    if (fields[entry.key] case final RefKind kind) {
+      yield* _staticIdsInSlot(entry.value, kind);
+    }
+  }
+}
+
+/// Whether [value], a v1.0 property value, invokes `@index`.
+bool _containsIndexCall(Object? value) => switch (value) {
+  final List<Object?> list => list.any(_containsIndexCall),
+  final Map<Object?, Object?> map when map.containsKey('@path') => false,
+  final Map<Object?, Object?> map when map['@call'] == '@index' => true,
+  final Map<Object?, Object?> map => map.values.any(_containsIndexCall),
+  _ => false,
+};
+
+/// Throws if a v1.0 component on [surface] reachable from [rootId] without
+/// crossing a list template calls `@index`.
+void _checkIndexTemplateScope(
+  SurfaceModel<ComponentApi> surface,
+  A2uiProtocolVersion fallbackVersion,
+  String rootId,
+) {
+  final A2uiProtocolVersion surfaceVersion =
+      A2uiProtocolVersion.tryParse(surface.protocolVersion ?? '') ??
+      fallbackVersion;
+  if (!surfaceVersion.isAtLeast(A2uiProtocolVersion.v1_0)) return;
+  final SurfaceComponentsModel components = surface.componentsModel;
+  final visited = <String>{};
+  final stack = <String>[rootId];
+  while (stack.isNotEmpty) {
+    final String compId = stack.removeLast();
+    if (!visited.add(compId)) continue;
+    final ComponentModel? comp = components.get(compId);
+    if (comp == null) continue;
+    if (_containsIndexCall(comp.properties)) {
+      throw A2uiValidationError(
+        "Component '$compId' calls '@index' outside a list template.",
+      );
+    }
+    final List<String> children = _staticChildIds(surface, comp).toList();
+    for (int i = children.length - 1; i >= 0; i--) {
+      stack.add(children[i]);
+    }
+  }
+}

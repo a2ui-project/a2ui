@@ -14,9 +14,8 @@
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'support/error_counting_host.dart';
 import 'support/fixture_catalog.dart';
@@ -54,20 +53,18 @@ void main() {
     ComponentNode<ComponentImplementation> nodeOf(String componentId) =>
         log.nodes[componentId]!;
 
-    testWidgets('shows a progress indicator until the root arrives', (
-      tester,
-    ) async {
+    testWidgets('renders nothing until the root arrives', (tester) async {
       final SurfaceModel<ComponentImplementation> s = surface();
 
       await tester.pumpWidget(host(s));
       expect(log.builds, isEmpty);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(tester.getSize(find.byType(A2uiSurface)), Size.zero);
 
       add(s, 'root', 'Text', {'text': 'Root'});
       await tester.pump();
 
       expect(find.text('Root'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
     });
 
     testWidgets('moves to a new resolver when given another surface', (
@@ -149,7 +146,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('errors: 1'), findsOneWidget);
-      expect(find.text('Unknown component type "Bogus"'), findsOneWidget);
+      expect(find.textContaining('Bogus'), findsNothing);
     });
   });
 }

@@ -18,8 +18,10 @@
 Every workflow under .github/workflows/ that tests or validates the code must
 run on a daily schedule, start on demand, keep pushes from cancelling its
 scheduled run, and file an issue when its scheduled run fails. A workflow that
-does not have to is listed in EXEMPT, with the reason. The SKILL.md next to
-this directory describes each rule.
+does not have to is listed in EXEMPT, with the reason. If an EXEMPT workflow
+has a schedule, its concurrency group is still checked, and no other workflow
+may take its daily times. The SKILL.md next to this directory describes each
+rule.
 
 Usage:
   python3 check_workflows.py [--workflows-dir DIR]
@@ -42,27 +44,40 @@ DEFAULT_WORKFLOWS_DIR = os.path.join(REPO_ROOT, ".github", "workflows")
 
 # Workflows that need not follow the rules, and why.
 EXEMPT = {
-    "e2e_test.yml": "runs nightly and files its own issues with the e2e_failure label",
-    "run_evals.yml": (
-        "runs nightly and files its own issues with the eval_failure label"
+    "api_surface.yml": (
+        "compares the public API of a pull request with its base, so a nightly"
+        " run has nothing to compare"
     ),
-    "flutter_packages_test.yml": (
-        "runs every hour, so an issue would get a comment every hour while"
-        " the workflow stays broken"
+    "api_surface_comment.yml": (
+        "posts the API surface report on a pull request and is not a test"
     ),
-    "pub_health.yml": (
-        "checks the changelog of a pull request against its base branch, so"
-        " a nightly run has nothing to check"
+    "docs_site_preview.yml": (
+        "builds the docs preview of a pull request; docs.yml builds the site nightly"
+    ),
+    "docs_site_preview_deploy.yml": (
+        "publishes and removes docs previews and is not a test"
+    ),
+    "e2e_test.yml": "runs nightly and files its own issues with the e2e_drift label",
+    "pr_lint.yml": (
+        "checks the title, labels and changed paths of a pull request, so a"
+        " nightly run has nothing to check"
     ),
     "release-cli-binaries.yml": "publishes CLI binaries and is not a test",
     "release-pypi.yml": "publishes packages and is not a test",
     "release-verify-pypi.yml": "checks a release and is not a test",
+    "run_evals.yml": (
+        "runs nightly and files its own issues with the eval_failure label"
+    ),
+    "tag_releases.yml": "tags published releases and is not a test",
     "triage.yml": "labels issues and pull requests and is not a test",
     "weekly-audit.yml": "files a weekly compliance report and is not a test",
 }
 
 REPORT_JOB = "report-failure"
-REPORT_IF = "failure() && github.event_name == 'schedule'"
+REPORT_IF = (
+    "failure() && github.event_name == 'schedule'"
+    " && github.repository == 'a2ui-project/a2ui'"
+)
 REPORT_LABEL = "ci_failure"
 FILTER_ACTION = "dorny/paths-filter@"
 FILTER_IF = "github.event_name == 'push' || github.event_name == 'pull_request'"
@@ -104,44 +119,67 @@ def ancestors(jobs: dict[str, Any], names: list[str]) -> set[str]:
     return seen
 
 
-def check_workflow(workflow: dict[Any, Any]) -> tuple[list[str], str | None]:
+def crons(on: dict[Any, Any]) -> list[str]:
+    """Returns the cron expressions of the `schedule` trigger."""
+    return [str(entry.get("cron", "")) for entry in on.get("schedule") or []]
+
+
+def daily_time(cron: str) -> tuple[int, int] | None:
+    """Returns the (minute, hour) of a cron that runs once a day, or None."""
+    match = DAILY_CRON.match(cron)
+    if not match:
+        return None
+    minute, hour = int(match.group(1)), int(match.group(2))
+    return (minute, hour) if minute <= 59 and hour <= 23 else None
+
+
+def concurrency_error(workflow: dict[Any, Any]) -> str | None:
+    """Returns the problem with the concurrency group of a scheduled workflow."""
+    concurrency = workflow.get("concurrency")
+    # A group given as a plain string does not cancel runs in progress.
+    if not isinstance(concurrency, dict):
+        return None
+    # `true` cancels, and so can an expression, which is true for some events.
+    if concurrency.get("cancel-in-progress", False) is False:
+        return None
+    if "github.event_name" in str(concurrency.get("group", "")):
+        return None
+    return (
+        "concurrency group does not include `github.event_name`, so a push can"
+        " cancel the scheduled run"
+    )
+
+
+def check_workflow(
+    workflow: dict[Any, Any],
+) -> tuple[list[str], tuple[int, int] | None]:
     """Checks one workflow.
 
     Returns:
-      The problems found, and the cron expression of its schedule.
+      The problems found, and the (minute, hour) of its daily schedule.
     """
     errors: list[str] = []
     on = triggers(workflow)
 
-    cron = None
-    schedule = on.get("schedule")
+    time = None
+    schedule = crons(on)
     if not schedule:
         errors.append("has no `schedule` trigger")
     elif len(schedule) != 1:
         errors.append("has more than one `schedule` cron; run it once a day")
     else:
-        cron = schedule[0].get("cron", "")
-        match = DAILY_CRON.match(cron)
-        if not match:
-            errors.append(f"cron {cron!r} is not once a day")
-        elif int(match.group(1)) == 0:
+        time = daily_time(schedule[0])
+        if time is None:
             errors.append(
-                f"cron {cron!r} starts on the hour, with the hourly Flutter CI run"
+                f"cron {schedule[0]!r} must be `<minute> <hour> * * *`, with the"
+                " minute in 0-59 and the hour in 0-23, to run once a day"
             )
     if "workflow_dispatch" not in on:
         errors.append("has no `workflow_dispatch` trigger")
 
-    # A group given as a plain string does not cancel runs in progress.
-    concurrency = workflow.get("concurrency")
-    if (
-        isinstance(concurrency, dict)
-        and concurrency.get("cancel-in-progress") is True
-        and "github.event_name" not in concurrency.get("group", "")
-    ):
-        errors.append(
-            "concurrency group does not include `github.event_name`, so a push"
-            " cancels the scheduled run"
-        )
+    concurrency = concurrency_error(workflow)
+    if concurrency:
+        errors.append(concurrency)
 
     jobs: dict[str, Any] = workflow.get("jobs") or {}
     for job_name, job in jobs.items():
@@ -159,7 +197,7 @@ def check_workflow(workflow: dict[Any, Any]) -> tuple[list[str], str | None]:
     report = jobs.get(REPORT_JOB)
     if report is None:
         errors.append(f"has no `{REPORT_JOB}` job")
-        return errors, cron
+        return errors, time
     if report.get("if") != REPORT_IF:
         errors.append(f"job `{REPORT_JOB}` does not have `if: {REPORT_IF}`")
     needs = report.get("needs", [])
@@ -170,7 +208,11 @@ def check_workflow(workflow: dict[Any, Any]) -> tuple[list[str], str | None]:
             f"job `{REPORT_JOB}` does not wait for: {', '.join(sorted(missed))}"
         )
     permissions = report.get("permissions") or {}
-    for scope, level in (("actions", "read"), ("issues", "write")):
+    for scope, level in (
+        ("actions", "read"),
+        ("contents", "read"),
+        ("issues", "write"),
+    ):
         if permissions.get(scope) != level:
             errors.append(f"job `{REPORT_JOB}` lacks `{scope}: {level}` permission")
     if not any(
@@ -181,7 +223,7 @@ def check_workflow(workflow: dict[Any, Any]) -> tuple[list[str], str | None]:
             f'job `{REPORT_JOB}` does not run ./scripts/create_issue.sh "<name>"'
             f' "{REPORT_LABEL}"'
         )
-    return errors, cron
+    return errors, time
 
 
 def issue_name(workflow: dict[Any, Any]) -> str | None:
@@ -196,24 +238,38 @@ def issue_name(workflow: dict[Any, Any]) -> str | None:
 def check_workflows(workflows_dir: str) -> list[str]:
     """Checks every workflow in `workflows_dir` and returns the problems."""
     errors: list[str] = []
-    crons: dict[str, str] = {}
+    times: dict[tuple[int, int], str] = {}
     names: dict[str, str] = {}
-    for file_name in sorted(os.listdir(workflows_dir)):
-        if not file_name.endswith((".yml", ".yaml")) or file_name in EXEMPT:
-            continue
+    file_names = [
+        name for name in os.listdir(workflows_dir) if name.endswith((".yml", ".yaml"))
+    ]
+    # The EXEMPT workflows come first, so that their daily times are taken when
+    # the other workflows are checked.
+    for file_name in sorted(file_names, key=lambda name: (name not in EXEMPT, name)):
         workflow = load_workflow(os.path.join(workflows_dir, file_name))
-        if "workflow_call" in triggers(workflow):
+        on = triggers(workflow)
+        if "workflow_call" in on:
             # A reusable workflow runs as part of the workflow that calls it.
             continue
-        file_errors, cron = check_workflow(workflow)
+        if file_name in EXEMPT:
+            schedule = crons(on)
+            concurrency = concurrency_error(workflow) if schedule else None
+            if concurrency:
+                errors.append(f"{file_name}: {concurrency}")
+            for cron in schedule:
+                exempt_time = daily_time(cron)
+                if exempt_time is not None:
+                    times.setdefault(exempt_time, file_name)
+            continue
+        file_errors, time = check_workflow(workflow)
         errors.extend(f"{file_name}: {error}" for error in file_errors)
-        if cron:
-            if cron in crons:
+        if time is not None:
+            if time in times:
                 errors.append(
-                    f"{file_name}: cron {cron!r} is the same as in {crons[cron]};"
-                    " give each workflow a time of its own"
+                    f"{file_name}: runs at {time[1]:02d}:{time[0]:02d} UTC, as"
+                    f" {times[time]} does; give each workflow a time of its own"
                 )
-            crons.setdefault(cron, file_name)
+            times.setdefault(time, file_name)
         name = issue_name(workflow)
         if name:
             if name in names:

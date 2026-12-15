@@ -23,6 +23,7 @@ from a2ui.core.state import (
     SurfaceComponentsModel,
     SurfaceModel,
     SurfaceGroupModel,
+    validate_recursion_and_paths,
 )
 from a2ui.core.exceptions import (
     A2uiCatalogError,
@@ -399,18 +400,21 @@ def test_data_model_has_path_forbidden_keys():
             dm.has_path(f"/{seg}")
 
 
-def test_data_model_stores_references_directly():
+def test_data_model_stores_defensive_copies():
     raw_dict = {"item": [1, 2, 3]}
     dm = DataModel(raw_dict)
-    assert dm.get("/") is raw_dict
+    assert dm.get("/") == raw_dict
+    assert dm.get("/") is not raw_dict
 
     obj = {"inner": "val"}
     dm.set("/obj", obj)
-    assert dm.get("/obj") is obj
+    assert dm.get("/obj") == obj
+    assert dm.get("/obj") is not obj
 
     arr = [10, 20]
     dm.set("/arr", arr)
-    assert dm.get("/arr") is arr
+    assert dm.get("/arr") == arr
+    assert dm.get("/arr") is not arr
 
 
 def test_exception_hierarchy_normalization():
@@ -436,6 +440,7 @@ def test_exception_hierarchy_normalization():
         "DISPOSED",
         "NO_LISTENER",
         "DUPLICATE",
+        "TOO_MANY_PENDING",
     }
     actual_codes = {member.value for member in RpcErrorCode}
     assert actual_codes == expected_codes
@@ -622,12 +627,61 @@ def test_surface_model_dispatch_action_payload_handling():
 def test_surface_model_disposal():
     cat = BasicCatalog("0.9")
     surface = SurfaceModel("s1", default_catalog=cat)
+    comp = ComponentModel("c1", "Text", cat, {"text": "initial"})
+    surface.components_model.add_component(comp)
 
-    def on_act(_: Any) -> None:
-        pass
+    actions: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    metadata_events: list[Any] = []
+    data_events: list[Any] = []
+    comp_updates: list[ComponentModel] = []
+    created_events: list[ComponentModel] = []
+    deleted_events: list[str] = []
 
-    surface.on_action.subscribe(on_act)
+    surface.on_action.subscribe(lambda a: actions.append(a))
+    surface.on_error.subscribe(lambda e: errors.append(e))
+    surface.on_warning.subscribe(lambda w: warnings.append(w))
+    surface.on_metadata_changed.subscribe(lambda m: metadata_events.append(m))
+    surface.data_model.subscribe("/key", lambda v: data_events.append(v))
+    comp.on_updated.subscribe(lambda c: comp_updates.append(c))
+    surface.components_model.on_created.subscribe(lambda c: created_events.append(c))
+    surface.components_model.on_deleted.subscribe(
+        lambda cid: deleted_events.append(cid)
+    )
+
     surface.dispose()
+
+    assert len(surface.components_model) == 0
+    assert deleted_events == ["c1"]
+    deleted_events.clear()
+
+    # Dispatches after dispose() must not reach any pre-disposal subscriber.
+    surface.dispatch_action({"name": "click"}, "c1")
+    surface.dispatch_error({"code": "ERR", "message": "boom"})
+    surface.dispatch_warning({"code": "WARN", "message": "careful"})
+    surface.set_extension("theme", "dark")
+    surface.data_model.set("/key", "updated")
+    comp.properties = {"text": "changed"}
+    surface.components_model.add_component(ComponentModel("c2", "Text", cat, {}))
+    surface.components_model.remove_component("c2")
+    surface.components_model.remove_component("c1")
+
+    assert actions == []
+    assert errors == []
+    assert warnings == []
+    assert metadata_events == []
+    assert data_events == []
+    assert comp_updates == []
+    assert created_events == []
+    assert deleted_events == []
+
+    # Subscriptions registered after disposal can be unsubscribed cleanly.
+    post_actions: list[dict[str, Any]] = []
+    sub = surface.on_action.subscribe(lambda a: post_actions.append(a))
+    sub.unsubscribe()
+    surface.dispatch_action({"name": "after_unsub"}, "c1")
+    assert post_actions == []
 
 
 def test_surface_components_model_membership_and_storage():
@@ -736,6 +790,80 @@ def test_surface_components_model_max_depth_enforcement():
         ValidationConfig(root_id="root", max_depth=5)
     )
     assert len(visited_chain) == 3
+
+
+def _nest_calls(depth: int, call_key: str) -> dict[str, Any]:
+    """Returns `depth` function calls, each nested in the args of the one before."""
+    value: dict[str, Any] = {call_key: "leaf", "args": {}}
+    for _ in range(depth - 1):
+        value = {call_key: "wrap", "args": {"value": value}}
+    return value
+
+
+def _nest_objects(depth: int) -> dict[str, Any]:
+    """Returns `depth` plain objects, each nested in the one before."""
+    value: dict[str, Any] = {}
+    for _ in range(depth - 1):
+        value = {"nested": value}
+    return value
+
+
+@pytest.mark.parametrize("call_key", ["call", "@call"])
+def test_validate_recursion_and_paths_bounds_nested_calls_by_global_depth(
+    call_key: str,
+):
+    # Function call nesting has no limit of its own.
+    validate_recursion_and_paths(_nest_calls(6, call_key))
+    # Each call adds two levels, the call and its args, so the args of the 25th
+    # call are at depth 49 and those of the 26th at depth 51.
+    validate_recursion_and_paths(_nest_calls(25, call_key))
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(_nest_calls(26, call_key))
+
+
+def test_validate_recursion_and_paths_checks_siblings_of_function_call():
+    function_call = {"call": "now", "args": {}}
+
+    validate_recursion_and_paths(
+        {"functionCall": function_call, "sibling": _nest_objects(50)}
+    )
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": _nest_objects(51)}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": {"path": "/bad/~2"}}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": [{"@path": "/bad/~2"}]}
+        )
+
+    # The function call itself is still checked.
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(
+            {"functionCall": _nest_calls(26, "call"), "sibling": {}}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": {"call": "now", "args": {"v": {"path": "/bad/~2"}}}}
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_start_depth",
+    [-1, -100, True, False, 1.5, float("nan"), float("inf"), "0"],
+)
+def test_validate_recursion_and_paths_validates_start_depth(bad_start_depth: Any):
+    with pytest.raises(ValueError, match="start_depth must be a non-negative integer"):
+        validate_recursion_and_paths({}, start_depth=bad_start_depth)
+
+
+def test_validate_recursion_and_paths_start_depth_shifts_bound():
+    validate_recursion_and_paths("leaf", start_depth=50)
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths({"nested": "x"}, start_depth=50)
 
 
 def test_surface_components_model_collection_helpers_and_topology():
@@ -993,3 +1121,486 @@ def test_composition_constraints_surface_and_multiple_parents():
                 },
             }])
         assert any(d.code == "UNALLOWED_PARENT" for d in exc_info.value.details)
+
+
+def test_component_model_and_surface_model_metadata_api():
+    from a2ui.core.resolution import ComponentContext, GenericBinder
+
+    v10_cat = BasicCatalog("1.0")
+    comp = ComponentModel(
+        "c1",
+        "Text",
+        v10_cat,
+        {"text": "Hello"},
+        metadata={"extensions": {"a": 1}},
+    )
+    assert comp.metadata == {"extensions": {"a": 1}}
+    assert comp.extensions == {"a": 1}
+    assert "metadata" not in comp.properties
+    assert comp.component_tree == {
+        "id": "c1",
+        "component": "Text",
+        "text": "Hello",
+        "@metadata": {"extensions": {"a": 1}},
+    }
+
+    # Defensive copy check
+    mutated = comp.metadata
+    assert mutated is not None
+    mutated["extensions"]["a"] = 999
+    assert comp.extensions == {"a": 1}
+
+    comp_events: list[Any] = []
+    comp.on_metadata_changed.subscribe(lambda m: comp_events.append(m))
+
+    # Identical update does not emit
+    comp.metadata = {"extensions": {"a": 1}}
+    assert comp_events == []
+
+    # set_extension with explicit None value keeps the key
+    comp.set_extension("b", None)
+    assert comp.metadata == {"extensions": {"a": 1, "b": None}}
+    assert len(comp_events) == 1
+
+    # remove_extension removes keys and clears metadata when last key is removed
+    comp.remove_extension("a")
+    assert comp.metadata == {"extensions": {"b": None}}
+    comp.remove_extension("b")
+    assert comp.metadata is None
+    assert comp.extensions is None
+    assert comp_events[-1] is None
+
+    # Invalid UAX 31 extension key raises A2uiValidationError
+    with pytest.raises(A2uiValidationError, match="invalid_identifier|UAX"):
+        comp.set_extension("bad-key!", 1)
+
+    surface = SurfaceModel(
+        "s1",
+        v10_cat,
+        metadata={"extensions": {"surfaceTheme": "dark"}},
+    )
+    assert surface.metadata == {"extensions": {"surfaceTheme": "dark"}}
+    assert surface.extensions == {"surfaceTheme": "dark"}
+
+    surf_events: list[Any] = []
+    surface.on_metadata_changed.subscribe(lambda m: surf_events.append(m))
+    surface.set_extension("mode", "compact")
+    assert surface.extensions == {"surfaceTheme": "dark", "mode": "compact"}
+    assert len(surf_events) == 1
+
+    surface.remove_extension("surfaceTheme")
+    surface.remove_extension("mode")
+    assert surface.metadata is None
+    assert surf_events[-1] is None
+
+    # ComponentContext and GenericBinder expose metadata; binder.subscribe only fires on props changes
+    surface.components_model.add_component(comp)
+    ctx = ComponentContext.from_surface(surface, "c1")
+    binder = GenericBinder(ctx)
+    assert ctx.metadata is None
+    assert binder.metadata is None
+
+    binder_updates: list[Any] = []
+    binder.subscribe(lambda props: binder_updates.append((props, binder.metadata)))
+    initial_binder_updates = len(binder_updates)
+    comp.set_extension("badge", "new")
+    assert ctx.metadata == {"extensions": {"badge": "new"}}
+    assert binder.metadata == {"extensions": {"badge": "new"}}
+    assert len(binder_updates) == initial_binder_updates
+    binder.dispose()
+
+    # Boolean vs integer type distinction in metadata and properties equality
+    comp_bool_events: list[Any] = []
+    comp.on_metadata_changed.subscribe(lambda m: comp_bool_events.append(m))
+    comp.set_extension("flag", 1)
+    assert len(comp_bool_events) == 1
+    comp.set_extension("flag", True)
+    assert len(comp_bool_events) == 2
+    assert comp.extensions["flag"] is True
+    assert type(comp.extensions["flag"]) is bool
+
+    prop_bool_events: list[Any] = []
+    comp.apply_update({"count": 1}, comp.metadata)
+    comp.on_updated.subscribe(lambda c: prop_bool_events.append(c.properties))
+    comp.apply_update({"count": True}, comp.metadata)
+    assert len(prop_bool_events) == 1
+    assert comp.properties["count"] is True
+    assert type(comp.properties["count"]) is bool
+
+    # dispatch_action merges call-site metadata over payload metadata
+    dispatched: list[dict[str, Any]] = []
+    surface.on_action.subscribe(lambda act: dispatched.append(act))
+    surface.dispatch_action(
+        {
+            "event": {"name": "click"},
+            "metadata": {"extensions": {"fromPayload": 1, "shared": "payload"}},
+        },
+        "c1",
+        metadata={"extensions": {"fromCall": 2, "shared": "call"}},
+    )
+    assert dispatched[-1]["metadata"] == {
+        "extensions": {"fromPayload": 1, "fromCall": 2, "shared": "call"}
+    }
+
+    # Empty action metadata envelopes normalize and omit "metadata" from action_event
+    surface.dispatch_action(
+        {"event": {"name": "click"}, "metadata": {"extensions": {}}},
+        "c1",
+        metadata={},
+    )
+    assert "metadata" not in dispatched[-1]
+
+    # M2: {"extensions": None} raises A2uiValidationError and empty dicts normalize to None
+    with pytest.raises(A2uiValidationError, match="dictionary"):
+        comp.metadata = {"extensions": None}
+    comp.metadata = {}
+    assert comp.metadata is None
+    comp.metadata = {"extensions": {}}
+    assert comp.metadata is None
+
+    # M3: ComponentContext.dispatch_action does not double-invoke dispatch callbacks raising TypeError
+    invocations = 0
+
+    def failing_dispatch(action_payload, source_id, metadata=None):
+        nonlocal invocations
+        invocations += 1
+        raise TypeError("listener internal type error")
+
+    custom_ctx = ComponentContext(
+        comp,
+        ctx.data_context,
+        surface.components_model,
+        dispatch_action_callback=failing_dispatch,
+    )
+    with pytest.raises(TypeError, match="listener internal type error"):
+        custom_ctx.dispatch_action(
+            {"event": {"name": "click"}}, metadata={"extensions": {"k": 1}}
+        )
+    assert invocations == 1
+
+    # H5: apply_update updates both properties and metadata before emitting, and coalesces GenericBinder
+    binder2 = GenericBinder(ctx)
+    observed_states: list[tuple[Any, Any]] = []
+    comp.on_updated.subscribe(
+        lambda _: observed_states.append(("updated", comp.properties, comp.metadata))
+    )
+    comp.on_metadata_changed.subscribe(
+        lambda m: observed_states.append(("metadata", comp.properties, m))
+    )
+    binder2_emissions: list[tuple[Any, Any]] = []
+    binder2.subscribe(lambda p: binder2_emissions.append((p, binder2.metadata)))
+    observed_states.clear()
+    binder2_emissions.clear()
+
+    comp.apply_update({"text": "Updated"}, {"extensions": {"atomic": True}})
+    assert len(observed_states) == 2
+    assert observed_states[0] == (
+        "updated",
+        {"text": "Updated"},
+        {"extensions": {"atomic": True}},
+    )
+    assert observed_states[1] == (
+        "metadata",
+        {"text": "Updated"},
+        {"extensions": {"atomic": True}},
+    )
+    assert len(binder2_emissions) == 1
+    assert binder2_emissions[0][0]["text"] == "Updated"
+    assert binder2_emissions[0][1] == {"extensions": {"atomic": True}}
+    binder2.dispose()
+
+
+def test_component_tree_writes_at_metadata_when_schema_declares_optional_metadata():
+    from a2ui.core.catalog import Catalog
+
+    cat = Catalog.from_json(
+        {
+            "catalogId": "tree-cat",
+            "components": {
+                "Note": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string"},
+                        "metadata": {"type": "string"},
+                    },
+                },
+            },
+        },
+        protocol_version="1.0",
+    )
+    comp = ComponentModel(
+        "c1", "Note", cat, {"text": "Hi"}, metadata={"extensions": {"a": 1}}
+    )
+    # The component omits its own `metadata`, so a bare key would be read back
+    # as that property.
+    assert comp.component_tree == {
+        "id": "c1",
+        "component": "Note",
+        "text": "Hi",
+        "@metadata": {"extensions": {"a": 1}},
+    }
+    comp.validate()
+
+
+def test_validate_components_update_writes_at_catalog_id_for_non_default_catalog():
+    from a2ui.core.catalog import Catalog
+    from a2ui.core.validation import ValidationConfig
+
+    def label_catalog(cat_id: str, extra: dict[str, Any]) -> Catalog:
+        return Catalog.from_json(
+            {
+                "catalogId": cat_id,
+                "components": {
+                    "Label": {
+                        "type": "object",
+                        "properties": {"text": {"type": "string"}, **extra},
+                    },
+                },
+            },
+            protocol_version="1.0",
+        )
+
+    main = label_catalog("main-cat", {})
+    other = label_catalog("other-cat", {"catalogId": {"type": "integer"}})
+    model = SurfaceComponentsModel(default_catalog=main)
+    # The routing catalog ID isn't validated as the `catalogId: integer`
+    # property the component omits.
+    model.validate_components_update(
+        [ComponentModel("root", "Label", other, {"text": "Hi"})],
+        config=ValidationConfig(),
+    )
+
+
+def test_batch_clears_pending_on_callback_exception() -> None:
+    from a2ui.core.common.events import batch, enqueue_or_run
+
+    called: list[str] = []
+
+    def failing() -> None:
+        called.append("failing")
+        raise RuntimeError("boom")
+
+    def stale() -> None:
+        called.append("stale")
+
+    def later() -> None:
+        called.append("later")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with batch():
+            enqueue_or_run(failing)
+            enqueue_or_run(stale)
+
+    with batch():
+        enqueue_or_run(later)
+
+    assert called == ["failing", "later"]
+
+
+def test_validation_config_root_id_defaults_to_none() -> None:
+    from a2ui.core import RELAXED_VALIDATION, STRICT_VALIDATION, ValidationConfig
+
+    assert ValidationConfig().root_id is None
+    assert STRICT_VALIDATION.root_id is None
+    assert RELAXED_VALIDATION.root_id is None
+
+
+def test_validate_components_update_explicit_root_overrides_surface_root_id() -> None:
+    from a2ui.core import A2uiIntegrityError, ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    config = ValidationConfig(root_id="root")
+
+    scm.validate_components_update(
+        [ComponentModel("root", "Text", cat, {"text": "Hi"})],
+        root_id="custom_root",
+        config=config,
+    )
+
+    with pytest.raises(A2uiIntegrityError):
+        scm.validate_components_update(
+            [ComponentModel("custom_root", "Text", cat, {"text": "Hi"})],
+            root_id="custom_root",
+            config=config,
+        )
+
+
+@pytest.mark.parametrize("use_strict_preset", [False, True])
+def test_validate_components_update_omitted_root_id_uses_surface_root_id(
+    use_strict_preset: bool,
+) -> None:
+    from a2ui.core import A2uiIntegrityError, STRICT_VALIDATION, ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    config = STRICT_VALIDATION if use_strict_preset else ValidationConfig()
+
+    scm.validate_components_update(
+        [ComponentModel("custom_root", "Text", cat, {"text": "Hi"})],
+        root_id="custom_root",
+        config=config,
+    )
+
+    with pytest.raises(A2uiIntegrityError):
+        scm.validate_components_update(
+            [ComponentModel("root", "Text", cat, {"text": "Hi"})],
+            root_id="custom_root",
+            config=config,
+        )
+
+
+def test_message_processor_explicit_root_id_overrides_v08_surface_root() -> None:
+    from a2ui.core import (
+        A2uiIntegrityError,
+        MessageProcessor,
+        MessageProcessorOptions,
+        STRICT_VALIDATION,
+        ValidationConfig,
+    )
+
+    cat = BasicCatalog("0.8")
+    begin_rendering = {
+        "beginRendering": {
+            "surfaceId": "s1",
+            "root": "custom_root",
+            "catalogId": cat.catalog_id,
+        }
+    }
+    root_update = {
+        "surfaceUpdate": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "root",
+                "component": {"Text": {"text": {"literalString": "Hi"}}},
+            }],
+        }
+    }
+    custom_root_update = {
+        "surfaceUpdate": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "custom_root",
+                "component": {"Text": {"text": {"literalString": "Hi"}}},
+            }],
+        }
+    }
+
+    override_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(root_id="root")
+        ),
+    )
+    override_processor.process_messages([begin_rendering, root_update])
+
+    override_reject_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(root_id="root")
+        ),
+    )
+    with pytest.raises(A2uiIntegrityError):
+        override_reject_processor.process_messages(
+            [begin_rendering, custom_root_update]
+        )
+
+    strict_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    strict_processor.process_messages([begin_rendering, custom_root_update])
+
+
+def _header_allowed_parents_catalog() -> Any:
+    from a2ui.core import Catalog
+
+    return Catalog.from_json(
+        {
+            "catalogId": "custom",
+            "components": {
+                "Box": {
+                    "type": "object",
+                    "properties": {"children": {"$ref": "#/$defs/ChildList"}},
+                },
+                "Header": {"type": "object", "allowedParents": ["Box"]},
+            },
+        },
+        catalog_id="custom",
+        protocol_version="1.0",
+    )
+
+
+def test_validate_components_update_surface_parent_rule_follows_explicit_root_id() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    catalog = _header_allowed_parents_catalog()
+    scm = SurfaceComponentsModel(default_catalog=catalog)
+    config = ValidationConfig(root_id="root", allow_orphan_components=True)
+
+    scm.validate_components_update(
+        [
+            ComponentModel("root", "Box", catalog, {}),
+            ComponentModel("custom_root", "Header", catalog, {}),
+        ],
+        root_id="custom_root",
+        config=config,
+    )
+    with pytest.raises(A2uiValidationError) as exc_info:
+        scm.validate_components_update(
+            [ComponentModel("root", "Header", catalog, {})],
+            root_id="custom_root",
+            config=config,
+        )
+    assert any(d.code == "UNALLOWED_PARENT" for d in exc_info.value.details)
+
+
+def test_deferred_validate_components_update_surface_parent_rule_follows_explicit_root_id() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    catalog = _header_allowed_parents_catalog()
+    config = ValidationConfig(
+        root_id="root",
+        allow_dangling_references=True,
+        allow_orphan_components=True,
+        allow_missing_root=True,
+    )
+    scm = SurfaceComponentsModel(default_catalog=catalog)
+
+    def apply_batch(batch: list[ComponentModel]) -> None:
+        scm.validate_components_update(
+            batch,
+            root_id="custom_root",
+            config=config,
+        )
+        for comp in batch:
+            scm.add_component(comp)
+        scm.components_update_applied(batch)
+
+    apply_batch([ComponentModel("root", "Box", catalog, {})])
+    apply_batch([ComponentModel("custom_root", "Header", catalog, {})])
+    with pytest.raises(A2uiValidationError) as exc_info:
+        scm.validate_components_update(
+            [ComponentModel("root", "Header", catalog, {})],
+            root_id="custom_root",
+            config=config,
+        )
+    assert any(d.code == "UNALLOWED_PARENT" for d in exc_info.value.details)
+
+
+def test_detect_cycles_and_validate_topology_default_to_root_when_config_root_id_is_none() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    scm.add_component(ComponentModel("root", "Text", cat, {"text": "Hi"}))
+
+    assert scm.detect_cycles(ValidationConfig()) == {"root"}
+    scm.validate_topology(ValidationConfig())
+    assert scm.validate_references(ValidationConfig()) == []

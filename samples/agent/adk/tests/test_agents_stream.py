@@ -28,36 +28,60 @@ import pytest
 
 SAMPLES_DIR = Path(__file__).parent.parent
 
-# Runs in the sample's directory. Every sample has its own `agent` module, and
+# Runs outside the sample's directory so relative paths in `agent.py` cannot
+# silently rely on `os.getcwd()`. Every sample has its own `agent` module, and
 # the workspace venv has all samples on its path, so each runs in a process of
-# its own, with its directory first on the path (`-c` puts it there).
+# its own, with its directory inserted first on `sys.path`.
 _DRIVER = """
 import asyncio
 import importlib
 import json
 from pathlib import Path
 import sys
+from unittest.mock import MagicMock
 
+from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.events import Event
 from google.genai import types
 
 from a2ui.core.schema import ProtocolVersion
 
-agent_class, example = sys.argv[1:]
+sample_dir, agent_class, example, mode = sys.argv[1:]
+sys.path.insert(0, sample_dir)
 agent = getattr(importlib.import_module("agent"), agent_class)(
     base_url="http://localhost"
 )
-response = f"Here it is.\\n<a2ui-json>\\n{Path(example).read_text()}\\n</a2ui-json>"
+response = (
+    f"Here it is.\\n<a2ui-json>\\n{(Path(sample_dir) / example).read_text()}\\n</a2ui-json>"
+)
+
+
+runner_calls = 0
+final_event_sent = False
+
+
+def event(text, partial):
+    return Event(
+        author="model",
+        partial=partial,
+        content=types.Content(role="model", parts=[types.Part.from_text(text=text)]),
+    )
 
 
 async def run_async(**kwargs):
-    # Streams the response in chunks, as the model would.
+    # In "sse" mode, sends the response as ADK does in SSE mode: in partial
+    # events, and then whole again in a final event. In "one_event" mode, sends
+    # it whole in one event, as ADK does without streaming.
+    global runner_calls, final_event_sent
+    runner_calls += 1
+    if mode == "one_event":
+        final_event_sent = True
+        yield event(response, partial=None)
+        return
     for start in range(0, len(response), 64):
-        chunk = response[start : start + 64]
-        yield Event(
-            author="model",
-            content=types.Content(role="model", parts=[types.Part.from_text(text=chunk)]),
-        )
+        yield event(response[start : start + 64], partial=True)
+    final_event_sent = True
+    yield event(response, partial=False)
 
 
 for runner in agent._ui_runners.values():
@@ -65,18 +89,46 @@ for runner in agent._ui_runners.values():
 
 
 async def main():
+    ctx = MagicMock(spec=ReadonlyContext)
+    ctx._invocation_context = MagicMock()
+    ctx._invocation_context.session.state = {"base_url": "http://localhost"}
+    instruction, bypass = await agent._ui_runners[
+        ProtocolVersion.V0_9
+    ].agent.canonical_instruction(ctx)
+    assert bypass is True
+    assert "---BEGIN " in instruction
+    assert "${expression}" in instruction
+    assert instruction.index("---BEGIN ") < instruction.index(
+        "---BEGIN A2UI JSON SCHEMA---"
+    )
+
     kinds = []
-    async for event in agent.stream(
+    streamed = []
+    streamed_before_final_event = False
+    async for item in agent.stream(
         "query", "session", ui_version=ProtocolVersion.V0_9
     ):
-        kinds.extend(part.root.kind for part in event.get("parts", []))
-    print(json.dumps(kinds))
+        for part in item.get("parts", []):
+            kinds.append(part.root.kind)
+            if part.root.kind == "data" and not item["is_task_complete"]:
+                streamed.extend(key for key in part.root.data if key != "version")
+                if not final_event_sent:
+                    streamed_before_final_event = True
+    print(
+        json.dumps({
+            "kinds": kinds,
+            "streamed": streamed,
+            "streamed_before_final_event": streamed_before_final_event,
+            "runner_calls": runner_calls,
+        })
+    )
 
 
 asyncio.run(main())
 """
 
 
+@pytest.mark.parametrize("mode", ["sse", "one_event"])
 @pytest.mark.parametrize(
     "sample, agent_class, example",
     [
@@ -84,15 +136,31 @@ asyncio.run(main())
         ("custom-components-example", "ContactAgent", "examples/0.9/contact_card.json"),
     ],
 )
-def test_sample_agent_streams_response(sample, agent_class, example):
+def test_sample_agent_streams_response(sample, agent_class, example, mode):
     result = subprocess.run(
-        [sys.executable, "-c", _DRIVER, agent_class, example],
-        cwd=SAMPLES_DIR / sample,
+        [
+            sys.executable,
+            "-c",
+            _DRIVER,
+            str(SAMPLES_DIR / sample),
+            agent_class,
+            example,
+            mode,
+        ],
+        cwd=SAMPLES_DIR,
         capture_output=True,
         text=True,
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
-    kinds = json.loads(result.stdout.splitlines()[-1])
-    assert "text" in kinds
-    assert "data" in kinds
+    output = json.loads(result.stdout.splitlines()[-1])
+    assert "text" in output["kinds"]
+    assert "data" in output["kinds"]
+    # The agent reads the response once. Reading the final event's copy of the
+    # text would create the surface a second time, which fails the stream and
+    # makes the agent ask the model again.
+    assert output["streamed"].count("createSurface") == 1
+    assert output["runner_calls"] == 1
+    if mode == "sse":
+        # The client gets parts while the model is still sending the response.
+        assert output["streamed_before_final_event"]

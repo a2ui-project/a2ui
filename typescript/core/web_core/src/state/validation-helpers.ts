@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import {componentPayloadState} from '../catalog/component_envelope.js';
 import {Catalog, ComponentApi} from '../catalog/types.js';
 import {A2uiValidationError} from '../errors.js';
 import {
@@ -76,7 +77,7 @@ const catalogRules = new WeakMap<Catalog<ComponentApi>, boolean>();
  * @param validationConfig Active validation configuration, if any.
  * @param resolveCatalog Callback resolving each component's catalog on the surface.
  * @param graphBounds Map holding the last recorded bound per surface components model.
- * @returns The bound of the surface with the batch applied, to record once
+ * @return The bound of the surface with the batch applied, to record once
  *     it is applied, or undefined when there is none to record.
  */
 export function validateComponentGraph<T extends ComponentApi>(
@@ -169,7 +170,7 @@ export function defersGraphChecks(validationConfig: ValidationConfig | undefined
  * Reads a batch of components as `validateCandidateTopology` reads it into
  * its candidate model: each component's type, catalog and child references.
  *
- * @returns The batch, or undefined when a component in it has no type or a
+ * @return The batch, or undefined when a component in it has no type or a
  *     catalog that declares no components, whose references the topology
  *     and composition checks read differently; such a batch is checked
  *     against the whole surface.
@@ -181,14 +182,18 @@ function batchGraph<T extends ComponentApi>(
 ): BatchGraph<T> | undefined {
   const batch: BatchGraph<T> = {children: new Map(), types: new Map(), catalogs: new Map()};
   for (const comp of newComponents) {
-    const {id, component, ...properties} = comp;
+    const {id, component} = comp;
     if (typeof id !== 'string' || !id) continue;
     const catalog = resolveCatalog(comp, surface);
-    delete properties.catalogId;
-    delete properties.metadata;
     const type =
       (typeof component === 'string' ? component : surface.componentsModel.get(id)?.type) || '';
     if (!type || catalog.components.size === 0) return undefined;
+    const {properties} = componentPayloadState(
+      comp,
+      surface.protocolVersion,
+      catalog.components.get(type)?.schema,
+      {defaultCatalogSchema: surface.defaultCatalog?.components.get(type)?.schema},
+    );
     const children = Array.from(
       getComponentReferences({...properties, id, component: type}, catalog.componentRefMap),
       ([childId]) => childId,
@@ -362,22 +367,38 @@ function validateParentConstraints(
   allowedParents: string[],
   parents: Array<{parentId: string; parentType: string}> | undefined,
   rootId: string,
+  surfaceId?: string,
+  compIndex?: number,
+  compIndexMap?: Map<string, number>,
 ): void {
   if (id === rootId && !allowedParents.includes('Surface')) {
-    throw new A2uiValidationError(
-      `Component '${id}' (${componentType}) cannot be placed under parent 'Surface' (Surface). Allowed parents: ${JSON.stringify(allowedParents)}.`,
-      undefined,
-      'UNALLOWED_PARENT',
-    );
+    const path = compIndex !== undefined ? `/components/${compIndex}` : '/components';
+    const message = `Component '${id}' (${componentType}) cannot be placed under parent 'Surface' (Surface). Allowed parents: ${JSON.stringify(allowedParents)}.`;
+    const details = [
+      {
+        path,
+        code: 'UNALLOWED_PARENT',
+        message,
+        ...(surfaceId !== undefined ? {surfaceId} : {}),
+      },
+    ];
+    throw new A2uiValidationError(message, details, 'UNALLOWED_PARENT', {path, surfaceId});
   }
 
   for (const parentInfo of parents ?? []) {
     if (!allowedParents.includes(parentInfo.parentType)) {
-      throw new A2uiValidationError(
-        `Component '${id}' (${componentType}) cannot be placed under parent '${parentInfo.parentId}' (${parentInfo.parentType || 'unknown'}). Allowed parents: ${JSON.stringify(allowedParents)}.`,
-        undefined,
-        'UNALLOWED_PARENT',
-      );
+      const offendingIndex = compIndex ?? compIndexMap?.get(parentInfo.parentId);
+      const path = offendingIndex !== undefined ? `/components/${offendingIndex}` : '/components';
+      const message = `Component '${id}' (${componentType}) cannot be placed under parent '${parentInfo.parentId}' (${parentInfo.parentType || 'unknown'}). Allowed parents: ${JSON.stringify(allowedParents)}.`;
+      const details = [
+        {
+          path,
+          code: 'UNALLOWED_PARENT',
+          message,
+          ...(surfaceId !== undefined ? {surfaceId} : {}),
+        },
+      ];
+      throw new A2uiValidationError(message, details, 'UNALLOWED_PARENT', {path, surfaceId});
     }
   }
 }
@@ -388,15 +409,36 @@ function validateChildConstraints(
   allowedChildren: string[],
   children: readonly string[],
   typeMap: {get(id: string): string | undefined},
+  surfaceId?: string,
+  compIndex?: number,
+  childPathMap?: ReadonlyMap<string, string>,
+  compIndexMap?: Map<string, number>,
 ): void {
   for (const childId of children) {
     const childType = typeMap.get(childId);
     if (childType && !allowedChildren.includes(childType)) {
-      throw new A2uiValidationError(
-        `Container '${id}' (${componentType}) cannot contain child '${childId}' (${childType}). Allowed children: ${JSON.stringify(allowedChildren)}.`,
-        undefined,
-        'UNALLOWED_CHILD',
-      );
+      let path: string;
+      if (compIndex !== undefined) {
+        const rawField = childPathMap?.get(childId) ?? 'children';
+        const normalizedField = rawField
+          .replace(/\[(\d+)\]/g, '/$1')
+          .replace(/\./g, '/')
+          .replace(/^\/+/, '');
+        path = `/components/${compIndex}${normalizedField ? `/${normalizedField}` : ''}`;
+      } else {
+        const offendingIndex = compIndexMap?.get(childId);
+        path = offendingIndex !== undefined ? `/components/${offendingIndex}` : '/components';
+      }
+      const message = `Container '${id}' (${componentType}) cannot contain child '${childId}' (${childType}). Allowed children: ${JSON.stringify(allowedChildren)}.`;
+      const details = [
+        {
+          path,
+          code: 'UNALLOWED_CHILD',
+          message,
+          ...(surfaceId !== undefined ? {surfaceId} : {}),
+        },
+      ];
+      throw new A2uiValidationError(message, details, 'UNALLOWED_CHILD', {path, surfaceId});
     }
   }
 }
@@ -409,20 +451,28 @@ function buildCompositionTopology<T extends ComponentApi>(
   const typeMap = new Map<string, string>();
   const compCatalogMap = new Map<string, Catalog<T>>();
   const childMap = new Map<string, string[]>();
+  const childPathMap = new Map<string, Map<string, string>>();
+  const compIndexMap = new Map<string, number>();
 
   for (const [id, model] of surface.componentsModel.entries) {
     typeMap.set(id, model.type);
     compCatalogMap.set(id, model.catalog as Catalog<T>);
-    const children = surface.componentsModel.getChildIds(id);
-    if (children.length > 0) {
-      childMap.set(id, children);
+    const refs = surface.componentsModel.getChildReferences(id);
+    if (refs.length > 0) {
+      childMap.set(
+        id,
+        refs.map(([childId]) => childId),
+      );
+      childPathMap.set(id, new Map(refs));
     }
   }
 
-  for (const comp of newComponents) {
+  for (let i = 0; i < newComponents.length; i++) {
+    const comp = newComponents[i];
     const {id, component, ...props} = comp;
     if (typeof id !== 'string') continue;
 
+    compIndexMap.set(id, i);
     const compCatalog = resolveCatalog(comp, surface);
     compCatalogMap.set(id, compCatalog);
     const existing = surface.componentsModel.get(id);
@@ -431,13 +481,16 @@ function buildCompositionTopology<T extends ComponentApi>(
       typeMap.set(id, compType);
     }
     const compDef = {id, component: compType, ...props};
-    const children = Array.from(
-      getComponentReferences(compDef, compCatalog as Catalog<ComponentApi>),
-    ).map(([childId]) => childId);
-    if (children.length > 0) {
-      childMap.set(id, children);
+    const refs = Array.from(getComponentReferences(compDef, compCatalog as Catalog<ComponentApi>));
+    if (refs.length > 0) {
+      childMap.set(
+        id,
+        refs.map(([childId]) => childId),
+      );
+      childPathMap.set(id, new Map(refs));
     } else {
       childMap.delete(id);
+      childPathMap.delete(id);
     }
   }
 
@@ -451,7 +504,7 @@ function buildCompositionTopology<T extends ComponentApi>(
     }
   }
 
-  return {typeMap, compCatalogMap, childMap, parentMap};
+  return {typeMap, compCatalogMap, childMap, childPathMap, parentMap, compIndexMap};
 }
 
 /**
@@ -471,11 +524,8 @@ export function validateCompositionConstraints<T extends ComponentApi>(
     .map(comp => resolveCatalog(comp, surface));
   if (!hasCompositionRules(surface, batchCatalogs, validationConfig)) return;
 
-  const {typeMap, compCatalogMap, childMap, parentMap} = buildCompositionTopology(
-    surface,
-    newComponents,
-    resolveCatalog,
-  );
+  const {typeMap, compCatalogMap, childMap, childPathMap, parentMap, compIndexMap} =
+    buildCompositionTopology(surface, newComponents, resolveCatalog);
   const rootId = compositionRootId(surface, validationConfig);
 
   for (const [id, componentType] of typeMap.entries()) {
@@ -490,6 +540,9 @@ export function validateCompositionConstraints<T extends ComponentApi>(
         componentApi.allowedParents,
         parentMap.get(id),
         rootId,
+        surface.id,
+        compIndexMap.get(id),
+        compIndexMap,
       );
     }
 
@@ -500,6 +553,10 @@ export function validateCompositionConstraints<T extends ComponentApi>(
         componentApi.allowedChildren,
         childMap.get(id) || [],
         typeMap,
+        surface.id,
+        compIndexMap.get(id),
+        childPathMap.get(id),
+        compIndexMap,
       );
     }
   }
@@ -514,7 +571,7 @@ export function validateCompositionConstraints<T extends ComponentApi>(
  * @param resolveCatalog Callback resolving each component's catalog on the surface.
  * @param validationConfig Active validation configuration, if any.
  * @param collectGraph Whether to return the references of that surface.
- * @returns When `collectGraph` is set, each component of that surface with
+ * @return When `collectGraph` is set, each component of that surface with
  *     the ids it references; otherwise, or without a config, undefined.
  */
 export function validateCandidateTopology<T extends ComponentApi>(
@@ -534,16 +591,22 @@ export function validateCandidateTopology<T extends ComponentApi>(
   }
 
   for (const comp of newComponents) {
-    const {id, component, ...properties} = comp;
+    const {id, component} = comp;
     if (typeof id !== 'string' || !id) continue;
 
     const targetCatalog = resolveCatalog(comp, surface);
-    delete properties.catalogId;
-    delete properties.metadata;
-
     const existing = candidateModel.get(id);
     const componentType = (typeof component === 'string' ? component : existing?.type) || '';
     if (!componentType) continue;
+    // The properties the component would store: below v1.0 a `metadata` or
+    // `catalogId` is an ordinary property, and from v1.0 the envelope mixins
+    // are split from the component's own properties.
+    const {properties} = componentPayloadState(
+      comp,
+      surface.protocolVersion,
+      targetCatalog.components.get(componentType)?.schema,
+      {defaultCatalogSchema: surface.defaultCatalog?.components.get(componentType)?.schema},
+    );
 
     if (existing) {
       if (componentType !== existing.type || existing.catalog.id !== targetCatalog.id) {

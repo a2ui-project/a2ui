@@ -52,6 +52,7 @@ class LexerState(Enum):
     IN_A2UI = 1  # Inside tag (scanning code)
     IN_STRING = 2  # Inside string literal
     IN_COMMENT = 3  # Inside single-line comment
+    IN_BLOCK_COMMENT = 4  # Inside a block comment such as /* ... */
 
 
 class BlockLexer:
@@ -68,6 +69,8 @@ class BlockLexer:
         string_delimiters: Iterable[str] | None = None,
         single_line_comments: set[str] | None = None,
         payload_start_pattern: re.Pattern[str] = EXPRESS_PAYLOAD_START_RE,
+        block_comments: Iterable[tuple[str, str]] | None = None,
+        raw_string_prefixes: Iterable[str] | None = None,
     ):
         """Initializes the block lexer with tag patterns, string delimiters, and comments.
 
@@ -82,6 +85,11 @@ class BlockLexer:
               markers.
             payload_start_pattern: Line-anchored pattern matching the start of an
               unfenced payload when recovering from a missing open tag.
+            block_comments: Pairs of open and close markers for block comments,
+              such as `("/*", "*/")`.
+            raw_string_prefixes: Single-character prefixes (such as `"r"`, `"R"`)
+              that open raw strings in which backslashes do not escape the
+              following character.
         """
         if isinstance(open_tag, str):
             open_tag_name = open_tag.strip("<>")
@@ -110,6 +118,13 @@ class BlockLexer:
             single_line_comments if single_line_comments is not None else {"#"}
         )
         self.payload_start_pattern = payload_start_pattern
+        self.block_comments = list(block_comments or [])
+        if any(not open_ or not close for open_, close in self.block_comments):
+            # An empty marker matches everywhere and would stop the scan advancing.
+            raise ValueError("Block comment markers must be non-empty strings.")
+        self.raw_string_prefixes = set(raw_string_prefixes or ())
+        if any(len(prefix) != 1 for prefix in self.raw_string_prefixes):
+            raise ValueError("Raw string prefixes must be single-character strings.")
 
     def _clean_markdown(self, text: str) -> str:
         """Cleans Markdown code block wrappers from conversational text or inner raw content.
@@ -144,6 +159,8 @@ class BlockLexer:
         state = LexerState.IN_A2UI
         string_delim: str | None = None
         triple_quote = False
+        raw_string = False
+        block_close = ""
 
         while i < end:
             if state == LexerState.IN_A2UI:
@@ -152,6 +169,16 @@ class BlockLexer:
                     return i, match.end()
 
                 ch = content[i]
+                raw_string = (
+                    ch in self.raw_string_prefixes
+                    and i + 1 < end
+                    and content[i + 1] in self.string_delimiters
+                    and (i == start or not f"_{content[i - 1]}".isidentifier())
+                )
+                if raw_string:
+                    i += 1
+                    ch = content[i]
+
                 if ch in self.string_delimiters:
                     if i + 2 < end and content[i : i + 3] == ch * 3:
                         string_delim = ch * 3
@@ -162,6 +189,16 @@ class BlockLexer:
                         triple_quote = False
                         i += 1
                     state = LexerState.IN_STRING
+                    continue
+
+                block = next(
+                    (bc for bc in self.block_comments if content.startswith(bc[0], i)),
+                    None,
+                )
+                if block is not None:
+                    i += len(block[0])
+                    block_close = block[1]
+                    state = LexerState.IN_BLOCK_COMMENT
                     continue
 
                 comment_start = False
@@ -179,7 +216,7 @@ class BlockLexer:
 
             if state == LexerState.IN_STRING:
                 assert string_delim is not None
-                if content[i] == "\\":
+                if not raw_string and content[i] == "\\":
                     i += 2
                     continue
                 if triple_quote:
@@ -201,6 +238,15 @@ class BlockLexer:
                     return i, match.end()
                 if content[i] in ("\n", "\r"):
                     state = LexerState.IN_A2UI
+                i += 1
+                continue
+
+            if state == LexerState.IN_BLOCK_COMMENT:
+                # A close tag inside a block comment does not end the block.
+                if content.startswith(block_close, i):
+                    i += len(block_close)
+                    state = LexerState.IN_A2UI
+                    continue
                 i += 1
                 continue
 

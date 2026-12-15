@@ -28,14 +28,30 @@ import 'package:test/test.dart';
 void main() {
   final CatalogApi basic = Catalog.fromJson(
     jsonDecode(
-          File(
-            '../../specification/v0_9/catalogs/basic/catalog.json',
-          ).readAsStringSync(),
-        )
-        as Map<String, Object?>,
+      File('../../catalogs/basic/v0_9/catalog.json').readAsStringSync(),
+    ) as Map<String, Object?>,
   );
   final CatalogApi custom = Catalog.fromJson({
     'catalogId': 'https://example.com/custom.json',
+    'components': {
+      'Gauge': {
+        'type': 'object',
+        'properties': {
+          'component': {'const': 'Gauge'},
+          'value': {'type': 'number'},
+        },
+        'required': ['component', 'value'],
+      },
+    },
+  });
+  final CatalogApi v1Basic = Catalog.fromJson(
+    jsonDecode(File('../../catalogs/basic/v1/catalog.json').readAsStringSync())
+        as Map<String, Object?>,
+    protocolVersion: A2uiProtocolVersion.v1_0,
+  );
+  final CatalogApi v1Custom = Catalog.fromJson({
+    'catalogId': 'https://example.com/custom.json',
+    'protocolVersion': '1.0',
     'components': {
       'Gauge': {
         'type': 'object',
@@ -346,13 +362,84 @@ root = Text($/user/name)
       ]);
     });
 
+    test(
+      'coerces string option literals when options uses oneOf with DataBinding '
+      r'and local $defs item ref',
+      () {
+        final CatalogApi unionOptionsCatalog = Catalog.fromJson({
+          r'$schema': 'https://json-schema.org/draft/2020-12/schema',
+          'catalogId': 'test/union_options',
+          'protocolVersion': '1.0',
+          'components': {
+            'ToggleGroup': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'ToggleGroup'},
+                'options': {
+                  'oneOf': [
+                    {
+                      'type': 'array',
+                      'items': {r'$ref': r'#/$defs/SelectOption'},
+                    },
+                    {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                  ],
+                },
+              },
+              'required': ['component', 'options'],
+            },
+          },
+          r'$defs': {
+            'SelectOption': {
+              'type': 'object',
+              'properties': {
+                'label': {r'$ref': r'common_types.json#/$defs/DynamicString'},
+                'value': {'type': 'string'},
+              },
+              'required': ['label', 'value'],
+            },
+          },
+        });
+        final compiler = ExpressCompiler([unionOptionsCatalog]);
+        final List<AgentToRendererMessage> inlineMessages = compiler.compile(
+          'root = ToggleGroup(["Day", "Week"])',
+        );
+        expect(
+          (inlineMessages.single.toJson()['createSurface']!
+              as Map)['components'],
+          [
+            {
+              'id': 'root',
+              'component': 'ToggleGroup',
+              'options': [
+                {'label': 'Day', 'value': 'Day'},
+                {'label': 'Week', 'value': 'Week'},
+              ],
+            },
+          ],
+        );
+
+        final List<AgentToRendererMessage> boundMessages = compiler.compile(
+          r'root = ToggleGroup($/choices)',
+        );
+        expect(
+          (boundMessages.single.toJson()['createSurface']!
+              as Map)['components'],
+          [
+            {
+              'id': 'root',
+              'component': 'ToggleGroup',
+              'options': {'@path': '/choices'},
+            },
+          ],
+        );
+      },
+    );
+
     group('number literals', () {
       /// The `value` of a `Gauge` written with [literal].
       Object? gauge(String literal) {
-        final List<ResponsePart>
-        parts = processor([basic, custom]).parseResponse(
-          '<a2ui>surface("g", "${custom.id}"); root = Gauge($literal)</a2ui>',
-        );
+        final List<ResponsePart> parts = processor([custom])
+            .parseResponse('<a2ui>surface("g"); root = Gauge($literal)</a2ui>');
         final AgentToRendererMessage last =
             (parts.single as A2uiPart).a2ui.last;
         return (last as UpdateComponentsMessage).components.single['value'];
@@ -416,16 +503,188 @@ surface("s1")
       expect((parts[4] as A2uiPart).a2ui.single, isA<DeleteSurfaceMessage>());
     });
 
-    test('with a surface built from another catalog', () {
-      final List<ResponsePart> parts = processor([basic, custom]).parseResponse(
-        '<a2ui>surface("g", "${custom.id}"); root = Gauge(0.5)</a2ui>',
+    test('rejects several v0.9 catalogs', () {
+      expect(
+        () => processor([basic, custom]),
+        throwsA(isA<A2uiCatalogError>()),
       );
-      final List<AgentToRendererMessage> messages =
-          (parts.single as A2uiPart).a2ui;
-      expect((messages.first as CreateSurfaceMessage).catalogId, custom.id);
-      expect((messages.last as UpdateComponentsMessage).components, [
-        {'id': 'root', 'component': 'Gauge', 'value': 0.5},
-      ]);
+    });
+
+    test('v1.0 surface and component extensions kwargs', () {
+      final List<AgentToRendererMessage> compiled = ExpressCompiler([v1Basic])
+          .compile(
+            'surface("s", extensions={surf_ext: {version: 1}})\n'
+            'root = Text("Hello", extensions={comp_ext: true})',
+          );
+      expect(compiled.single.toJson(), {
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': 's',
+          'catalogId': v1Basic.id,
+          'sendDataModel': false,
+          'metadata': {
+            'extensions': {
+              'surf_ext': {'version': 1},
+            },
+          },
+          'components': [
+            {
+              'id': 'root',
+              'component': 'Text',
+              'text': 'Hello',
+              '@metadata': {
+                'extensions': {'comp_ext': true},
+              },
+            },
+          ],
+        },
+      });
+      expect(
+        () =>
+            ExpressCompiler([v1Basic])
+                .compile('root = Text("Hello", extensions={"bad-key": true})'),
+        throwsError<A2uiValidationError>(),
+      );
+      expect(
+        () =>
+            ExpressCompiler([basic])
+                .compile('root = Text("Hello", extensions={comp_ext: true})'),
+        throwsError<A2uiValidationError>(),
+      );
+      expect(
+        () =>
+            ExpressCompiler([v1Basic])
+                .compile('root = Text("Hello", extensions=[1, 2])'),
+        throwsError<A2uiValidationError>(),
+      );
+      final List<AgentToRendererMessage> viaVar = ExpressCompiler([v1Basic])
+          .compile(
+            'ext = {comp_ext: 42}\n'
+            'root = Text("Hello", extensions=ext)',
+          );
+      expect(
+        viaVar.single.toJson()['createSurface'],
+        containsPair('components', [
+          {
+            'id': 'root',
+            'component': 'Text',
+            'text': 'Hello',
+            '@metadata': {
+              'extensions': {'comp_ext': 42},
+            },
+          },
+        ]),
+      );
+
+      final CatalogApi extPropCatalog = Catalog.fromJson({
+        'catalogId': 'https://example.com/ext_prop.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'FilePicker': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'FilePicker'},
+              'extensions': {
+                'type': 'array',
+                'items': {'type': 'string'},
+              },
+            },
+            'required': ['component', 'extensions'],
+          },
+        },
+      });
+      final List<AgentToRendererMessage> extPropCompiled = ExpressCompiler([
+        extPropCatalog,
+      ]).compile('root = FilePicker(extensions=[".png", ".jpg"])');
+      expect(
+        extPropCompiled.single.toJson()['createSurface'],
+        containsPair('components', [
+          {
+            'id': 'root',
+            'component': 'FilePicker',
+            'extensions': ['.png', '.jpg'],
+          },
+        ]),
+      );
+    });
+
+    test('compile accepts optional surfaceId override', () {
+      final compiler = ExpressCompiler([v1Basic]);
+
+      final List<AgentToRendererMessage> implicitSurface = compiler.compile(
+        'root = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (implicitSurface.single.toJson()['createSurface']! as Map)['surfaceId'],
+        'custom_surface',
+      );
+
+      final List<AgentToRendererMessage> directiveWithoutId = compiler.compile(
+        'surface(sendDataModel=true)\nroot = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (directiveWithoutId.single.toJson()['createSurface']!
+            as Map)['surfaceId'],
+        'custom_surface',
+      );
+
+      final List<AgentToRendererMessage> explicitDirective = compiler.compile(
+        'surface("explicit_surface")\nroot = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (explicitDirective.single.toJson()['createSurface']!
+            as Map)['surfaceId'],
+        'explicit_surface',
+      );
+
+      final List<AgentToRendererMessage> dataOnly = compiler.compile(
+        r'$/count = 1',
+        surfaceId: 'data_surface',
+      );
+      expect(
+        (dataOnly.single.toJson()['updateDataModel']! as Map)['surfaceId'],
+        'data_surface',
+      );
+
+      final CatalogApi fnCatalog = Catalog.fromJson({
+        'catalogId': 'https://example.com/fn_surface.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'Text': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Text'},
+              'text': {'type': 'string'},
+            },
+            'required': ['component', 'text'],
+          },
+        },
+        'functions': {
+          'notify': {
+            'description': 'Shows a notification.',
+            'allowedCallers': 'agentOnly',
+            'parameters': {
+              'type': 'object',
+              'properties': {
+                'message': {'type': 'string'},
+              },
+              'required': ['message'],
+            },
+            'returnType': 'void',
+          },
+        },
+      });
+      final List<AgentToRendererMessage> callThenSurface = ExpressCompiler([
+        fnCatalog,
+      ]).compile('notify("Saved")\nroot = Text("Hi")', surfaceId: 'call_surf');
+      expect(callThenSurface, hasLength(2));
+      expect(
+        (callThenSurface[1].toJson()['createSurface']! as Map)['surfaceId'],
+        'call_surf',
+      );
     });
   });
 
@@ -489,8 +748,8 @@ surface("s1")
         "line 2, column 13: mismatched input '<EOF>'",
       ),
       'one the lexer finds': (
-        'root = @Text("x")',
-        "line 1, column 8: token recognition error at: '@'",
+        'root = ^Text("x")',
+        "line 1, column 8: token recognition error at: '^'",
       ),
       'an argument given twice': (
         'root = Text(text="a", text="b")',
@@ -547,9 +806,11 @@ surface("s1")
     });
 
     test('describes only the statements of the allowed messages', () {
-      String snippet(List<String> allowed) => ExpressFormatFactory(
-        allowedMessages: allowed,
-      ).createFormat([basic]).promptGenerator.generate();
+      String snippet(List<String> allowed) =>
+          ExpressFormatFactory(allowedMessages: allowed)
+              .createFormat([basic])
+              .promptGenerator
+              .generate();
 
       final String data = snippet(['updateDataModel']);
       expect(data, contains(r'$/path/to/key = "value"'));
@@ -570,18 +831,315 @@ surface("s1")
 
     test('rejects an allowed message v0.9 does not have', () {
       expect(
-        () => const ExpressFormatFactory(
-          allowedMessages: ['callFunction'],
-        ).createFormat([basic]).promptGenerator.generate(),
+        () =>
+            const ExpressFormatFactory(allowedMessages: ['callFunction'])
+                .createFormat([basic])
+                .promptGenerator
+                .generate(),
         throwsA(isA<ArgumentError>()),
       );
     });
 
     test('names each catalog when there are several', () {
-      final String snippet = processor([basic, custom]).promptSnippet;
-      expect(snippet, contains('## Catalog `${basic.id}`'));
-      expect(snippet, contains('## Catalog `${custom.id}`'));
+      final String snippet = processor([v1Basic, v1Custom]).promptSnippet;
+      expect(snippet, contains('## Catalog `${v1Basic.id}`'));
+      expect(snippet, contains('## Catalog `${v1Custom.id}`'));
       expect(snippet, contains('• Gauge(value (static))'));
+    });
+
+    test('omits Event userMessage= before v1.0', () {
+      final String snippet = processor().promptSnippet;
+      expect(
+        snippet,
+        contains(
+          '8. Action events: represent server-side actions using the Event '
+          'helper:\n'
+          r'   Event("save_deal", {rep: $/form/rep})',
+        ),
+      );
+      expect(snippet, isNot(contains('userMessage=')));
+    });
+
+    test('introspects oneOf and anyOf unions for object and array-of-objects '
+        'property details', () {
+      final CatalogApi charts = Catalog.fromJson({
+        'catalogId': 'https://example.com/charts.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'LineChart': {
+            'type': 'object',
+            'description': 'Renders a line chart.',
+            'properties': {
+              'component': {'const': 'LineChart'},
+              'series': {
+                'description':
+                    'Array of data series, where each series represents a '
+                    'package or metric line.',
+                'oneOf': [
+                  {
+                    'type': 'array',
+                    'items': {
+                      'type': 'object',
+                      'properties': {
+                        'name': {
+                          'type': 'string',
+                          'description': 'Name of the series',
+                        },
+                        'color': {
+                          'type': 'string',
+                          'description': 'Hex color code',
+                        },
+                        'data': {
+                          'type': 'array',
+                          'description': 'Points along the line',
+                          'items': {
+                            'type': 'object',
+                            'properties': {
+                              'date': {'type': 'string'},
+                              'value': {'type': 'number'},
+                            },
+                            'required': ['value'],
+                          },
+                        },
+                      },
+                      'required': ['name', 'data'],
+                    },
+                  },
+                  {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                ],
+              },
+              'points': {
+                'anyOf': [
+                  {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                  {
+                    'type': 'array',
+                    'items': {r'$ref': r'#/$defs/PointItem'},
+                  },
+                ],
+              },
+              'config': {
+                'description': 'Chart configuration object.',
+                'oneOf': [
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'showLegend': {
+                        'type': 'boolean',
+                        'description': 'Whether to show the legend',
+                      },
+                      'yAxisLabel': {'type': 'string'},
+                    },
+                  },
+                  {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                ],
+              },
+              'center': {
+                'anyOf': [
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'lat': {'type': 'number'},
+                      'lng': {'type': 'number'},
+                    },
+                  },
+                  {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                ],
+              },
+            },
+            'required': ['component', 'series'],
+          },
+        },
+        r'$defs': {
+          'PointItem': {
+            'type': 'object',
+            'properties': {
+              'x': {'type': 'number', 'description': 'X coordinate'},
+              'y': {'type': 'number', 'description': 'Y coordinate'},
+            },
+            'required': ['x', 'y'],
+          },
+        },
+      });
+
+      final String snippet = processor([charts]).promptSnippet;
+      expect(
+        snippet,
+        contains(
+          '• LineChart(series, points?, config?, center?)\n'
+          '  - Description: Renders a line chart.\n'
+          '  - series: Array of data series, where each series represents a '
+          'package or metric line.\n'
+          '    List of maps keys:\n'
+          '    * name - Name of the series\n'
+          '    * color - Hex color code\n'
+          '    * data - Points along the line\n'
+          '  - points: List of maps with keys:\n'
+          '    * x - X coordinate\n'
+          '    * y - Y coordinate\n'
+          '  - config: Chart configuration object.\n'
+          '    Map keys:\n'
+          '    * showLegend - Whether to show the legend\n'
+          '    * yAxisLabel\n'
+          '  - center: Map with keys:\n'
+          '    * lat\n'
+          '    * lng',
+        ),
+      );
+    });
+
+    test('handles locally flattened wire envelopes, allOf composition, local '
+        r'enum $defs, and local $ref aliases to common_types', () {
+      final CatalogApi flattened = Catalog.fromJson({
+        'catalogId': 'https://example.com/flattened.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'CompositeWidget': {
+            'type': 'object',
+            'description':
+                'Widget exercising flattened common_types and allOf schemas.',
+            'properties': {
+              'component': {'const': 'CompositeWidget'},
+              'title': {
+                'description': 'Display title.',
+                r'$ref': r'#/$defs/common_types_DynamicString',
+              },
+              'iconName': {
+                'description': 'Icon identifier.',
+                'oneOf': [
+                  {r'$ref': r'#/$defs/StandardIconEnum'},
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'svgPath': {'type': 'string'},
+                    },
+                  },
+                ],
+              },
+              'settings': {
+                'description': 'Merged settings object.',
+                'allOf': [
+                  {r'$ref': r'#/$defs/BaseSettings'},
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'theme': {'type': 'string', 'description': 'Color theme'},
+                    },
+                  },
+                ],
+              },
+              'rows': {
+                'type': 'array',
+                'items': {
+                  'allOf': [
+                    {r'$ref': r'#/$defs/BaseRow'},
+                    {
+                      'properties': {
+                        'badge': {
+                          'type': 'string',
+                          'description': 'Optional row badge',
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+              'onTap': {r'$ref': r'#/$defs/LocalActionAlias'},
+              'content': {r'$ref': r'#/$defs/LocalChildAlias'},
+            },
+            'required': ['component', 'title'],
+          },
+        },
+        r'$defs': {
+          'common_types_DataBinding': {
+            'type': 'object',
+            'properties': {
+              '@path': {'type': 'string'},
+            },
+            'required': ['@path'],
+          },
+          'common_types_FunctionCall': {
+            'type': 'object',
+            'properties': {
+              '@call': {'type': 'string'},
+              'args': {'type': 'object'},
+              'returnType': {'type': 'string'},
+            },
+            'required': ['@call'],
+          },
+          'common_types_DynamicString': {
+            'oneOf': [
+              {r'$ref': r'#/$defs/common_types_DataBinding'},
+              {
+                'allOf': [
+                  {r'$ref': r'#/$defs/common_types_FunctionCall'},
+                  {
+                    'properties': {
+                      'returnType': {'const': 'string'},
+                    },
+                  },
+                ],
+              },
+              {
+                'allOf': [
+                  {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                  {
+                    'properties': {
+                      'returnType': {'const': 'string'},
+                    },
+                  },
+                ],
+              },
+              {'type': 'string'},
+            ],
+          },
+          'StandardIconEnum': {
+            'type': 'string',
+            'enum': ['home', 'search', 'settings'],
+          },
+          'BaseSettings': {
+            'type': 'object',
+            'properties': {
+              'compact': {
+                'type': 'boolean',
+                'description': 'Use compact spacing',
+              },
+            },
+          },
+          'BaseRow': {
+            'type': 'object',
+            'properties': {
+              'id': {'type': 'string', 'description': 'Row identifier'},
+            },
+          },
+          'LocalActionAlias': {r'$ref': r'common_types.json#/$defs/Action'},
+          'LocalChildAlias': {r'$ref': r'common_types.json#/$defs/ComponentId'},
+        },
+      });
+
+      final String snippet = processor([flattened]).promptSnippet;
+      expect(
+        snippet,
+        contains(
+          '• CompositeWidget(title, iconName? (static), settings? (static), '
+          'rows? (static), onTap? (action), content? (component ID))\n'
+          '  - Description: Widget exercising flattened common_types and '
+          'allOf schemas.\n'
+          '  - title: Display title.\n'
+          "  - iconName: Icon identifier. Must be one of: 'home', 'search', "
+          "'settings'\n"
+          '  - settings: Merged settings object.\n'
+          '    Map keys:\n'
+          '    * compact - Use compact spacing\n'
+          '    * theme - Color theme\n'
+          '  - rows: List of maps with keys:\n'
+          '    * id - Row identifier\n'
+          '    * badge - Optional row badge',
+        ),
+      );
+      expect(snippet, isNot(contains('@path')));
+      expect(snippet, isNot(contains('@call')));
+      expect(snippet, isNot(contains('returnType')));
+      expect(snippet, isNot(contains('svgPath')));
     });
   });
 
@@ -664,9 +1222,207 @@ surface("s1")
       ]);
     });
 
-    test('does not stream', () {
-      expect(parser.supportsStreaming, isFalse);
-      expect(parser.openStream, throwsUnsupportedError);
+    test('streams incrementally', () {
+      expect(parser.supportsStreaming, isTrue);
+      final ResponseStream stream = parser.openStream();
+      expect(stream, isA<ExpressResponseStream>());
+      final List<ResponsePart> first = stream.feed(
+        'Intro <a2ui>\nroot = Text("Hel',
+      );
+      expect(first, hasLength(2));
+      expect((first[0] as TextPart).text, 'Intro');
+      final List<AgentToRendererMessage> firstMsgs =
+          (first[1] as A2uiPart).a2ui;
+      expect(firstMsgs, hasLength(2));
+      expect(firstMsgs[0], isA<CreateSurfaceMessage>());
+      expect((firstMsgs[1] as UpdateComponentsMessage).components, [
+        {'id': 'root', 'component': 'Text', 'text': 'Hel'},
+      ]);
+
+      final List<ResponsePart> second = stream.feed('lo")\n</a2ui> Outro');
+      expect(second, hasLength(2));
+      expect(
+        ((second[0] as A2uiPart).a2ui.single as UpdateComponentsMessage)
+            .components,
+        [
+          {'id': 'root', 'component': 'Text', 'text': 'Hello'},
+        ],
+      );
+      expect((second[1] as TextPart).text, 'Outro');
+
+      final List<ResponsePart> tail = stream.close();
+      expect(tail, isEmpty);
+    });
+
+    test('streams unwrapped blocks and rolls back failed chunks', () {
+      final ResponseStream unwrapped = parser.openStream(wrapped: false);
+      expect(unwrapped.feed('root = Text("Hi")\n'), hasLength(1));
+      expect(unwrapped.close(), isEmpty);
+
+      final state = RendererState([basic]);
+      final ResponseStream failing = parser.openStream(state: state);
+      expect(
+        () => failing.feed('<a2ui>\nroot = UnknownComp("x")\n</a2ui>'),
+        throwsError<A2uiValidationError>(),
+      );
+      expect(state.surfaceIds, isEmpty);
+      expect(() => failing.feed('more'), throwsStateError);
+    });
+
+    test(
+      'heals progressive strings and skips URLs and non-component calls',
+      () {
+        final ResponseStream stream = parser.openStream();
+        final List<ResponsePart> first = stream.feed(
+          '<a2ui>\nsurface("s1")\nroot = Text("""Hello "',
+        );
+        expect(first, hasLength(1));
+        expect(
+          ((first.single as A2uiPart).a2ui[1] as UpdateComponentsMessage)
+              .components,
+          [
+            {'id': 'root', 'component': 'Text', 'text': 'Hello "'},
+          ],
+        );
+        final List<ResponsePart> second = stream.feed('world""")\n</a2ui>');
+        expect(second, hasLength(1));
+        expect(stream.close(), isEmpty);
+
+        final urlParser = ExpressParser([basic], progressiveKeys: {'url'});
+        final ResponseStream urlStream = urlParser.openStream();
+        expect(
+          urlStream.feed(
+            '<a2ui>\nsurface("s1")\nroot = Image("https://example.com/a',
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test('throws A2uiParseError on close when a wrapped block is open', () {
+      final ResponseStream stream = parser.openStream();
+      expect(
+        stream.feed('<a2ui>\nsurface("s1")\nroot = Text("Ready")\n'),
+        hasLength(1),
+      );
+      expect(stream.close, throwsError<A2uiParseError>());
+    });
+
+    test('discards speculative healed update rejected by RendererState', () {
+      final variantParser = ExpressParser(
+        [basic],
+        progressiveKeys: {'variant'},
+      );
+      final ResponseStream stream = variantParser.openStream();
+      final List<ResponsePart> first = stream.feed(
+        '<a2ui>\nsurface("s1")\nroot = Column([t1, t2])\n'
+        't1 = Text("First")\nt2 = Text("Second", variant="h',
+      );
+      expect(first, hasLength(1));
+      final List<ResponsePart> second = stream.feed('1")\n</a2ui>');
+      expect(second, hasLength(1));
+      expect(
+        ((second.single as A2uiPart).a2ui.single as UpdateComponentsMessage)
+            .components,
+        [
+          {'id': 't2', 'component': 'Text', 'text': 'Second', 'variant': 'h1'},
+        ],
+      );
+      expect(stream.close(), isEmpty);
+    });
+
+    test('strips outer fences and inline backticks across chunk sizes '
+        'and holds attribute <', () {
+      final noProgParser = ExpressParser([basic], progressiveKeys: const {});
+      const response =
+          'Intro with `inline` code:\n'
+          '```a2ui\n<a2ui>\nsurface("s1")\nroot = Text("One")\n</a2ui>\n```\n'
+          '`<a2ui>`\nsurface("s1", update=true)\n\$/title = "Two"\n`</a2ui>`\n'
+          '```a2ui\n<a2ui>\nsurface("s1", update=true)\n\$/title = "Three"\n</a2ui>\n```\n'
+          'Done.';
+      final List<ResponsePart> expected = noProgParser.parseResponse(response);
+      for (final int size in [1, 2, 3, 5, 11, response.length]) {
+        final ResponseStream s = noProgParser.openStream();
+        final raw = <ResponsePart>[];
+        for (var i = 0; i < response.length; i += size) {
+          final int end = (i + size).clamp(0, response.length);
+          raw.addAll(s.feed(response.substring(i, end)));
+        }
+        raw.addAll(s.close());
+        final coalesced = <ResponsePart>[];
+        for (final part in raw) {
+          if (part is TextPart &&
+              coalesced.isNotEmpty &&
+              coalesced.last is TextPart) {
+            final prev = coalesced.removeLast() as TextPart;
+            coalesced.add(TextPart('${prev.text}${part.text}'));
+          } else {
+            coalesced.add(part);
+          }
+        }
+        expect(coalesced, hasLength(expected.length));
+        expect(
+          (coalesced.first as TextPart).text,
+          (expected.first as TextPart).text,
+        );
+        expect(
+          (coalesced.last as TextPart).text,
+          (expected.last as TextPart).text,
+        );
+      }
+
+      final ResponseStream attrStream = noProgParser.openStream();
+      expect(attrStream.feed('Before <a2ui x="1 < 2"'), [
+        isA<TextPart>().having((p) => p.text, 'text', 'Before'),
+      ]);
+      expect(
+        attrStream.feed('>\nsurface("s1")\nroot = Text("Hi")\n</a2ui>'),
+        hasLength(1),
+      );
+      expect(attrStream.close(), isEmpty);
+    });
+
+    test('re-emits earlier scope component when superseded and handles '
+        'triple-quote and scanner boundaries', () {
+      final state = RendererState([basic]);
+      final ResponseStream stream = parser.openStream(state: state);
+      expect(
+        stream.feed(
+          '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\n'
+          'hdr = Text("V1")\nbody = Text("Initial")\n'
+          'surface("s1", update=true)\nhdr = Text("Hel',
+        ),
+        hasLength(1),
+      );
+      final List<ResponsePart> second = stream.feed('lo", id="body")\n</a2ui>');
+      expect(second, hasLength(1));
+      expect(
+        ((second.single as A2uiPart).a2ui.single as UpdateComponentsMessage)
+            .components,
+        [
+          {'id': 'body', 'component': 'Text', 'text': 'Hello'},
+          {'id': 'hdr', 'component': 'Text', 'text': 'V1'},
+        ],
+      );
+      expect(
+        state.getSurface('s1')!.componentsModel.get('hdr')!.properties['text'],
+        'V1',
+      );
+      expect(
+        state.getSurface('s1')!.componentsModel.get('body')!.properties['text'],
+        'Hello',
+      );
+
+      final ResponseStream emptyTriple = parser.openStream();
+      final List<ResponsePart> healedEmpty = emptyTriple.feed(
+        '<a2ui>\nsurface("s1")\nroot = Text("""',
+      );
+      expect(healedEmpty, hasLength(1));
+      final ResponseStream rawTripleQuote = parser.openStream();
+      expect(
+        rawTripleQuote.feed('<a2ui>\nsurface("s1")\nroot = Text(r"""Hello "'),
+        isEmpty,
+      );
     });
   });
 
@@ -691,9 +1447,8 @@ surface("s1")
     });
 
     test('compiles and decompiles a block', () {
-      final List<AgentToRendererMessage> messages = ExpressCompiler([
-        basic,
-      ]).compile('root = Text("Hello")');
+      final List<AgentToRendererMessage> messages = ExpressCompiler([basic])
+          .compile('root = Text("Hello")');
       final String block = ExpressDecompiler([basic]).decompile(messages);
       expect(
         ExpressParser([basic]).compile(block).map((m) => m.toJson()),
@@ -876,9 +1631,8 @@ surface("s1")
 
     /// The action of the `root` Button [block] compiles to.
     Object? action(String block) {
-      final List<AgentToRendererMessage> messages = ExpressCompiler([
-        v1,
-      ]).compile('$block\nlabel = Text("Go")');
+      final List<AgentToRendererMessage> messages = ExpressCompiler([v1])
+          .compile('$block\nlabel = Text("Go")');
       final components =
           (messages.single.toJson()['createSurface']! as Map)['components']!
               as List;
@@ -1043,9 +1797,8 @@ surface("s1")
 
     /// The items of the `root` Links [block] compiles to.
     Object? items(String block) {
-      final List<AgentToRendererMessage> messages = ExpressCompiler([
-        links,
-      ]).compile(block);
+      final List<AgentToRendererMessage> messages = ExpressCompiler([links])
+          .compile(block);
       final components =
           (messages.single.toJson()['createSurface']! as Map)['components']!
               as List;
@@ -1092,9 +1845,8 @@ surface("s1")
 
     /// The `root` component [block] compiles to, against [catalog].
     Map<String, Object?> rootOf(CatalogApi catalog, String block) {
-      final List<AgentToRendererMessage> messages = ExpressCompiler([
-        catalog,
-      ]).compile(block);
+      final List<AgentToRendererMessage> messages = ExpressCompiler([catalog])
+          .compile(block);
       final components =
           (messages.single.toJson()['createSurface']! as Map)['components']!
               as List;
@@ -1306,5 +2058,538 @@ surface("s1")
         ],
       );
     });
+  });
+
+  group('cyclic schema traversal guards', () {
+    test('terminates on self-referential combinator definitions', () {
+      final CatalogApi cyclic = Catalog.fromJson({
+        'catalogId': 'https://example.com/cyclic.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'TreeWidget': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'TreeWidget'},
+              'node': {r'$ref': r'#/$defs/CycleNode'},
+            },
+            'required': ['component', 'node'],
+          },
+        },
+        r'$defs': {
+          'CycleNode': {
+            'oneOf': [
+              {r'$ref': r'#/$defs/CycleNode'},
+              {'type': 'string'},
+            ],
+          },
+        },
+      });
+      final String snippet = processor([cyclic]).promptSnippet;
+      expect(snippet, contains('• TreeWidget(node (static))'));
+    });
+
+    test('ignores non-list combinator values without throwing TypeError', () {
+      final CatalogApi malformed = Catalog.fromJson({
+        'catalogId': 'https://example.com/malformed.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'SafeWidget': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'SafeWidget'},
+              'badUnion': {'oneOf': 'not-a-list', 'anyOf': 42},
+            },
+            'required': ['component', 'badUnion'],
+          },
+        },
+      });
+      final String snippet = processor([malformed]).promptSnippet;
+      expect(snippet, contains('• SafeWidget(badUnion (static))'));
+    });
+
+    test('preserves domain maps, annotates flattened actions, and enforces '
+        'version-strict path keys', () {
+      final CatalogApi v1Cat = Catalog.fromJson({
+        'catalogId': 'https://example.com/domain_v1.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'DomainWidget': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'DomainWidget'},
+              'file': {
+                'type': 'object',
+                'properties': {
+                  'path': {'type': 'string', 'description': 'File path'},
+                },
+              },
+              'log': {
+                'type': 'object',
+                'properties': {
+                  'event': {'type': 'string', 'description': 'Event name'},
+                },
+                'required': ['event'],
+              },
+              'flatAction': {
+                'oneOf': [
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'event': {
+                        'type': 'object',
+                        'properties': {
+                          'name': {'type': 'string'},
+                        },
+                        'required': ['name'],
+                      },
+                    },
+                    'required': ['event'],
+                  },
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'functionCall': {
+                        'type': 'object',
+                        'properties': {
+                          '@call': {'type': 'string'},
+                          'args': {'type': 'object'},
+                        },
+                        'required': ['@call'],
+                      },
+                    },
+                    'required': ['functionCall'],
+                  },
+                ],
+              },
+              'barePath': {
+                'type': 'object',
+                'properties': {
+                  'path': {'type': 'string'},
+                },
+                'required': ['path'],
+              },
+              'atPath': {
+                'type': 'object',
+                'properties': {
+                  '@path': {'type': 'string'},
+                },
+                'required': ['@path'],
+              },
+            },
+            'required': ['component'],
+          },
+        },
+        'functions': {
+          'openUrl': {
+            'type': 'object',
+            'returnType': 'void',
+            'properties': {
+              '@call': {'const': 'openUrl'},
+              'args': {
+                'type': 'object',
+                'properties': {
+                  'url': {'type': 'string'},
+                },
+                'required': ['url'],
+              },
+            },
+            'required': ['@call', 'args'],
+          },
+        },
+      });
+      final String v1Snippet = processor([v1Cat]).promptSnippet;
+      expect(
+        v1Snippet,
+        contains(
+          '• DomainWidget(file? (static), log? (static), '
+          'flatAction? (action), barePath? (static), atPath?)',
+        ),
+      );
+      expect(v1Snippet, contains('* path - File path'));
+      expect(v1Snippet, contains('* event - Event name'));
+
+      final List<AgentToRendererMessage> compiled = ExpressCompiler([
+        v1Cat,
+      ]).compile('root = DomainWidget(flatAction=openUrl("https://a2ui.org"))');
+      final Map<String, Object?> rootComp = compiled
+          .whereType<CreateSurfaceMessage>()
+          .single
+          .components!
+          .single;
+      expect(rootComp['flatAction'], {
+        'functionCall': {
+          '@call': 'openUrl',
+          'args': {'url': 'https://a2ui.org'},
+        },
+      });
+
+      final CatalogApi v09Cat = Catalog.fromJson({
+        'catalogId': 'https://example.com/domain_v09.json',
+        'protocolVersion': '0.9',
+        'components': {
+          'V09Widget': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'V09Widget'},
+              'barePath': {
+                'type': 'object',
+                'properties': {
+                  'path': {'type': 'string'},
+                },
+                'required': ['path'],
+              },
+              'atPath': {
+                'type': 'object',
+                'properties': {
+                  '@path': {'type': 'string'},
+                },
+                'required': ['@path'],
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+      final String v09Snippet = processor([v09Cat]).promptSnippet;
+      expect(v09Snippet, contains('• V09Widget(barePath?, atPath? (static))'));
+    });
+
+    test('handles in-memory cyclic Map<Object?, Object?> schemas', () {
+      final cycleBranch = <Object?, Object?>{
+        'oneOf': <Object?>[
+          <Object?, Object?>{
+            'type': 'object',
+            'properties': <Object?, Object?>{
+              'label': <Object?, Object?>{'type': 'string'},
+            },
+          },
+        ],
+      };
+      final CatalogApi cyclicRaw = Catalog.fromJson({
+        'catalogId': 'https://example.com/cyclic_raw.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'RawCycleWidget': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'RawCycleWidget'},
+              'node': cycleBranch,
+            },
+            'required': ['component', 'node'],
+          },
+        },
+      });
+      (cycleBranch['oneOf']! as List<Object?>).insert(0, cycleBranch);
+      final String snippet = processor([cyclicRaw]).promptSnippet;
+      expect(snippet, contains('• RawCycleWidget(node (static))'));
+    });
+
+    test('deduplicates shared component property descriptions on BasicCatalog '
+        'and stops on single-component catalogs', () {
+      final String snippet = processor().promptSnippet;
+      expect(snippet, contains('## Common Component Properties'));
+      expect(
+        snippet.indexOf('## Common Component Properties'),
+        lessThan(snippet.indexOf('## Positional Component Signatures')),
+      );
+      final int weightDescCount = RegExp(
+        '  - weight: The relative weight of this component',
+      ).allMatches(snippet).length;
+      expect(weightDescCount, 1);
+      final int weightArgCount = RegExp(r'weight\? \(static\)')
+          .allMatches(snippet)
+          .length;
+      expect(weightArgCount, basic.components.length);
+
+      final CatalogApi singleComp = Catalog.fromJson({
+        'catalogId': 'test/single_comp',
+        'protocolVersion': '1.0',
+        'components': {
+          'Solo': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Solo'},
+              'weight': {'type': 'number', 'description': 'Solo weight.'},
+            },
+            'required': ['component'],
+          },
+        },
+      });
+      final String singleSnippet = processor([singleComp]).promptSnippet;
+      expect(singleSnippet, isNot(contains('Common Component Properties')));
+      expect(singleSnippet, contains('  - weight: Solo weight.'));
+    });
+
+    test(
+      'keeps sub-majority (2/4) properties inline and isolates multi-catalog '
+      'common properties under ### heading',
+      () {
+        final CatalogApi subMajority = Catalog.fromJson({
+          'catalogId': 'test/sub_majority',
+          'protocolVersion': '1.0',
+          'components': {
+            'CompA': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'CompA'},
+                'tag': {'type': 'string', 'description': 'Shared tag.'},
+              },
+              'required': ['component'],
+            },
+            'CompB': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'CompB'},
+                'tag': {'type': 'string', 'description': 'Shared tag.'},
+              },
+              'required': ['component'],
+            },
+            'CompC': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'CompC'},
+                'title': {'type': 'string'},
+              },
+              'required': ['component'],
+            },
+            'CompD': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'CompD'},
+                'label': {'type': 'string'},
+              },
+              'required': ['component'],
+            },
+          },
+        });
+        final String subSnippet = processor([subMajority]).promptSnippet;
+        expect(subSnippet, isNot(contains('Common Component Properties')));
+        expect(
+          RegExp(r'  - tag: Shared tag\.').allMatches(subSnippet).length,
+          2,
+        );
+
+        final CatalogApi sharedCat = Catalog.fromJson({
+          'catalogId': 'test/shared_props',
+          'protocolVersion': '1.0',
+          'components': {
+            'Box': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'Box'},
+                'zOrder': {'type': 'number', 'description': 'Stacking order.'},
+                'alpha': {'type': 'number', 'description': 'Opacity level.'},
+                'undocumented': {'type': 'string'},
+              },
+              'required': ['component'],
+            },
+            'Panel': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'Panel'},
+                'zOrder': {'type': 'number', 'description': 'Stacking order.'},
+                'alpha': {'type': 'number', 'description': 'Opacity level.'},
+                'undocumented': {'type': 'string'},
+              },
+              'required': ['component'],
+            },
+            'Sheet': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'Sheet'},
+                'zOrder': {
+                  'type': 'number',
+                  'description': 'Sheet-specific stacking order.',
+                },
+                'alpha': {'type': 'number', 'description': 'Opacity level.'},
+                'undocumented': {'type': 'string'},
+              },
+              'required': ['component'],
+            },
+          },
+        });
+        final CatalogApi plainCat = Catalog.fromJson({
+          'catalogId': 'test/plain_props',
+          'protocolVersion': '1.0',
+          'components': {
+            'Only': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'Only'},
+                'text': {'type': 'string', 'description': 'Text value.'},
+              },
+              'required': ['component'],
+            },
+          },
+        });
+        final String multiSnippet = processor([sharedCat, plainCat])
+            .promptSnippet;
+        final List<String> parts = multiSnippet.split(
+          '## Catalog `test/plain_props`',
+        );
+        expect(parts.length, 2);
+        final String sharedSection = parts[0];
+        final String plainSection = parts[1];
+        expect(
+          sharedSection,
+          contains(
+            '### Common Component Properties\n\n'
+            'Properties shared across components (listed in component '
+            'signatures below when supported; component-specific notes '
+            'override these):\n'
+            '  - alpha: Opacity level.\n'
+            '  - zOrder: Stacking order.',
+          ),
+        );
+        expect(sharedSection, isNot(contains('  - undocumented:')));
+        expect(
+          RegExp(r'  - alpha: Opacity level\.')
+              .allMatches(sharedSection)
+              .length,
+          1,
+        );
+        expect(
+          RegExp(r'  - zOrder: Stacking order\.')
+              .allMatches(sharedSection)
+              .length,
+          1,
+        );
+        expect(
+          sharedSection,
+          contains('  - zOrder: Sheet-specific stacking order.'),
+        );
+        expect(plainSection, isNot(contains('Common Component Properties')));
+        expect(plainSection, contains('  - text: Text value.'));
+      },
+    );
+
+    test('promotes 2/2 structured properties and skips promotion when another '
+        'component leaves the same property undocumented', () {
+      final CatalogApi twoComp = Catalog.fromJson({
+        'catalogId': 'test/two_comp',
+        'protocolVersion': '1.0',
+        'components': {
+          'CardA': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'CardA'},
+              'layout': {
+                'type': 'object',
+                'description': 'Layout config.',
+                'properties': {
+                  'gap': {'type': 'number', 'description': 'Spacing in px'},
+                },
+              },
+              'solo': {'type': 'string', 'description': 'Only on CardA.'},
+            },
+            'required': ['component'],
+          },
+          'CardB': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'CardB'},
+              'layout': {
+                'type': 'object',
+                'description': 'Layout config.',
+                'properties': {
+                  'gap': {'type': 'number', 'description': 'Spacing in px'},
+                },
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+      final String twoSnippet = processor([twoComp]).promptSnippet;
+      expect(
+        twoSnippet,
+        contains(
+          '## Common Component Properties\n\n'
+          'Properties shared across components (listed in component '
+          'signatures below when supported; component-specific notes '
+          'override these):\n'
+          '  - layout: Layout config.\n'
+          '    Map keys:\n'
+          '    * gap - Spacing in px',
+        ),
+      );
+      expect(
+        RegExp(r'  - layout: Layout config\.').allMatches(twoSnippet).length,
+        1,
+      );
+      expect(
+        twoSnippet,
+        contains(
+          '• CardA(layout? (static), solo? (static))\n'
+          '  - solo: Only on CardA.\n'
+          '• CardB(layout? (static))',
+        ),
+      );
+
+      final CatalogApi undocCat = Catalog.fromJson({
+        'catalogId': 'test/undoc_prop',
+        'protocolVersion': '1.0',
+        'components': {
+          'CompA': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'CompA'},
+              'size': {'type': 'number', 'description': 'Font size in px.'},
+            },
+            'required': ['component'],
+          },
+          'CompB': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'CompB'},
+              'size': {'type': 'number', 'description': 'Font size in px.'},
+            },
+            'required': ['component'],
+          },
+          'CompC': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'CompC'},
+              'size': {'type': 'string'},
+            },
+            'required': ['component'],
+          },
+        },
+      });
+      final String undocSnippet = processor([undocCat]).promptSnippet;
+      expect(undocSnippet, isNot(contains('Common Component Properties')));
+      expect(
+        RegExp(r'  - size: Font size in px\.').allMatches(undocSnippet).length,
+        2,
+      );
+    });
+  });
+
+  group('raw string boundary streaming', () {
+    test(
+      'keeps non-BMP identifier ending in R from turning following quote raw '
+      'across chunk boundaries',
+      () {
+        final parser = ExpressParser([v1Basic]);
+
+        for (final chunks in [
+          ['<a2ui>\n\u{1D400}R', '"escaped \\"</a2ui>\\""\n', '</a2ui>\nAfter'],
+          ['<a2ui>\n\u{1D400}', 'R"escaped \\"</a2ui>\\""\n', '</a2ui>\nAfter'],
+        ]) {
+          final ExpressContinuingResponseStream stream = parser
+              .openContinuingStream();
+          expect(stream.feed(chunks[0]), isEmpty);
+          expect(stream.isInBlock, isTrue);
+          expect(stream.feed(chunks[1]), isEmpty);
+          expect(stream.isInBlock, isTrue);
+          final List<StreamPart> endParts = stream.feed(chunks[2]);
+          expect(stream.isInBlock, isFalse);
+          expect(endParts, hasLength(2));
+          expect(endParts[0], isA<ErrorPart>());
+          expect((endParts[1] as TextPart).text, 'After');
+          expect(stream.close(), isEmpty);
+        }
+      },
+    );
   });
 }

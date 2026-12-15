@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
-import 'package:genui/genui.dart';
+import 'package:a2ui_core/a2ui_core.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'primitives.dart';
 import 'session.dart';
@@ -106,9 +106,8 @@ class _RestaurantScreenState extends State<RestaurantScreen> {
           const SizedBox(height: 16),
           Text(
             'Restaurant Finder',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
+            style: Theme.of(context).textTheme.headlineMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 32),
           Row(
@@ -163,11 +162,15 @@ class _RestaurantScreenState extends State<RestaurantScreen> {
                   controller: _scrollController,
                   padding: const EdgeInsets.all(12),
                   itemCount: surfaceIds.length,
-                  itemBuilder: (context, i) => Surface(
-                    surfaceContext: _session.surfaceHost.contextFor(
-                      surfaceIds[i],
-                    ),
-                  ),
+                  itemBuilder: (context, i) {
+                    final SurfaceModel<ComponentImplementation>? surface =
+                        _session.surfaceFor(surfaceIds[i]);
+                    if (surface == null) return const SizedBox.shrink();
+                    return A2uiSurface(
+                      key: ObjectKey(surface),
+                      surface: surface,
+                    );
+                  },
                 ),
         ),
       ],

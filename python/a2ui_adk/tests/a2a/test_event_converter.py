@@ -28,8 +28,11 @@ from a2ui.adk.a2a import A2uiEventConverter, A2uiPartConverter
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.direct_json import DirectJsonFormatFactory
+from a2ui.inference_formats.experimental.elemental import ElementalFormatFactory
 from a2ui.processor import A2uiRequestProcessor
 from a2ui.utils import RendererState
+
+from ..a2a_test_helpers import is_text_part, part_metadata, part_text
 
 
 def _context(invocation_id: str = "inv-1", session_id: str = "session-1") -> MagicMock:
@@ -58,14 +61,27 @@ def _convert(converter: A2uiEventConverter, invocation_context=None, event=None)
     return mock_base_converter.call_args[0][4]
 
 
+def _part_converter(
+    converter: A2uiEventConverter, invocation_context=None, event=None
+) -> A2uiPartConverter:
+    """Returns the A2uiPartConverter instance used by the event converter."""
+    fn = _convert(converter, invocation_context, event)
+    if hasattr(fn, "__self__") and isinstance(fn.__self__, A2uiPartConverter):
+        return fn.__self__
+    for cell in fn.__closure__ or ():
+        if isinstance(cell.cell_contents, A2uiPartConverter):
+            return cell.cell_contents
+    raise AssertionError(f"No A2uiPartConverter found in {fn}")
+
+
 def test_event_converter_uses_the_processor_and_its_bound_state():
     catalog = BasicCatalog(ProtocolVersion.V1_0)
     state = RendererState([catalog])
     processor = A2uiRequestProcessor([catalog], state=state)
 
-    part_converter = _convert(
+    part_converter = _part_converter(
         A2uiEventConverter(a2ui_processor=lambda ctx: processor)
-    ).__self__
+    )
 
     assert isinstance(part_converter, A2uiPartConverter)
     assert part_converter._processor is processor
@@ -94,7 +110,7 @@ def test_event_converter_reads_the_processor_from_a_store():
     store.set("session-1", processor)
     converter = A2uiEventConverter(a2ui_processor=store.get)
 
-    assert _convert(converter, _context()).__self__._processor is processor
+    assert _part_converter(converter, _context())._processor is processor
     effective = _convert(converter, _context(session_id="other"))
     assert effective is adk_part_converter.convert_genai_part_to_a2a_part
 
@@ -102,7 +118,7 @@ def test_event_converter_reads_the_processor_from_a_store():
 def test_event_converter_takes_one_processor_for_every_request():
     processor = A2uiRequestProcessor([BasicCatalog("1.0")])
 
-    part_converter = _convert(A2uiEventConverter(a2ui_processor=processor)).__self__
+    part_converter = _part_converter(A2uiEventConverter(a2ui_processor=processor))
 
     assert part_converter._processor is processor
 
@@ -146,16 +162,18 @@ def test_event_converter_does_not_warn_about_a_provider(caplog):
 def test_event_converter_passes_its_options_to_the_part_converter():
     processor = A2uiRequestProcessor([BasicCatalog("1.0")])
 
-    part_converter = _convert(
+    part_converter = _part_converter(
         A2uiEventConverter(
             bypass_tool_check=True,
             fallback_text="Sorry.",
             a2ui_processor=processor,
+            assume_unknown_surfaces=True,
         )
-    ).__self__
+    )
 
     assert part_converter._bypass_tool_check
     assert part_converter._fallback_text == "Sorry."
+    assert part_converter._assume_unknown_surfaces
 
 
 def test_event_converter_streams_partial_events_into_one_stream():
@@ -200,9 +218,7 @@ def test_event_converter_streams_partial_events_into_one_stream():
 
         # The final event closes the stream; its aggregated text is dropped.
         parts_final = convert(_event(partial=False), "aggregated ignored")
-        assert [p.root.text for p in parts_final if hasattr(p.root, "text")] == [
-            "<a2ui"
-        ]
+        assert [part_text(p) for p in parts_final if is_text_part(p)] == ["<a2ui"]
         assert converter._streams == {}
 
     # The stream checked and applied the messages to the processor's state.
@@ -258,7 +274,9 @@ def test_event_converter_converts_a_response_without_partial_events_whole():
 
 def test_event_converter_does_not_stream_a_format_that_cannot():
 
-    processor = A2uiRequestProcessor([BasicCatalog("0.9")])  # Express
+    processor = A2uiRequestProcessor(
+        [BasicCatalog("0.9")], format_factory=ElementalFormatFactory()
+    )
     invocation_context = _context()
     converter = A2uiEventConverter(a2ui_processor=processor)
 
@@ -271,6 +289,50 @@ def test_event_converter_does_not_stream_a_format_that_cannot():
 
     assert isinstance(effective.__self__, A2uiPartConverter)
     assert converter._streams == {}
+
+
+def test_event_converter_streams_partial_events_with_default_express_format():
+
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    state = RendererState([catalog])
+    processor = A2uiRequestProcessor([catalog], state=state)
+    invocation_context = _context()
+    converter = A2uiEventConverter(a2ui_processor=processor)
+
+    with patch(
+        "google.adk.a2a.converters.event_converter.convert_event_to_a2a_events"
+    ) as mock_base_converter:
+        mock_base_converter.return_value = []
+
+        def convert(event, text):
+            converted = []
+            mock_base_converter.side_effect = lambda *args: converted.extend(
+                args[4](genai_types.Part(text=text))
+            )
+            converter(event, invocation_context)
+            return converted
+
+        parts1 = convert(
+            _event(partial=True),
+            'Hello <a2ui>\nsurface("s1")\nroot = Card(hdr)\nhdr = Text("Head',
+        )
+        assert len(parts1) >= 2
+        assert ("inv-1", "agent") in converter._streams
+
+        parts2 = convert(
+            _event(partial=True),
+            'er", id="custom_hdr")\n</a2ui>',
+        )
+        assert len(parts2) == 1
+
+        parts_final = convert(_event(partial=False), "aggregated ignored")
+        assert parts_final == []
+        assert converter._streams == {}
+
+    surface = state.get_surface("s1")
+    assert surface is not None
+    assert surface.components_model.get("custom_hdr") is not None
+    assert surface.components_model.get("hdr") is None
 
 
 def test_event_converter_drops_the_rest_of_a_response_after_a_failed_chunk():
@@ -317,7 +379,7 @@ def test_event_converter_drops_the_rest_of_a_response_after_a_failed_chunk():
     assert failed == []
     # The rest of the response is not sent as text.
     assert later == []
-    assert [p.root.text for p in final] == ["Sorry."]
+    assert [part_text(p) for p in final] == ["Sorry."]
     assert converter._streams == {}
 
 
@@ -339,7 +401,7 @@ def test_event_converter_does_not_feed_thought_parts_into_stream():
         )
 
     assert len(thought_parts) == 1
-    assert thought_parts[0].root.metadata == {"adk_thought": True}
+    assert part_metadata(thought_parts[0]) == {"adk_thought": True}
     assert converter._streams == {}
 
 
@@ -369,7 +431,7 @@ def test_event_converter_closes_stream_when_final_event_has_no_text_part():
         )
         converter(_event(partial=False), invocation_context)
 
-    assert parts[0].root.text == " <a2ui"
+    assert part_text(parts[0]) == " <a2ui"
     assert converter._streams == {}
 
 
@@ -423,7 +485,7 @@ def test_event_converter_keeps_one_stream_per_branch_of_an_invocation():
         final_a = convert(_event(partial=False, branch="root.a"), "ignored")
 
     # Branch a's final event closes only its own stream.
-    assert [p.root.text for p in final_a] == [" <a2ui"]
+    assert [part_text(p) for p in final_a] == [" <a2ui"]
     assert set(converter._streams) == {("inv-1", "root.b")}
 
 
@@ -490,3 +552,119 @@ def test_event_converter_logs_a_failed_chunk_without_its_text(caplog):
 
     assert re.search(r"Failed to stream A2UI chunk: \w+$", caplog.text, re.M)
     assert secret not in caplog.text
+
+
+def test_event_converter_rejects_assume_unknown_surfaces_with_bound_state():
+    catalog = BasicCatalog("1.0")
+    processor = A2uiRequestProcessor([catalog], state=RendererState([catalog]))
+
+    with pytest.raises(ValueError, match="assume_unknown_surfaces"):
+        A2uiEventConverter(
+            a2ui_processor=processor,
+            assume_unknown_surfaces=True,
+        )
+
+    converter = A2uiEventConverter(
+        a2ui_processor=lambda ctx: processor,
+        assume_unknown_surfaces=True,
+    )
+    with pytest.raises(ValueError, match="assume_unknown_surfaces"):
+        _convert(converter)
+
+
+def test_event_converter_assume_unknown_surfaces_converts_incremental_updates():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    processor = A2uiRequestProcessor(
+        [catalog], format_factory=DirectJsonFormatFactory()
+    )
+    converter = A2uiEventConverter(
+        a2ui_processor=processor,
+        assume_unknown_surfaces=True,
+    )
+    incremental = [
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "existing",
+                "components": [
+                    {"id": "banner", "component": "Text", "text": "Updated"}
+                ],
+            },
+        },
+        {
+            "version": "v0.9",
+            "updateDataModel": {
+                "surfaceId": "existing",
+                "path": "/status",
+                "value": "sent",
+            },
+        },
+    ]
+    text = f"<a2ui-json>{json.dumps(incremental)}</a2ui-json>"
+
+    with patch(
+        "google.adk.a2a.converters.event_converter.convert_event_to_a2a_events"
+    ) as mock_base_converter:
+        mock_base_converter.return_value = []
+        converter(_event(partial=False), _context())
+        parts = mock_base_converter.call_args[0][4](genai_types.Part(text=text))
+
+    assert len(parts) == 2
+    assert converter._streams == {}
+
+
+def test_event_converter_assume_unknown_surfaces_streams_incremental_updates():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    processor = A2uiRequestProcessor(
+        [catalog], format_factory=DirectJsonFormatFactory()
+    )
+    converter = A2uiEventConverter(
+        a2ui_processor=processor,
+        assume_unknown_surfaces=True,
+    )
+
+    with patch(
+        "google.adk.a2a.converters.event_converter.convert_event_to_a2a_events"
+    ) as mock_base_converter:
+        mock_base_converter.return_value = []
+
+        def convert(event, text, invocation_id="inv-1"):
+            converted = []
+            mock_base_converter.side_effect = lambda *args: converted.extend(
+                args[4](genai_types.Part(text=text))
+            )
+            converter(event, _context(invocation_id=invocation_id))
+            return converted
+
+        parts1 = convert(
+            _event(partial=True),
+            '<a2ui-json>[{"version": "v0.9", "updateComponents":'
+            ' {"surfaceId": "existing", "components": [{"id": "banner",'
+            ' "component": "Text", "text": "Updated"}]}}',
+        )
+        parts2 = convert(
+            _event(partial=True),
+            ', {"version": "v0.9", "updateDataModel": {"surfaceId":'
+            ' "existing", "path": "/status", "value": "sent"}}]</a2ui-json>',
+        )
+        parts_final = convert(_event(partial=False), "aggregated ignored")
+
+        assert len(parts1) + len(parts2) + len(parts_final) == 2
+        assert converter._streams == {}
+
+        # Separate responses creating the same surfaceId do not collide.
+        create_payload = (
+            '<a2ui-json>[{"version": "v0.9", "createSurface":'
+            f' {{"surfaceId": "shared", "catalogId": "{catalog.catalog_id}"}}}},'
+            ' {"version": "v0.9", "updateComponents": {"surfaceId": "shared",'
+            ' "components": [{"id": "root", "component": "Text",'
+            ' "text": "Hi"}]}}]</a2ui-json>'
+        )
+        first_run = convert(_event(partial=True), create_payload, "inv-a")
+        convert(_event(partial=False), "ignored", "inv-a")
+        second_run = convert(_event(partial=True), create_payload, "inv-b")
+        convert(_event(partial=False), "ignored", "inv-b")
+
+        assert len(first_run) == 2
+        assert len(second_run) == 2
+        assert converter._streams == {}

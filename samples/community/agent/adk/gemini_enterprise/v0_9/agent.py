@@ -206,7 +206,12 @@ class A2uiDemoAgent:
             )
             if examples:
                 prompt_parts.append(f"### Examples:\n{examples}")
-            instruction = "\n\n".join(prompt_parts)
+            instruction_text = "\n\n".join(prompt_parts)
+            # ADK reads `{name}` session state templates out of a string
+            # instruction, and the A2UI prompt holds braces that are not state
+            # keys (`${expression}`, data bindings). A callable instruction is
+            # used as it is.
+            instruction = lambda _ctx: instruction_text
         else:
             instruction = get_text_prompt()
 
@@ -228,7 +233,7 @@ class A2uiDemoAgent:
         ui_version: str | None = None,
         use_streaming: bool = True,
     ) -> AsyncIterable[dict[str, Any]]:
-        session_state = {"base_url": self.base_url, "expression": "{expression}"}
+        session_state = {"base_url": self.base_url}
 
         # Always use UI version 0.9
         ui_version = A2UI_VERSION
@@ -297,6 +302,10 @@ class A2uiDemoAgent:
             `full_content_list` are passed in; streamed text is accumulated into
             `full_content_list` so the caller can validate/parse the full response.
             """
+            # In SSE mode, ADK sends a response's text in partial events, and
+            # then the whole text again in a final event. The final event is
+            # skipped, so each character is read once.
+            saw_partial = False
             async for event in runner.run_async(
                 user_id=self._user_id,
                 session_id=session.id,
@@ -309,6 +318,11 @@ class A2uiDemoAgent:
                 ),
                 new_message=current_message,
             ):
+                if event.partial:
+                    saw_partial = True
+                elif saw_partial:
+                    saw_partial = False
+                    continue
                 if event.content and event.content.parts:
                     for p in event.content.parts:
                         # Skip the model's "thought"/reasoning parts. Thinking

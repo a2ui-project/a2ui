@@ -13,9 +13,12 @@
 // limitations under the License.
 
 import A2UICore
+import Foundation
 import JSONSchema
 
-public final class NumericFunction: FunctionImplementation, Sendable {
+public final class NumericFunction: FunctionImplementation, StringNumericValueAcceptingFunction,
+  Sendable
+{
   public let api: FunctionAPI
   private let returnValidationResult: Bool
 
@@ -37,7 +40,8 @@ public final class NumericFunction: FunctionImplementation, Sendable {
             "anyOf": [
               { "required": ["min"] },
               { "required": ["max"] }
-            ]
+            ],
+            "additionalProperties": false
           }
           """
       )
@@ -45,12 +49,7 @@ public final class NumericFunction: FunctionImplementation, Sendable {
   }
 
   public func evaluate(arguments: [String: JSONValue], context: DataContext) throws -> JSONValue {
-    let numberValue: Double
-    if let val = arguments["value"]?.doubleValue {
-      numberValue = val
-    } else if let valStr = arguments["value"]?.stringValue, let parsed = Double(valStr) {
-      numberValue = parsed
-    } else {
+    guard let numberValue = arguments["value"]?.parsedFiniteNumber else {
       return returnValidationResult ? .object(["valid": .boolean(false)]) : .boolean(false)
     }
 

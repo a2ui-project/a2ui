@@ -20,6 +20,7 @@ import json
 from a2ui import constants
 from a2ui.core import A2uiCatalogError, CatalogApi
 from a2ui.core.common import to_protocol_version
+from a2ui.inference_formats._shared import release_line
 from a2ui.utils import (
     load_agent_to_renderer_schema,
     load_common_types_schema,
@@ -93,21 +94,24 @@ def protocol_schema_prompt(
 
 
 def catalog_schema_prompt(catalogs: Iterable[CatalogApi]) -> str:
-    """Returns a schema block with only the catalog schemas, one per catalog.
+    """Returns one schema block per catalog, holding only that catalog's schema.
 
-    The block holds no protocol schema; `protocol_schema_prompt` writes those.
+    The blocks hold no protocol schema; `protocol_schema_prompt` writes those.
 
     Args:
       catalogs: The catalogs to describe, which share a protocol version, in
-        the order the block lists them.
+        the order the blocks list them.
 
     Returns:
-      The schema block text.
+      The schema blocks, separated by a blank line.
 
     Raises:
       A2uiCatalogError: As `schema_to_prompt` raises it.
     """
-    return _schema_block(_catalog_schema_sections(_checked_catalogs(catalogs)))
+    return "\n\n".join(
+        _schema_block([section])
+        for section in _catalog_schema_sections(_checked_catalogs(catalogs))
+    )
 
 
 def _checked_catalogs(catalogs: Iterable[CatalogApi]) -> list[CatalogApi]:
@@ -115,11 +119,11 @@ def _checked_catalogs(catalogs: Iterable[CatalogApi]) -> list[CatalogApi]:
     catalogs = list(catalogs)
     if not catalogs:
         raise A2uiCatalogError("The schema prompt needs at least one catalog.")
-    versions = {to_protocol_version(c.protocol_version) for c in catalogs}
-    if len(versions) > 1:
+    if len({release_line(c.protocol_version) for c in catalogs}) > 1:
+        versions = {to_protocol_version(c.protocol_version).value for c in catalogs}
         raise A2uiCatalogError(
             "The schema prompt's catalogs target different protocol versions:"
-            f" {sorted(v.value for v in versions)}."
+            f" {sorted(versions)}."
         )
     return catalogs
 

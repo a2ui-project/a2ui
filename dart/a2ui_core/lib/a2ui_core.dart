@@ -20,14 +20,16 @@ library;
 
 // Basic catalog with evaluable functions.
 export 'src/basic_catalog/basic_catalog.dart';
-// Protocol models.
-export 'src/core/catalog.dart';
+// Protocol models. `SchemaOnlyFunction` stays package-internal until Dart
+// settles on one way to declare a function the renderer does not implement.
+export 'src/core/catalog.dart' hide SchemaOnlyFunction;
 export 'src/core/common.dart';
 export 'src/core/common_schemas.dart';
 export 'src/core/component_model.dart';
 // State management.
 export 'src/core/data_model.dart';
 export 'src/core/messages.dart';
+export 'src/core/metadata.dart' hide mergeActionMetadata, sameJsonValue;
 export 'src/core/renderer_capabilities.dart';
 export 'src/core/surface_group_model.dart';
 export 'src/core/surface_model.dart';
@@ -43,19 +45,51 @@ export 'src/primitives/protocol_version.dart';
 export 'src/primitives/reactivity.dart';
 export 'src/primitives/reference_schema.dart'
     show ComponentRefMap, ListRef, NestedRef, RefFields, RefKind, SingleRef;
+export 'src/primitives/regex_subset.dart'
+    show
+        AltRegexNode,
+        AnchorKind,
+        AnchorRegexNode,
+        CharSetRegexNode,
+        CodePointRange,
+        ConcatRegexNode,
+        EmptyRegexNode,
+        GroupRegexNode,
+        LookaheadRegexNode,
+        RegexAnalysisResult,
+        RegexNode,
+        RegexRejection,
+        RegexSyntaxError,
+        RepeatRegexNode,
+        analyzeRegex,
+        checkRegexSafety,
+        compileGuarded,
+        maxRegexPatternCodePoints,
+        maxRegexValueCodePoints,
+        parseRegexSubset;
 export 'src/primitives/semver.dart' hide releaseNumbers;
 export 'src/primitives/uax31.dart';
 export 'src/processing/adapters/v0_9_adapter.dart';
 export 'src/processing/adapters/v1_0_adapter.dart';
 export 'src/processing/adapters/version_adapter.dart';
 // Processing & expressions.
+export 'src/processing/message_error_mapper.dart';
 export 'src/processing/operations.dart';
 export 'src/processing/processor.dart';
 // Resolution & rendering support.
 export 'src/resolution/component_context.dart';
 export 'src/resolution/component_node.dart'
     hide MutableComponentNode, sameValue;
-export 'src/resolution/data_context.dart' hide createSurfaceDataContext;
+export 'src/resolution/data_context.dart'
+    hide
+        createSurfaceDataContext,
+        dataContextForAgentCall,
+        dataContextWithCallCatalog,
+        dataContextWithoutAgentCalls,
+        disposeSurfaceAgentCalls,
+        isInvalidFunctionCallError,
+        registerStringNumericArgs,
+        unwrapSignalError;
 export 'src/resolution/generic_binder.dart';
 export 'src/resolution/node_resolver.dart';
 export 'src/resolution/resolved_binding.dart';

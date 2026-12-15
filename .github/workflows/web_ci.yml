@@ -18,14 +18,17 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Catches breakage from outside the repository, such as a new dependency
-  # release or runner image, when no change touches the paths a job filters on.
+  # The nightly run and manual dispatches run every job regardless of the
+  # path filters below, so a filter that has drifted from what a job reads
+  # shows up within a day instead of on the next pull request that happens
+  # to touch a listed path.
   schedule:
-    - cron: "30 2 * * *" # daily at 02:30 UTC
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
-# A scheduled run has a group of its own, so that a push does not cancel it.
 concurrency:
+  # The event name keeps a scheduled run on `main` from cancelling, or being
+  # cancelled by, a push run on `main`.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref_name || github.ref }}
   cancel-in-progress: true
 
@@ -40,22 +43,26 @@ env:
 jobs:
   changes:
     runs-on: ubuntu-latest
-    # Outside push and pull_request events the filter would only diff the last
-    # commit, so a scheduled or manual run skips it, and every output falls
-    # back to 'true' to run every job. A filter output of 'false' is a
-    # non-empty string, so it does not fall back.
     outputs:
-      renderers: ${{ steps.filter.outputs.renderers || 'true' }}
-      tools: ${{ steps.filter.outputs.tools || 'true' }}
-      samples: ${{ steps.filter.outputs.samples || 'true' }}
-      scripts: ${{ steps.filter.outputs.scripts || 'true' }}
-      other: ${{ steps.filter.outputs.other || 'true' }}
+      # `steps.all` only runs for scheduled and manual runs; when it is
+      # skipped its output is empty and the filter result is used.
+      renderers: ${{ steps.all.outputs.yes || steps.filter.outputs.renderers }}
+      tools: ${{ steps.all.outputs.yes || steps.filter.outputs.tools }}
+      samples: ${{ steps.all.outputs.yes || steps.filter.outputs.samples }}
+      other: ${{ steps.all.outputs.yes || steps.filter.outputs.other }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Run everything on scheduled and manual runs
+        id: all
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: echo "yes=true" >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
         id: filter
+        # Scheduled and manual runs have no base to diff against (the action
+        # would fall back to the last commit alone), so they skip the filter
+        # and run every job instead.
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         with:
           # An empty token makes the action diff `pull_request.base.sha..HEAD`
@@ -89,12 +96,7 @@ jobs:
               - 'yarn.lock'
               - '.github/workflows/web_ci.yml'
               - '.github/actions/setup-node/**'
-            scripts:
-              - 'scripts/**'
-              - '.github/workflows/web_ci.yml'
-              - '.github/actions/setup-node/**'
             other:
-              - 'samples/personalized_learning/**'
               - 'specification/**'
               - 'catalogs/**'
               - 'typescript/**'
@@ -127,11 +129,64 @@ jobs:
       - name: Build Renderers
         run: eval "yarn workspaces foreach -A $RENDERERS_INC -p --topological-dev run build"
       - name: Test Renderers
-        run: eval "yarn workspaces foreach -A $RENDERERS_INC -p run test"
+        env:
+          A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
+        run: eval "yarn workspaces foreach -A $RENDERERS_INC -p --topological-dev run test"
+      - uses: ./.github/actions/setup-python
+      - name: Check web_core executed cases
+        run: |
+          uv run --project conformance python conformance/scripts/check_executed_cases.py --manifest-dir "${{ runner.temp }}/a2ui-manifest" --harness web_core --corpus core
+          uv run --project conformance python conformance/scripts/check_feature_coverage.py --manifest-dir "${{ runner.temp }}/a2ui-manifest" --harness web_core
+      - name: Check adapter executed cases
+        run: |
+          for h in lit react angular; do
+            uv run --project conformance python conformance/scripts/check_executed_cases.py \
+              --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+              --corpus adapter \
+              --harness "$h" \
+              --exclude adapter/markdown_subset.yaml="renderers render components, not raw markdown"
+            uv run --project conformance python conformance/scripts/check_executed_cases.py \
+              --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+              --corpus e2e \
+              --harness "$h"
+            uv run --project conformance python conformance/scripts/check_feature_coverage.py \
+              --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+              --harness "$h"
+          done
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --corpus adapter \
+            --harness web_core_universal \
+            --only core/accessibility.yaml
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --corpus adapter \
+            --harness markdown-it \
+            --only adapter/markdown_subset.yaml
+          uv run --project conformance python conformance/scripts/check_feature_coverage.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness markdown-it
+      - name: Check TS agent executed cases
+        run: |
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --corpus agent \
+            --harness ts-agent \
+            --exclude "agent/direct_json/scaling.yaml=performance: runs in ci-timing via test:timing" \
+            --exclude "agent/express/scaling.yaml=performance: runs in ci-timing via test:timing"
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --corpus e2e \
+            --harness ts-agent
+          uv run --project conformance python conformance/scripts/check_feature_coverage.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness ts-agent
+      - name: Test React 17 Compatibility
+        run: yarn workspace @a2ui/react run test:react17
       - name: Test React 18 Compatibility
         run: yarn workspace @a2ui/react run test:react18
       - name: Verify NPM Publish Script
-        run: node --test typescript/scripts/publish_npm.test.mjs typescript/scripts/upload_manifest.test.mjs
+        run: yarn --cwd typescript/scripts test
 
   # The timing cases of the conformance suites (`measure_growth` and
   # `measure_overhead`) time an operation on payloads of two sizes and compare
@@ -199,11 +254,13 @@ jobs:
       - name: Test Samples
         run: eval "yarn workspaces foreach -A $SAMPLES_INC -p run test"
 
-  # Repo automation under scripts/ (e.g. the triage bot) runs on plain Node with
-  # no workspace deps, so it only needs the built-in test runner.
+  # Repo automation under scripts/ runs on plain Node with no workspace deps,
+  # so it only needs the built-in test runner.
   ci-scripts:
-    needs: changes
-    if: ${{ needs.changes.outputs.scripts == 'true' }}
+    # Runs on every event: the tests under `scripts/` read files outside
+    # `scripts/` (for example `typescript/renderers/*/eslint.boundary.mjs`),
+    # so a path filter here would miss the changes they guard, and the job
+    # takes about a minute.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -211,6 +268,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-node
         with:
+          node-version: "24"
           install: "false"
       - name: Test Scripts
         run: node --test scripts/*.test.mjs
@@ -238,10 +296,10 @@ jobs:
           eval "yarn workspaces foreach -A $EXCLUDE -p run test"
 
   # Files an issue when the nightly run fails, or adds the run to the open
-  # issue. A manual run does not file one.
+  # issue. A manual run does not file one, and neither does a run in a fork.
   report-failure:
     needs: [ci-renderers, ci-timing, ci-tools, ci-samples, ci-scripts, ci-other]
-    if: failure() && github.event_name == 'schedule'
+    if: failure() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
     runs-on: ubuntu-latest
     permissions:
       # Lets create_issue.sh find the last passing run.
