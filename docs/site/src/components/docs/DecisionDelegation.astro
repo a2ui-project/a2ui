@@ -163,7 +163,7 @@ const mermaid = `flowchart LR
 .dd-frame :global(.dd-row[aria-pressed="true"].new){border-color:var(--dd-new);background:var(--dd-new-soft);color:var(--dd-on-new);border-width:2px}
 @container (max-width:560px){.dd-frame :global(.dd-board),.dd-frame :global(.dd-cap>div){grid-template-columns:minmax(0,1fr)}
 .dd-frame :global(.dd-cap h4){padding-top:0}
-.dd-frame :global(.dd-nav .dd-steps){flex-basis:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding:0 36px 4px 0;scroll-padding-inline-end:36px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
+.dd-frame :global(.dd-nav .dd-steps){flex-basis:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding:4px 36px 4px 4px;scroll-padding-inline:4px 36px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
 .dd-frame :global(.dd-steps button),.dd-frame :global(.dd-steps-l){flex:none}
 .dd-frame :global(.dd-steps button[data-s="6"]){white-space:normal;max-width:210px;text-align:left;line-height:1.35;border-radius:14px}
 .dd-frame :global(.dd-ctl){margin-left:0}}
@@ -209,7 +209,7 @@ const mermaid = `flowchart LR
       all: 'all 18 Basic catalog components, on every turn.',
       gate: 'the catalog only on turns that need a screen.',
       pruned: 'only the components this request needs: 4 of 18.',
-      block: 'the DecisionBlock rules, only on turns that need a screen. No catalog schema.'
+      block: 'the DecisionBlock rules on template turns (no catalog schema), or a pruned catalog with Express when no template fits.'
     };
 
     // Captions for one decision delegated on its own (index = decision).
@@ -240,7 +240,7 @@ const mermaid = `flowchart LR
     ];
     var ALL = {plain: 'DecisionCascadeRouter runs before the LLM. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs. On the other turns the LLM writes only what the screen should say, as a small JSON block with no components in it, and DecisionFormat picks the template, its optional components and the data binding.',
        a2ui: 'On a text-only turn no surface is created. Otherwise the LLM writes a <code>DecisionBlock</code>, or Express with a smaller catalog, and either one becomes the same A2UI messages. The renderer does not change.',
-       pkg: 'Call <code>DecisionCascadeRouter(templates=...)</code> before the LLM. On <code>CascadeTier.TEXT_ONLY</code> leave the <code>DecisionFormat</code> prompt out; on <code>PRUNED_CATALOG</code> or <code>FULL_CATALOG</code> give the LLM <code>RouteDecision.catalogs</code> with Express; use <code>DecisionFormat</code> on <code>TEMPLATE</code>. <code>DecisionFormat</code> with <code>BASIC_CATALOG_PRESET</code> takes one path per turn, reported in <code>SynthesisResult.tier</code>: <code>template</code> (this block, two decision calls), <code>direct_binding</code>, <code>cached</code> or a fallback.'};
+       pkg: 'Call <code>DecisionCascadeRouter(templates=BASIC_CATALOG_PRESET.templates)</code> before the LLM. On <code>CascadeTier.TEXT_ONLY</code> leave the <code>DecisionFormat</code> prompt out; on <code>PRUNED_CATALOG</code> or <code>FULL_CATALOG</code> give the LLM <code>RouteDecision.catalogs</code> with Express; use <code>DecisionFormat</code> on <code>TEMPLATE</code>. <code>DecisionFormat</code> with <code>BASIC_CATALOG_PRESET</code> takes one path per turn, reported in <code>SynthesisResult.tier</code>: <code>template</code> (this block, two decision calls), <code>direct_binding</code>, <code>cached</code> or a fallback.'};
     // What each row says while DecisionFormat is composed.
     var DFNOTE = {1: 'Asked by DecisionCascadeRouter before the LLM is called.',
                   2: 'Asked by DecisionCascadeRouter before the LLM is called. Used on turns it sends to Express; under DecisionFormat the template brings its components.',
@@ -305,10 +305,10 @@ const mermaid = `flowchart LR
         r.classList.toggle('back', !!b);
         r.classList.toggle('new', isNew);
         r.querySelector('.dd-who').textContent = b ? 'Back to LLM' : (m ? 'Delegated' : 'LLM');
-        r.querySelector('.dd-id').textContent = df && m ? DFWHO[i] : STEP[i].who;
+        r.querySelector('.dd-id').textContent = dfMode && m ? DFWHO[i] : STEP[i].who;
         if (b) note = 'Not sure this turn. Back to the LLM through Express.';
         else if (df) note = DFNOTE[i];
-        else if (isNew) note = 'Added in this step.';
+        else if (isNew && fromPreset) note = 'Added in this step.';
         r.querySelector('small').textContent = note;
       });
       q('[data-ref="hint"]').textContent = df ? DFHINT : HINT;
@@ -334,7 +334,9 @@ const mermaid = `flowchart LR
         // On a narrow screen the steps scroll sideways: keep the current one in view.
         if (s === cur) {
           var strip = b.parentNode, l = b.offsetLeft - strip.offsetLeft;
-          if (l < strip.scrollLeft || l + b.offsetWidth > strip.scrollLeft + strip.clientWidth - 36) strip.scrollLeft = l - 8;
+          if (l < strip.scrollLeft || l + b.offsetWidth > strip.scrollLeft + strip.clientWidth - 36) {
+            strip.scrollLeft = s === 0 && l + b.offsetWidth <= strip.clientWidth - 36 ? 0 : Math.max(0, l - 8);
+          }
         }
       });
       var ub = q('[data-ref="unsure"]');
