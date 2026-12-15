@@ -4,7 +4,7 @@ associated_module: a2ui_agent
 module_blueprint_commit: a641e84f2861d1ff068df7616e06d08bfd4d0a88
 implemented_features:
   agent_functions: 87b945802660c507bc84f7f47a25199b4939efbe
-  agent_renderer_app: 5f2245c530f72fbdd25002b0fe3f252595b1c4c3
+  agent_renderer_app: 4d31a5b452d1f1d32fc31306d9135e9acd96847f
   skill_generator: c177173ca12a9d4739e16e56d6eb87b1e0608d85
 local_development:
   test_command: 'yarn test'

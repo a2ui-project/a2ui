@@ -33,6 +33,13 @@ The generated response MUST follow these rules:
     This specific ordering allows the streaming parser to yield and render the UI incrementally as it arrives.
 ''';
 
+/// Workflow rule added for protocol v1.0 and later, whose validators require
+/// component IDs to be UAX #31 identifiers. Matches the other SDKs.
+const String _v1ComponentIdRule =
+    '- Component IDs MUST be identifiers made of letters, digits and '
+    'underscores, not starting with a digit (UAX #31): `price_label` or '
+    '`priceLabel` are valid, `price-label` and `1st_item` are NOT.';
+
 const String _schemaBlockStart = '---BEGIN A2UI JSON SCHEMA---';
 const String _schemaBlockEnd = '---END A2UI JSON SCHEMA---';
 const String _defsRefPrefix = r'#/$defs/';
@@ -96,7 +103,10 @@ class DirectJsonPromptGenerator extends PromptGenerator {
         '### Common Types Schema:\n${jsonEncode(commonTypesSchema)}',
       );
     }
-    return '$_defaultWorkflowRules\n\n${_schemaBlock(protocolSections)}';
+    final String rules = version.isAtLeast(A2uiProtocolVersion.v1_0)
+        ? '$_defaultWorkflowRules$_v1ComponentIdRule\n'
+        : _defaultWorkflowRules;
+    return '$rules\n\n${_schemaBlock(protocolSections)}';
   }
 
   /// The schema block of [catalog], or of each of [catalogs].

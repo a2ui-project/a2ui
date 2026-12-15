@@ -388,6 +388,7 @@ Update version files where the package keeps checked-in versions:
    raise the `a2ui_core` constraint if needed. For `a2ui_cli`, also update
    `_defaultPackageVersion` in `dart/a2ui_cli/lib/src/cli.dart` and the expected
    version in `dart/a2ui_cli/test/cli_test.dart` (see
+   [references/dart_pub_dev.md](references/dart_pub_dev.md) and
    [docs/contributing/release/release.md](../../../docs/contributing/release/release.md#pubdev-publishing-steps)).
 3. Python (`python`): versions come from git tags via `hatch-vcs`; do not edit
    version files by hand. Only widen dependency pins and `fallback-version` in

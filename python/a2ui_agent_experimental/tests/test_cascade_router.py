@@ -964,3 +964,54 @@ async def test_context_conversation_input_parts_and_custom_batch_formatter() -> 
 
     with pytest.raises(ValueError, match="missing required question IDs"):
         await custom_router.route("Hola", [_basic_v1()])
+
+
+def test_build_cascade_batch_and_prune_catalogs_from_answers_public_helpers() -> None:
+    from a2ui.experimental.decision import (
+        DecisionDistribution,
+        answer_from_distribution,
+    )
+    from a2ui.experimental.decision.cascade import (
+        build_cascade_batch,
+        prune_catalogs_from_answers,
+    )
+
+    basic = _basic_v1()
+    cfg = CascadeConfig()
+    batch = build_cascade_batch(
+        prompt="Show a simple text card",
+        catalogs=[basic],
+        graph=None,
+        templates=(),
+        config=cfg,
+        latency_budget_ms=None,
+        allow_sandbox_app=False,
+        include_tier=True,
+        include_prune=False,
+        context=None,
+        conversation=(),
+        input_parts=(),
+    )
+    qids = {q.id for q in batch.questions}
+    assert {"gate:needs_ui", "route:tier"} <= qids
+    assert prune_catalogs_from_answers([], []) is None
+    assert prune_catalogs_from_answers([basic], []) is None
+
+    answers = [
+        answer_from_distribution(
+            DecisionQuestion(
+                id=f"prune:0:{name}",
+                kind=QuestionKind.BOOLEAN,
+                prompt=f"Keep {name}?",
+            ),
+            DecisionDistribution(
+                {"yes": 0.9, "no": 0.1} if name == "Text" else {"yes": 0.05, "no": 0.95}
+            ),
+        )
+        for name in basic.components
+    ]
+    pruned = prune_catalogs_from_answers([basic], answers, cfg)
+    assert pruned is not None
+    assert len(pruned) == 1
+    assert "Text" in pruned[0].components
+    assert len(pruned[0].components) < len(basic.components)

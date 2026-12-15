@@ -76,7 +76,7 @@ The following CI workflows support publishing and post-release tagging:
 
 In this repo:
 
-- [pub_health.yml](../../../.github/workflows/pub_health.yml)
+- [pr_lint.yml](../../../.github/workflows/pr_lint.yml)
 - [tag_releases.yml](../../../.github/workflows/tag_releases.yml)
 - [release-cli-binaries.yml](../../../.github/workflows/release-cli-binaries.yml)
 
@@ -96,6 +96,14 @@ In https://github.com/organizations/a2ui-project/settings/actions:
 
 1. Find the section "General actions permissions"
 2. Either select "Allow all actions and reusable workflows" or choose "Allow enterprise, and select non-enterprise, actions and reusable workflows" and add these values (if they are already here, they will be de-dupped automatically):
+
+    In this repo (`a2ui`), the workflows use standard `actions/*` actions plus:
+
+    ```
+    dart-lang/setup-dart@*,
+    ```
+
+    For the sibling `flutter/genui` workflows (`pub_health.yaml`, `pub_post_summaries.yaml`), configure the `flutter` organization Actions allowlist with:
 
     ```
     peter-evans/create-or-update-comment@*,

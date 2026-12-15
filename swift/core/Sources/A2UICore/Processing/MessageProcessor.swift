@@ -289,9 +289,17 @@ public final class MessageProcessor: ObservableObject {
       if options.includeInlineCatalogs {
         if version.isAtLeastV10 {
           // The v1.0 `catalog_definition.json` rejects a function that requires user
-          // activation unless only the renderer may call it, so don't advertise one.
+          // activation unless only the renderer may call it, and enforces the root
+          // `metadata` envelope shape, so don't advertise an invalid inline catalog.
           for catalog in compatibleCatalogs {
             try catalog.validateFunctionCallerConstraints()
+            if let metadata = catalog.metadata {
+              do {
+                _ = try MetadataValidator.validate(metadata)
+              } catch let error as A2UIValidationError {
+                throw A2UICatalogError(error.message, details: error.details)
+              }
+            }
           }
         }
         let inlineCatalogs = compatibleCatalogs.map {
@@ -328,9 +336,16 @@ public final class MessageProcessor: ObservableObject {
       catalogDictionary["protocolVersion"] = .string(semver)
     }
     catalogDictionary["catalogId"] = .string(catalog.id)
-    // Only v1.0 `catalog_definition.json` defines `instructions`.
+    // Only v1.0 `catalog_definition.json` defines `instructions` and root `metadata`.
     if version.isAtLeastV10, let instructions = catalog.instructions {
       catalogDictionary["instructions"] = .string(instructions)
+    }
+    if version.isAtLeastV10, let metadata = catalog.metadata {
+      var orderedMetadata: OrderedDictionary<String, JSONValue> = [:]
+      for key in metadata.keys.sorted() {
+        orderedMetadata[key] = metadata[key]
+      }
+      catalogDictionary["metadata"] = .object(orderedMetadata)
     }
     if !componentsDictionary.isEmpty {
       catalogDictionary["components"] = .object(componentsDictionary)

@@ -120,6 +120,7 @@ export function assertKnownKeys(
 /** Error categories the suites name, mapped to the SDK's error classes. */
 const ERROR_BY_CATEGORY: Record<string, new (...args: never[]) => Error> = {
   CatalogError: A2uiCatalogError,
+  LookupError: RangeError,
   ParseError: ParseError,
   ValidationError: A2uiValidationError,
 };
@@ -140,6 +141,7 @@ export function categoryOf(error: unknown): string {
     return 'ValidationError';
   }
   if (error instanceof A2uiCatalogError) return 'CatalogError';
+  if (error instanceof RangeError) return 'LookupError';
   return (error as Error).constructor.name;
 }
 

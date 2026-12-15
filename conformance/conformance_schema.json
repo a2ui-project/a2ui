@@ -42,6 +42,7 @@
       {"$ref": "#/$defs/ProcessRendererMessageTest"},
       {"$ref": "#/$defs/CallRendererFunctionTest"},
       {"$ref": "#/$defs/ReadRendererCapabilitiesTest"},
+      {"$ref": "#/$defs/CatalogInspectorTest"},
       {"$ref": "#/$defs/MarkdownSubsetTest"},
       {"$ref": "#/$defs/E2eScenarioTest"}
     ]
@@ -367,6 +368,15 @@
           },
           "then": {
             "$ref": "#/$defs/ReadRendererCapabilitiesTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {"action": {"const": "catalog_inspector"}},
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CatalogInspectorTest"
           }
         }
       ],
@@ -3106,7 +3116,8 @@
                 "CompilationError",
                 "DataError",
                 "ExpressionError",
-                "StateError"
+                "StateError",
+                "LookupError"
               ]
             },
             "code": {
@@ -3345,6 +3356,16 @@
                   "additionalProperties": false
                 }
               },
+              "expect_touched": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Expected surface IDs touched by `RendererState.commit(payload)` in first-seen order."
+              },
+              "expect_surface_catalogs": {
+                "type": "object",
+                "additionalProperties": {"type": ["string", "null"]},
+                "description": "Expected snapshot of `RendererState.surfaceCatalogs` after this turn completes."
+              },
               "expectError": {"$ref": "#/$defs/ExpectError"},
               "expect_error": {"$ref": "#/$defs/ExpectError"}
             },
@@ -3354,11 +3375,18 @@
               },
               {
                 "oneOf": [
-                  {"required": ["expect_surfaces"]},
                   {"required": ["expectError"]},
-                  {"required": ["expect_error"]}
+                  {"required": ["expect_error"]},
+                  {
+                    "anyOf": [
+                      {"required": ["expect_surfaces"]},
+                      {"required": ["expect_touched"]},
+                      {"required": ["expect_surface_catalogs"]}
+                    ]
+                  }
                 ]
-              }
+              },
+              {"not": {"required": ["response", "expect_touched"]}}
             ],
             "additionalProperties": false
           }
@@ -3560,6 +3588,146 @@
         "expectError": {"$ref": "#/$defs/ExpectError"},
         "expect_error": {"$ref": "#/$defs/ExpectError"}
       },
+      "oneOf": [
+        {"required": ["expect"]},
+        {"required": ["expectError"]},
+        {"required": ["expect_error"]}
+      ],
+      "additionalProperties": false
+    },
+    "PropertyInfoExpect": {
+      "type": "object",
+      "description": "Expected `PropertyInfo` fields for a single component property.",
+      "properties": {
+        "name": {"type": "string"},
+        "required": {"type": "boolean"},
+        "kind": {
+          "type": "string",
+          "enum": [
+            "child",
+            "child_list",
+            "named_child_array",
+            "action",
+            "enum",
+            "data_value",
+            "literal",
+            "structured"
+          ]
+        },
+        "value_type": {
+          "type": ["string", "null"],
+          "enum": ["string", "number", "boolean", "array", "object", "any", null]
+        },
+        "is_integer": {"type": "boolean"},
+        "description": {"type": ["string", "null"]},
+        "enum_values": {
+          "type": ["array", "null"]
+        },
+        "child_id_key": {"type": ["string", "null"]},
+        "label_key": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "CatalogInspectorTest": {
+      "type": "object",
+      "description": "Exercises experimental `CatalogSchemaInspector`, `PropertyInfo`, and `resolveDefaultCatalogId`.",
+      "required": ["name", "action", "operation"],
+      "properties": {
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "features": {"$ref": "#/$defs/FeatureTags"},
+        "protocolVersion": {"$ref": "#/$defs/ProtocolVersion"},
+        "action": {"const": "catalog_inspector"},
+        "operation": {
+          "type": "string",
+          "enum": [
+            "inspect",
+            "for_catalogs",
+            "resolve_default_catalog_id",
+            "lookup_component",
+            "lookup_property"
+          ]
+        },
+        "catalog": {
+          "oneOf": [{"$ref": "#/$defs/AgentCatalogRef"}, {"$ref": "#/$defs/CatalogRegistration"}]
+        },
+        "catalogs": {
+          "type": "array",
+          "items": {
+            "oneOf": [{"$ref": "#/$defs/AgentCatalogRef"}, {"$ref": "#/$defs/CatalogRegistration"}]
+          }
+        },
+        "component": {"type": "string"},
+        "property": {"type": "string"},
+        "method": {
+          "type": "string",
+          "enum": [
+            "component_description",
+            "component_properties",
+            "component_required",
+            "component_property_infos",
+            "is_checkable",
+            "custom_envelope_properties",
+            "allowed_parents",
+            "allowed_children"
+          ]
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "catalog_id": {"type": "string"},
+            "protocol_version": {"$ref": "#/$defs/ProtocolVersion"},
+            "component_names": {"type": "array", "items": {"type": "string"}},
+            "catalog_ids": {"type": "array", "items": {"type": "string"}},
+            "default_catalog_id": {"type": ["string", "null"]},
+            "components": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "description": {"type": ["string", "null"]},
+                  "properties": {"type": "array", "items": {"type": "string"}},
+                  "required": {"type": "array", "items": {"type": "string"}},
+                  "is_checkable": {"type": "boolean"},
+                  "custom_envelope_properties": {"type": "array", "items": {"type": "string"}},
+                  "allowed_parents": {"type": "array", "items": {"type": "string"}},
+                  "allowed_children": {"type": "array", "items": {"type": "string"}},
+                  "property_infos": {
+                    "type": "object",
+                    "additionalProperties": {"$ref": "#/$defs/PropertyInfoExpect"}
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "expectError": {"$ref": "#/$defs/ExpectError"},
+        "expect_error": {"$ref": "#/$defs/ExpectError"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"operation": {"const": "inspect"}}},
+          "then": {"required": ["catalog"]}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "for_catalogs"}}},
+          "then": {"required": ["catalogs"]}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "resolve_default_catalog_id"}}},
+          "then": {"required": ["catalogs"]}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "lookup_component"}}},
+          "then": {"required": ["catalog", "method", "component"]}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "lookup_property"}}},
+          "then": {"required": ["catalog", "component", "property"]}
+        }
+      ],
       "oneOf": [
         {"required": ["expect"]},
         {"required": ["expectError"]},
