@@ -272,7 +272,7 @@ processor = A2uiRequestProcessor(catalogs=[inference_catalog])
 system_prompt = processor.prompt_snippet  # Append to your model's system instruction.
 ```
 
-`MacroExpander` runs alongside `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). Because `MacroExpander` tracks active surface catalogs across turns, create one `MacroExpander` per session (or pass `surface_catalogs` to `transform_to_transport`) in multi-session servers. `A2uiRequestProcessor` uses the Express inference format by default, and works with any format factory you pass via `format_factory`.
+`MacroExpander` runs alongside `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). Because `MacroExpander` tracks active surface catalogs and emitted component IDs across turns, create one `MacroExpander` per session in multi-session servers (passing `surface_catalogs` to `transform_to_transport` avoids instance state, but limits ID collision tracking to a single call). `A2uiRequestProcessor` uses the Express inference format by default, and works with any format factory you pass via `format_factory`.
 
 ### Step 4: Parse model output and expand macros
 

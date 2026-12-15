@@ -58,6 +58,133 @@ _DEFAULT_MACRO_CATALOG_ID = "https://a2ui.org/catalogs/macros"
 _MAX_TRACKED_SURFACES = 256
 
 
+class _SurfaceIdOwners:
+    """Per-surface component ID ownership map for one depth-0 expansion pass.
+
+    Maps each emitted component ID to its owning top-level macro instance ID,
+    or ``None`` when first emitted by a non-macro component.
+    """
+
+    def __init__(self, owners: dict[str, str | None] | None) -> None:
+        self._owners = owners
+
+    def reserved_for(
+        self, macro_id: Any, same_message_ids: AbstractSet[str]
+    ) -> set[str]:
+        reserved = set(same_message_ids)
+        if self._owners is not None:
+            if isinstance(macro_id, str):
+                reserved.update(
+                    cid for cid, owner in self._owners.items() if owner != macro_id
+                )
+            else:
+                reserved.update(self._owners)
+        if isinstance(macro_id, str):
+            reserved.discard(macro_id)
+        return reserved
+
+    def record_plain(self, comp: Any) -> None:
+        if self._owners is None or not isinstance(comp, dict):
+            return
+        comp_id = comp.get("id")
+        if isinstance(comp_id, str):
+            # Keep existing macro ownership so patching a macro's child does
+            # not make subsequent re-expansions of that macro fail.
+            self._owners.setdefault(comp_id, None)
+
+    def record_macro(
+        self,
+        macro_id: Any,
+        emitted: Sequence[dict[str, Any]],
+        reserved_siblings: AbstractSet[str] = frozenset(),
+    ) -> None:
+        if self._owners is None:
+            return
+        owner = macro_id if isinstance(macro_id, str) else None
+        emitted_ids: set[str] = set()
+        for comp in emitted:
+            if isinstance(comp, dict):
+                comp_id = comp.get("id")
+                if isinstance(comp_id, str):
+                    self._owners[comp_id] = owner
+                    emitted_ids.add(comp_id)
+        if owner is None:
+            return
+        # Release any ID previously owned by this macro that a same-message
+        # sibling claimed, so a later re-send does not reclaim the sibling's ID.
+        for sid in reserved_siblings:
+            if sid not in emitted_ids and self._owners.get(sid) == owner:
+                self._owners[sid] = None
+
+
+_NOOP_SURFACE_OWNERS = _SurfaceIdOwners(None)
+
+
+class _SurfaceIdTracker:
+    """Bounded copy-on-touch per-surface ownership table."""
+
+    def __init__(
+        self,
+        surfaces: OrderedDict[str, dict[str, str | None]] | None = None,
+        shared: set[str] | None = None,
+    ) -> None:
+        self._surfaces: OrderedDict[str, dict[str, str | None]] = (
+            surfaces if surfaces is not None else OrderedDict()
+        )
+        # Surface keys whose inner dict is aliased with a snapshot and must be
+        # copied before mutating.
+        self._shared: set[str] = shared if shared is not None else set()
+
+    def copy(self) -> _SurfaceIdTracker:
+        """Returns a copy-on-touch clone sharing untouched surface maps."""
+        keys = set(self._surfaces)
+        self._shared.update(keys)
+        return _SurfaceIdTracker(OrderedDict(self._surfaces), set(keys))
+
+    def for_call(
+        self, surface_catalogs: Mapping[str, str | None] | None
+    ) -> _SurfaceIdTracker:
+        """Returns a working tracker for one ``transform_to_transport`` call."""
+        if surface_catalogs is not None:
+            return _SurfaceIdTracker()
+        return self.copy()
+
+    def _evict_if_needed(self) -> None:
+        while len(self._surfaces) > _MAX_TRACKED_SURFACES:
+            evicted_sid, _ = self._surfaces.popitem(last=False)
+            self._shared.discard(evicted_sid)
+            logger.warning(
+                "Evicted oldest tracked surface IDs %r from MacroExpander (limit=%d)",
+                evicted_sid,
+                _MAX_TRACKED_SURFACES,
+            )
+
+    def reset_surface(self, surface_id: str) -> None:
+        self._surfaces[surface_id] = {}
+        self._shared.discard(surface_id)
+        self._surfaces.move_to_end(surface_id)
+        self._evict_if_needed()
+
+    def remove_surface(self, surface_id: str) -> None:
+        self._surfaces.pop(surface_id, None)
+        self._shared.discard(surface_id)
+
+    def owners_for(self, surface_id: Any) -> _SurfaceIdOwners:
+        if not isinstance(surface_id, str):
+            return _NOOP_SURFACE_OWNERS
+        owners = self._surfaces.get(surface_id)
+        if owners is None:
+            owners = {}
+            self._surfaces[surface_id] = owners
+        elif surface_id in self._shared:
+            owners = dict(owners)
+            self._surfaces[surface_id] = owners
+            self._shared.discard(surface_id)
+        self._surfaces.move_to_end(surface_id)
+        self._evict_if_needed()
+        return _SurfaceIdOwners(owners)
+
+
 def _instance_envelope_value(
     comp: Mapping[str, Any],
     name: str,
@@ -270,6 +397,7 @@ class MacroExpander:
             for catalog in base_catalogs:
                 self.register_catalog(catalog)
         self._surface_catalogs: OrderedDict[str, str | None] = OrderedDict()
+        self._surface_ids = _SurfaceIdTracker()
 
     @property
     def macro_catalog_id(self) -> str:
@@ -288,19 +416,22 @@ class MacroExpander:
 
     @contextmanager
     def transaction(self) -> Iterator[MacroExpander]:
-        """Runs a block against tracked surface catalogs, rolling back on error.
+        """Runs a block against tracked surface state, rolling back on error.
 
-        If the block exits normally, any surface-tracking updates applied by
-        ``transform_to_transport`` remain in effect. If an exception is raised
-        (for example, when ``RendererState.commit`` rejects the lowered batch),
-        tracked surface catalogs are restored to their pre-block state and the
-        exception propagates. Transactions nest safely.
+        If the block exits normally, any surface-tracking updates (surface
+        catalogs and emitted component IDs) applied by ``transform_to_transport``
+        remain in effect. If an exception is raised (for example, when
+        ``RendererState.commit`` rejects the lowered batch), tracked surface
+        state is restored to its pre-block state and the exception propagates.
+        Transactions nest safely.
         """
         snapshot = OrderedDict(self._surface_catalogs)
+        id_snapshot = self._surface_ids.copy()
         try:
             yield self
         except BaseException:
             self._surface_catalogs = snapshot
+            self._surface_ids = id_snapshot
             raise
 
     def _register_base_components(self, catalog: CatalogApi) -> None:
@@ -703,9 +834,11 @@ class MacroExpander:
             messages: Sequence of strongly-typed AgentToRendererMessage envelopes.
             surface_catalogs: Optional per-call mapping from ``surfaceId`` to its default
                 ``catalogId`` (or ``None`` for a v1.0 surface created with no default
-                catalog). When provided, surface lifecycle updates in ``messages`` apply
-                only to a local copy rather than mutating instance state, allowing a
-                single ``MacroExpander`` to be shared safely across sessions.
+                catalog). When provided, surface lifecycle and emitted component ID
+                updates apply only to a local working copy for that single call rather
+                than reading or mutating instance state, allowing a single
+                ``MacroExpander`` to be shared safely across sessions (with cross-message
+                ID collision protection confined to messages within that call).
 
         Returns:
             List containing the lowered messages with expanded primitive components.
@@ -718,6 +851,7 @@ class MacroExpander:
             if surface_catalogs is not None
             else OrderedDict(self._surface_catalogs)
         )
+        active_id_tracker = self._surface_ids.for_call(surface_catalogs)
 
         result: list[AgentToRendererMessage] = []
         for msg in messages:
@@ -746,6 +880,7 @@ class MacroExpander:
                 del_sid = msg_dict["deleteSurface"].get("surfaceId")
                 if isinstance(del_sid, str):
                     active_surfaces.pop(del_sid, None)
+                    active_id_tracker.remove_surface(del_sid)
 
             for body_key in (
                 "surfaceUpdate",
@@ -773,12 +908,14 @@ class MacroExpander:
                         active_surfaces.move_to_end(surface_id)
                         if len(active_surfaces) > _MAX_TRACKED_SURFACES:
                             evicted_sid, _ = active_surfaces.popitem(last=False)
+                            active_id_tracker.remove_surface(evicted_sid)
                             logger.warning(
                                 "Evicted oldest tracked surface %r from MacroExpander"
                                 " (limit=%d)",
                                 evicted_sid,
                                 _MAX_TRACKED_SURFACES,
                             )
+                        active_id_tracker.reset_surface(surface_id)
 
                     if isinstance(surface_id, str) and surface_id in active_surfaces:
                         surface_known = True
@@ -804,6 +941,7 @@ class MacroExpander:
                             transport_surface_catalog_id=transport_surface_catalog_id,
                             surface_known=surface_known,
                             protocol_version=protocol_version,
+                            surface_owners=active_id_tracker.owners_for(surface_id),
                         )
                         body_modified = True
                     if body_modified:
@@ -814,6 +952,7 @@ class MacroExpander:
 
         if surface_catalogs is None:
             self._surface_catalogs = active_surfaces
+            self._surface_ids = active_id_tracker
 
         return result
 
@@ -1068,6 +1207,7 @@ class MacroExpander:
         active_macros: frozenset[str] = frozenset(),
         enclosing_catalog_id: str | None = None,
         reserved_ids: AbstractSet[str] | None = None,
+        surface_owners: _SurfaceIdOwners = _NOOP_SURFACE_OWNERS,
     ) -> list[dict[str, Any]]:
         """Expands macro components in a flat component list."""
         if depth > max_depth:
@@ -1084,6 +1224,7 @@ class MacroExpander:
         expanded: list[dict[str, Any]] = []
         for comp in components:
             if not isinstance(comp, dict) or not isinstance(comp.get("component"), str):
+                surface_owners.record_plain(comp)
                 expanded.append(comp)
                 continue
 
@@ -1102,12 +1243,11 @@ class MacroExpander:
                 enclosing_catalog_id=enclosing_catalog_id,
             )
             if meta is None:
+                surface_owners.record_plain(comp)
                 expanded.append(comp)
                 continue
 
-            sibling_ids = (
-                known_ids - {c_id} if isinstance(c_id, str) else set(known_ids)
-            )
+            sibling_ids = surface_owners.reserved_for(c_id, known_ids)
             expanded_sub = self._expand_single_macro(
                 comp,
                 meta,
@@ -1125,6 +1265,7 @@ class MacroExpander:
                 active_macros=active_macros,
                 reserved_ids=sibling_ids,
             )
+            surface_owners.record_macro(c_id, expanded_sub, sibling_ids)
             for emitted in expanded_sub:
                 if isinstance(emitted, dict) and isinstance(emitted.get("id"), str):
                     known_ids.add(emitted["id"])
