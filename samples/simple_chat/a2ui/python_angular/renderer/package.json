@@ -6,7 +6,7 @@
   "scripts": {
     "start": "yarn workspace @a2ui-samples/simple-chat-angular serve:renderer",
     "build": "yarn workspace @a2ui-samples/simple-chat-angular build",
-    "test": "yarn workspace @a2ui-samples/simple-chat-angular ng test renderer --watch=false --browsers=ChromeHeadless",
+    "test": "yarn workspace @a2ui-samples/simple-chat-angular test:renderer",
     "lint": "yarn workspace @a2ui-samples/simple-chat-angular eslint renderer",
     "lint:fix": "yarn workspace @a2ui-samples/simple-chat-angular eslint renderer --fix",
     "format": "yarn workspace @a2ui-samples/simple-chat-angular prettier --write renderer",

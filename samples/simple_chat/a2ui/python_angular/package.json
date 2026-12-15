@@ -9,6 +9,9 @@
     "serve:text-only-client": "wireit",
     "build": "wireit",
     "test": "wireit",
+    "test:shared": "wireit",
+    "test:renderer": "wireit",
+    "test:text-only-client": "wireit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -49,20 +52,52 @@
       ]
     },
     "test": {
-      "command": "ng test --watch=false --browsers=ChromeHeadless",
+      "dependencies": [
+        "test:shared",
+        "test:renderer",
+        "test:text-only-client"
+      ]
+    },
+    "test:shared": {
+      "command": "ng test shared --watch=false --browsers=ChromeHeadless",
+      "dependencies": [
+        "../../../../typescript/renderers/angular:build"
+      ],
+      "files": [
+        "shared/src/**/*",
+        "angular.json",
+        "tsconfig.json",
+        "*/tsconfig.*.json",
+        "*/*/tsconfig.*.json"
+      ]
+    },
+    "test:renderer": {
+      "command": "ng test renderer --watch=false --browsers=ChromeHeadless",
+      "dependencies": [
+        "../../../../typescript/renderers/angular:build"
+      ],
+      "files": [
+        "shared/src/**/*",
+        "renderer/src/**/*",
+        "angular.json",
+        "tsconfig.json",
+        "*/tsconfig.*.json",
+        "*/*/tsconfig.*.json"
+      ]
+    },
+    "test:text-only-client": {
+      "command": "ng test text-only-client --watch=false --browsers=ChromeHeadless",
       "dependencies": [
         "../../../../typescript/renderers/angular:build"
       ],
       "files": [
         "shared/src/**/*",
         "text_only/client/src/**/*",
-        "renderer/src/**/*",
         "angular.json",
         "tsconfig.json",
         "*/tsconfig.*.json",
         "*/*/tsconfig.*.json"
-      ],
-      "output": []
+      ]
     }
   },
   "dependencies": {
