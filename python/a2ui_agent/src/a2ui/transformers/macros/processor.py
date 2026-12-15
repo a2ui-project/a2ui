@@ -17,9 +17,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence as AbcSequence, Set as AbstractSet
+from enum import Enum
 import types
 from typing import (
     Any,
+    Literal,
     Sequence,
     Union,
     get_args,
@@ -241,6 +243,151 @@ def _structured_model_branches(t: Any) -> list[type[BaseModel]]:
     return []
 
 
+def _enum_branches(t: Any) -> list[type[Enum]]:
+    """Returns ``Enum`` subclasses present directly or inside a union annotation."""
+    t = _unwrap_annotated(t)
+    origin = get_origin(t)
+    if origin in (Union, types.UnionType):
+        out: list[type[Enum]] = []
+        for branch in get_args(t):
+            if branch is not type(None):
+                out.extend(_enum_branches(branch))
+        return out
+    if isinstance(t, type) and issubclass(t, Enum):
+        return [t]
+    return []
+
+
+def _literal_enum_members(t: Any) -> list[Enum]:
+    """Returns ``Enum`` members listed in ``Literal[...]`` directly or inside a union."""
+    t = _unwrap_annotated(t)
+    origin = get_origin(t)
+    if origin in (Union, types.UnionType):
+        out: list[Enum] = []
+        for branch in get_args(t):
+            if branch is not type(None):
+                out.extend(_literal_enum_members(branch))
+        return out
+    if origin is Literal:
+        return [v for v in get_args(t) if isinstance(v, Enum)]
+    return []
+
+
+def _has_literal_branch(t: Any) -> bool:
+    """Returns True if ``t`` is a ``Literal[...]`` or a union containing one."""
+    t = _unwrap_annotated(t)
+    origin = get_origin(t)
+    if origin in (Union, types.UnionType):
+        return any(
+            _has_literal_branch(branch)
+            for branch in get_args(t)
+            if branch is not type(None)
+        )
+    return origin is Literal
+
+
+def _accepts_raw_str(t: Any) -> bool:
+    """Returns True if ``t`` accepts a raw string directly (so a string is not a child ID)."""
+    t = _unwrap_annotated(t)
+    if t in (str, Any, object):
+        return True
+    if _is_type_from(t, _ACTION_TYPES):
+        return True
+    origin = get_origin(t)
+    if origin in (Union, types.UnionType):
+        return any(_accepts_raw_str(b) for b in get_args(t) if b is not type(None))
+    if origin is Literal:
+        return any(
+            isinstance(v.value if isinstance(v, Enum) else v, str) for v in get_args(t)
+        )
+    if isinstance(t, type) and issubclass(t, Enum):
+        return any(isinstance(e.value, str) for e in t)
+    return False
+
+
+def _should_coerce_str_to_component_ref(t: Any) -> bool:
+    """Returns True if a string wire argument should be coerced into ``ComponentRef``."""
+    t = _unwrap_annotated(t)
+    if _is_single_child_slot_type(t):
+        return True
+    origin = get_origin(t)
+    if origin in (Union, types.UnionType):
+        non_none = [_unwrap_annotated(a) for a in get_args(t) if a is not type(None)]
+        return any(_is_single_child_slot_type(b) for b in non_none) and not any(
+            _accepts_raw_str(b) for b in non_none
+        )
+    return False
+
+
+def _union_permits_raw_value(t: Any, value: Any) -> bool:
+    """Returns True if a non-Enum branch in ``t`` directly accepts ``value``."""
+    t = _unwrap_annotated(t)
+    if t is Any or t is object:
+        return True
+    origin = get_origin(t)
+    if origin in (Union, types.UnionType):
+        return any(
+            _union_permits_raw_value(b, value)
+            for b in get_args(t)
+            if b is not type(None)
+        )
+    if origin is Literal:
+        for lit in get_args(t):
+            # Enum members are coerced to the member, never passed through raw.
+            if isinstance(lit, Enum):
+                continue
+            if (type(lit) is bool) != (type(value) is bool):
+                continue
+            if lit == value:
+                return True
+        return False
+    if isinstance(t, type) and issubclass(t, Enum):
+        return False
+    if t is builder_v1_0.Extensions:
+        return isinstance(value, Mapping)
+    if origin in (dict, Mapping) or (
+        isinstance(origin, type) and issubclass(origin, Mapping)
+    ):
+        return isinstance(value, Mapping)
+    if origin in (list, Sequence, AbcSequence, tuple, set) or (
+        isinstance(origin, type) and issubclass(origin, (list, tuple, set, AbcSequence))
+    ):
+        return isinstance(value, (list, tuple, set))
+    if isinstance(value, bool):
+        return t is bool
+    if isinstance(value, int):
+        return t in (int, float)
+    if isinstance(value, float):
+        return t is float
+    if isinstance(value, str):
+        return t is str
+    if isinstance(t, type):
+        return isinstance(value, t)
+    return False
+
+
+def _coerce_enum_value(
+    p_val: Any,
+    enum_branches: AbcSequence[type[Enum]],
+) -> tuple[bool, Enum | None]:
+    """Attempts to coerce ``p_val`` to one of ``enum_branches``, rejecting bool-as-int."""
+    if isinstance(p_val, Enum):
+        # A member of another Enum may compare equal by value (IntEnum, StrEnum)
+        # but is a different value; never convert it.
+        if isinstance(p_val, tuple(enum_branches)):
+            return True, p_val
+        return False, None
+    for enum_cls in enum_branches:
+        for member in enum_cls:
+            if type(member.value) is bool and not isinstance(p_val, bool):
+                continue
+            if isinstance(p_val, bool) and type(member.value) is not bool:
+                continue
+            if member.value == p_val:
+                return True, member
+    return False, None
+
+
 def _union_permits_arbitrary_dict(t: Any) -> bool:
     """Returns True if ``t`` or any of its union branches admits a ``dict`` / ``Mapping`` / ``Extensions``."""
     t = _unwrap_annotated(t)
@@ -320,7 +467,7 @@ def _coerce_value(
     expected_dcl_keys = {"path", "componentId"} if use_v1_0 else {"path", "template"}
 
     # 1. Coerce single child slot from string ID to ComponentRef
-    if isinstance(p_val, str) and _is_single_child_slot_type(raw_t):
+    if isinstance(p_val, str) and _should_coerce_str_to_component_ref(raw_t):
         return ComponentRef(id=p_val)
 
     # 2. Coerce child slot list from sequence of IDs to ComponentRefs
@@ -431,7 +578,7 @@ def _coerce_value(
     if isinstance(p_val, dict):
         model_branches = _structured_model_branches(raw_t)
         if model_branches and not isinstance(p_val, tuple(model_branches)):
-            last_err: ValidationError | TypeError | None = None
+            last_err: ValidationError | TypeError | ValueError | None = None
             for branch_cls in model_branches:
                 try:
                     return _coerce_base_model(
@@ -441,7 +588,7 @@ def _coerce_value(
                         param_name=param_name,
                         macro_name=macro_name,
                     )
-                except (ValidationError, TypeError) as err:
+                except (ValidationError, TypeError, ValueError) as err:
                     last_err = err
             if last_err is not None and not _union_permits_arbitrary_dict(raw_t):
                 raise last_err
@@ -480,6 +627,32 @@ def _coerce_value(
         raise TypeError(
             f"Parameter '{param_name}' of macro '{macro_name}' expects {t}, got dict."
         )
+
+    # 12. Coerce Enum parameters (and Literal[EnumMember, ...]) from raw wire
+    # values back into Enum members, and validate plain Literal[...] values
+    if p_val is not None:
+        enum_branches = _enum_branches(raw_t)
+        literal_members = _literal_enum_members(raw_t)
+        has_literal = bool(literal_members) or _has_literal_branch(raw_t)
+        if enum_branches or has_literal:
+            matched, enum_val = _coerce_enum_value(p_val, enum_branches)
+            if matched:
+                return enum_val
+            for member in literal_members:
+                if p_val is member:
+                    return member
+                if isinstance(p_val, Enum):
+                    continue
+                if (type(member.value) is bool) != (type(p_val) is bool):
+                    continue
+                if member.value == p_val:
+                    return member
+            if not _union_permits_raw_value(raw_t, p_val):
+                kind = "enum" if (enum_branches or literal_members) else "literal"
+                raise ValueError(
+                    f"Parameter '{param_name}' of macro '{macro_name}' received"
+                    f" invalid {kind} value {p_val!r}."
+                )
 
     return p_val
 
@@ -541,7 +714,7 @@ class _MacroProcessor:
         """Returns the registered macro metadata for ``macro_name``, or None."""
         return self._macros.get(macro_name)
 
-    def expand(
+    def _expand_with_family(
         self,
         macro_name: str,
         args: dict[str, Any],
@@ -549,20 +722,8 @@ class _MacroProcessor:
         *,
         protocol_version: str | None = None,
         reserved_ids: AbstractSet[str] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Executes a macro by name with provided arguments and returns flat component dicts.
-
-        Args:
-            macro_name: The registered macro function name.
-            args: Keyword arguments for the macro invocation.
-            instance_id: The ID assigned to this macro component instance (becomes root component ID).
-            protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
-            reserved_ids: Optional set of sibling component IDs that auto-allocated
-                descendant IDs must avoid.
-
-        Returns:
-            List of standard A2UI component dictionaries ready for updateComponents.
-        """
+    ) -> tuple[list[dict[str, Any]], MacroVersionFamily | None]:
+        """Executes a macro and returns both flattened components and the resolved version family."""
         root_id = instance_id
         meta = self._macros.get(macro_name)
         if meta is None:
@@ -623,6 +784,12 @@ class _MacroProcessor:
                 f" {type(result).__name__}."
             )
 
+        if isinstance(root_node, ComponentRef):
+            raise TypeError(
+                f"Macro '{macro_name}' cannot return a bare ComponentRef as its"
+                " root component."
+            )
+
         node_versions: set[MacroVersionFamily] = set()
         _collect_node_versions(root_node, node_versions, set())
         if len(node_versions) > 1:
@@ -656,7 +823,38 @@ class _MacroProcessor:
                         f"Macro '{macro_name}' emitted reserved component name"
                         " 'Surface'."
                     )
-        return flattened
+        resolved_family = effective_family or next(iter(node_versions), None)
+        return flattened, resolved_family
+
+    def expand(
+        self,
+        macro_name: str,
+        args: dict[str, Any],
+        instance_id: str | None = None,
+        *,
+        protocol_version: str | None = None,
+        reserved_ids: AbstractSet[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Executes a macro by name with provided arguments and returns flat component dicts.
+
+        Args:
+            macro_name: The registered macro function name.
+            args: Keyword arguments for the macro invocation.
+            instance_id: The ID assigned to this macro component instance (becomes root component ID).
+            protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
+            reserved_ids: Optional set of sibling component IDs that auto-allocated
+                descendant IDs must avoid.
+
+        Returns:
+            List of standard A2UI component dictionaries ready for updateComponents.
+        """
+        return self._expand_with_family(
+            macro_name,
+            args,
+            instance_id=instance_id,
+            protocol_version=protocol_version,
+            reserved_ids=reserved_ids,
+        )[0]
 
 
 __all__: list[str] = []

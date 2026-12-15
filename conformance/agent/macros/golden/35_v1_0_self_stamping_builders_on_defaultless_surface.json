@@ -14,7 +14,7 @@
           "component": "Text",
           "id": "root__text_1",
           "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-          "text": "Auto stamped",
+          "text": "Self stamped",
           "variant": "body"
         },
         {

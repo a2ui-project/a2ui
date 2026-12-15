@@ -14,11 +14,7 @@
         {
           "component": "Row",
           "id": "root",
-          "children": [
-            "ann_badge",
-            "decl_a11y",
-            "weighted_card"
-          ]
+          "children": ["ann_badge", "decl_a11y", "weighted_card"]
         },
         {
           "component": "Text",
@@ -38,10 +34,7 @@
           "component": "Row",
           "id": "ann_badge__row_1",
           "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-          "children": [
-            "ann_badge__text_1",
-            "ann_badge__text_2"
-          ]
+          "children": ["ann_badge__text_1", "ann_badge__text_2"]
         },
         {
           "component": "Card",

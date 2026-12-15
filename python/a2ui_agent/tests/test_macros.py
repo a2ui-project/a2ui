@@ -20,7 +20,7 @@ scoping, and error semantics are covered by ``conformance/agent/macros/macros.ya
 
 from collections.abc import Mapping
 import copy
-from enum import Enum
+from enum import Enum, IntEnum
 import logging
 from typing import Annotated, Any, Literal, Optional, Sequence
 
@@ -46,15 +46,26 @@ from a2ui.core import (
     CatalogApi,
     MessageProcessor,
     MessageProcessorOptions,
+    PayloadValidator,
     STRICT_VALIDATION,
 )
 from a2ui.core.basic_catalog import BasicCatalog
-from a2ui.core.schema.v0_9 import UpdateComponents, UpdateComponentsMessage
+from a2ui.core.schema import v0_8 as schema_v0_8
+from a2ui.core.schema.v0_9 import (
+    CreateSurface,
+    CreateSurfaceMessage,
+    UpdateComponents,
+    UpdateComponentsMessage,
+)
 from a2ui.core.schema.v1_0 import (
+    AgentFunctionResponse as AgentFunctionResponseV10,
+    AgentFunctionResponseMessage as AgentFunctionResponseMessageV10,
     CreateSurface as CreateSurfaceV10,
     CreateSurfaceMessage as CreateSurfaceMessageV10,
     UpdateComponents as UpdateComponentsV10,
     UpdateComponentsMessage as UpdateComponentsMessageV10,
+    UpdateDataModel as UpdateDataModelV10,
+    UpdateDataModelMessage as UpdateDataModelMessageV10,
 )
 from a2ui.inference_formats.express import ExpressFormat
 from a2ui.parser import to_message_dicts
@@ -423,8 +434,14 @@ def test_envelope_inputs_not_mutated_and_failure_logs_error(caplog):
             components=[{"component": "FailingMacro", "id": "fail_1", "bad_arg": "x"}],
         ),
     )
+    # Default on_error="raise" surfaces expansion failures
+    with pytest.raises(A2uiValidationError, match="Something exploded"):
+        MacroExpander([FailingMacro]).transform_to_transport([fail_msg])
+
     with caplog.at_level(logging.ERROR):
-        result = MacroExpander([FailingMacro]).transform_to_transport([fail_msg])
+        result = MacroExpander(
+            [FailingMacro], on_error="passthrough"
+        ).transform_to_transport([fail_msg])
     assert result[0].update_components.components[0]["component"] == "FailingMacro"
     assert any(
         "Failed to expand macro 'FailingMacro'" in rec.message for rec in caplog.records
@@ -559,21 +576,17 @@ def test_v10_macro_catalog_id_dual_read_and_primitive_stamping():
     expander = MacroExpander(
         [BrandBadge],
         catalog_id=brand_cid,
-        base_catalogs=[BasicCatalog("1.0")],
         on_error="raise",
     )
     for cid_key in ("@catalogId", "catalogId"):
-        out = expander.transform_to_transport(
-            [
-                _v10_update([{
-                    "id": "b1",
-                    "component": "BrandBadge",
-                    cid_key: brand_cid,
-                    "label": "Hi",
-                }])
-            ],
-            surface_catalogs={"main": None},
-        )
+        out = expander.transform_to_transport([
+            _v10_update([{
+                "id": "b1",
+                "component": "BrandBadge",
+                cid_key: brand_cid,
+                "label": "Hi",
+            }])
+        ])
         comps = out[0].update_components.components
         assert [c["component"] for c in comps] == ["Text", "Card"]
         for comp in comps:
@@ -581,18 +594,15 @@ def test_v10_macro_catalog_id_dual_read_and_primitive_stamping():
             assert "catalogId" not in comp
 
     # A legacy bare catalogId does not override the `@catalogId` scope.
-    out = expander.transform_to_transport(
-        [
-            _v10_update([{
-                "id": "b2",
-                "component": "BrandBadge",
-                "@catalogId": "https://example.com/other.json",
-                "catalogId": brand_cid,
-                "label": "Hi",
-            }])
-        ],
-        surface_catalogs={"main": None},
-    )
+    out = expander.transform_to_transport([
+        _v10_update([{
+            "id": "b2",
+            "component": "BrandBadge",
+            "@catalogId": "https://example.com/other.json",
+            "catalogId": brand_cid,
+            "label": "Hi",
+        }])
+    ])
     assert out[0].update_components.components[0]["component"] == "BrandBadge"
 
 
@@ -626,16 +636,12 @@ def test_v09_envelope_fields_stay_bare_on_expanded_root():
     assert not {k for k in root if k.startswith("@")}
 
 
-def test_scoped_logging_surface_catalogs_immutability_and_lru_eviction(caplog):
-    basic_cid = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-    brand_cid = "https://example.com/brand.json"
+def test_scoped_logging_and_stateless_immutability(caplog):
+    brand_cid = "https://example.com/brand_macros.json"
 
     @macro
     def BrandBadge(label: str) -> builder_v1_0.Card:
-        return builder_v1_0.Card(
-            catalog_id=basic_cid,
-            child=builder_v1_0.Text(text=label, catalog_id=basic_cid),
-        )
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
 
     scoped_expander = MacroExpander([BrandBadge], catalog_id=brand_cid)
     standalone_msg = UpdateComponentsMessageV10(
@@ -674,44 +680,36 @@ def test_scoped_logging_surface_catalogs_immutability_and_lru_eviction(caplog):
     assert not any("b_untracked" in m for m in warning_msgs)
     assert any("b_untracked" in m and "untracked_surface" in m for m in debug_msgs)
 
-    # Stateless surface_catalogs override does not mutate internal _surface_catalogs
-    _ = scoped_expander.transform_to_transport(
-        [
-            UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="main",
-                    components=[{
-                        "id": "root",
-                        "component": "BrandBadge",
-                        "label": "Ok",
-                    }],
-                ),
-            )
-        ],
-        surface_catalogs={"main": brand_cid},
-    )
-    assert scoped_expander._surface_catalogs == {}
-
-    # Exceeding _MAX_TRACKED_SURFACES (256) evicts oldest entry and logs warning
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        scoped_expander.transform_to_transport([
-            CreateSurfaceMessageV10(
-                version="1.0",
-                createSurface=CreateSurfaceV10(
-                    surfaceId=f"surf_{i}", catalogId=basic_cid
-                ),
-            )
-            for i in range(257)
-        ])
-    assert "surf_0" not in scoped_expander._surface_catalogs
-    assert "surf_256" in scoped_expander._surface_catalogs
-    assert any(
-        r.levelno == logging.WARNING
-        and "Evicted oldest tracked surface 'surf_0'" in r.message
-        for r in caplog.records
-    )
+    # Stateless expander retains no per-surface state across calls
+    first = scoped_expander.transform_to_transport([
+        CreateSurfaceMessageV10(
+            version="1.0",
+            createSurface=CreateSurfaceV10(surfaceId="main", catalogId=brand_cid),
+        ),
+        UpdateComponentsMessageV10(
+            version="1.0",
+            updateComponents=UpdateComponentsV10(
+                surfaceId="main",
+                components=[{"id": "root", "component": "BrandBadge", "label": "Ok"}],
+            ),
+        ),
+    ])
+    assert first[0].create_surface.catalog_id is None
+    assert [c["component"] for c in first[1].update_components.components] == [
+        "Text",
+        "Card",
+    ]
+    # A subsequent standalone update without createSurface or @catalogId is skipped on a scoped expander
+    second = scoped_expander.transform_to_transport([
+        UpdateComponentsMessageV10(
+            version="1.0",
+            updateComponents=UpdateComponentsV10(
+                surfaceId="main",
+                components=[{"id": "root", "component": "BrandBadge", "label": "Next"}],
+            ),
+        )
+    ])
+    assert second[0].update_components.components[0]["component"] == "BrandBadge"
 
 
 def test_v09_deferred_nested_and_cyclic_component_nodes():
@@ -860,8 +858,8 @@ def test_python_version_detection_mixing_and_decorator_name_validation(caplog):
         catalog_id=BasicCatalog("1.0").catalog_id,
     )
     assert (
-        MacroExpander([DelegatingV10Macro], base_catalogs=[v10_base])
-        .to_catalog()
+        MacroExpander([DelegatingV10Macro])
+        .transform_catalogs([v10_base])[-1]
         .protocol_version
         == "1.0"
     )
@@ -892,7 +890,7 @@ def test_python_version_detection_mixing_and_decorator_name_validation(caplog):
     with pytest.raises(A2uiValidationError, match="reserved"):
         MacroExpander([NeutralSurface], protocol_version="1.0")
     with pytest.raises(A2uiValidationError, match="reserved"):
-        MacroExpander([NeutralSurface], base_catalogs=[v10_base])
+        MacroExpander([NeutralSurface]).transform_catalogs([v10_base])
 
     # Caller frame variable must not leak into enclosing @macro annotation resolution
     CallerFrameShadowType = int  # noqa: F841
@@ -982,11 +980,11 @@ def test_v1_0_express_format_end_to_end_with_macros():
         catalog_id=BasicCatalog("1.0").catalog_id,
     )
     expander = MacroExpander([HeroBanner])
-    inf_cat = expander.transform_to_inference_catalog(base_cat)
-    assert inf_cat.protocol_version == "1.0"
+    inf_cats = expander.transform_catalogs([base_cat])
+    assert inf_cats[-1].protocol_version == "1.0"
 
     fmt = ExpressFormat(
-        catalogs=[inf_cat],
+        catalogs=inf_cats,
         surface_id="main",
         version="1.0",
     )
@@ -1138,7 +1136,7 @@ def test_v1_0_mixable_catalogs_foo_bar_baz_macro_with_express():
             ]
         )
 
-    expander = MacroExpander([BazMacro], base_catalogs=[foo_catalog, bar_catalog])
+    expander = MacroExpander([BazMacro])
     macro_catalog = expander.to_catalog()
     assert macro_catalog.protocol_version == "1.0"
 
@@ -1297,7 +1295,7 @@ def test_v1_0_transform_catalogs_and_sidecar_basic_catalog_end_to_end():
     def SimpleNotice(msg: str) -> builder_v1_0.Card:
         return builder_v1_0.Card(child=builder_v1_0.Text(text=msg))
 
-    basic_expander = MacroExpander([SimpleNotice], base_catalogs=[basic_cat])
+    basic_expander = MacroExpander([SimpleNotice])
     sidecar_fmt = ExpressFormat(
         catalogs=[basic_cat, basic_expander.to_catalog()],
         surface_id="notice_surf",
@@ -1350,7 +1348,7 @@ def test_v1_0_catalog_submodels_and_noncanonical_unions_with_express():
     macro_schema = inf_catalogs[-1].to_json()["components"]["TabbedSelector"]
     props = macro_schema["properties"]
 
-    # Sub-model schemas and non-canonical union oneOf schemas
+    # Sub-model schemas and non-canonical union anyOf schemas
     assert props["tabs"]["type"] == "array"
     assert props["tabs"]["items"]["properties"]["child"] == {
         "$ref": "common_types.json#/$defs/Child"
@@ -1359,10 +1357,10 @@ def test_v1_0_catalog_submodels_and_noncanonical_unions_with_express():
     assert props["options"]["items"]["properties"]["label"] == {
         "$ref": "common_types.json#/$defs/DynamicString"
     }
-    assert "oneOf" in props["icon"]
-    assert "oneOf" in props["size"]
-    assert "oneOf" in props["counts"]
-    assert props["counts"]["oneOf"][0] == {
+    assert "anyOf" in props["icon"]
+    assert "anyOf" in props["size"]
+    assert "anyOf" in props["counts"]
+    assert props["counts"]["anyOf"][0] == {
         "type": "array",
         "items": {"type": "integer"},
     }
@@ -1490,7 +1488,6 @@ def test_macro_edge_cases_parameters_name_any_dict_and_single_root():
     scoped = MacroExpander(
         [BrandText, BannerMacro],
         catalog_id=brand_cid,
-        base_catalogs=[basic_cat],
     )
     lowered_defaultless = scoped.transform_to_transport([
         CreateSurfaceMessageV10(
@@ -1584,33 +1581,6 @@ def test_macro_edge_cases_parameters_name_any_dict_and_single_root():
     assert neutral_exp.to_catalog().protocol_version == "0.9.1"
     _ = neutral_exp.transform_to_inference_catalog(basic_cat)
     assert neutral_exp.to_catalog().protocol_version == "0.9.1"
-
-    # Unregistered primitive on defaultless surface with base_catalogs raises A2uiCatalogError
-    class UnknownWidget(builder_v1_0.ComponentBuilderNode):
-        component: Literal["UnknownWidget"] = "UnknownWidget"
-
-    @macro
-    def EmitsUnknown() -> UnknownWidget:
-        return UnknownWidget()
-
-    with pytest.raises(
-        A2uiCatalogError, match="not found in any registered base catalog"
-    ):
-        MacroExpander(
-            [EmitsUnknown], base_catalogs=[basic_cat]
-        ).transform_to_transport([
-            CreateSurfaceMessageV10(
-                version="1.0",
-                createSurface=CreateSurfaceV10(surfaceId="s_unk"),
-            ),
-            UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="s_unk",
-                    components=[{"id": "root", "component": "EmitsUnknown"}],
-                ),
-            ),
-        ])
 
 
 def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
@@ -1716,9 +1686,11 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
         catalog_id=charts_cid,
     )
 
-    class BrandBox(builder_v1_0.ComponentBuilderNode):
+    class BrandBox(builder_v1_0.ComponentBuilderNode, catalog_id=brand_cid):
         component: Literal["BrandBox"] = "BrandBox"
         child: builder_v1_0.Child
+
+    brand_macros_cid = "https://example.com/brand_macros.json"
 
     class InnerBadgeScopedNode(builder_v1_0.ComponentBuilderNode):
         component: Literal["InnerBadgeScoped"] = "InnerBadgeScoped"
@@ -1747,7 +1719,7 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
             child=builder_v1_0.Column(
                 children=[
                     builder_v1_0.Text(text=title, variant="body"),
-                    InnerBadgeScopedNode(label=title, catalog_id=brand_cid),
+                    InnerBadgeScopedNode(label=title, catalog_id=brand_macros_cid),
                 ]
             )
         )
@@ -1756,20 +1728,25 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
     def UnannotatedBrandCard(title: str) -> builder_v1_0.Card:
         return builder_v1_0.Card(child=BrandBox(child=builder_v1_0.Text(text=title)))
 
+    # Sharing a transport catalog ID with a v1.0 MacroExpander is rejected by transform_catalogs
+    colliding_exp = MacroExpander([BrandText], catalog_id=brand_cid)
+    with pytest.raises(A2uiCatalogError, match="collides with an active transport"):
+        colliding_exp.transform_catalogs([basic_cat, brand_cat])
+
     scoped_exp = MacroExpander(
         [BrandText, InnerBadgeScoped, OuterPanelScoped, UnannotatedBrandCard],
-        catalog_id=brand_cid,
+        catalog_id=brand_macros_cid,
         on_error="raise",
     )
     inf_cats = scoped_exp.transform_catalogs([basic_cat, brand_cat, theme_cat])
-    assert len(inf_cats) == 3
+    assert len(inf_cats) == 4
 
     mp = MessageProcessor(
         [basic_cat, brand_cat, theme_cat],
         options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
     )
 
-    # 1. Third-catalog default surface (s_theme): unannotated primitives do not recurse
+    # 1. Third-catalog default surface (s_theme): self-stamped primitives do not recurse
     lowered_theme = scoped_exp.transform_to_transport([
         CreateSurfaceMessageV10(
             version="1.0",
@@ -1782,7 +1759,7 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
                 components=[{
                     "id": "root",
                     "component": "OuterPanelScoped",
-                    "@catalogId": brand_cid,
+                    "@catalogId": brand_macros_cid,
                     "title": "ThemeTitle",
                 }],
             ),
@@ -1801,11 +1778,13 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
         [m.model_dump(by_alias=True, exclude_none=True) for m in lowered_theme]
     )
 
-    # 2. Macro-catalog default surface (s_brand): top-level BrandText and UnannotatedBrandCard expand cleanly
+    # 2. Macro-catalog default surface (s_brand): strips createSurface.catalogId and expands cleanly
     lowered_brand = scoped_exp.transform_to_transport([
         CreateSurfaceMessageV10(
             version="1.0",
-            createSurface=CreateSurfaceV10(surfaceId="s_brand", catalogId=brand_cid),
+            createSurface=CreateSurfaceV10(
+                surfaceId="s_brand", catalogId=brand_macros_cid
+            ),
         ),
         UpdateComponentsMessageV10(
             version="1.0",
@@ -1832,6 +1811,7 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
             ),
         ),
     ])
+    assert lowered_brand[0].create_surface.catalog_id is None
     brand_by_id = {c["id"]: c for c in lowered_brand[1].update_components.components}
     assert brand_by_id["t1"]["component"] == "Card"
     assert brand_by_id["t1"]["@catalogId"] == basic_cid
@@ -1901,7 +1881,7 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
         [m.model_dump(by_alias=True, exclude_none=True) for m in lowered_charts]
     )
 
-    # 4. Bare scoped same-name macro without base_catalogs expands cleanly at depth 0
+    # 4. Bare scoped same-name macro expands cleanly at depth 0
     bare_scoped = MacroExpander([SidecarText], catalog_id=brand_cid, on_error="raise")
     lowered_bare = bare_scoped.transform_to_transport([
         UpdateComponentsMessageV10(
@@ -2079,45 +2059,35 @@ def test_v10_union_branch_type_error_fallback_and_typed_dict_coercion():
             )
 
 
-def test_stamp_lowered_primitives_respects_custom_catalog_id_property():
-    """Verifies _stamp_lowered_primitives stamps @catalogId even when a lowered primitive sets a custom bare catalogId property."""
-    custom_cat = Catalog.from_json({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "catalogId": "https://example.com/custom_badge_cat.json",
-        "protocolVersion": "1.0",
-        "components": {
-            "CatalogBadge": {
-                "type": "object",
-                "allOf": [
-                    {"$ref": "common_types.json#/$defs/ComponentCommon"},
-                    {
-                        "type": "object",
-                        "properties": {
-                            "component": {"const": "CatalogBadge"},
-                            "catalogId": {"type": "string"},
-                        },
-                        "required": ["component", "catalogId"],
-                    },
-                ],
-                "unevaluatedProperties": False,
-            },
-        },
-    })
-    expander = MacroExpander(base_catalogs=[custom_cat], protocol_version="1.0")
-    prims = [{
-        "id": "b1",
-        "component": "CatalogBadge",
-        "catalogId": "custom-prop-val",
-    }]
-    expander._stamp_lowered_primitives(
-        prims,
-        surface_id="s1",
-        transport_surface_catalog_id=None,
-        surface_known=True,
-        is_v1_0=True,
-    )
-    assert prims[0]["@catalogId"] == "https://example.com/custom_badge_cat.json"
-    assert prims[0]["catalogId"] == "custom-prop-val"
+def test_self_stamping_builder_respects_custom_catalog_id_property():
+    """Verifies a v1.0 builder with class catalog_id emits @catalogId alongside a custom catalogId property."""
+    custom_cid = "https://example.com/custom_badge_cat.json"
+
+    class CatalogBadge(builder_v1_0.ComponentBuilderNode, catalog_id=custom_cid):
+        component: Literal["CatalogBadge"] = "CatalogBadge"
+        catalog_id_2: str = Field(alias="catalogId")
+
+    @macro
+    def CustomBadgeMacro(val: str) -> CatalogBadge:
+        return CatalogBadge(catalogId=val)
+
+    exp = MacroExpander([CustomBadgeMacro], protocol_version="1.0")
+    out = exp.transform_to_transport([
+        UpdateComponentsMessageV10(
+            version="1.0",
+            updateComponents=UpdateComponentsV10(
+                surfaceId="s1",
+                components=[{
+                    "id": "b1",
+                    "component": "CustomBadgeMacro",
+                    "val": "custom-prop-val",
+                }],
+            ),
+        )
+    ])
+    prim = out[0].update_components.components[0]
+    assert prim["@catalogId"] == custom_cid
+    assert prim["catalogId"] == "custom-prop-val"
 
 
 def test_macro_expander_reserves_existing_sibling_ids():
@@ -2129,7 +2099,6 @@ def test_macro_expander_reserves_existing_sibling_ids():
         return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
 
     exp = MacroExpander([Badge])
-    exp.transform_catalogs([basic])
 
     msg = CreateSurfaceMessageV10.model_validate({
         "version": "1.0",
@@ -2169,3 +2138,661 @@ def test_macro_expander_reserves_existing_sibling_ids():
         options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
     )
     mp.process_messages(to_message_dicts(lowered))
+
+
+def test_stateless_expander_edge_cases_v09_scoped_bundled_v10_and_empty_catalog_id():
+    """Covers empty catalog_id rejection, stateless transform_catalogs, bundled v1.0 createSurface, and v0.9 scoped matching."""
+    with pytest.raises(ValueError, match="catalog_id"):
+        MacroExpander([], catalog_id="")
+    with pytest.raises(ValueError, match="catalog_id"):
+        MacroExpander([], catalog_id="   ")
+
+    # 1. Stateless transform_catalogs on a version-neutral expander does not lock version.
+    @macro
+    def NeutralTile(label: str):
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
+
+    neutral = MacroExpander([NeutralTile])
+    assert neutral.to_catalog().protocol_version == "0.9.1"
+    v10_cats = neutral.transform_catalogs([BasicCatalog("1.0")])
+    assert len(v10_cats) == 2
+    assert neutral.to_catalog().protocol_version == "0.9.1"
+    v09_cats = neutral.transform_catalogs([BasicCatalog("0.9.1")])
+    assert len(v09_cats) == 1
+
+    # 2. Bundled v1.0 createSurface with catalogId == macro_catalog_id strips catalogId AND expands inline components.
+    @macro
+    def V10Banner(title: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=title))
+
+    v10_exp = MacroExpander([V10Banner])
+    bundled = CreateSurfaceMessageV10.model_validate({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": v10_exp.macro_catalog_id,
+            "components": [{"id": "root", "component": "V10Banner", "title": "Hi"}],
+        },
+    })
+    bundled_wire = to_message_dicts(v10_exp.transform_to_transport([bundled]))
+    assert "catalogId" not in bundled_wire[0]["createSurface"]
+    comps = bundled_wire[0]["createSurface"]["components"]
+    assert any(c["component"] == "Card" for c in comps)
+    assert all(c["component"] != "V10Banner" for c in comps)
+    MessageProcessor(
+        [BasicCatalog("1.0")],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    ).process_messages(bundled_wire)
+
+    # 3. v0.9 scoped MacroExpander matches in-batch createSurface catalogId and skips mismatched or standalone updates.
+    @macro
+    def V09Banner(title: str) -> Card:
+        return Card(child=Text(text=title))
+
+    v09_cid = BasicCatalog("0.9.1").catalog_id
+    scoped_v09 = MacroExpander([V09Banner], catalog_id=v09_cid)
+    matching = scoped_v09.transform_to_transport([
+        CreateSurfaceMessage(
+            version="v0.9.1",
+            createSurface=CreateSurface(surfaceId="s1", catalogId=v09_cid),
+        ),
+        UpdateComponentsMessage(
+            version="v0.9.1",
+            updateComponents=UpdateComponents(
+                surfaceId="s1",
+                components=[{"id": "root", "component": "V09Banner", "title": "Match"}],
+            ),
+        ),
+    ])
+    assert any(
+        c["component"] == "Card" for c in matching[1].update_components.components
+    )
+
+    mismatched = scoped_v09.transform_to_transport([
+        CreateSurfaceMessage(
+            version="v0.9.1",
+            createSurface=CreateSurface(
+                surfaceId="s2", catalogId="https://example.com/other.json"
+            ),
+        ),
+        UpdateComponentsMessage(
+            version="v0.9.1",
+            updateComponents=UpdateComponents(
+                surfaceId="s2",
+                components=[{"id": "root", "component": "V09Banner", "title": "Skip"}],
+            ),
+        ),
+    ])
+    assert mismatched[1].update_components.components[0]["component"] == "V09Banner"
+
+    standalone = scoped_v09.transform_to_transport([
+        UpdateComponentsMessage(
+            version="v0.9.1",
+            updateComponents=UpdateComponents(
+                surfaceId="s3",
+                components=[{"id": "root", "component": "V09Banner", "title": "Skip"}],
+            ),
+        ),
+    ])
+    assert standalone[0].update_components.components[0]["component"] == "V09Banner"
+
+
+def test_v10_none_values_preserved_on_modified_create_surface_and_v08_rejected():
+    """Explicit None fields survive lowering on modified envelopes, and v0.8 envelopes are still rejected."""
+
+    @macro
+    def SimpleTag(label: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=label)
+
+    exp = MacroExpander([SimpleTag])
+
+    # Explicit None on a MODIFIED CreateSurface exercises to_message_dicts(msg)[0]
+    # (model_dump(exclude_none=True) would strip catalogId/dataModel/sendDataModel).
+    cs_msg = CreateSurfaceMessageV10(
+        version="1.0",
+        createSurface=CreateSurfaceV10(
+            surfaceId="main",
+            catalogId=None,
+            dataModel=None,
+            sendDataModel=None,
+            components=[{
+                "id": "root",
+                "component": "SimpleTag",
+                "@catalogId": exp.macro_catalog_id,
+                "label": "hi",
+            }],
+        ),
+    )
+    del_msg = UpdateDataModelMessageV10(
+        version="1.0",
+        updateDataModel=UpdateDataModelV10(
+            surfaceId="main",
+            path="/keep",
+            value=None,
+        ),
+    )
+    fn_resp = AgentFunctionResponseMessageV10(
+        version="1.0",
+        agentFunctionResponse=AgentFunctionResponseV10(
+            functionCallId="call_1",
+            value=None,
+        ),
+    )
+
+    lowered = exp.transform_to_transport([cs_msg, del_msg, fn_resp])
+    assert len(lowered) == 3
+    assert lowered[0] is not cs_msg
+    assert lowered[0].create_surface.components[0]["component"] == "Text"
+    assert lowered[0].create_surface.catalog_id is None
+    assert "catalog_id" in lowered[0].create_surface.model_fields_set
+    assert lowered[0].create_surface.data_model is None
+    assert "data_model" in lowered[0].create_surface.model_fields_set
+    assert lowered[0].create_surface.send_data_model is None
+    assert "send_data_model" in lowered[0].create_surface.model_fields_set
+    # Envelopes without component bodies pass through untouched by identity.
+    assert lowered[1] is del_msg
+    assert lowered[2] is fn_resp
+
+    # Non-JSON-serializable values raise A2uiValidationError rather than raw PydanticSerializationError.
+    unserializable = UpdateDataModelMessageV10(
+        version="1.0",
+        updateDataModel=UpdateDataModelV10(
+            surfaceId="main",
+            path="/bad",
+            value=object(),
+        ),
+    )
+    with pytest.raises(A2uiValidationError, match="serialize"):
+        exp.transform_to_transport([unserializable])
+    with pytest.raises(A2uiValidationError, match="serialize"):
+        MacroExpander([SimpleTag], on_error="passthrough").transform_to_transport(
+            [unserializable]
+        )
+
+    # v0.8 envelopes must still be rejected even though to_message_dicts pops "version".
+    v08_begin = schema_v0_8.BeginRenderingMessage(
+        beginRendering=schema_v0_8.BeginRendering(surfaceId="s0", root="r0")
+    )
+    v08_update = schema_v0_8.SurfaceUpdateMessage(
+        surfaceUpdate=schema_v0_8.SurfaceUpdate(
+            surfaceId="s0",
+            components=[
+                schema_v0_8.SurfaceUpdateComponentsItem(
+                    id="r0", component={"Text": {"text": {"literalString": "hi"}}}
+                )
+            ],
+        )
+    )
+    for v08_msg in (v08_begin, v08_update):
+        with pytest.raises(A2uiValidationError, match="0.8"):
+            exp.transform_to_transport([v08_msg])
+        with pytest.raises(A2uiValidationError, match="0.8"):
+            MacroExpander([], protocol_version="0.9.1").transform_to_transport(
+                [v08_msg]
+            )
+
+
+def test_bare_component_ref_return_duplicate_names_and_non_callable_rejected():
+    """Bare ComponentRef roots, sequence-of-ComponentRef roots, duplicate names, and non-callables fail cleanly."""
+
+    @macro
+    def RefOnly(slot: builder_v1_0.Child) -> builder_v1_0.ComponentBuilderNode:
+        return slot
+
+    @macro
+    def RefList(
+        slot: builder_v1_0.Child,
+    ) -> Sequence[builder_v1_0.ComponentBuilderNode]:
+        return [slot]
+
+    exp = MacroExpander([RefOnly, RefList])
+    for name in ("RefOnly", "RefList"):
+        with pytest.raises(A2uiValidationError, match="ComponentRef"):
+            exp.transform_to_transport([
+                UpdateComponentsMessageV10(
+                    version="1.0",
+                    updateComponents=UpdateComponentsV10(
+                        surfaceId="main",
+                        components=[
+                            {"id": "r1", "component": name, "slot": "existing"}
+                        ],
+                    ),
+                )
+            ])
+
+    # Under on_error="passthrough", bare ComponentRef root logs and stays unexpanded.
+    pt_exp = MacroExpander([RefOnly], on_error="passthrough")
+    pt_out = pt_exp.transform_to_transport([
+        UpdateComponentsMessageV10(
+            version="1.0",
+            updateComponents=UpdateComponentsV10(
+                surfaceId="main",
+                components=[{"id": "r1", "component": "RefOnly", "slot": "existing"}],
+            ),
+        )
+    ])
+    assert pt_out[0].update_components.components[0]["component"] == "RefOnly"
+
+    @macro(name="Dup")
+    def first(text: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=text)
+
+    @macro(name="Dup")
+    def second(text: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=text)
+
+    @macro
+    def my_card(text: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=text)
+
+    @macro
+    def MyCard(text: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=text)
+
+    with pytest.raises(A2uiValidationError, match="Duplicate macro name 'Dup'"):
+        MacroExpander([first, second])
+    with pytest.raises(A2uiValidationError, match="Duplicate macro name 'Dup'"):
+        MacroExpander([first, first])
+    with pytest.raises(A2uiValidationError, match="Duplicate macro name 'MyCard'"):
+        MacroExpander([my_card, MyCard])
+    with pytest.raises(TypeError, match="int"):
+        MacroExpander([123])  # type: ignore[list-item]
+
+
+def test_literal_bool_enum_coercion_annotated_precedence_and_union_schemas():
+    """Fixes Literal/Enum schemas & union coercion, Annotated precedence, deduplicated anyOf, and Child|DataBinding."""
+
+    class Priority(IntEnum):
+        LOW = 1
+        HIGH = 2
+
+    class Severity(IntEnum):
+        INFO = 1
+        CRITICAL = 3
+
+    class Tone(Enum):
+        INFO = "info"
+        WARN = "warn"
+
+    class FlagEnum(Enum):
+        YES = True
+        NO = False
+
+    class ScaleEnum(Enum):
+        HALF = 0.5
+        FULL = 1.0
+
+    class EmptyEnum(Enum):
+        pass
+
+    class ModelWithEnum(BaseModel):
+        tone: Tone
+
+    class ModelWithStr(BaseModel):
+        tone: str
+
+    @macro
+    def RichSchemaMacro(
+        flag: Literal[True, False],
+        int_lit: Literal[1, 2],
+        mixed_lit: Literal[True, 1],
+        enum_lit: Literal[Tone.INFO, Tone.WARN],
+        priority: Priority,
+        tone: Tone,
+        flag_enum: FlagEnum,
+        scale_enum: ScaleEnum,
+        annotated_param: Annotated[str, Field(description="FROM_ANNOTATED")],
+        str_or_binding: str | builder_v1_0.DataBinding,
+        child_or_binding: builder_v1_0.Child | builder_v1_0.DataBinding,
+        child_list_or_binding: builder_v1_0.ChildList | builder_v1_0.DataBinding,
+        multi_child_or_binding: (
+            builder_v1_0.Text | builder_v1_0.Card | builder_v1_0.DataBinding
+        ),
+        dyn_str_or_int: builder_v1_0.DynamicString | int,
+        num_union_or_binding: int | float | builder_v1_0.DataBinding,
+        int_or_float: int | float,
+        tone_or_str: Tone | str = Tone.INFO,
+        priority_or_bool: Priority | bool = Priority.LOW,
+        opt_tone: Tone | None = None,
+        tone_or_lit: Tone | Literal["auto"] = Tone.INFO,
+        tone_or_dict: Tone | dict[str, Any] = Tone.INFO,
+        tone_or_list: Tone | list[Any] = Tone.INFO,
+        tone_or_binding: Tone | builder_v1_0.DataBinding = Tone.INFO,
+        priority_or_severity: Priority | Severity = Priority.LOW,
+        priorities: list[Priority] = (),  # type: ignore[assignment]
+        tone_map: dict[str, Tone] = {},  # type: ignore[assignment]
+        model_union: ModelWithEnum | ModelWithStr | None = None,
+        model_or_dict: ModelWithEnum | dict[str, Any] | None = None,
+    ) -> builder_v1_0.Text:
+        """Rich macro.
+
+        Args:
+            annotated_param: FROM_DOCSTRING
+        """
+        assert isinstance(priority, Priority)
+        assert isinstance(tone, Tone)
+        assert enum_lit is Tone.INFO
+        assert isinstance(flag_enum, FlagEnum)
+        assert isinstance(scale_enum, ScaleEnum)
+        assert isinstance(str_or_binding, builder_v1_0.DataBinding)
+        assert isinstance(child_or_binding, builder_v1_0.ComponentRef)
+        assert child_or_binding.id == "c1"
+        assert tone_or_str == "custom"
+        assert priority_or_bool is True
+        assert opt_tone is None
+        assert tone_or_lit == "auto"
+        assert tone_or_dict == {"k": 1}
+        assert tone_or_list == ["a"]
+        assert isinstance(tone_or_binding, builder_v1_0.DataBinding)
+        assert isinstance(priority_or_severity, Severity)
+        assert priority_or_severity is Severity.INFO
+        assert all(isinstance(p, Priority) for p in priorities)
+        assert all(isinstance(v, Tone) for v in tone_map.values())
+        assert isinstance(model_union, ModelWithStr)
+        assert model_or_dict == {"tone": "fallback"}
+        return builder_v1_0.Text(
+            text=f"{flag}:{priority.name}:{tone.value}:{annotated_param}"
+        )
+
+    exp = MacroExpander([RichSchemaMacro], protocol_version="1.0")
+    props = exp.to_catalog().to_json()["components"]["RichSchemaMacro"]["properties"]
+    assert props["flag"] == {"type": "boolean", "enum": [True, False]}
+    assert props["int_lit"] == {"type": "integer", "enum": [1, 2]}
+    assert props["mixed_lit"] == {"enum": [True, 1]}
+    assert props["enum_lit"] == {"type": "string", "enum": ["info", "warn"]}
+    assert props["priority"] == {"type": "integer", "enum": [1, 2]}
+    assert props["tone"] == {"type": "string", "enum": ["info", "warn"]}
+    assert props["flag_enum"] == {"type": "boolean", "enum": [True, False]}
+    assert props["scale_enum"] == {"type": "number", "enum": [0.5, 1.0]}
+    assert props["annotated_param"]["description"] == "FROM_ANNOTATED"
+
+    # Exact deduplicated anyOf schemas (no duplicate refs, no integer+number overlap).
+    assert props["str_or_binding"] == {
+        "anyOf": [
+            {"type": "string"},
+            {"$ref": "common_types.json#/$defs/DataBinding"},
+        ]
+    }
+    assert props["child_or_binding"] == {
+        "anyOf": [
+            {"$ref": "common_types.json#/$defs/Child"},
+            {"$ref": "common_types.json#/$defs/DataBinding"},
+        ]
+    }
+    assert props["child_list_or_binding"] == {
+        "anyOf": [
+            {"$ref": "common_types.json#/$defs/ChildList"},
+            {"$ref": "common_types.json#/$defs/DataBinding"},
+        ]
+    }
+    assert props["multi_child_or_binding"] == {
+        "anyOf": [
+            {"$ref": "common_types.json#/$defs/Child"},
+            {"$ref": "common_types.json#/$defs/DataBinding"},
+        ]
+    }
+    assert props["dyn_str_or_int"] == {
+        "anyOf": [
+            {"type": "string"},
+            {"$ref": "common_types.json#/$defs/DataBinding"},
+            {"$ref": "common_types.json#/$defs/FunctionCall"},
+            {"type": "integer"},
+        ]
+    }
+    assert props["num_union_or_binding"] == {
+        "anyOf": [
+            {"type": "number"},
+            {"$ref": "common_types.json#/$defs/DataBinding"},
+        ]
+    }
+    assert props["int_or_float"] == {"type": "number"}
+
+    valid_args = {
+        "flag": True,
+        "int_lit": 2,
+        "mixed_lit": True,
+        "enum_lit": "info",
+        "priority": 2,
+        "tone": "warn",
+        "flag_enum": True,
+        "scale_enum": 0.5,
+        "annotated_param": "ok",
+        "str_or_binding": {"@path": "/x"},
+        "child_or_binding": "c1",
+        "child_list_or_binding": ["c1"],
+        "multi_child_or_binding": "c1",
+        "dyn_str_or_int": 7,
+        "num_union_or_binding": 3.5,
+        "int_or_float": 2,
+        "tone_or_str": "custom",
+        "priority_or_bool": True,
+        "opt_tone": None,
+        "tone_or_lit": "auto",
+        "tone_or_dict": {"k": 1},
+        "tone_or_list": ["a"],
+        "tone_or_binding": builder_v1_0.DataBinding(path="/t"),
+        "priority_or_severity": Severity.INFO,
+        "priorities": [1, 2],
+        "tone_map": {"a": "info", "b": "warn"},
+        "model_union": {"tone": "non_enum_str"},
+        "model_or_dict": {"tone": "fallback"},
+    }
+    expanded = exp.expand_macro("RichSchemaMacro", valid_args, instance_id="r1")
+    assert expanded[0]["text"] == "True:HIGH:warn:ok"
+
+    # Reject bool passed for IntEnum (True == 1 in Python) and int passed for bool Enum.
+    with pytest.raises(A2uiValidationError, match="invalid enum value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "priority": True})
+    with pytest.raises(A2uiValidationError, match="invalid enum value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "flag_enum": 1})
+    with pytest.raises(A2uiValidationError, match="invalid enum value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "tone_or_lit": "nope"})
+    # Literal[EnumMember, ...] only admits the listed members.
+    with pytest.raises(A2uiValidationError, match="invalid enum value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "enum_lit": "bogus"})
+    # Plain Literal[...] rejects values outside the declared literals and bool/int conflation.
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "flag": 1})
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "int_lit": True})
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "int_lit": 99})
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        exp.expand_macro("RichSchemaMacro", {**valid_args, "mixed_lit": False})
+
+    @macro
+    def PlainLiterals(
+        size: Literal["sm", "lg"] = "sm",
+        size_or_binding: Literal["sm", "lg"] | builder_v1_0.DataBinding = "sm",
+    ) -> builder_v1_0.Text:
+        return builder_v1_0.Text(
+            text=size if isinstance(size_or_binding, str) else size_or_binding
+        )
+
+    lit_exp = MacroExpander([PlainLiterals])
+    assert lit_exp.expand_macro(
+        "PlainLiterals", {"size": "lg", "size_or_binding": {"@path": "/s"}}
+    )[0]["text"] == {"@path": "/s"}
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        lit_exp.expand_macro("PlainLiterals", {"size": "bogus"})
+    with pytest.raises(A2uiValidationError, match="invalid literal value"):
+        lit_exp.expand_macro("PlainLiterals", {"size_or_binding": "bogus"})
+
+    # Overlapping union values validate against the synthesized anyOf schema.
+    validator = PayloadValidator(exp.to_catalog())
+    validator.validate_component({
+        "id": "root",
+        "component": "RichSchemaMacro",
+        **{
+            k: v
+            for k, v in valid_args.items()
+            if v is not None and not isinstance(v, (Enum, BaseModel))
+        },
+        "tone_or_str": "info",
+        "priority_or_severity": 1,
+        "model_union": {"tone": "info"},
+    })
+
+    # Empty Enum fails schema synthesis cleanly.
+    @macro
+    def BadEmptyEnum(e: EmptyEnum) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=str(e))
+
+    with pytest.raises(A2uiValidationError, match="at least one value"):
+        MacroExpander([BadEmptyEnum], protocol_version="1.0").to_catalog()
+
+
+def test_public_macro_expander_inspection_and_single_macro_helpers():
+    """Verifies public macro_names, has_macro, and expand_macro APIs (including nesting and errors)."""
+
+    class InnerTagNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["InnerTag"] = "InnerTag"
+        label: str
+
+    @macro
+    def InnerTag(label: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=f"inner:{label}")
+
+    @macro
+    def OuterWrap(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=InnerTagNode(label=label))
+
+    @macro
+    def SyncHello(name: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=f"hi {name}")
+
+    @macro
+    def Neutral(name: str):
+        return builder_v1_0.Text(text=name)
+
+    exp = MacroExpander([SyncHello, OuterWrap, InnerTag])
+    assert exp.macro_names == ("SyncHello", "OuterWrap", "InnerTag")
+    assert exp.has_macro("SyncHello")
+    assert not exp.has_macro("Missing")
+
+    sync_out = exp.expand_macro("SyncHello", {"name": "Ada"}, instance_id="s1")
+    assert sync_out == [{
+        "component": "Text",
+        "id": "s1",
+        "@catalogId": builder_v1_0.basic.CATALOG_ID,
+        "text": "hi Ada",
+    }]
+
+    # Nested macro expansion works recursively via expand_macro.
+    nested_out = exp.expand_macro("OuterWrap", {"label": "ok"}, instance_id="o1")
+    assert [c["component"] for c in nested_out] == ["Text", "Card"]
+    assert nested_out[0]["text"] == "inner:ok"
+
+    # Unknown macro raises A2uiValidationError (never raw KeyError).
+    with pytest.raises(A2uiValidationError, match="Unknown macro"):
+        exp.expand_macro("Missing", {})
+
+    # Nested macro failures raise from expand_macro even under on_error="passthrough".
+    @macro
+    def FailingInner(label: str) -> builder_v1_0.Text:
+        raise ValueError("inner boom")
+
+    class FailingInnerNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["FailingInner"] = "FailingInner"
+        label: str
+
+    @macro
+    def OuterOfFailing(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=FailingInnerNode(label=label))
+
+    lenient = MacroExpander([OuterOfFailing, FailingInner], on_error="passthrough")
+    with pytest.raises(A2uiValidationError, match="inner boom"):
+        lenient.expand_macro("OuterOfFailing", {"label": "x"})
+
+    # Nested v1.0 envelope fields survive when the version is inferred from annotations.
+    class A11yInnerNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["A11yInner"] = "A11yInner"
+        label: str
+
+    @macro
+    def A11yInner(label: str) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=label)
+
+    @macro
+    def A11yOuter(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(
+            child=A11yInnerNode(
+                label=label,
+                accessibility=builder_v1_0.AccessibilityAttributes(label="Inner"),
+            )
+        )
+
+    inferred = MacroExpander([A11yOuter, A11yInner])
+    out = inferred.expand_macro("A11yOuter", {"label": "x"}, instance_id="a1")
+    inner_text = next(c for c in out if c["component"] == "Text")
+    assert inner_text["@accessibility"] == {"label": "Inner"}
+    assert "accessibility" not in inner_text
+
+    # Version-neutral macros (no v1.0 annotations, unpinned expander) still infer
+    # v1.0 from returned nodes so nested v1.0 envelope fields survive expand_macro.
+    class NeutralA11yInnerNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["NeutralA11yInner"] = "NeutralA11yInner"
+        label: str
+
+    @macro
+    def NeutralA11yInner(label: str):
+        return builder_v1_0.Text(text=label)
+
+    @macro
+    def NeutralA11yOuter(label: str):
+        return builder_v1_0.Card(
+            child=NeutralA11yInnerNode(
+                label=label,
+                accessibility=builder_v1_0.AccessibilityAttributes(label="Inner"),
+            )
+        )
+
+    neutral_exp = MacroExpander([NeutralA11yOuter, NeutralA11yInner])
+    neutral_out = neutral_exp.expand_macro(
+        "NeutralA11yOuter", {"label": "x"}, instance_id="o"
+    )
+    neutral_inner_text = next(c for c in neutral_out if c["component"] == "Text")
+    assert neutral_inner_text["@accessibility"] == {"label": "Inner"}
+    assert "accessibility" not in neutral_inner_text
+
+    # Version-neutral outer returning v1.0 rejects a nested version-neutral inner returning v0.9.
+    @macro
+    def NeutralV09Inner(label: str):
+        return Text(text=label)
+
+    class NeutralV09InnerNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["NeutralV09Inner"] = "NeutralV09Inner"
+        label: str
+
+    @macro
+    def NeutralMixedOuter(label: str):
+        return builder_v1_0.Card(child=NeutralV09InnerNode(label=label))
+
+    mixed_neutral = MacroExpander([NeutralMixedOuter, NeutralV09Inner])
+    with pytest.raises(A2uiValidationError, match="returned v0.9 builder nodes"):
+        mixed_neutral.expand_macro("NeutralMixedOuter", {"label": "x"})
+
+    # Explicit protocol_version is validated against _target_family even for version-neutral macros.
+    pinned = MacroExpander([Neutral], protocol_version="1.0")
+    with pytest.raises(A2uiValidationError, match="Cannot expand macro"):
+        pinned.expand_macro("Neutral", {"name": "x"}, protocol_version="0.9")
+
+
+def test_enum_params_reject_members_of_other_enums():
+    """A foreign IntEnum member equal by value is rejected, never converted."""
+
+    class Priority(IntEnum):
+        LOW = 1
+
+    class Severity(IntEnum):
+        INFO = 1
+
+    @macro
+    def Prioritized(priority: Priority) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=priority.name)
+
+    exp = MacroExpander([Prioritized])
+    with pytest.raises(A2uiValidationError, match="invalid enum value"):
+        exp.expand_macro("Prioritized", {"priority": Severity.INFO})
+    out = exp.expand_macro("Prioritized", {"priority": 1})
+    assert out[0]["text"] == "LOW"

@@ -463,12 +463,7 @@ def _lower_and_commit(
     renderer_state: RendererState | None = None,
 ) -> list[AgentToRendererMessage]:
     """Lowers macros in `messages`, then commits to `renderer_state` or validates."""
-    surface_catalogs = (
-        renderer_state.surface_catalogs if renderer_state is not None else None
-    )
-    lowered = expander.transform_to_transport(
-        messages, surface_catalogs=surface_catalogs
-    )
+    lowered = expander.transform_to_transport(messages)
     if renderer_state is not None:
         renderer_state.commit(lowered)
     else:
@@ -497,7 +492,6 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
     expander = MacroExpander(
         [ProductTile],
         catalog_id="urn:test:macros",
-        base_catalogs=[basic],
         on_error="raise",
     )
     inf = expander.transform_catalogs([basic])
@@ -517,7 +511,7 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
         renderer_state=state,
     )
     assert turn1
-    # The update carries no `createSurface`, so its catalog comes from `state`.
+    # The update carries no `createSurface`; Express stamps `@catalogId` on the macro component.
     turn2 = _lower_and_commit(
         expander,
         parser.compile(
@@ -568,7 +562,6 @@ def test_macro_dedup_and_transport_multiturn_and_qualified_shadowing() -> None:
         MacroExpander(
             [ProductTile],
             catalog_id="urn:test:macros",
-            base_catalogs=[basic, cst_catalog],
             on_error="raise",
         ),
         qualified_msgs,

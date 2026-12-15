@@ -53,8 +53,7 @@
   {
     "version": "1.0",
     "createSurface": {
-      "surfaceId": "main",
-      "catalogId": "https://example.com/brand_surface.json"
+      "surfaceId": "main"
     }
   },
   {
