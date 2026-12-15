@@ -1032,7 +1032,7 @@ This enables route-dispatch matching via the <code dir="auto">discriminator</cod
 <li><code dir="auto">${now()}</code>: A function with no arguments.</li>
 <li><code dir="auto">${formatDate(value:${/currentDate}, format:'yyyy-MM-dd')}</code>: A function with named arguments.</li>
 </ul>
-<p>Arguments can be <strong>Literals</strong> (quoted strings, numbers, or booleans), or <strong>Nested Expressions</strong>.</p>
+<p>Arguments can be <strong>Literals</strong> (quoted strings, numbers, booleans, or <code dir="auto">null</code>), or <strong>Nested Expressions</strong>.</p>
 <p>Because <code dir="auto">${...}</code> syntax cannot specify a <code dir="auto">catalogId</code>, non-system function calls inside <code dir="auto">${...}</code> (including nested calls inside their arguments) resolve against the catalog that the enclosing <code dir="auto">formatString</code> call resolved to, even if the surface declares a different default <code dir="auto">catalogId</code>. Reserved <code dir="auto">@</code>-prefixed system functions (such as <code dir="auto">${@index()}</code>) belong to no catalog and remain catalogless.</p>
 <h4 id="formatstring-nested-interpolation"><code dir="auto">formatString</code> nested interpolation</h4>
 <p>Expressions can be nested using additional <code dir="auto">${...}</code> wrappers inside an outer expression to make bindings explicit or to chain function calls.</p>

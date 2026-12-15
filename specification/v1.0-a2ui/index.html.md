@@ -1322,7 +1322,7 @@ Results of renderer-side functions can be interpolated. Function calls are ident
 - `${now()}`: A function with no arguments.
 - `${formatDate(value:${/currentDate}, format:'yyyy-MM-dd')}`: A function with named arguments.
 
-Arguments can be **Literals** (quoted strings, numbers, or booleans), or **Nested Expressions**.
+Arguments can be **Literals** (quoted strings, numbers, booleans, or `null`), or **Nested Expressions**.
 
 Because `${...}` syntax cannot specify a `catalogId`, non-system function calls inside `${...}` (including nested calls inside their arguments) resolve against the catalog that the enclosing `formatString` call resolved to, even if the surface declares a different default `catalogId`. Reserved `@`-prefixed system functions (such as `${@index()}`) belong to no catalog and remain catalogless.
 
