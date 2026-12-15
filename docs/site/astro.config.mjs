@@ -114,6 +114,17 @@ export default defineConfig({
     '/specification/proposals/express/create_surface_design': `${basePrefix}/concepts/inference-formats/`,
     '/specification/proposals/express/express_dsl_examples': `${basePrefix}/concepts/inference-formats/`,
     '/specification/proposals/user_initiated_functions': `${basePrefix}/concepts/actions-and-functions/`,
+    // Legacy doc paths observed in Search Console 404 reports.
+    '/guides/custom-components': `${basePrefix}/guides/defining-a-catalog/`,
+    '/specification/v0_9/docs/a2ui_custom_functions': `${basePrefix}/concepts/actions-and-functions/`,
+    '/specification/extensions/a2a/docs/a2ui_extension_specification.md': `${basePrefix}/specification/v1.0-a2ui-extension-specification/`,
+    // Top-level section roots so directory-trimmed URLs do not return 404.
+    '/concepts': `${basePrefix}/concepts/overview/`,
+    '/guides': `${basePrefix}/guides/client-integration/`,
+    '/specification': `${basePrefix}/specification/v1.0-a2ui/`,
+    '/specification/v1.0': `${basePrefix}/specification/v1.0-a2ui/`,
+    '/specification/v0.9.1': `${basePrefix}/specification/v0.9.1-a2ui/`,
+    '/ecosystem': `${basePrefix}/ecosystem/renderers/`,
   },
   markdown: {
     remarkPlugins: [remarkA2uiIncludes],

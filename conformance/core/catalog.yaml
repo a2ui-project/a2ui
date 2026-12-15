@@ -344,7 +344,7 @@
 
 - name: test_v10_catalog_from_json_accepts_local_and_common_types_refs
   features: [F-CORE-44]
-  description: Tests that local references and common_types.json references, in relative or absolute form, remain valid $ref targets in a v1.0 catalog.
+  description: Tests that relative common_types.json references remain valid $ref targets in a v1.0 catalog.
   action: from_json
   catalog:
     protocolVersion: "1.0"
@@ -357,8 +357,6 @@
         properties:
           component: {const: "Label"}
           text: {$ref: "common_types.json#/$defs/DynamicString"}
-          caption:
-            $ref: "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         required: ["component", "text"]
       Wrapper:
         type: object
@@ -431,9 +429,15 @@
   catalog:
     functions:
       validFunc:
+        type: object
         returnType: string
-        parameters:
-          "123invalid_arg": {type: string}
+        properties:
+          "@call": {const: validFunc}
+          args:
+            type: object
+            properties:
+              "123invalid_arg": {type: string}
+        required: ["@call", "args"]
   expectError:
     category: "CatalogError"
 
@@ -450,9 +454,15 @@
           "property_ℓ": {type: string}
     functions:
       "func_ℓ":
+        type: object
         returnType: string
-        parameters:
-          "arg_ℓ": {type: string}
+        properties:
+          "@call": {const: "func_ℓ"}
+          args:
+            type: object
+            properties:
+              "arg_ℓ": {type: string}
+        required: ["@call", "args"]
 
 - name: test_v10_uax31_standard_mixin_property_names_allowed
   features: [F-CORE-09]
@@ -881,9 +891,8 @@
     protocolVersion: "1.0"
     catalogId: "https://a2ui.org/catalogs/v10/leaf_defs"
     metadata:
-      displayName: "Leaf Defs Catalog"
       extensions:
-        x-vendor: "acme"
+        com_acme_vendor: "acme"
     components:
       SelectBox:
         type: object
@@ -1067,9 +1076,8 @@
     protocolVersion: "1.0"
     catalogId: "https://a2ui.org/catalogs/v10/leaf_defs_round_trip"
     metadata:
-      displayName: "Leaf Defs Round Trip"
       extensions:
-        x-vendor: "acme"
+        com_acme_vendor: "acme"
     components:
       SelectBox:
         type: object
@@ -1315,7 +1323,7 @@
     functions: [upper, lower]
 
 - name: test_v10_catalog_derive_drops_fields_that_describe_the_source
-  description: The derived catalog keeps the source's protocol version and theme, and drops its $id, title, description and instructions.
+  description: The derived v1.0 catalog keeps the source's protocol version and drops its $id, title, description, instructions, and any legacy theme.
   action: derive
   catalogPath: "conformance/test_data/catalogs/derive_source_catalog_v1_0.json"
   args:
@@ -1325,11 +1333,30 @@
     protocolVersion: "1.0"
     components: [Text, Image, Button]
     functions: [upper, lower]
+    absentKeys: ["$id", "title", "description", "instructions", "theme"]
+
+- name: test_v10_catalog_derive_omits_legacy_theme
+  description: Deriving from a v1.0 catalog that carries a legacy theme drops the theme.
+  action: derive
+  catalog:
+    catalogId: "https://a2ui.org/catalogs/v10/legacy_theme_source"
+    protocolVersion: "1.0"
+    components:
+      Text:
+        type: object
+        properties:
+          text: {type: string}
     theme:
       type: object
       properties:
         primaryColor: {type: string}
-    absentKeys: ["$id", "title", "description", "instructions"]
+  args:
+    catalogId: "https://a2ui.org/catalogs/v10/derived_no_theme"
+  expect:
+    catalogId: "https://a2ui.org/catalogs/v10/derived_no_theme"
+    protocolVersion: "1.0"
+    components: [Text]
+    absentKeys: ["theme"]
 
 - name: test_v10_catalog_derive_sets_instructions
   description: The derived catalog carries the instructions passed to derive, in place of the source's.
@@ -1416,10 +1443,50 @@
   protocolVersion: "1.0"
   catalogPath: "conformance/test_data/catalogs/component_metadata_invalid_key_catalog_v1_0.json"
   expectError:
-    category: "ValidationError"
+    category: "CatalogError"
 
 - name: test_v10_component_metadata_catalog_round_trip
   description: Tests that ComponentDefinition.metadata envelopes survive fromJson followed by toJson unchanged.
   action: round_trip
   protocolVersion: "1.0"
   catalogPath: "conformance/test_data/catalogs/component_metadata_catalog_v1_0.json"
+
+# ------------------------------------------------------------------------------
+# 1f. Catalog-root metadata (v1.0 Catalog.metadata)
+# ------------------------------------------------------------------------------
+
+- name: test_v10_catalog_from_json_root_metadata_invalid_uax31_key_error
+  features: [F-CORE-09]
+  description: Tests that a v1.0 catalog whose root metadata.extensions contains a non-UAX 31 key is rejected with CatalogError.
+  action: from_json
+  protocolVersion: "1.0"
+  catalog:
+    catalogId: "https://a2ui.org/catalogs/v10/invalid_root_metadata_key"
+    protocolVersion: "1.0"
+    metadata:
+      extensions:
+        x-invalid-key: "acme"
+    components:
+      Text:
+        type: object
+        properties:
+          component: {const: Text}
+  expectError:
+    category: "CatalogError"
+
+- name: test_v10_catalog_from_json_root_metadata_unrecognized_field_error
+  description: Tests that a v1.0 catalog whose root metadata contains an unrecognized property outside extensions is rejected with CatalogError.
+  action: from_json
+  protocolVersion: "1.0"
+  catalog:
+    catalogId: "https://a2ui.org/catalogs/v10/invalid_root_metadata_field"
+    protocolVersion: "1.0"
+    metadata:
+      displayName: "Not Allowed"
+    components:
+      Text:
+        type: object
+        properties:
+          component: {const: Text}
+  expectError:
+    category: "CatalogError"

@@ -152,13 +152,13 @@
         components:
           t_and:
             component: "Text"
-            text: false
+            text: "false"
           t_or:
             component: "Text"
-            text: true
+            text: "true"
           t_not:
             component: "Text"
-            text: true
+            text: "true"
 
 - name: test_function_invalid_argument_schema_error
   description: Verifies ValidationError when a function is invoked with an argument of the wrong type.

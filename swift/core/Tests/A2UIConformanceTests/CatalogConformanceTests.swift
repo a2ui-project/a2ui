@@ -270,6 +270,13 @@ struct CatalogConformanceTests {
   }
 
   private func validateV10CatalogIdentifiers(_ schema: JSONValue) throws {
+    if let rawMeta = schema["metadata"] {
+      do {
+        _ = try MetadataValidator.validate(rawMeta, pathPrefix: "metadata")
+      } catch let error as A2UIValidationError {
+        throw A2UICatalogError(error.message)
+      }
+    }
     if let components = schema["components"]?.objectValue {
       for (compName, compDef) in components {
         try validateV10ComponentIdentifiers(name: compName, definition: compDef)
@@ -287,7 +294,11 @@ struct CatalogConformanceTests {
       throw A2UICatalogError("Invalid UAX #31 component identifier: '\(name)'")
     }
     if let rawMeta = definition["metadata"] {
-      _ = try MetadataValidator.validate(rawMeta, pathPrefix: "components.\(name).metadata")
+      do {
+        _ = try MetadataValidator.validate(rawMeta, pathPrefix: "components.\(name).metadata")
+      } catch let error as A2UIValidationError {
+        throw A2UICatalogError(error.message)
+      }
     }
     guard let props = definition["properties"]?.objectValue else { return }
     for propName in props.keys {
@@ -403,11 +414,13 @@ struct CatalogConformanceTests {
         try function.api.validateCallerConstraints()
       }
     }
+    let catalogMeta = try? MetadataValidator.validate(rawSchema["metadata"], pathPrefix: "metadata")
     return Catalog(
       id: catalogID,
       protocolVersion: protocolVersion,
       components: components,
-      functions: functions
+      functions: functions,
+      metadata: catalogMeta
     )
   }
 
