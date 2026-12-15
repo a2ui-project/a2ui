@@ -153,6 +153,14 @@
               "type": "boolean",
               "default": false,
               "description": "Specifies whether this function requires a user activation context to execute."
+            },
+            "deprecated": {
+              "type": "boolean",
+              "description": "Marks this function as deprecated."
+            },
+            "x-deprecated-reason": {
+              "type": "string",
+              "description": "Optional human-readable explanation and migration guidance for a deprecated function."
             }
           },
           "required": ["returnType"]
