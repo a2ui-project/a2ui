@@ -1180,7 +1180,14 @@
     - dispatchAction: {surfaceId: main, componentId: blocked, userActivation: true}
       expect:
         openedUrls: []
-        errors: [{code: URL_BLOCKED, surfaceId: main, message: "^(?![\\s\\S]*secret)[\\s\\S]*https://attacker\\.example"}]
+        errors:
+          [
+            {
+              code: URL_BLOCKED,
+              surfaceId: main,
+              message: "^(?![\\s\\S]*secret)[\\s\\S]*https://attacker\\.example",
+            },
+          ]
     - dispatchAction: {surfaceId: main, componentId: allowed, userActivation: true}
       expect:
         openedUrls: ["https://shop.example.com/p/123"]

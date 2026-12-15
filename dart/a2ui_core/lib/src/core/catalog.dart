@@ -2994,6 +2994,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     'readOnly',
     'writeOnly',
     'examples',
+    'x-a2ui-url-context',
   };
 
   /// This catalog in the inline catalog shape of renderer capabilities below
