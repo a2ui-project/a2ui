@@ -24,11 +24,15 @@
         },
         "surfaceId": {
           "type": "string",
-          "description": "The id of the surface where the event originated. It must be globally unique for the renderer's lifetime."
+          "description": "The id of the surface where the event originated."
         },
         "sourceComponentId": {
           "type": "string",
           "description": "The id of the component that triggered the event."
+        },
+        "catalogId": {
+          "type": "string",
+          "description": "Optional identifier of the catalog that owns the source component, included when it differs from the surface default catalog."
         },
         "timestamp": {
           "type": "string",
@@ -51,7 +55,8 @@
           "additionalProperties": false
         }
       },
-      "required": ["name", "surfaceId", "sourceComponentId", "timestamp", "context"]
+      "required": ["name", "surfaceId", "sourceComponentId", "timestamp", "context"],
+      "additionalProperties": false
     },
     "callAgentFunction": {
       "type": "object",
@@ -66,7 +71,23 @@
           "description": "Unique ID for this instance of the function call. The agent MUST copy this ID into the return response."
         },
         "callFunction": {
-          "$ref": "common_types.json#/$defs/FunctionCall"
+          "description": "The resolved agent function invocation. Reserved @-prefixed system functions MUST NOT be routed to the agent, and renderers MUST set catalogId to the resolved catalog.",
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/FunctionCall"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "@call": {
+                  "type": "string",
+                  "pattern": "^[^@]",
+                  "description": "The name of the function to invoke on the agent."
+                }
+              },
+              "required": ["@call"]
+            }
+          ]
         }
       },
       "required": ["surfaceId", "functionCallId", "callFunction"],
@@ -87,7 +108,7 @@
             },
             "surfaceId": {
               "type": "string",
-              "description": "The id of the surface where the error occurred. It must be globally unique for the renderer's lifetime."
+              "description": "The id of the surface where the error occurred."
             },
             "path": {
               "type": "string",
@@ -117,7 +138,7 @@
             },
             "surfaceId": {
               "type": "string",
-              "description": "The id of the surface where the error occurred. It must be globally unique for the renderer's lifetime."
+              "description": "The id of the surface where the error occurred."
             },
             "functionCallId": {
               "$ref": "common_types.json#/$defs/CallId",
