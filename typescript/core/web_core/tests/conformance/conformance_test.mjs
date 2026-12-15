@@ -326,6 +326,7 @@ const UNIMPLEMENTED_ACTIONS = new Map([
   ['url_policy_check', 'URL security policy not implemented yet (#4045)'],
   ['url_policy_resolution', 'URL security policy not implemented yet (#4045)'],
   ['url_policy_entries', 'URL security policy not implemented yet (#4045)'],
+  ['url_policy_catalog', 'URL security policy not implemented yet (#4045)'],
   ['url_redact', 'URL security policy not implemented yet (#4045)'],
 ]);
 
