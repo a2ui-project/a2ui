@@ -28,7 +28,8 @@ import {
 } from '../common/metadata.js';
 import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
 import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.js';
-import {A2uiExpressionError, A2uiRpcError, RpcErrorCode} from '../errors.js';
+import {A2uiCatalogError, A2uiExpressionError, A2uiRpcError, RpcErrorCode} from '../errors.js';
+import {isCatalogVersionCompatible} from '../processing/adapters/base.js';
 import {computed, getValue, peekValue, setValue, signal, Signal} from '../reactivity/signals.js';
 import {resolveSurfaceCatalog} from './resolve-surface-catalog.js';
 
@@ -423,9 +424,28 @@ export class SurfaceModel<
   /**
    * Adds a version-compatible catalog to this surface's available catalogs.
    *
+   * Throws {@link A2uiCatalogError} when `availableCatalogs` already contains a
+   * different catalog with the same ID, or when the catalog's protocol version
+   * is incompatible with this surface's `protocolVersion`.
+   *
    * @internal Called by {@link MessageProcessor.addCatalog}.
    */
   addCatalog(catalog: Catalog<T, F>): void {
+    const existing = this._availableCatalogs.get(catalog.id);
+    if (existing !== undefined) {
+      if (existing === catalog) return;
+      throw new A2uiCatalogError(
+        `Surface '${this.id}' already has a different catalog with id '${catalog.id}'.`,
+      );
+    }
+    if (
+      this.protocolVersion !== undefined &&
+      !isCatalogVersionCompatible(catalog.protocolVersion, this.protocolVersion)
+    ) {
+      throw new A2uiCatalogError(
+        `Protocol version mismatch: cannot add catalog '${catalog.id}' (${catalog.protocolVersion}) to surface '${this.id}' (${this.protocolVersion}).`,
+      );
+    }
     this._availableCatalogs.set(catalog.id, catalog);
   }
 

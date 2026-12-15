@@ -33,6 +33,8 @@ public final class NodeResolver: Sendable {
 
   package func addCatalog(_ catalog: AnyCatalog) {
     catalogs[catalog.id] = catalog
+    let prefix = "\(catalog.id):"
+    schemaCache = schemaCache.filter { !$0.key.hasPrefix(prefix) }
   }
   public let defaultCatalogID: String?
   public let componentsModel: SurfaceComponentsModel

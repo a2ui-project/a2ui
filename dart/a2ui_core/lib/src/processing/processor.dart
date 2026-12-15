@@ -313,16 +313,29 @@ class MessageProcessor<T extends ComponentApi> {
         catalogId: catalog.id,
       );
     }
-    // The RPC handler holds a view of this same list, so it sees the catalog.
-    _catalogs.add(catalog);
+    final compatibleSurfaces = <SurfaceModel<T>>[];
     for (final SurfaceModel<T> surface in model.allSurfaces) {
       if (surface.protocolVersion != null &&
           isCatalogVersionCompatible(
             catalog.protocolVersion?.jsonValue,
             surface.protocolVersion!,
           )) {
-        surface.addCatalog(catalog);
+        final Catalog<T, FunctionImplementation>? existing =
+            surface.availableCatalogs[catalog.id];
+        if (existing != null && !identical(existing, catalog)) {
+          throw A2uiCatalogError(
+            "Surface '${surface.id}' was given two catalogs with id "
+            "'${catalog.id}'.",
+            catalogId: catalog.id,
+          );
+        }
+        compatibleSurfaces.add(surface);
       }
+    }
+    // The RPC handler holds a view of this same list, so it sees the catalog.
+    _catalogs.add(catalog);
+    for (final surface in compatibleSurfaces) {
+      surface.addCatalog(catalog);
     }
   }
 

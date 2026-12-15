@@ -340,7 +340,13 @@ def test_message_processor_add_catalog_propagates_to_earlier_compatible_surface(
         },
     }])
 
-    with pytest.raises(A2uiCatalogError, match="does not match|Catalog not found"):
+    surface = processor.model.get_surface("s1")
+    assert surface is not None
+    assert "late" in surface.available_catalogs
+    assert "old_v09" not in surface.available_catalogs
+    assert surface.components_model.get("root") is not None
+
+    with pytest.raises(A2uiCatalogError, match="does not match"):
         processor.process_messages([{
             "version": "1.0",
             "updateComponents": {

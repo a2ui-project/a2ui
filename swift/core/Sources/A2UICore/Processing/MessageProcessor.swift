@@ -129,6 +129,10 @@ public final class MessageProcessor: ObservableObject {
   /// future `createSurface` messages, renderer function calls, and
   /// `getRendererCapabilities(options:)` see the catalog from this call on.
   ///
+  /// - Note: SwiftUI hosts render components from the `CatalogRegistry` passed to `Surface`,
+  ///   so callers that add a catalog at runtime should also register matching view builders
+  ///   in that registry.
+  ///
   /// - Parameter catalog: The catalog to add.
   /// - Throws: `A2UICatalogError` if the processor already holds a catalog with the same ID.
   public func addCatalog(_ catalog: any CatalogProtocol) throws {

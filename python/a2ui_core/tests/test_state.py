@@ -602,6 +602,37 @@ def test_surface_model_resolve_catalog_without_default():
         surface.resolve_catalog(None, subject="Function call 'f'")
 
 
+def test_surface_model_add_catalog_validation():
+    from a2ui.core.catalog import Catalog
+
+    cat1 = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    surface = SurfaceModel("s1", default_catalog=cat1, protocol_version="1.0")
+
+    late = Catalog(catalog_id="late", protocol_version="1.0", components=[])
+    surface.add_catalog(late)
+    assert surface.available_catalogs["late"] is late
+
+    # Re-adding the identical instance is a no-op.
+    surface.add_catalog(late)
+    surface.add_catalog(cat1)
+
+    # A different instance with an existing ID is rejected.
+    with pytest.raises(A2uiCatalogError, match="already has a different catalog"):
+        surface.add_catalog(
+            Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+        )
+    with pytest.raises(A2uiCatalogError, match="already has a different catalog"):
+        surface.add_catalog(
+            Catalog(catalog_id="late", protocol_version="1.0", components=[])
+        )
+
+    # An incompatible protocol version is rejected.
+    with pytest.raises(A2uiCatalogError, match="Protocol version mismatch"):
+        surface.add_catalog(
+            Catalog(catalog_id="old_v09", protocol_version="0.9", components=[])
+        )
+
+
 def test_surface_model_dispatch_warning_and_error():
     cat = BasicCatalog("0.9")
     surface = SurfaceModel("s1", default_catalog=cat)

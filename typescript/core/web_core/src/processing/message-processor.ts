@@ -323,12 +323,22 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     if (this.registeredCatalogs.some(c => c.id === catalog.id)) {
       throw new A2uiCatalogError(`Catalog already registered: ${catalog.id}`);
     }
-    // The RPC handler holds this same array, so it is updated in place.
-    this.registeredCatalogs.push(catalog);
+    const compatibleSurfaces: Array<SurfaceModel<any>> = [];
     for (const surface of this.model.surfacesMap.values()) {
       if (isCatalogVersionCompatible(catalog.protocolVersion, surface.protocolVersion)) {
-        surface.addCatalog(catalog);
+        const existing = surface.availableCatalogs.get(catalog.id);
+        if (existing !== undefined && existing !== catalog) {
+          throw new A2uiCatalogError(
+            `Surface '${surface.id}' already has a different catalog with id '${catalog.id}'.`,
+          );
+        }
+        compatibleSurfaces.push(surface);
       }
+    }
+    // The RPC handler holds this same array, so it is updated in place.
+    this.registeredCatalogs.push(catalog);
+    for (const surface of compatibleSurfaces) {
+      surface.addCatalog(catalog);
     }
   }
 
