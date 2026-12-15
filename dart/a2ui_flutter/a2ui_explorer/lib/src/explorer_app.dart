@@ -427,9 +427,15 @@ class _JsonView extends StatelessWidget {
   );
 }
 
-/// Renders a Text's [markdown] with `flutter_markdown_plus`, in [style], and
-/// opens a tapped link with `url_launcher`.
-Widget _markdown(BuildContext context, String markdown, TextStyle style) =>
+/// Renders a Text's [markdown] with `flutter_markdown_plus`, in [style],
+/// opening a tapped link with `url_launcher` and loading an image only when
+/// the surface's URL security policy allows them.
+Widget _markdown(
+  BuildContext context,
+  String markdown,
+  TextStyle style,
+  A2uiMarkdownUrlSanitizer sanitizeUrl,
+) =>
     // TODO(flutter_markdown_plus#144): Remove MaterialUiCompatibilityBridge
     // once flutter_markdown_plus migrates to package:material_ui.
     // ignore: deprecated_member_use
@@ -437,8 +443,21 @@ Widget _markdown(BuildContext context, String markdown, TextStyle style) =>
       child: MarkdownBody(
         data: markdown,
         onTapLink: (text, href, title) {
-          final Uri? uri = href == null ? null : Uri.tryParse(href);
-          if (uri != null) launchUrl(uri).ignore();
+          final String? url = href == null
+              ? null
+              : sanitizeUrl(href, UrlContext.navigation);
+          final Uri? uri = url == null ? null : Uri.tryParse(url);
+          if (uri != null &&
+              (uri.hasScheme || !uri.toString().startsWith('//'))) {
+            launchUrl(uri).ignore();
+          }
+        },
+        imageBuilder: (uri, title, alt) {
+          final String? src = sanitizeUrl('$uri', UrlContext.media);
+          final Widget altText = Text(alt ?? '');
+          return src == null
+              ? altText
+              : A2uiMediaImage(src, errorBuilder: (_, _, _) => altText);
         },
         styleSheet: MarkdownStyleSheet(p: style),
       ),

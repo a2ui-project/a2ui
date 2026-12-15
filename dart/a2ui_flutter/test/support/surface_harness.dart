@@ -103,6 +103,9 @@ class SurfaceHarness {
   /// Errors reported on any surface's `onError`.
   final List<A2uiRendererError> errors = [];
 
+  /// Warnings reported on any surface's `onWarning`.
+  final List<A2uiWarning> warnings = [];
+
   final ValueNotifier<List<SurfaceModel<ComponentImplementation>>> _surfaces =
       ValueNotifier(const []);
 
@@ -149,12 +152,15 @@ Future<SurfaceHarness> pumpSurface(
   ValidationConfig? validationConfig = ValidationConfig.strict,
   SurfaceHost host = scrollingHost,
   A2uiFallbacks? fallbacks,
+  UrlSecurityPolicy? urlSecurityPolicy,
 }) async {
   final harness = SurfaceHarness._(
     tester,
     MessageProcessor<ComponentImplementation>(
       catalogs: [catalog ?? fixtureCatalog(), ...moreCatalogs],
       validationConfig: validationConfig,
+      urlSecurityPolicy:
+          urlSecurityPolicy ?? const PermissiveUrlSecurityPolicy(),
     ),
   );
   final SurfaceGroupModel<ComponentImplementation> group =
@@ -162,6 +168,7 @@ Future<SurfaceHarness> pumpSurface(
   group.onAction.subscribe(harness.actions.add);
   group.onSurfaceCreated.subscribe((surface) {
     surface.onError.subscribe(harness.errors.add);
+    surface.onWarning.subscribe(harness.warnings.add);
     harness._surfaces.value = [...harness._surfaces.value, surface];
   });
   group.onSurfaceDeleted.subscribe((id) {
@@ -205,6 +212,7 @@ Future<SurfaceHarness> pumpComponents(
   ValidationConfig? validationConfig = ValidationConfig.strict,
   SurfaceHost host = scrollingHost,
   A2uiFallbacks? fallbacks,
+  UrlSecurityPolicy? urlSecurityPolicy,
 }) {
   final CatalogImplementation resolved = catalog ?? fixtureCatalog();
   return pumpSurface(
@@ -218,5 +226,6 @@ Future<SurfaceHarness> pumpComponents(
     validationConfig: validationConfig,
     host: host,
     fallbacks: fallbacks,
+    urlSecurityPolicy: urlSecurityPolicy,
   );
 }
