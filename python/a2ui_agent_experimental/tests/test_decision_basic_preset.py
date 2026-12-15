@@ -226,7 +226,6 @@ def test_preset_exports_and_catalog_metadata() -> None:
     macro_catalog = MacroExpander(
         BASIC_BLOCK_MACROS,
         catalog_id=BASIC_CATALOG_PRESET.catalog_id,
-        base_catalogs=[basic_catalog],
     ).to_catalog()
     assert tuple(macro_catalog.components.keys()) == EXPECTED_BLOCK_NAMES
 
@@ -245,7 +244,6 @@ def test_every_block_macro_expands_and_validates(macro_name: str) -> None:
     expander = MacroExpander(
         BASIC_BLOCK_MACROS,
         catalog_id=BASIC_CATALOG_PRESET.catalog_id,
-        base_catalogs=[basic_catalog],
         on_error="raise",
     )
 
@@ -296,7 +294,6 @@ def test_macro_placement_hints_in_decision_graph() -> None:
     augmented = MacroExpander(
         BASIC_BLOCK_MACROS,
         catalog_id=BASIC_CATALOG_PRESET.catalog_id,
-        base_catalogs=[basic_catalog],
     ).transform_to_inference_catalog(basic_catalog)
     graph = CatalogDecisionGraph(
         [augmented], default_catalog_id=BASIC_CATALOG_PRESET.catalog_id
@@ -317,7 +314,6 @@ def test_archetype_templates_parse_prune_and_expand(template: Any) -> None:
     expander = MacroExpander(
         BASIC_BLOCK_MACROS,
         catalog_id=BASIC_CATALOG_PRESET.catalog_id,
-        base_catalogs=[basic_catalog],
         on_error="raise",
     )
     augmented = expander.transform_to_inference_catalog(basic_catalog)

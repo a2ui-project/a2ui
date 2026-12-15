@@ -34,7 +34,7 @@ templates, or catalog schemas supplied by the caller.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import json
 import math
@@ -553,15 +553,12 @@ class ComposedDecisionSynthesizer:
 
     @contextmanager
     def transaction(self) -> Iterator[ComposedDecisionSynthesizer]:
-        """Runs a block against `PlanCache` and `MacroExpander` state atomically.
+        """Runs a block against `PlanCache` state atomically.
 
-        If the block raises an exception, both cached plans and macro surface
-        tracking roll back to their pre-block snapshots. Transactions nest safely.
+        If the block raises an exception, cached plans roll back to their
+        pre-block snapshot. Transactions nest safely.
         """
-        with ExitStack() as stack:
-            stack.enter_context(self._plan_cache.transaction())
-            for expander in self._expanders:
-                stack.enter_context(expander.transaction())
+        with self._plan_cache.transaction():
             yield self
 
     def _activate_presets(
@@ -624,7 +621,6 @@ class ComposedDecisionSynthesizer:
                 expanders[cid] = MacroExpander(
                     list(preset.macros),
                     catalog_id=cid,
-                    base_catalogs=self._catalogs,
                     on_error="raise",
                 )
         inference = [
@@ -812,6 +808,42 @@ class ComposedDecisionSynthesizer:
             state_text=format_state(block, pointers, safe),
         )
 
+    def _capture_transport_create_catalog_ids(
+        self, messages: Sequence[AgentToRendererMessage]
+    ) -> dict[int, tuple[str, str]]:
+        """Records `(surface_id, catalog_id)` for v1.0 `createSurface` messages naming a transport catalog."""
+        transport_cids = {c.catalog_id for c in self._catalogs}
+        captured: dict[int, tuple[str, str]] = {}
+        for idx, msg in enumerate(messages):
+            cs = getattr(msg, "create_surface", None)
+            sid = getattr(cs, "surface_id", None) if cs is not None else None
+            cid = getattr(cs, "catalog_id", None) if cs is not None else None
+            if isinstance(sid, str) and isinstance(cid, str) and cid in transport_cids:
+                captured[idx] = (sid, cid)
+        return captured
+
+    @staticmethod
+    def _restore_transport_create_catalog_ids(
+        messages: list[AgentToRendererMessage],
+        captured: dict[int, tuple[str, str]],
+    ) -> list[AgentToRendererMessage]:
+        """Restores transport `createSurface.catalogId` stripped by in-place preset expanders."""
+        restored = list(messages)
+        for idx, (sid, cid) in captured.items():
+            if idx >= len(restored):
+                continue
+            msg = restored[idx]
+            cs = getattr(msg, "create_surface", None)
+            if (
+                cs is not None
+                and getattr(cs, "surface_id", None) == sid
+                and getattr(cs, "catalog_id", None) is None
+            ):
+                restored[idx] = msg.model_copy(
+                    update={"create_surface": cs.model_copy(update={"catalog_id": cid})}
+                )
+        return restored
+
     def _finalize(
         self,
         messages: Sequence[AgentToRendererMessage],
@@ -819,18 +851,20 @@ class ComposedDecisionSynthesizer:
     ) -> list[AgentToRendererMessage]:
         """Expands macros and commits or validates atomically.
 
-        Macro surface tracking and `renderer_state` both roll back when the
-        commit or validation fails.
+        `renderer_state` rolls back when the commit or validation fails.
         """
         lowered = list(messages)
-        with ExitStack() as stack:
-            for expander in self._expanders:
-                stack.enter_context(expander.transaction())
-                lowered = expander.transform_to_transport(lowered)
-            if renderer_state is not None:
-                renderer_state.commit(lowered)
-            else:
-                validate_payload(self._catalogs, lowered)
+        transport_create_cids = self._capture_transport_create_catalog_ids(lowered)
+        for expander in self._expanders:
+            lowered = expander.transform_to_transport(lowered)
+        if transport_create_cids:
+            lowered = self._restore_transport_create_catalog_ids(
+                lowered, transport_create_cids
+            )
+        if renderer_state is not None:
+            renderer_state.commit(lowered)
+        else:
+            validate_payload(self._catalogs, lowered)
         return lowered
 
     def _delete(

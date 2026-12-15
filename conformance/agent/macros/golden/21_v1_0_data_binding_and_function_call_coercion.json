@@ -14,10 +14,7 @@
         {
           "component": "Column",
           "id": "root",
-          "children": [
-            "metric_path",
-            "metric_call"
-          ]
+          "children": ["metric_path", "metric_call"]
         },
         {
           "component": "Text",
@@ -39,10 +36,7 @@
           "component": "Column",
           "id": "metric_path__column_1",
           "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-          "children": [
-            "metric_path__text_1",
-            "metric_path__text_2"
-          ]
+          "children": ["metric_path__text_1", "metric_path__text_2"]
         },
         {
           "component": "Card",
@@ -73,10 +67,7 @@
           "component": "Column",
           "id": "metric_call__column_1",
           "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-          "children": [
-            "metric_call__text_1",
-            "metric_call__text_2"
-          ]
+          "children": ["metric_call__text_1", "metric_call__text_2"]
         },
         {
           "component": "Card",

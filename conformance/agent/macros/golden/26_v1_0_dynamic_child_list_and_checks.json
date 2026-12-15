@@ -73,11 +73,7 @@
           "component": "Column",
           "id": "root__column_1",
           "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-          "children": [
-            "root__textfield_1",
-            "root__list_1",
-            "root__button_1"
-          ]
+          "children": ["root__textfield_1", "root__list_1", "root__button_1"]
         },
         {
           "component": "Card",

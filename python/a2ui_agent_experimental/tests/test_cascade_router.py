@@ -601,7 +601,6 @@ async def test_cross_catalog_macro_closure_preserves_parent_and_drops_orphans() 
     catalogs = MacroExpander(
         [ItemRow],
         catalog_id="urn:test:macros",
-        base_catalogs=[basic],
     ).transform_catalogs([basic])
     scores: dict[str, Any] = {
         "gate:needs_ui": 0.95,

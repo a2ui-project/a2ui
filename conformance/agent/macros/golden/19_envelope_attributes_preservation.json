@@ -14,10 +14,7 @@
         {
           "component": "Column",
           "id": "root",
-          "children": [
-            "btn_basic",
-            "btn_standalone"
-          ]
+          "children": ["btn_basic", "btn_standalone"]
         },
         {
           "component": "Text",

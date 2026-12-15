@@ -35,10 +35,7 @@
           "component": "Column",
           "id": "root__column_1",
           "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-          "children": [
-            "root__text_1",
-            "root__innerbadgescoped_1"
-          ]
+          "children": ["root__text_1", "root__innerbadgescoped_1"]
         },
         {
           "component": "Card",
@@ -64,19 +61,18 @@
         {
           "id": "root",
           "component": "ChartGrid",
-          "children": [
-            "c_brand",
-            "c_plain"
-          ]
+          "children": ["c_brand", "c_plain"]
         },
         {
           "component": "Chart",
           "id": "c_brand__chart_1",
+          "@catalogId": "https://example.com/charts.json",
           "series": "[Brand] revenue"
         },
         {
           "component": "ChartCard",
           "id": "c_brand",
+          "@catalogId": "https://example.com/charts.json",
           "child": "c_brand__chart_1"
         },
         {

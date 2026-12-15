@@ -20,7 +20,6 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 import math
 from typing import Any, Protocol
-from weakref import WeakKeyDictionary
 
 from a2ui.core import (
     A2uiCatalogError,
@@ -43,7 +42,7 @@ from a2ui.experimental.decision import (
     QuestionKind,
     SemanticType,
 )
-from a2ui.inference_formats import to_message_dicts, to_message_models
+from a2ui.inference_formats import to_message_models
 from a2ui.transformers.macros import MacroExpander
 from a2ui.utils import (
     RendererState,
@@ -482,7 +481,6 @@ class ToolPointerBinder:
             self._macro_expander: MacroExpander | None = MacroExpander(
                 unshadowed_macros,
                 catalog_id=self._macro_catalog_id,
-                base_catalogs=self._transport_catalogs,
                 on_error="raise",
             )
             self._inference_catalogs: tuple[CatalogApi, ...] = tuple(
@@ -492,9 +490,6 @@ class ToolPointerBinder:
             self._macro_expander = None
             self._inference_catalogs = tuple(self._transport_catalogs)
         self._graph = _build_catalog_decision_graph(self._inference_catalogs)
-        self._sidecar_surfaces_by_state: WeakKeyDictionary[
-            RendererState, dict[str, str | None]
-        ] = WeakKeyDictionary()
         self._targets = self._build_targets(
             surface_templates=surface_templates,
             validated_macro_names=validated_macro_names,
@@ -1302,46 +1297,9 @@ class ToolPointerBinder:
 
         transformed: list[AgentToRendererMessage] = list(raw_messages)
         if self._macro_expander is not None:
-            surface_catalogs: dict[str, str | None] = (
-                renderer_state.surface_catalogs if renderer_state is not None else {}
-            )
-            if renderer_state is not None:
-                tracked_sidecars = self._sidecar_surfaces_by_state.get(renderer_state)
-                if tracked_sidecars:
-                    for sid, cid in list(tracked_sidecars.items()):
-                        if sid not in surface_catalogs or cid != self._macro_catalog_id:
-                            tracked_sidecars.pop(sid, None)
-                    surface_catalogs.update(tracked_sidecars)
-            transformed = list(
-                self._macro_expander.transform_to_transport(
-                    transformed, surface_catalogs=surface_catalogs
-                )
-            )
+            transformed = list(self._macro_expander.transform_to_transport(transformed))
         if renderer_state is not None:
             renderer_state.commit(transformed)
-            if self._macro_expander is not None:
-                tracked_sidecars = self._sidecar_surfaces_by_state.setdefault(
-                    renderer_state, {}
-                )
-                live_surfaces = renderer_state.surface_catalogs
-                for sid in list(tracked_sidecars):
-                    if sid not in live_surfaces:
-                        tracked_sidecars.pop(sid, None)
-                for msg_dict in to_message_dicts(raw_messages):
-                    create_op = msg_dict.get("createSurface")
-                    if isinstance(create_op, Mapping) and isinstance(
-                        create_op.get("surfaceId"), str
-                    ):
-                        cid = create_op.get("catalogId")
-                        if isinstance(cid, str) and cid == self._macro_catalog_id:
-                            tracked_sidecars[create_op["surfaceId"]] = cid
-                        else:
-                            tracked_sidecars.pop(create_op["surfaceId"], None)
-                    delete_op = msg_dict.get("deleteSurface")
-                    if isinstance(delete_op, Mapping) and isinstance(
-                        delete_op.get("surfaceId"), str
-                    ):
-                        tracked_sidecars.pop(delete_op["surfaceId"], None)
         else:
             validate_payload(self._transport_catalogs, transformed)
         return BindResult(
