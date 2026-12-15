@@ -18,11 +18,13 @@ import {ChangeDetectionStrategy, Component, OnInit, input} from '@angular/core';
 import {CatalogComponentInstance} from '../core/catalog_component_instance';
 
 /**
- * Placeholder Angular component for catalog entries that only provide a Web Component.
+ * Placeholder Angular component attached to Web Component-only catalog entries so
+ * {@link AngularCatalog} and `BASIC_COMPONENTS` keep {@link AngularComponentImplementation}
+ * type compatibility.
  *
- * `AngularCatalog` assigns it so every entry has a `component`. It is only instantiated when
- * `RendererConfiguration.useUniversalComponents` is off, in which case Web Components are not
- * rendered, so it renders nothing and reports the misconfiguration.
+ * `ComponentHostComponent` mounts universal entries directly as Custom Elements, so this
+ * component is never instantiated in normal rendering; if it is ever instantiated directly,
+ * it renders nothing and logs an error.
  */
 @Component({
   selector: 'a2ui-v09-universal-only',
@@ -37,8 +39,8 @@ export class UniversalOnlyComponent implements CatalogComponentInstance, OnInit 
 
   ngOnInit(): void {
     console.error(
-      `Component "${this.componentId()}" in surface "${this.surfaceId()}" is a Web Component ` +
-        `and requires 'useUniversalComponents' to render.`,
+      `Component "${this.componentId()}" in surface "${this.surfaceId()}" is backed by a ` +
+        `Web Component and cannot be instantiated directly as an Angular component.`,
     );
   }
 }

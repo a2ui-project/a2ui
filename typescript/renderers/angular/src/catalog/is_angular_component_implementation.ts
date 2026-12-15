@@ -14,26 +14,19 @@
  * limitations under the License.
  */
 
-/**
- * Maps A2UI justification values to CSS justify-content values.
- */
-export const JUSTIFY_MAP: Record<string, string> = {
-  start: 'flex-start',
-  center: 'center',
-  end: 'flex-end',
-  spaceBetween: 'space-between',
-  spaceAround: 'space-around',
-  spaceEvenly: 'space-evenly',
-  stretch: 'stretch',
-};
+import type {AngularComponentImplementation} from './types';
 
 /**
- * Maps A2UI alignment values to CSS align-items values.
+ * Duck-types a catalog entry as an {@link AngularComponentImplementation}
+ * (`typeof api.component === 'function'`), so catalogs built from plain object
+ * literals are recognized without class inheritance or brand symbols.
  */
-export const ALIGN_MAP: Record<string, string> = {
-  start: 'flex-start',
-  center: 'center',
-  end: 'flex-end',
-  stretch: 'stretch',
-  baseline: 'baseline',
-};
+export function isAngularComponentImplementation(
+  api: unknown,
+): api is AngularComponentImplementation {
+  return (
+    typeof api === 'object' &&
+    api !== null &&
+    typeof (api as {component?: unknown}).component === 'function'
+  );
+}

@@ -14,8 +14,29 @@
  * limitations under the License.
  */
 
+import {Component} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
-import {BasicCatalog, BASIC_CATALOG_OPTIONS} from './basic-catalog';
+import {
+  CatalogComponent,
+  createComponentImplementation,
+  UniversalOnlyComponent,
+} from '@a2ui/angular';
+import {isWebComponentImplementation} from '@a2ui/web_core/universal';
+import {A2uiText, TextApi} from '@a2ui/web_core/v0_9/basic_catalog';
+import {
+  BASIC_CATALOG_OPTIONS,
+  BASIC_COMPONENTS,
+  BASIC_FUNCTIONS,
+  BasicCatalog,
+  BasicCatalogBase,
+} from './basic-catalog';
+
+@Component({
+  selector: 'test-override-text',
+  template: '',
+  standalone: true,
+})
+class TestOverrideTextComponent extends CatalogComponent<typeof TextApi> {}
 
 describe('BasicCatalog', () => {
   it('should be created with default options when no token is provided', () => {
@@ -26,6 +47,56 @@ describe('BasicCatalog', () => {
     const catalog = TestBed.inject(BasicCatalog);
     expect(catalog).toBeTruthy();
     expect(catalog.id).toBe('https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json');
+    expect(catalog.protocolVersion).toBe('0.9');
+  });
+
+  it('should register all 18 v0.9 basic catalog components as universal Web Components', () => {
+    const catalog = new BasicCatalog();
+    expect(catalog.components.size).toBe(18);
+    expect(BASIC_COMPONENTS.length).toBe(18);
+    expect(BASIC_FUNCTIONS.length).toBeGreaterThan(0);
+
+    const expectedNames = [
+      'Text',
+      'Row',
+      'Column',
+      'Button',
+      'TextField',
+      'Image',
+      'Icon',
+      'Video',
+      'AudioPlayer',
+      'List',
+      'Card',
+      'Tabs',
+      'Modal',
+      'Divider',
+      'CheckBox',
+      'ChoicePicker',
+      'Slider',
+      'DateTimeInput',
+    ];
+    for (const name of expectedNames) {
+      const impl = catalog.components.get(name);
+      expect(impl).withContext(`Missing component ${name}`).toBeDefined();
+      expect(impl?.component).toBe(UniversalOnlyComponent);
+      expect(isWebComponentImplementation(impl)).toBeTrue();
+    }
+  });
+
+  it('should allow overriding individual components with custom Angular or Web Components', () => {
+    const customText = createComponentImplementation(TextApi, TestOverrideTextComponent);
+    const catalog = new BasicCatalogBase({
+      components: {text: customText},
+    });
+    expect(catalog.components.get('Text')).toBe(customText);
+
+    const wcCatalog = new BasicCatalogBase({
+      components: {text: A2uiText},
+    });
+    const wcText = wcCatalog.components.get('Text');
+    expect(wcText?.component).toBe(UniversalOnlyComponent);
+    expect(isWebComponentImplementation(wcText) && wcText.tagName).toBe(A2uiText.tagName);
   });
 
   it('should be created with custom options when token is provided', () => {
