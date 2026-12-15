@@ -413,7 +413,7 @@ def test_function_is_definition_overrides_the_schema_shape() -> None:
     assert out["functions"]["g"]["properties"]["@call"] == {"const": "g"}
 
 
-@pytest.mark.parametrize("version", ["v0.9", "1.0"])
+@pytest.mark.parametrize("version", ["v0.9", "v0.9.1"])
 def test_to_json_keeps_an_empty_theme_in_defs(version: str) -> None:
     document = {
         "catalogId": "https://example.com/catalogs/t",
@@ -427,32 +427,49 @@ def test_to_json_keeps_an_empty_theme_in_defs(version: str) -> None:
 _DANGLING_REF: dict[str, Any] = {"$ref": "#/$defs/DynamicString"}
 
 
-@pytest.mark.parametrize("version", ["0.9", "1.0"])
 @pytest.mark.parametrize(
-    "fields",
+    ("version", "fields"),
     [
-        {"components": {"A": {"properties": {"t": _DANGLING_REF}}}},
-        {
-            "functions": {
-                "f": {"properties": {"args": {"properties": {"t": _DANGLING_REF}}}}
-            }
-        },
-        {"functions": [{"name": "f", "parameters": {"t": _DANGLING_REF}}]},
-        {"theme": {"properties": {"t": _DANGLING_REF}}},
-        {"$defs": {"theme": {"properties": {"t": _DANGLING_REF}}}},
-        {"$defs": {"Own": {"properties": {"t": _DANGLING_REF}}}},
+        ("0.9", {"components": {"A": {"properties": {"t": _DANGLING_REF}}}}),
+        ("1.0", {"components": {"A": {"properties": {"t": _DANGLING_REF}}}}),
+        (
+            "0.9",
+            {
+                "functions": {
+                    "f": {"properties": {"args": {"properties": {"t": _DANGLING_REF}}}}
+                }
+            },
+        ),
+        (
+            "1.0",
+            {
+                "functions": {
+                    "f": {"properties": {"args": {"properties": {"t": _DANGLING_REF}}}}
+                }
+            },
+        ),
+        ("0.9", {"functions": [{"name": "f", "parameters": {"t": _DANGLING_REF}}]}),
+        ("1.0", {"functions": [{"name": "f", "parameters": {"t": _DANGLING_REF}}]}),
+        ("0.9", {"theme": {"properties": {"t": _DANGLING_REF}}}),
+        ("0.9", {"$defs": {"theme": {"properties": {"t": _DANGLING_REF}}}}),
+        ("0.9", {"$defs": {"Own": {"properties": {"t": _DANGLING_REF}}}}),
+        ("1.0", {"$defs": {"Own": {"properties": {"t": _DANGLING_REF}}}}),
     ],
     ids=[
-        "component",
-        "map_function",
-        "list_function",
-        "theme",
-        "defs_theme",
-        "def",
+        "component-0.9",
+        "component-1.0",
+        "map_function-0.9",
+        "map_function-1.0",
+        "list_function-0.9",
+        "list_function-1.0",
+        "theme-0.9",
+        "defs_theme-0.9",
+        "def-0.9",
+        "def-1.0",
     ],
 )
 def test_loaded_refs_to_undefined_common_types_round_trip(
-    fields: dict[str, Any], version: str
+    version: str, fields: dict[str, Any]
 ) -> None:
     document = {"catalogId": "x", "protocolVersion": version, **fields}
     catalog = Catalog.from_json(document)
@@ -1044,7 +1061,7 @@ def test_validation_schema_bundles_published_common_types(
 
 @pytest.mark.parametrize(
     ("version", "expected"),
-    [("v0.8", None), ("v0.9", True), ("1.0", True)],
+    [("v0.8", None), ("v0.9", True), ("v0.9.1", True)],
 )
 def test_validation_schema_states_an_open_theme(
     version: str, expected: bool | None
@@ -1400,3 +1417,204 @@ def test_v09_from_json_keeps_external_refs(version: str) -> None:
     catalog = Catalog.from_json(_catalog_with_ref(ref, version))
 
     assert catalog.components["Label"].schema["properties"]["text"] == {"$ref": ref}
+
+
+def test_v10_from_json_rejects_invalid_root_metadata() -> None:
+    with pytest.raises(A2uiCatalogError):
+        Catalog.from_json({
+            "catalogId": "https://example.com/bad-root-meta-key",
+            "protocolVersion": "1.0",
+            "metadata": {"extensions": {"x-invalid": True}},
+            "components": {},
+        })
+    with pytest.raises(A2uiCatalogError):
+        Catalog.from_json({
+            "catalogId": "https://example.com/bad-root-meta-field",
+            "protocolVersion": "1.0",
+            "metadata": {"displayName": "Disallowed"},
+            "components": {},
+        })
+    with pytest.raises(A2uiCatalogError):
+        Catalog.from_json({
+            "catalogId": "https://example.com/null-root-meta",
+            "protocolVersion": "1.0",
+            "metadata": None,
+            "components": {},
+        })
+    with pytest.raises(A2uiCatalogError):
+        Catalog.from_json({
+            "catalogId": "https://example.com/null-comp-meta",
+            "protocolVersion": "1.0",
+            "components": {
+                "Text": {
+                    "type": "object",
+                    "metadata": None,
+                    "properties": {"component": {"const": "Text"}},
+                }
+            },
+        })
+
+
+def test_catalog_metadata_returns_defensive_copy_and_propagates_on_derive() -> None:
+    catalog = Catalog.from_json({
+        "catalogId": "https://example.com/with-meta",
+        "protocolVersion": "1.0",
+        "metadata": {"extensions": {"com_acme_vendor": {"tier": "gold"}}},
+        "components": {
+            "Text": {
+                "type": "object",
+                "properties": {"component": {"const": "Text"}},
+            }
+        },
+    })
+
+    meta = catalog.metadata
+    assert meta == {"extensions": {"com_acme_vendor": {"tier": "gold"}}}
+    assert meta is not None
+    meta["extensions"]["injected"] = True
+    assert catalog.metadata == {"extensions": {"com_acme_vendor": {"tier": "gold"}}}
+    assert catalog.to_json()["metadata"] == catalog.metadata
+
+    derived = catalog.derive(catalog_id="https://example.com/derived-meta")
+    assert derived.metadata == catalog.metadata
+    assert derived.to_json()["metadata"] == catalog.metadata
+
+    non_dict = Catalog.from_json({
+        "catalogId": "https://example.com/pre-v10-non-dict",
+        "protocolVersion": "0.9",
+        "metadata": "not-a-dict",
+        "components": {},
+    })
+    assert non_dict.metadata is None
+
+
+def test_v10_omits_legacy_theme_in_from_json_to_json_derive_and_validation_schema() -> (
+    None
+):
+    from_top_level = Catalog.from_json({
+        "catalogId": "https://example.com/v10-top-theme",
+        "protocolVersion": "1.0",
+        "theme": {
+            "type": "object",
+            "properties": {"primaryColor": {"type": "string"}},
+        },
+        "components": {},
+    })
+    assert from_top_level.theme_schema == {}
+    assert "theme" not in from_top_level.extras
+    assert "theme" not in from_top_level.to_json()
+    assert "theme" not in from_top_level.validation_schema["$defs"]
+    assert (
+        "theme"
+        not in from_top_level.derive(
+            catalog_id="https://example.com/v10-derived"
+        ).to_json()
+    )
+
+    from_defs = Catalog.from_json({
+        "catalogId": "https://example.com/v10-defs-theme",
+        "protocolVersion": "1.0",
+        "$defs": {
+            "theme": {
+                "type": "object",
+                "properties": {"primaryColor": {"type": "string"}},
+            },
+            "ColorToken": {"type": "string"},
+        },
+        "components": {},
+    })
+    assert from_defs.theme_schema == {}
+    assert "theme" not in from_defs.defs
+    assert "ColorToken" in from_defs.defs
+    assert "theme" not in from_defs.to_json().get("$defs", {})
+    assert "theme" not in from_defs.validation_schema["$defs"]
+
+    code_built = Catalog(
+        catalog_id="https://example.com/v10-code-theme",
+        protocol_version="1.0",
+        theme_schema={
+            "type": "object",
+            "properties": {"primaryColor": {"type": "string"}},
+        },
+        defs={"theme": {"type": "object"}},
+        extras={
+            "theme": {"type": "object"},
+            "styles": {"primaryColor": {"type": "string"}},
+            "themeSchema": {"type": "object"},
+        },
+    )
+    assert "theme" not in code_built.extras
+    assert "styles" not in code_built.extras
+    assert "themeSchema" not in code_built.extras
+    code_doc = code_built.to_json()
+    assert "theme" not in code_doc
+    assert "styles" not in code_doc
+    assert "themeSchema" not in code_doc
+    assert "theme" not in code_doc.get("$defs", {})
+    assert "theme" not in code_built.validation_schema["$defs"]
+
+    # Even if legacy theme keys are mutated onto extras before serialization,
+    # _build_document / to_json() omits them on v1.0+.
+    mutated = Catalog(
+        catalog_id="https://example.com/v10-mutated-extras",
+        protocol_version="1.0",
+    )
+    mutated.extras["styles"] = {"font": {"type": "string"}}
+    mutated.extras["themeSchema"] = {"type": "object"}
+    mutated_doc = mutated.to_json()
+    assert "styles" not in mutated_doc
+    assert "themeSchema" not in mutated_doc
+
+    from_styles = Catalog.from_json({
+        "catalogId": "https://example.com/v10-styles-theme",
+        "protocolVersion": "1.0",
+        "styles": {"primaryColor": {"type": "string"}},
+        "themeSchema": {"type": "object"},
+        "components": {},
+    })
+    assert from_styles.theme_schema == {}
+    assert "styles" not in from_styles.extras
+    assert "themeSchema" not in from_styles.extras
+    assert "styles" not in from_styles.to_json()
+    assert "themeSchema" not in from_styles.to_json()
+    derived_styles_doc = from_styles.derive(
+        catalog_id="https://example.com/v10-derived-styles"
+    ).to_json()
+    assert "styles" not in derived_styles_doc
+    assert "themeSchema" not in derived_styles_doc
+
+
+def test_v10_init_validates_root_metadata_in_extras() -> None:
+    valid = Catalog(
+        catalog_id="https://example.com/init-valid-meta",
+        protocol_version="1.0",
+        extras={"metadata": {"extensions": {"com_acme_vendor": {"tier": "gold"}}}},
+    )
+    assert valid.metadata == {"extensions": {"com_acme_vendor": {"tier": "gold"}}}
+
+    with pytest.raises(A2uiCatalogError):
+        Catalog(
+            catalog_id="https://example.com/init-null-meta",
+            protocol_version="1.0",
+            extras={"metadata": None},
+        )
+    with pytest.raises(A2uiCatalogError):
+        Catalog(
+            catalog_id="https://example.com/init-bad-key-meta",
+            protocol_version="1.0",
+            extras={"metadata": {"extensions": {"x-invalid": True}}},
+        )
+    with pytest.raises(A2uiCatalogError):
+        Catalog(
+            catalog_id="https://example.com/init-bad-field-meta",
+            protocol_version="1.0",
+            extras={"metadata": {"displayName": "Disallowed"}},
+        )
+
+    # Pre-v1.0 catalogs do not enforce v1.0 root metadata constraints.
+    v09 = Catalog(
+        catalog_id="https://example.com/init-v09-meta",
+        protocol_version="0.9",
+        extras={"metadata": {"displayName": "Legacy"}},
+    )
+    assert v09.metadata == {"displayName": "Legacy"}

@@ -71,6 +71,10 @@ exclude = [
   "arize\\.com/llm-evaluation",
   # Unpublished workspace packages (404 until first pub.dev release)
   "pub\\.dev/packages/a2ui_cli",
+  # The landing pages of the simple chat prototype link to themselves on main,
+  # where they exist only after the pull request that adds them is merged.
+  # Remove this entry once they are on main.
+  "github\\.com/a2ui-project/a2ui/blob/main/samples/simple_chat/prototype/domain/landing_pages/",
 ]
 
 # Don't descend into dependency or build-output directories.
@@ -91,6 +95,10 @@ exclude_path = [
   # Astro route links (for example, /get-help/) that are rewritten for
   # ASTRO_BASE and verified post-build by docs/site/scripts/check-links.mjs.
   "^docs/site/src/content/docs",
+  # The simple chat prototype bundles its blueprints and domain documents as
+  # Flutter assets through symlinks. Check only the source copies, because
+  # relative links break when resolved from the symlinked path.
+  "^samples/simple_chat/prototype/pkgs/text_only/assets/",
   # Exclude Python virtual environment directories
   "\\.venv",
   "venv",

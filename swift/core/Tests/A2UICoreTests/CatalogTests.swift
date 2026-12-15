@@ -289,12 +289,45 @@ struct CatalogTests {
   }
 
   @Test func deriveKeepsProtocolVersionAndTheme() throws {
-    let source = try deriveSource()
+    let schema = try Schema(instance: "{\"type\": \"object\"}")
+    let source = AnyCatalog(
+      id: "source-v09",
+      protocolVersion: .v09,
+      components: ["Text", "Image", "Button"].map { AnyComponentAPI(name: $0, schema: schema) },
+      functions: [ConcatFunction(), IsEmptyFunction()],
+      themeSchema: schema,
+      instructions: "Write components of source."
+    )
     let derived = try source.derive(id: "derived")
 
+    #expect(source.themeSchema != nil)
     #expect(derived.protocolVersion == source.protocolVersion)
     #expect(derived.themeSchema == source.themeSchema)
     #expect(Set(derived.components.keys) == Set(source.components.keys))
+  }
+
+  @Test func v10CatalogOmitsThemeSchemaAndExposesMetadata() throws {
+    let schema = try Schema(instance: "{\"type\": \"object\"}")
+    let metadata: [String: JSONValue] = [
+      "extensions": .object(["com_acme_vendor": .string("acme")])
+    ]
+    let catalog = AnyCatalog(
+      id: "v10-catalog",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: schema)],
+      themeSchema: schema,
+      metadata: metadata
+    )
+
+    #expect(catalog.themeSchema == nil)
+    #expect(catalog.metadata == metadata)
+    let existential: any CatalogProtocol = catalog
+    #expect(existential.metadata == metadata)
+    #expect(catalog.eraseToAnyCatalog().metadata == metadata)
+
+    let derived = try catalog.derive(id: "v10-derived")
+    #expect(derived.themeSchema == nil)
+    #expect(derived.metadata == metadata)
   }
 
   @Test func deriveDropsTheSourceInstructions() throws {
