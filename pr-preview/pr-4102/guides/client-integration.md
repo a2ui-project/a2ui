@@ -719,23 +719,6 @@ private fun sendOverTransport(message: Map<String, Any?>) {
 
 Agents send [`createSurface`](/concepts/messages/#createsurface) followed by incremental [`updateComponents`](/concepts/messages/#updatecomponents) and [`updateDataModel`](/concepts/messages/#updatedatamodel) messages, and remove finished surfaces with [`deleteSurface`](/concepts/messages/#deletesurface):
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json',
-      title: 'v1.0 Agent-to-Renderer Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json',
-      title: 'v0.9.1 Server-to-Client Message Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -826,23 +809,6 @@ Agents send [`createSurface`](/concepts/messages/#createsurface) followed by inc
 <summary>Wire format: outbound action message</summary>
 
 When the user clicks **Confirm order**, `MessageProcessor` resolves `context` bindings against the surface `DataModel` and passes the `action` message to `sendToAgent`:
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json',
-      title: 'v1.0 Renderer-to-Agent Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json',
-      title: 'v0.9.1 Client-to-Server Message Schema',
-    },
-  ]}
-/>
 
 #### v1.0
 
@@ -1234,23 +1200,6 @@ fun buildCapabilitiesMetadata(): Map<String, Map<String, Any?>> {
 
 `buildCapabilitiesMetadata()` produces the transport metadata envelope below (`"1.0"` in `v1.0`; in `v0.9.1`, the schema requires `"v0.9.1"` with an optional `"v0.9"` entry for dual-version compatibility, though Jetpack Compose `1.0.0-alpha02` above emits only `"v0.9"`):
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_capabilities.json',
-      href: '/specification/v1.0/schemas/#renderer_capabilities.json',
-      title: 'v1.0 Renderer Capabilities Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_capabilities.json',
-      href: '/specification/v0.9.1/schemas/#client_capabilities.json',
-      title: 'v0.9.1 Client Capabilities Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -1365,35 +1314,6 @@ val metadata = buildMap<String, Any?> {
 <summary>Wire format: outbound action with data-model metadata</summary>
 
 When the user triggers an action on a `"sendDataModel": true` surface, attaching `buildDataModelMetadata()` alongside `message` produces the transport envelope below:
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json',
-      title: 'v1.0 Renderer-to-Agent Message Schema',
-    },
-    {
-      version: 'v1.0',
-      label: 'renderer_data_model.json',
-      href: '/specification/v1.0/schemas/#renderer_data_model.json',
-      title: 'v1.0 Renderer Data Model Metadata Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json',
-      title: 'v0.9.1 Client-to-Server Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_data_model.json',
-      href: '/specification/v0.9.1/schemas/#client_data_model.json',
-      title: 'v0.9.1 Client Data Model Metadata Schema',
-    },
-  ]}
-/>
 
 #### v1.0
 
