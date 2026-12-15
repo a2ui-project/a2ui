@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import A2UIJSON
+import OrderedCollections
 import OrderedJSON
 
 /// Helpers that mark catalog properties as URLs with the `x-a2ui-url-context` keyword.
@@ -68,35 +69,61 @@ public enum URLSchema {
   }
 
   /// Returns the annotation the resolver applies to a property schema: the strictest of the
-  /// marks on the schema itself and in its `allOf`, `anyOf`, and `oneOf` branches at any depth
-  /// (`embed`, then `navigation`, then `media`), so a mark inside a union, such as a marked
-  /// string or `null`, still makes the property a URL.
+  /// marks on the schema itself, local `#/$defs/` references, and `allOf`, `anyOf`, and `oneOf`
+  /// branches at any depth (`embed`, then `navigation`, then `media`), so a mark inside a union,
+  /// such as a marked string or `null`, still makes the property a URL.
   ///
-  /// A mark with an unknown value, such as `"Media"`, counts as `embed`, the strictest context,
-  /// so a typo never turns the check off. ``URLContextAnnotation/notURL`` applies only when no
-  /// branch names a URL context.
-  static func effectiveAnnotation(of schema: JSONValue) -> URLContextAnnotation? {
+  /// A mark with an unknown or non-string value, such as `"Media"` or `true`, counts as `embed`,
+  /// the strictest context, so a malformed annotation never turns the check off.
+  /// ``URLContextAnnotation/notURL`` applies only when no branch names a URL context.
+  static func effectiveAnnotation(
+    of schema: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>? = nil
+  ) -> URLContextAnnotation? {
     var found: URLContextAnnotation?
-    collectAnnotations(of: schema, depth: 0, into: &found)
+    var visitedRefs: Set<String> = []
+    collectAnnotations(of: schema, defs: defs, depth: 0, visitedRefs: &visitedRefs, into: &found)
     return found
   }
 
-  /// How deep ``effectiveAnnotation(of:)`` looks into nested branches.
+  /// Resolves a local `#/$defs/<name>` reference against `defs`, or returns `nil`.
+  static func localDef(
+    for ref: String,
+    in defs: OrderedDictionary<String, JSONValue>?
+  ) -> JSONValue? {
+    guard let defs, ref.hasPrefix("#/$defs/") else { return nil }
+    let name = String(ref.dropFirst("#/$defs/".count))
+    return defs[name]
+  }
+
+  /// How deep ``effectiveAnnotation(of:defs:)`` looks into nested branches.
   private static let maxBranchDepth = 16
 
   private static func collectAnnotations(
     of schema: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>?,
     depth: Int,
+    visitedRefs: inout Set<String>,
     into found: inout URLContextAnnotation?
   ) {
     guard let object = schema.objectValue else { return }
-    if let rawValue = object[keyword]?.stringValue {
-      found = stricter(found, URLContextAnnotation(rawValue: rawValue) ?? .embed)
+    if let rawValue = object[keyword] {
+      let parsed = rawValue.stringValue.flatMap(URLContextAnnotation.init(rawValue:))
+      found = stricter(found, parsed ?? .embed)
     }
     guard depth < maxBranchDepth else { return }
+    if let ref = object["$ref"]?.stringValue,
+      let def = localDef(for: ref, in: defs),
+      visitedRefs.insert(ref).inserted
+    {
+      collectAnnotations(
+        of: def, defs: defs, depth: depth + 1, visitedRefs: &visitedRefs, into: &found)
+      visitedRefs.remove(ref)
+    }
     for branchKeyword in ["allOf", "anyOf", "oneOf"] {
       for branch in object[branchKeyword]?.arrayValue ?? [] {
-        collectAnnotations(of: branch, depth: depth + 1, into: &found)
+        collectAnnotations(
+          of: branch, defs: defs, depth: depth + 1, visitedRefs: &visitedRefs, into: &found)
       }
     }
   }
@@ -113,16 +140,41 @@ public enum URLSchema {
     return order.first { $0 == first || $0 == second }
   }
 
-  /// Merges two schemas of the same property, as when `allOf` branches each list it: returns
-  /// `newer`, marked with the stricter of both schemas' annotations.
-  static func mergingAnnotation(of older: JSONValue, into newer: JSONValue) -> JSONValue {
-    let newerAnnotation = effectiveAnnotation(of: newer)
-    guard let merged = stricter(effectiveAnnotation(of: older), newerAnnotation),
-      merged != newerAnnotation
-    else {
-      return newer
+  /// Merges two schemas of the same property, as when `allOf` branches each list it: preserves
+  /// structural keys (`properties`, `items`, `additionalProperties`, `$ref`, etc.) from `older`
+  /// when `newer` omits them, and marks the result with the stricter of both schemas' annotations.
+  static func mergingAnnotation(
+    of older: JSONValue,
+    into newer: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>? = nil
+  ) -> JSONValue {
+    let mergedAnnotation = stricter(
+      effectiveAnnotation(of: older, defs: defs),
+      effectiveAnnotation(of: newer, defs: defs)
+    )
+    guard var mergedObject = newer.objectValue else { return older }
+    if let olderObject = older.objectValue {
+      for (key, value) in olderObject {
+        if mergedObject[key] == nil {
+          mergedObject[key] = value
+        } else if key == "properties",
+          let olderProps = value.objectValue,
+          var newerProps = mergedObject[key]?.objectValue
+        {
+          for (propKey, propVal) in olderProps {
+            if let existing = newerProps[propKey] {
+              newerProps[propKey] = mergingAnnotation(of: propVal, into: existing, defs: defs)
+            } else {
+              newerProps[propKey] = propVal
+            }
+          }
+          mergedObject[key] = .object(newerProps)
+        }
+      }
     }
-    guard newer.objectValue != nil else { return older }
-    return marking(newer, merged)
+    if let mergedAnnotation {
+      mergedObject[keyword] = .string(mergedAnnotation.rawValue)
+    }
+    return .object(mergedObject)
   }
 }

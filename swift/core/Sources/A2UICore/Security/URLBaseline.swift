@@ -31,7 +31,8 @@
 ///
 /// - ``URLContext/media``: `http(s)` URLs with a host, `data:` URLs with an `image/*`, `audio/*`,
 ///   or `video/*` media type (except `data:image/svg+xml` unless allowed), and relative URLs.
-/// - ``URLContext/navigation``: `http(s)` URLs with a host, `mailto:`, `tel:`, and relative URLs.
+/// - ``URLContext/navigation``: `http(s)` URLs with a host, `mailto:`, and `tel:` (relative URLs
+///   are blocked by default unless opted in via `allowRelative`).
 /// - ``URLContext/embed``: `http(s)` URLs with a host.
 ///
 /// Every other scheme, such as `javascript:`, `file:`, or `blob:`, is blocked. An allowed URL is
@@ -52,25 +53,37 @@ public enum URLBaseline {
   ///   - url: The URL to check.
   ///   - context: How the renderer uses the URL.
   ///   - allowedMediaDataTypes: Extra `data:` media types allowed as media.
+  ///   - allowRelative: Contexts where relative URLs are opted in (such as
+  ///     ``URLContext/navigation``).
   /// - Returns: `url` unchanged, or `nil` when the baseline blocks it.
   public static func check(
     _ url: String,
     context: URLContext,
-    allowedMediaDataTypes: [String] = []
+    allowedMediaDataTypes: [String] = [],
+    allowRelative: Set<URLContext> = []
   ) -> String? {
-    classify(url, context: context, allowedMediaDataTypes: allowedMediaDataTypes) == nil ? nil : url
+    classify(
+      url,
+      context: context,
+      allowedMediaDataTypes: allowedMediaDataTypes,
+      allowRelative: allowRelative
+    ) == nil ? nil : url
   }
 
   /// Returns the kind of `url`, or `nil` when the baseline blocks it in `context`.
   static func classify(
     _ url: String,
     context: URLContext,
-    allowedMediaDataTypes: [String]
+    allowedMediaDataTypes: [String],
+    allowRelative: Set<URLContext> = []
   ) -> Kind? {
     guard !url.isEmpty, !containsUnsafeCharacter(url) else { return nil }
     guard let scheme = scheme(of: url) else {
       if url.utf8.starts(with: "//".utf8) { return nil }
-      return context == .embed ? nil : .relative
+      if context == .media || (context == .navigation && allowRelative.contains(.navigation)) {
+        return .relative
+      }
+      return nil
     }
     switch scheme {
     case "http", "https":
@@ -216,17 +229,16 @@ public enum URLBaseline {
     )
   }
 
-  /// Whether `url` contains a control character, Unicode whitespace, DEL, BOM, or backslash.
+  /// Whether `url` contains a C0/C1 control character, DEL, Unicode whitespace, Unicode format
+  /// character (`Cf`, including BOM U+FEFF), or backslash.
   static func containsUnsafeCharacter(_ url: String) -> Bool {
     url.unicodeScalars.contains { scalar in
-      scalar.value <= 0x20 || scalar.value == 0x7F || scalar.value == 0x5C
-        || scalar.value == 0xFEFF || scalar.properties.isWhitespace
+      scalar.value <= 0x20
+        || (0x7F...0x9F).contains(scalar.value)
+        || scalar.value == 0x5C
+        || scalar.properties.isWhitespace
+        || scalar.properties.generalCategory == .format
     }
-  }
-
-  /// Whether `byte` is a control character, a space, DEL, or a backslash.
-  static func isUnsafeByte(_ byte: UInt8) -> Bool {
-    byte <= 0x20 || byte == 0x7F || byte == UInt8(ascii: "\\")
   }
 
   private static func isMediaTypeByte(_ byte: UInt8) -> Bool {

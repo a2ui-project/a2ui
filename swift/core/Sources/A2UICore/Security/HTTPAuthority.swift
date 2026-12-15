@@ -87,57 +87,69 @@ struct HTTPAuthority: Equatable, Sendable {
     _ bytes: [UInt8],
     defaultPort: Int?
   ) -> (host: String, port: Int?)? {
-    let host: String
-    var portBytes: ArraySlice<UInt8>?
-    if bytes.first == UInt8(ascii: "[") {
-      guard let close = bytes.firstIndex(of: UInt8(ascii: "]")),
-        let address = IPAddressHost.ipv6(bytes[1..<close])
-      else {
-        return nil
-      }
-      host = "[\(address)]"
-      let afterHost = bytes[(close + 1)...]
-      if !afterHost.isEmpty {
-        guard afterHost.first == UInt8(ascii: ":") else { return nil }
-        portBytes = afterHost.dropFirst()
-      }
+    let parsedHost: (host: String, portBytes: ArraySlice<UInt8>?)? =
+      bytes.first == UInt8(ascii: "[") ? parseBracketedHost(bytes) : parseDomainHost(bytes)
+    guard let (host, portBytes) = parsedHost else { return nil }
+    guard let portBytes else { return (host: host, port: nil) }
+    guard let value = parsePort(portBytes) else { return nil }
+    return (host: host, port: value == defaultPort ? nil : value)
+  }
+
+  private static func parseBracketedHost(
+    _ bytes: [UInt8]
+  ) -> (host: String, portBytes: ArraySlice<UInt8>?)? {
+    guard let close = bytes.firstIndex(of: UInt8(ascii: "]")),
+      let address = IPAddressHost.ipv6(bytes[1..<close])
+    else {
+      return nil
+    }
+    let afterHost = bytes[(close + 1)...]
+    if afterHost.isEmpty {
+      return (host: "[\(address)]", portBytes: nil)
+    }
+    guard afterHost.first == UInt8(ascii: ":") else { return nil }
+    return (host: "[\(address)]", portBytes: afterHost.dropFirst())
+  }
+
+  private static func parseDomainHost(
+    _ bytes: [UInt8]
+  ) -> (host: String, portBytes: ArraySlice<UInt8>?)? {
+    let rawHost: ArraySlice<UInt8>
+    let portBytes: ArraySlice<UInt8>?
+    if let colon = bytes.lastIndex(of: UInt8(ascii: ":")) {
+      rawHost = bytes[..<colon]
+      portBytes = bytes[(colon + 1)...]
     } else {
-      let rawHost: ArraySlice<UInt8>
-      if let colon = bytes.lastIndex(of: UInt8(ascii: ":")) {
-        rawHost = bytes[..<colon]
-        portBytes = bytes[(colon + 1)...]
-      } else {
-        rawHost = bytes[...]
-      }
-      // Browsers percent-decode a host before they read it, so `127%2E1` is `127.1`.
-      guard var hostBytes = percentDecoded(rawHost) else { return nil }
-      if hostBytes.last == UInt8(ascii: ".") {
-        hostBytes = hostBytes.dropLast()
-      }
-      guard !hostBytes.isEmpty,
-        !hostBytes.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
-          .contains(where: \.isEmpty),
-        hostBytes.allSatisfy({ $0 > 0x20 && $0 < 0x7F && !forbiddenHostBytes.contains($0) }),
-        IPAddressHost.hasAllowedNumericForm(hostBytes)
-      else {
-        return nil
-      }
-      host = String(decoding: hostBytes.map(lowercasedASCII), as: UTF8.self)
+      rawHost = bytes[...]
+      portBytes = nil
     }
-    var port: Int?
-    if let portBytes {
-      guard !portBytes.isEmpty,
-        portBytes.count == 1 || portBytes.first != UInt8(ascii: "0"),
-        portBytes.count <= 5,
-        portBytes.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) })
-      else {
-        return nil
-      }
-      let value = portBytes.reduce(0) { $0 * 10 + Int($1 - UInt8(ascii: "0")) }
-      guard value <= 65535 else { return nil }
-      port = value == defaultPort ? nil : value
+    // Browsers percent-decode a host before they read it, so `127%2E1` is `127.1`.
+    guard var hostBytes = percentDecoded(rawHost) else { return nil }
+    if hostBytes.last == UInt8(ascii: ".") {
+      hostBytes = hostBytes.dropLast()
     }
-    return (host: host, port: port)
+    guard !hostBytes.isEmpty,
+      !hostBytes.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
+        .contains(where: \.isEmpty),
+      hostBytes.allSatisfy({ $0 > 0x20 && $0 < 0x7F && !forbiddenHostBytes.contains($0) }),
+      IPAddressHost.hasAllowedNumericForm(hostBytes)
+    else {
+      return nil
+    }
+    let host = String(decoding: hostBytes.map(lowercasedASCII), as: UTF8.self)
+    return (host: host, portBytes: portBytes)
+  }
+
+  private static func parsePort(_ portBytes: ArraySlice<UInt8>) -> Int? {
+    guard !portBytes.isEmpty,
+      portBytes.count == 1 || portBytes.first != UInt8(ascii: "0"),
+      portBytes.count <= 5,
+      portBytes.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) })
+    else {
+      return nil
+    }
+    let value = portBytes.reduce(0) { $0 * 10 + Int($1 - UInt8(ascii: "0")) }
+    return value <= 65535 ? value : nil
   }
 
   /// Decodes the `%XX` escapes of a host, or returns `nil` if an escape isn't followed by two

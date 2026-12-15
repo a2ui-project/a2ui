@@ -1134,7 +1134,7 @@ public final class MessageProcessor: ObservableObject {
     }
   }
 
-  /// Passes the basic catalog theme's `iconUrl` through ``urlSecurityPolicy`` as media.
+  /// Passes a catalog theme's marked `iconUrl` through ``urlSecurityPolicy``.
   ///
   /// A blocked URL is removed from the theme and returned for reporting, and a rewritten one
   /// (for example, through a media proxy) replaces the original.
@@ -1146,24 +1146,20 @@ public final class MessageProcessor: ObservableObject {
     guard var theme, let catalog, let iconURL = theme["iconUrl"]?.stringValue else {
       return (theme, nil)
     }
-    let hasThemeIconURL: Bool
-    if BasicCatalogURLProperties.catalogIDs.contains(catalog.id) {
-      hasThemeIconURL = true
-    } else if let themeSchema = catalog.themeSchema,
+    guard let themeSchema = catalog.themeSchema,
       let schemaJSON = schemaToJSONValue(themeSchema),
-      schemaJSON.objectValue?["properties"]?.objectValue?["iconUrl"] != nil
-    {
-      hasThemeIconURL = true
-    } else {
-      hasThemeIconURL = false
-    }
-    guard hasThemeIconURL else {
+      let iconURLSchema = schemaJSON.objectValue?["properties"]?.objectValue?["iconUrl"],
+      let urlContext = URLSchema.effectiveAnnotation(
+        of: iconURLSchema,
+        defs: schemaJSON.objectValue?["$defs"]?.objectValue
+      )?.urlContext
+    else {
       return (theme, nil)
     }
     let allowed = URLPolicyEvaluator.apply(
       urlSecurityPolicy,
       to: iconURL,
-      context: .media,
+      context: urlContext,
       info: URLCheckInfo(surfaceID: surfaceID, catalogID: catalog.id, propertyName: "theme.iconUrl")
     )
     guard let allowed else {

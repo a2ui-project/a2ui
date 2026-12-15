@@ -21,6 +21,12 @@ import Testing
 
 @MainActor
 private final class MockFunctionHandler: FunctionHandler {
+  let urlSecurityPolicy: any URLSecurityPolicy
+
+  init(urlSecurityPolicy: any URLSecurityPolicy = PermissiveURLSecurityPolicy()) {
+    self.urlSecurityPolicy = urlSecurityPolicy
+  }
+
   func function(named: String, catalogID: String?) -> (any FunctionImplementation)? {
     return nil
   }
@@ -158,17 +164,45 @@ struct OpenURLFunctionTests {
     #expect(handler.openedURL?.absoluteString == "http://insecure.com")
   }
 
-  @Test func resolvesRelativeURLWhenBaseURLIsProvided() throws {
+  @Test func resolvesRelativeURLWhenBaseURLIsProvidedAndRelativeAllowed() throws {
     let handler = MockOpenURLHandler()
     let baseURL = try #require(URL(string: "https://google.com/search"))
     let function = OpenURLFunction(handler: handler, baseURL: baseURL)
+    let relativeContext = DataContext(
+      dataModel: DataModel(),
+      path: "",
+      functionHandler: MockFunctionHandler(
+        urlSecurityPolicy: PermissiveURLSecurityPolicy(allowRelative: [.navigation])
+      )
+    )
 
     _ = try function.evaluate(
       arguments: ["url": .string("?q=swift")],
-      context: context
+      context: relativeContext
     )
 
     #expect(handler.openedURL?.absoluteString == "https://google.com/search?q=swift")
+  }
+
+  @Test func blocksRelativeURLWithDisallowedBaseURLScheme() throws {
+    let handler = MockOpenURLHandler()
+    let baseURL = try #require(URL(string: "file:///tmp/index.html"))
+    let function = OpenURLFunction(handler: handler, baseURL: baseURL)
+    let relativeContext = DataContext(
+      dataModel: DataModel(),
+      path: "",
+      functionHandler: MockFunctionHandler(
+        urlSecurityPolicy: PermissiveURLSecurityPolicy(allowRelative: [.navigation])
+      )
+    )
+
+    #expect(throws: URLBlockedError.self) {
+      try function.evaluate(
+        arguments: ["url": .string("other.html")],
+        context: relativeContext
+      )
+    }
+    #expect(handler.openedURL == nil)
   }
 
   @Test func throwsErrorWhenMissingURLArgument() {
@@ -258,13 +292,31 @@ struct OpenURLFunctionTests {
     }
   }
 
-  @Test func throwsErrorWhenRelativeURLHasNoSchemeAndNoBaseURL() {
+  @Test func throwsErrorWhenRelativeURLBlockedByDefault() {
     let function = OpenURLFunction()
+
+    #expect(throws: URLBlockedError.self) {
+      try function.evaluate(
+        arguments: ["url": .string("/some/path")],
+        context: context
+      )
+    }
+  }
+
+  @Test func throwsErrorWhenRelativeURLAllowedButHasNoBaseURL() {
+    let function = OpenURLFunction()
+    let relativeContext = DataContext(
+      dataModel: DataModel(),
+      path: "",
+      functionHandler: MockFunctionHandler(
+        urlSecurityPolicy: PermissiveURLSecurityPolicy(allowRelative: [.navigation])
+      )
+    )
 
     #expect(throws: FunctionError.self) {
       try function.evaluate(
         arguments: ["url": .string("/some/path")],
-        context: context
+        context: relativeContext
       )
     }
   }

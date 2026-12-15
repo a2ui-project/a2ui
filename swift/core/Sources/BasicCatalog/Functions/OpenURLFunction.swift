@@ -26,11 +26,11 @@ public protocol OpenURLHandler: AnyObject, Sendable {
 ///
 /// The URL is checked as ``URLContext/navigation`` against the policy of the surface the
 /// function runs on (see ``DataContext/sanitizeURL(_:context:info:)``). The baseline allows only
-/// `http(s)` URLs with a host, `mailto:`, `tel:`, and relative URLs, so `javascript:` and `data:`
-/// URLs never open. A blocked URL fails with ``URLBlockedError`` (reported as `URL_BLOCKED`) and
-/// never reaches the handler. The handler only sees allowed URLs, possibly rewritten by the
-/// policy and resolved against `baseURL`; it is the place for presentation, such as a
-/// confirmation, not for security decisions.
+/// `http(s)` URLs with a host, `mailto:`, and `tel:` (relative URLs are blocked unless opted in
+/// via `allowRelative`), so `javascript:` and `data:` URLs never open. A blocked URL fails with
+/// ``URLBlockedError`` (reported as `URL_BLOCKED`) and never reaches the handler. The handler
+/// only sees allowed URLs, possibly rewritten by the policy and resolved against `baseURL`; it is
+/// the place for presentation, such as a confirmation, not for security decisions.
 ///
 /// The handler is held weakly, so the function never keeps it alive. Keep a strong reference to it
 /// outside the catalog, for example in the view model that owns the `MessageProcessor`, or the
@@ -98,8 +98,9 @@ public final class OpenURLFunction: FunctionImplementation, @unchecked Sendable 
       let allowed = context.sanitizeURL(
         urlString, context: .navigation, info: info, reportsBlockedURL: false)
     else {
+      let redacted = URLBaseline.redact(urlString)
       throw URLBlockedError(
-        "The URL security policy blocked the URL passed to openUrl.",
+        "The URL security policy blocked \(redacted) passed to openUrl.",
         functionName: api.name
       )
     }
@@ -116,8 +117,9 @@ public final class OpenURLFunction: FunctionImplementation, @unchecked Sendable 
         expected: "absolute URL, or a relative URL with a base URL", actual: "relative URL")
     }
     guard URLBaseline.check(resolvedURL.absoluteString, context: .navigation) != nil else {
+      let redacted = URLBaseline.redact(resolvedURL.absoluteString)
       throw URLBlockedError(
-        "The URL security policy blocked the resolved URL passed to openUrl.",
+        "The URL security policy blocked resolved URL \(redacted) passed to openUrl.",
         functionName: api.name
       )
     }

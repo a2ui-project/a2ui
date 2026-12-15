@@ -63,7 +63,12 @@ public protocol FunctionHandler: AnyObject, Sendable {
   ///
   /// A ``DataContext`` keeps it when it is created, so the policy still applies after the handler,
   /// which the context holds weakly, is gone. The default is ``PermissiveURLSecurityPolicy``,
-  /// which runs the built-in ``URLBaseline`` checks only.
+  /// which runs the built-in ``URLBaseline`` checks only (kept as the default for source
+  /// compatibility with existing test mocks and custom handlers).
+  ///
+  /// > Important: Any wrapper or delegating ``FunctionHandler`` MUST explicitly forward
+  /// > `urlSecurityPolicy` and both `sanitizeURL` overloads to its underlying handler; relying on
+  /// > the default implementation would silently fall back to ``PermissiveURLSecurityPolicy``.
   var urlSecurityPolicy: any URLSecurityPolicy { get }
 
   /// Checks a URL against the URL security policy of the surface this handler belongs to.

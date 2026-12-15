@@ -28,12 +28,25 @@ enum URLPolicyEvaluator {
     info: URLCheckInfo?
   ) -> String? {
     let allowedTypes = policy.allowedMediaDataTypes
-    guard URLBaseline.check(url, context: context, allowedMediaDataTypes: allowedTypes) != nil,
+    let allowRelative = policy.allowRelative
+    guard
+      URLBaseline.check(
+        url,
+        context: context,
+        allowedMediaDataTypes: allowedTypes,
+        allowRelative: allowRelative
+      ) != nil,
       let result = policy.sanitizeURL(url, context: context, info: info)
     else {
       return nil
     }
     return result == url
-      ? result : URLBaseline.check(result, context: context, allowedMediaDataTypes: allowedTypes)
+      ? result
+      : URLBaseline.check(
+        result,
+        context: context,
+        allowedMediaDataTypes: allowedTypes,
+        allowRelative: allowRelative
+      )
   }
 }

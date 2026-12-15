@@ -80,105 +80,116 @@ enum IPAddressHost {
     var pieceIndex = 0
     var compress: Int?
     var pointer = 0
-    func byte(at index: Int) -> UInt8? {
-      index < input.count ? input[index] : nil
-    }
     let colon = UInt8(ascii: ":")
     let dot = UInt8(ascii: ".")
 
-    if byte(at: pointer) == colon {
-      guard byte(at: pointer + 1) == colon else { return nil }
-      pointer += 2
-      pieceIndex += 1
+    if input.first == colon {
+      guard input.count > 1, input[1] == colon else { return nil }
+      pointer = 2
+      pieceIndex = 1
       compress = pieceIndex
     }
-    while let current = byte(at: pointer) {
+    while pointer < input.count {
       guard pieceIndex < 8 else { return nil }
-      if current == colon {
+      if input[pointer] == colon {
         guard compress == nil else { return nil }
         pointer += 1
         pieceIndex += 1
         compress = pieceIndex
         continue
       }
-      var value: UInt32 = 0
-      var length = 0
-      while length < 4, let next = byte(at: pointer), let digit = digitValue(next), digit < 16 {
-        value = value * 16 + UInt32(digit)
-        pointer += 1
-        length += 1
-      }
-      if byte(at: pointer) == dot {
+      let (value, length) = parseHexGroup(input, pointer: &pointer)
+      if pointer < input.count, input[pointer] == dot {
         guard length > 0, pieceIndex <= 6 else { return nil }
         pointer -= length
-        var numbersSeen = 0
-        while let next = byte(at: pointer) {
-          if numbersSeen > 0 {
-            guard next == dot, numbersSeen < 4 else { return nil }
-            pointer += 1
-          }
-          guard let first = byte(at: pointer), isDecimalDigit(first) else { return nil }
-          var ipv4Piece: UInt32?
-          while let digitByte = byte(at: pointer), isDecimalDigit(digitByte) {
-            let number = UInt32(digitByte - UInt8(ascii: "0"))
-            switch ipv4Piece {
-            case nil: ipv4Piece = number
-            case 0?: return nil
-            case let piece?: ipv4Piece = piece * 10 + number
-            }
-            guard let piece = ipv4Piece, piece <= 255 else { return nil }
-            pointer += 1
-          }
-          pieces[pieceIndex] = pieces[pieceIndex] &* 0x100 &+ UInt16(ipv4Piece ?? 0)
-          numbersSeen += 1
-          if numbersSeen == 2 || numbersSeen == 4 {
-            pieceIndex += 1
-          }
+        guard parseEmbeddedIPv4(input, pointer: &pointer, pieces: &pieces, pieceIndex: &pieceIndex)
+        else {
+          return nil
         }
-        guard numbersSeen == 4 else { return nil }
         break
-      } else if byte(at: pointer) == colon {
-        pointer += 1
-        guard byte(at: pointer) != nil else { return nil }
-      } else if byte(at: pointer) != nil {
-        return nil
       }
-      pieces[pieceIndex] = UInt16(value)
+      if pointer < input.count {
+        guard input[pointer] == colon else { return nil }
+        pointer += 1
+        guard pointer < input.count else { return nil }
+      }
+      pieces[pieceIndex] = value
       pieceIndex += 1
     }
     if let compress {
-      var swaps = pieceIndex - compress
-      pieceIndex = 7
-      while pieceIndex != 0, swaps > 0 {
-        pieces.swapAt(pieceIndex, compress + swaps - 1)
-        pieceIndex -= 1
-        swaps -= 1
-      }
+      expandCompressedIPv6(&pieces, pieceIndex: pieceIndex, compress: compress)
     } else if pieceIndex != 8 {
       return nil
     }
     return pieces
   }
 
-  private static func serializeIPv6(_ pieces: [UInt16]) -> String {
-    // The first longest run of two or more zero pieces is written `::`.
-    var compress: Int?
-    var longest = 1
-    var index = 0
-    while index < 8 {
-      guard pieces[index] == 0 else {
-        index += 1
-        continue
+  private static func parseHexGroup(_ input: [UInt8], pointer: inout Int) -> (UInt16, Int) {
+    var value: UInt32 = 0
+    var length = 0
+    while length < 4, pointer < input.count, let digit = digitValue(input[pointer]), digit < 16 {
+      value = value * 16 + UInt32(digit)
+      pointer += 1
+      length += 1
+    }
+    return (UInt16(value), length)
+  }
+
+  private static func parseEmbeddedIPv4(
+    _ input: [UInt8],
+    pointer: inout Int,
+    pieces: inout [UInt16],
+    pieceIndex: inout Int
+  ) -> Bool {
+    let dot = UInt8(ascii: ".")
+    var numbersSeen = 0
+    while pointer < input.count {
+      if numbersSeen > 0 {
+        guard input[pointer] == dot, numbersSeen < 4 else { return false }
+        pointer += 1
       }
-      let start = index
-      while index < 8, pieces[index] == 0 {
-        index += 1
-      }
-      if index - start > longest {
-        longest = index - start
-        compress = start
+      guard let octet = parseEmbeddedIPv4Octet(input, pointer: &pointer) else { return false }
+      pieces[pieceIndex] = pieces[pieceIndex] &* 0x100 &+ octet
+      numbersSeen += 1
+      if numbersSeen == 2 || numbersSeen == 4 {
+        pieceIndex += 1
       }
     }
+    return numbersSeen == 4
+  }
+
+  private static func parseEmbeddedIPv4Octet(_ input: [UInt8], pointer: inout Int) -> UInt16? {
+    guard pointer < input.count, isDecimalDigit(input[pointer]) else { return nil }
+    var ipv4Piece: UInt32?
+    while pointer < input.count, isDecimalDigit(input[pointer]) {
+      let number = UInt32(input[pointer] - UInt8(ascii: "0"))
+      switch ipv4Piece {
+      case nil: ipv4Piece = number
+      case 0?: return nil
+      case let piece?: ipv4Piece = piece * 10 + number
+      }
+      guard let piece = ipv4Piece, piece <= 255 else { return nil }
+      pointer += 1
+    }
+    return ipv4Piece.map(UInt16.init)
+  }
+
+  private static func expandCompressedIPv6(
+    _ pieces: inout [UInt16],
+    pieceIndex: Int,
+    compress: Int
+  ) {
+    var swaps = pieceIndex - compress
+    var target = 7
+    while target != 0, swaps > 0 {
+      pieces.swapAt(target, compress + swaps - 1)
+      target -= 1
+      swaps -= 1
+    }
+  }
+
+  private static func serializeIPv6(_ pieces: [UInt16]) -> String {
+    let compress = longestZeroRunStart(in: pieces)
     var output = ""
     var ignoreZero = false
     for pieceIndex in 0..<8 {
@@ -197,6 +208,28 @@ enum IPAddressHost {
       }
     }
     return output
+  }
+
+  /// Returns the start index of the first longest run of two or more zero pieces.
+  private static func longestZeroRunStart(in pieces: [UInt16]) -> Int? {
+    var compress: Int?
+    var longest = 1
+    var index = 0
+    while index < 8 {
+      guard pieces[index] == 0 else {
+        index += 1
+        continue
+      }
+      let start = index
+      while index < 8, pieces[index] == 0 {
+        index += 1
+      }
+      if index - start > longest {
+        longest = index - start
+        compress = start
+      }
+    }
+    return compress
   }
 
   private static func isDecimalDigit(_ byte: UInt8) -> Bool {

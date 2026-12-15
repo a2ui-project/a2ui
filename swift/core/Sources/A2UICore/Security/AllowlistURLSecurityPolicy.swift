@@ -46,9 +46,9 @@ public typealias URLRewriteHook = @Sendable (String, URLContext, URLCheckInfo?) 
 /// ```
 public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
   public let allowedMediaDataTypes: [String]
+  public let allowRelative: Set<URLContext>
   public let urlProperties: URLPropertyMap?
   private let hostLists: [URLContext: [AllowlistHostEntry]]
-  private let allowRelative: Set<URLContext>
   private let allowHTTP: Set<URLContext>
   private let rewrite: [URLContext: URLRewriteHook]
 
@@ -104,7 +104,11 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
   public func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String? {
     guard
       let kind = URLBaseline.classify(
-        url, context: context, allowedMediaDataTypes: allowedMediaDataTypes)
+        url,
+        context: context,
+        allowedMediaDataTypes: allowedMediaDataTypes,
+        allowRelative: allowRelative
+      )
     else {
       return nil
     }
@@ -129,6 +133,10 @@ public struct AllowlistURLSecurityPolicy: URLSecurityPolicy {
     return rewritten == url
       ? url
       : URLBaseline.check(
-        rewritten, context: context, allowedMediaDataTypes: allowedMediaDataTypes)
+        rewritten,
+        context: context,
+        allowedMediaDataTypes: allowedMediaDataTypes,
+        allowRelative: allowRelative
+      )
   }
 }

@@ -303,9 +303,8 @@ struct URLSecurityPolicyTests {
     #expect(images["bad"] as? JSONValue == .null)
     #expect(images["ok"] as? String == "https://cdn.example.com/i.png")
     let gallery = try #require(root.properties["gallery"] as? ResolvedArray)
-    #expect(gallery.elements.count == 2)
-    #expect(gallery.elements.first as? JSONValue == .null)
-    #expect(gallery.elements.last as? String == "https://cdn.example.com/g.png")
+    #expect(gallery.elements.count == 1)
+    #expect(gallery.elements.first as? String == "https://cdn.example.com/g.png")
   }
 
   @Test func dataBoundListOfURLsIsCheckedItemByItem() throws {
@@ -344,12 +343,12 @@ struct URLSecurityPolicyTests {
     )
 
     let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
-    let srcs = try #require(root.properties["srcs"] as? JSONValue)
+    let srcsBinding = try #require(root.properties["srcs"] as? DataBinding<JSONValue>)
     #expect(
-      srcs
+      srcsBinding.value
         == .array([
-          .null, .string("https://cdn.example.com/b.png"),
-          .array([.null, .string("https://cdn.example.com/d.png")]), .number(7),
+          .string("https://cdn.example.com/b.png"),
+          .array([.string("https://cdn.example.com/d.png")]), .number(7),
         ])
     )
     #expect(recorder.warnings.map(\.info.propertyName) == ["srcs[]", "srcs[][]"])
@@ -687,5 +686,243 @@ struct URLSecurityPolicyTests {
     let allowed = "https://app.example.com/a"
     #expect(context.sanitizeURL(allowed, context: .navigation) == allowed)
     #expect(context.sanitizeURL("https://evil.example/a", context: .navigation) == nil)
+  }
+
+  @Test func baselineBlocksC1ControlsFormatCharsAndDefaultNavigationRelative() {
+    #expect(URLBaseline.check("\u{FEFF}https://cdn.example.com/a.png", context: .media) == nil)
+    #expect(URLBaseline.check("\u{0085}https://cdn.example.com/a.png", context: .media) == nil)
+    #expect(URLBaseline.check("https://cdn.example.com/a.png\u{009F}", context: .media) == nil)
+    #expect(URLBaseline.check("https://cdn.example.com/a\u{200B}.png", context: .media) == nil)
+    #expect(URLBaseline.check("/help", context: .navigation) == nil)
+    #expect(
+      URLBaseline.check("/help", context: .navigation, allowRelative: [.navigation]) == "/help")
+  }
+
+  @Test func boundNestedContainersAndLocalDefsAreFiltered() throws {
+    let cardSchema = """
+      {
+        "type": "object",
+        "$defs": {
+          "MediaRef": {
+            "type": "object",
+            "properties": {
+              "src": {"type": "string", "x-a2ui-url-context": "media"}
+            }
+          },
+          "Cyclic": {
+            "$ref": "#/$defs/Cyclic",
+            "type": "string",
+            "x-a2ui-url-context": "media"
+          }
+        },
+        "properties": {
+          "component": {"const": "Card"},
+          "media": {"$ref": "#/$defs/MediaRef"},
+          "cyclic": {"$ref": "#/$defs/Cyclic"},
+          "nestedMaps": {
+            "type": "object",
+            "additionalProperties": {"$ref": "#/$defs/MediaRef"}
+          },
+          "badMark": {"type": "string", "x-a2ui-url-context": true},
+          "nested": {
+            "type": "object",
+            "properties": {
+              "media": {"$ref": "#/$defs/MediaRef"},
+              "items": {
+                "type": "array",
+                "items": {"type": "string", "x-a2ui-url-context": "embed"}
+              }
+            }
+          }
+        }
+      }
+      """
+    let catalog = Catalog(
+      id: "custom",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Card", schema: try Schema(instance: cardSchema))]
+    )
+    let processor = MessageProcessor(
+      catalogs: [catalog],
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(
+        media: ["cdn.example.com"], embed: ["apps.example.com"])
+    )
+    try processor.processMessages(
+      try messages(
+        """
+        [{"version": "1.0", "createSurface": {"surfaceId": "main", "catalogId": "custom",
+          "dataModel": {
+            "m": {"src": "https://evil.example/?d=secret"},
+            "embeds": ["https://apps.example.com/ok", "https://evil.example/bad"]
+          },
+          "components": [{"id": "root", "component": "Card",
+            "media": {"src": "https://evil.example/a.png"},
+            "cyclic": "https://evil.example/c.png",
+            "nestedMaps": {
+              "good": {"src": "https://cdn.example.com/ok.png"},
+              "bad": {"src": "https://evil.example/bad.png"}
+            },
+            "badMark": "https://cdn.example.com/not-embed",
+            "nested": {
+              "media": {"@path": "/m"},
+              "items": {"@path": "/embeds"}
+            }
+          }]}}]
+        """
+      )
+    )
+
+    let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
+    let media = try #require(root.dictionary(for: "media"))
+    #expect(media["src"] as? JSONValue == .null)
+    #expect(root.string(for: "cyclic") == nil)
+    let nestedMaps = try #require(root.dictionary(for: "nestedMaps"))
+    let goodMap = try #require(nestedMaps["good"] as? ResolvedDictionary)
+    let badMap = try #require(nestedMaps["bad"] as? ResolvedDictionary)
+    #expect(goodMap["src"] as? String == "https://cdn.example.com/ok.png")
+    #expect(badMap["src"] as? JSONValue == .null)
+    // Non-string x-a2ui-url-context fails closed to embed.
+    #expect(root.string(for: "badMark") == nil)
+    let nested = try #require(root.dictionary(for: "nested"))
+    let boundMedia = try #require(nested["media"] as? DataBinding<JSONValue>)
+    #expect(boundMedia.value == .object(["src": .null]))
+    let boundItems = try #require(nested["items"] as? DataBinding<JSONValue>)
+    #expect(boundItems.value == .array([.string("https://apps.example.com/ok")]))
+  }
+
+  @Test func outerArrayOverrideAndStringListBindingRewriteArePreserved() throws {
+    let listSchema = """
+      {
+        "type": "object",
+        "properties": {
+          "component": {"const": "ListComp"},
+          "gallery": {
+            "type": "array",
+            "items": {"type": "string", "x-a2ui-url-context": "media"}
+          },
+          "unmarkedGallery": {
+            "type": "array",
+            "items": {"type": "string", "x-a2ui-url-context": "media"}
+          },
+          "slides": {
+            "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicStringList",
+            "x-a2ui-url-context": "media"
+          }
+        }
+      }
+      """
+    let schema = try Schema(instance: listSchema, remoteSchemas: A2UICommonSchema.allSchemas)
+    let catalog = Catalog(
+      id: "custom",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "ListComp", schema: schema)]
+    )
+    let policy = try AllowlistURLSecurityPolicy(
+      media: ["cdn.example.com"],
+      embed: ["apps.example.com"],
+      rewrite: [.media: { url, _, _ in "https://proxy.example.com/?len=\(url.count)" }],
+      urlProperties: [
+        "custom": ["ListComp": ["gallery": .embed, "unmarkedGallery": .notURL]]
+      ]
+    )
+    let processor = MessageProcessor(catalogs: [catalog], urlSecurityPolicy: policy)
+    try processor.processMessages(
+      try messages(
+        """
+        [{"version": "1.0", "createSurface": {"surfaceId": "main", "catalogId": "custom",
+          "dataModel": {"s": ["https://cdn.example.com/a.png", "https://evil.example/b.png"]},
+          "components": [{"id": "root", "component": "ListComp",
+            "gallery": ["https://cdn.example.com/a.png", "https://apps.example.com/ok"],
+            "unmarkedGallery": ["https://evil.example/keep.png"],
+            "slides": {"@path": "/s"}
+          }]}}]
+        """
+      )
+    )
+
+    let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
+    let gallery = try #require(root.properties["gallery"] as? ResolvedArray)
+    #expect(gallery.elements.count == 1)
+    #expect(gallery.elements.first as? String == "https://apps.example.com/ok")
+    let unmarked = try #require(root.properties["unmarkedGallery"] as? ResolvedArray)
+    #expect(unmarked.elements.count == 1)
+    #expect(unmarked.elements.first as? String == "https://evil.example/keep.png")
+    let slides = try #require(root.properties["slides"] as? DataBinding<[String]>)
+    #expect(slides.value == ["https://proxy.example.com/?len=29"])
+  }
+
+  @Test func derivedV09CatalogSanitizesThemeIconURL() throws {
+    let derived = try BasicCatalog.makeCatalog(version: .v09).derive(
+      id: "https://example.com/catalogs/v09_derived.json",
+      components: ["Text"]
+    )
+    let processor = MessageProcessor(
+      catalogs: [derived],
+      urlSecurityPolicy: try AllowlistURLSecurityPolicy(media: ["cdn.example.com"])
+    )
+    let recorder = WarningRecorder(processor.urlBlockedPublisher)
+    try processor.processMessages(
+      try messages(
+        """
+        [{"version": "v0.9", "createSurface": {"surfaceId": "main",
+          "catalogId": "https://example.com/catalogs/v09_derived.json",
+          "theme": {"iconUrl": "https://evil.example/i.png"}}}]
+        """
+      )
+    )
+
+    let surface = try #require(processor.surfaceGroupModel["main"])
+    #expect(surface.theme?["iconUrl"] == nil)
+    #expect(recorder.warnings.map(\.info.propertyName) == ["theme.iconUrl"])
+  }
+
+  @Test func componentOpenURLPopulatesSurfaceIDInRewriteHook() throws {
+    let opener = RecordingOpenURLHandler()
+    let seenSurfaceIDs = LockedBox<[String?]>([])
+    let policy = try AllowlistURLSecurityPolicy(
+      navigation: ["shop.example.com"],
+      rewrite: [
+        .navigation: { url, _, info in
+          seenSurfaceIDs.withLock { $0.append(info?.surfaceID) }
+          return url
+        }
+      ]
+    )
+    let processor = MessageProcessor(
+      catalogs: [BasicCatalog.makeCatalog(version: .v10, openURLHandler: opener)],
+      urlSecurityPolicy: policy
+    )
+    try processor.processMessages(
+      try createV10Surface(
+        components: """
+          [{"id": "root", "component": "Button", "child": "label",
+            "action": {"functionCall": {"@call": "openUrl",
+              "args": {"url": "https://shop.example.com/p/1"}}}},
+           {"id": "label", "component": "Text", "text": "Shop"}]
+          """
+      )
+    )
+
+    let root = try #require(processor.surfaceGroupModel["main"]?.rootNode)
+    let action = try #require(root.action(for: "action", userActivation: true))
+    action()
+
+    #expect(seenSurfaceIDs.withLock { $0 } == ["main"])
+    #expect(opener.openedURLs.map(\.absoluteString) == ["https://shop.example.com/p/1"])
+  }
+}
+
+private final class LockedBox<Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: Value
+
+  init(_ value: Value) {
+    self.value = value
+  }
+
+  func withLock<T>(_ body: (inout Value) -> T) -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return body(&value)
   }
 }

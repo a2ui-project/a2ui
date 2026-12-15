@@ -154,9 +154,19 @@ struct URLSecurityPolicyConformanceTests {
     try ConformanceTestHelper.assertKnownKeys(
       spec, Self.policyKeys, "policy of '\(name)'", allowMetadata: false)
     let allowedMediaDataTypes = spec["allowedMediaDataTypes"] as? [String] ?? []
+    let relativeNames = spec["allowRelative"] as? [String] ?? []
+    let allowRelative = try relativeNames.map { contextName -> URLContext in
+      guard let context = URLContext(rawValue: contextName) else {
+        throw UnknownConformanceKeyError("[\(name)] Unknown URL context '\(contextName)'")
+      }
+      return context
+    }
     switch spec["type"] as? String {
     case "permissive":
-      return PermissiveURLSecurityPolicy(allowedMediaDataTypes: allowedMediaDataTypes)
+      return PermissiveURLSecurityPolicy(
+        allowedMediaDataTypes: allowedMediaDataTypes,
+        allowRelative: Set(allowRelative)
+      )
     case "allowlist":
       var rewrite: [URLContext: URLRewriteHook] = [:]
       let uriComponentAllowed = Self.uriComponentAllowed
@@ -176,13 +186,6 @@ struct URLSecurityPolicyConformanceTests {
           let encoded = url.addingPercentEncoding(withAllowedCharacters: uriComponentAllowed)
           return prefix + (encoded ?? url)
         }
-      }
-      let relativeNames = spec["allowRelative"] as? [String] ?? []
-      let allowRelative = try relativeNames.map { contextName -> URLContext in
-        guard let context = URLContext(rawValue: contextName) else {
-          throw UnknownConformanceKeyError("[\(name)] Unknown URL context '\(contextName)'")
-        }
-        return context
       }
       let httpNames = spec["allowHttp"] as? [String] ?? []
       let allowHTTP = try httpNames.map { contextName -> URLContext in

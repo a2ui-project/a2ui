@@ -46,6 +46,10 @@ public protocol URLSecurityPolicy: Sendable {
   /// matched case-insensitively without parameters. Defaults to empty.
   var allowedMediaDataTypes: [String] { get }
 
+  /// Contexts where relative URLs are opted in (such as ``URLContext/navigation``). Defaults to
+  /// empty.
+  var allowRelative: Set<URLContext> { get }
+
   /// URL properties of catalogs the host can't annotate. An entry here wins over a catalog's own
   /// `x-a2ui-url-context` annotation. Defaults to `nil`.
   var urlProperties: URLPropertyMap? { get }
@@ -53,6 +57,8 @@ public protocol URLSecurityPolicy: Sendable {
 
 extension URLSecurityPolicy {
   public var allowedMediaDataTypes: [String] { [] }
+
+  public var allowRelative: Set<URLContext> { [] }
 
   public var urlProperties: URLPropertyMap? { nil }
 }
