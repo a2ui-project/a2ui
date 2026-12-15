@@ -14,7 +14,7 @@ Activate this subskill when:
 
 The lower bound of `environment: sdk:` in a package's `pubspec.yaml` is the Dart language version of that package. Every language feature released up to that version is valid in the package. Every later feature is a compile error, whatever SDK is installed.
 
-Every Dart package in this repository requires `>=3.13.0`, and so does the workspace in the root [`pubspec.yaml`](../../../../../pubspec.yaml). The bound rises over time, so read the `pubspec.yaml` of the package you are changing instead of relying on this number.
+Every Dart package under `dart/` and `samples/` requires `>=3.13.0`, and so does the workspace in the root [`pubspec.yaml`](../../../../../pubspec.yaml). The bound rises over time, so read the `pubspec.yaml` of the package you are changing instead of relying on this number.
 
 Features that assistants often misjudge, with the version that added each:
 
@@ -33,7 +33,7 @@ When you write code:
 
 1. Use the features the package's language version allows, as the code around yours does. Do not rewrite valid code into an older form. Some lints ask for the newer form: `use_null_aware_elements`, from the `package:lints/recommended.yaml` set that the root `analysis_options.yaml` includes, flags `if (value != null) 'key': value` and asks for `'key': ?value`.
 2. Do not use a feature newer than the package's language version, even when your SDK supports it.
-3. Raising the lower bound of `environment: sdk:` drops users of older SDKs, so do it in a pull request of its own and give the reason in the description. [`scripts/fix_format.sh`](../../../../../scripts/fix_format.sh) formats all Dart code with one `--language-version`, so the packages share one bound. Change the bound in every `pubspec.yaml`, the root one included, and the `--language-version` in that script, in the same pull request. Search the repository for the old bound to find the remaining places, such as the `pubspec.yaml` content that some workflows under `.github/workflows/` generate.
+3. Raising the lower bound of `environment: sdk:` drops users of older SDKs, so do it in a pull request of its own and give the reason in the description. [`scripts/fix_format.sh`](../../../../../scripts/fix_format.sh) formats the Dart code under `dart/` and `samples/` with one `--language-version`, so these packages share one bound. Change the bound in all of their `pubspec.yaml` files, the root one included, and the `--language-version` in that script, in the same pull request. Search the repository for the old bound to find the remaining places, such as the `pubspec.yaml` content that some workflows under `.github/workflows/` generate.
 
 When you review code, or before you say that a line does not compile:
 
