@@ -125,9 +125,13 @@ class DirectJsonPromptGenerator(PromptGenerator):
         """
         if not include_schema:
             return ""
-        return catalog_schema_prompt(
-            [catalog] if catalog is not None else self._catalogs
-        )
+        if catalog is not None:
+            # A single catalog with no components or functions has nothing to
+            # describe on its own (as in the other formats).
+            if not catalog.components and not catalog.functions:
+                return ""
+            return catalog_schema_prompt([catalog])
+        return catalog_schema_prompt(self._catalogs)
 
     def generate_examples(
         self,

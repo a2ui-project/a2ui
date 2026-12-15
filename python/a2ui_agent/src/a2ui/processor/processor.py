@@ -17,13 +17,19 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import logging
 from typing import Literal, overload
 
 from a2ui.catalog_transformers import (
     TransformerPipeline,
     TransformerStage,
 )
-from a2ui.core import A2uiCatalogError, A2uiError, CatalogApi
+from a2ui.core import (
+    A2uiCatalogError,
+    A2uiError,
+    A2uiValidationError,
+    CatalogApi,
+)
 from a2ui.core.common import to_protocol_version
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.inference_format import InferenceFormat, InferenceFormatFactory
@@ -54,6 +60,8 @@ __all__ = [
     "A2uiRequestProcessor",
 ]
 
+logger = logging.getLogger(__name__)
+
 
 class A2uiRequestProcessor:
     """Central request processor facade unifying multi-catalog capability resolution, prompt rendering, parser creation, transformer lowering, and validation."""
@@ -66,6 +74,7 @@ class A2uiRequestProcessor:
         *,
         state: RendererState | None = None,
         transformers: Sequence[TransformerStage] | TransformerPipeline | None = None,
+        _filter_invalid_examples: bool = False,
     ):
         """Initializes A2uiRequestProcessor, resolving active catalogs, applying transformers, and instantiating validator and format strategy.
 
@@ -86,6 +95,9 @@ class A2uiRequestProcessor:
                 must be invoked via the async ``process_response`` /
                 ``create_stream`` methods; for synchronous catalog-only
                 pruning, pass transformers on ``CatalogConfig`` instead.
+            _filter_invalid_examples: Internal (used by `A2uiGenerator`): drop
+                example turns invalid against the inference catalogs instead of
+                raising.
 
         Raises:
             A2uiCatalogError: If no active catalogs are provided, or if `state`
@@ -118,9 +130,24 @@ class A2uiRequestProcessor:
         self._examples = (
             [list(turn) for turn in examples] if examples is not None else None
         )
-        if self._examples:
-            for turn in self._examples:
-                validate_payload(self._inference_catalogs, turn)
+        if self._examples is not None:
+            if _filter_invalid_examples:
+                kept: list[list[AgentToRendererMessage]] = []
+                for turn in self._examples:
+                    try:
+                        validate_payload(self._inference_catalogs, turn)
+                    except (A2uiValidationError, A2uiCatalogError) as exc:
+                        logger.debug(
+                            "Filtered out example turn incompatible with active"
+                            " inference catalogs: %s",
+                            exc,
+                        )
+                        continue
+                    kept.append(turn)
+                self._examples = kept or None
+            else:
+                for turn in self._examples:
+                    validate_payload(self._inference_catalogs, turn)
         factory = (
             format_factory if format_factory is not None else ExpressFormatFactory()
         )

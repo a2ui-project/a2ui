@@ -195,7 +195,11 @@ class ElementalPromptGenerator(PromptGenerator):
         default catalog: the compiler finds each component and function by
         name, and only a name that several catalogs define needs its catalog.
         """
-        catalog_ids = list(self.helpers)
+        catalog_ids = [
+            cid
+            for cid, helper in self.helpers.items()
+            if helper.component_properties or helper.function_properties
+        ]
         if not catalog_ids:
             return ""
         if len(catalog_ids) == 1:
@@ -290,26 +294,36 @@ class ElementalPromptGenerator(PromptGenerator):
         if len(self.helpers) <= 1:
             return self._catalog_description(include_schema=True)
 
-        sections = [
-            "## Component Interfaces",
-            _INTERFACES_INTRO,
-            f"```typescript\n{_COMMON_TYPES}\n```",
-        ]
+        cat_sections: list[str] = []
+        any_components = False
         for cat_id, helper in self.helpers.items():
-            sections.append(f"## Catalog `{cat_id}`")
             comp_decls = self._generate_component_declarations(helper=helper)
-            if comp_decls:
-                sections.append(f"```typescript\n{comp_decls}\n```")
             func_decls = self._generate_function_declarations(helper=helper)
+            if not comp_decls and not func_decls:
+                continue
+            cat_sections.append(f"## Catalog `{cat_id}`")
+            if comp_decls:
+                any_components = True
+                cat_sections.append(f"```typescript\n{comp_decls}\n```")
             if func_decls:
-                sections.append(
+                cat_sections.append(
                     "Helper functions of this catalog, called inside attribute"
                     " expressions `{...}` using named arguments:"
                 )
-                sections.append(f"```typescript\n{func_decls}\n```")
-            instructions = self._catalog_instructions(helper)
+                cat_sections.append(f"```typescript\n{func_decls}\n```")
+            instructions = self._catalog_instructions(helper) if comp_decls else ""
             if instructions:
-                sections.append(f"### Catalog Instructions\n\n{instructions}")
+                cat_sections.append(f"### Catalog Instructions\n\n{instructions}")
+        if not cat_sections:
+            return ""
+        sections: list[str] = []
+        if any_components:
+            sections.extend([
+                "## Component Interfaces",
+                _INTERFACES_INTRO,
+                f"```typescript\n{_COMMON_TYPES}\n```",
+            ])
+        sections.extend(cat_sections)
         return "\n\n".join(sections)
 
     def generate_examples(
@@ -706,36 +720,21 @@ class ElementalPromptGenerator(PromptGenerator):
         )
         comp_decls = self._generate_component_declarations(helper=h)
         func_decls = self._generate_function_declarations(helper=h)
+        catalog_instructions = self._catalog_instructions(h) if h and comp_decls else ""
 
-        catalog_instructions = self._catalog_instructions(h) if h else ""
-        catalog_instructions_block = (
-            f"\n\n## Catalog Instructions\n\n{catalog_instructions}"
-            if catalog_instructions
-            else ""
-        )
-
-        desc_template = r"""## Component Interfaces
-
-[INTERFACES_INTRO]
-
-```typescript
-[COMMON_TYPES]
-
-[COMPONENT_DECLARATIONS]
-```
-
-## Helper Functions
-
-You can call these functions inside attribute expressions `{...}` using named arguments.
-
-```typescript
-[FUNCTION_DECLARATIONS]
-```[CATALOG_INSTRUCTIONS_BLOCK]"""
-
-        return (
-            desc_template.replace("[INTERFACES_INTRO]", _INTERFACES_INTRO)
-            .replace("[COMMON_TYPES]", _COMMON_TYPES)
-            .replace("[COMPONENT_DECLARATIONS]", comp_decls)
-            .replace("[FUNCTION_DECLARATIONS]", func_decls)
-            .replace("[CATALOG_INSTRUCTIONS_BLOCK]", catalog_instructions_block)
-        )
+        sections: list[str] = []
+        if comp_decls:
+            sections.append(
+                f"## Component Interfaces\n\n{_INTERFACES_INTRO}\n\n"
+                f"```typescript\n{_COMMON_TYPES}\n\n{comp_decls}\n```"
+            )
+        if func_decls:
+            sections.append(
+                "## Helper Functions\n\n"
+                "You can call these functions inside attribute expressions"
+                " `{...}` using named arguments.\n\n"
+                f"```typescript\n{func_decls}\n```"
+            )
+        if catalog_instructions:
+            sections.append(f"## Catalog Instructions\n\n{catalog_instructions}")
+        return "\n\n".join(sections)

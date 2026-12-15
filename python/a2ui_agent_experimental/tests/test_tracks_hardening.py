@@ -490,10 +490,10 @@ async def test_binder_hardening_secrets_quoting_nonfinite_renderer_state_and_con
             MockDecisionModel(
                 scripted_answers={
                     "select:target": (
-                        "https://a2ui.org/catalogs/macros:RangeCard",
+                        "macros:RangeCard",
                         0.9,
                     ),
-                    "bind:https://a2ui.org/catalogs/macros:RangeCard:label": (
+                    "bind:macros:RangeCard:label": (
                         "/name",
                         0.9,
                     ),

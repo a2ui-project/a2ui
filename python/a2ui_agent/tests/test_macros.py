@@ -1588,8 +1588,10 @@ async def test_macro_edge_cases_parameters_name_any_dict_and_single_root():
     }
 
     pruned_to_empty = MacroExpander(
-        [], passthrough_components=[], protocol_version="1.0"
-    ).transform_to_inference_catalog(basic_cat)
+        [], protocol_version="1.0"
+    ).transform_to_inference_catalog(
+        ComponentPruningTransformer([]).transform(basic_cat)
+    )
     assert pruned_to_empty.to_json()["$defs"]["anyComponent"] == {"not": {}}
 
     # 6. Order-independence of to_catalog() after transform_to_inference_catalog (c019)

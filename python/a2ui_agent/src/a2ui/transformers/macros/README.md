@@ -200,7 +200,7 @@ transport_messages = [
 
 When `fmt` receives multiple v1.0 catalogs, unique component names (`FooHeader`, `BarAction`, `BazMacro`) resolve to their owning `catalogId` without `catalogId=` at every call site in the DSL. After `transform_to_transport`, `BazMacro` is replaced by `Card` and `Text` (self-stamped with `basic_catalog.catalog_id`), `FooPanel` and `FooHeader` (`FOO_CID`), and `BarAction` (`BAR_CID`), so the client renderer only needs `basic_catalog`, `foo_catalog`, and `bar_catalog`.
 
-When chaining multiple sidecar `MacroExpander` instances across the same message stream, pass a distinct `catalog_id="https://..."` URI to each expander so their sidecar catalogs do not share the default `https://a2ui.org/catalogs/macros` identifier.
+When chaining multiple sidecar `MacroExpander` instances across the same message stream, pass a distinct `catalog_id` to each expander so their sidecar catalogs do not share the default `macros` identifier.
 
 ### v0.9 single-catalog surfaces (`transform_to_inference_catalog`)
 
@@ -244,17 +244,41 @@ transport_messages = [
    - At `depth == 0`, an unannotated component expands if a `createSurface` in the same batch set `catalogId == expander.macro_catalog_id` (which `MacroExpander` strips to produce a defaultless v1.0 surface), or if no `createSurface` for that surface appears in the batch and `expander.catalog_id is None` (unscoped expander).
 2. In v0.9, builders and components do not carry `@catalogId`, so macros must use names distinct from the base primitives they emit. An unscoped `MacroExpander` expands all registered macro names; a scoped `MacroExpander(catalog_id=...)` expands at `depth == 0` only when a `createSurface` in the same batch sets `catalogId == expander.catalog_id` (and expands nested macro outputs at `depth > 0`).
 
-### Filtering base primitives (`passthrough_components`)
+### Filtering base primitives and functions (`ComponentPruningTransformer`, `FunctionPruningTransformer`)
 
-When transforming catalogs via `transform_catalogs` or `transform_to_inference_catalog`, all base catalog components remain available by default. Pass `passthrough_components` to restrict which base primitives stay in the inference catalogs alongside your macros:
+By default, all base catalog components and functions remain visible to the model alongside your macros. To prune or hide base catalogs on the inference side without modifying transport validation, place `ComponentPruningTransformer` and/or `FunctionPruningTransformer` (optionally scoped with `catalog_id=...`) before `MacroExpander` in `A2uiRequestProcessor(transformers=...)`:
 
 ```python
-# Expose macros plus Button only:
-expander = MacroExpander([ProductCard], passthrough_components=["Button"])
+from a2ui.catalog_transformers import (
+    ComponentPruningTransformer,
+    FunctionPruningTransformer,
+)
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.processor import A2uiRequestProcessor
 
-# Expose only the macros with zero base primitives:
-expander = MacroExpander([ProductCard], passthrough_components=[])
+basic = BasicCatalog("1.0")
+
+# Expose macros plus Button only (keeping basic catalog functions):
+processor = A2uiRequestProcessor(
+    catalogs=[basic],
+    transformers=[
+        ComponentPruningTransformer(["Button"], catalog_id=basic.catalog_id),
+        MacroExpander([ProductCard]),
+    ],
+)
+
+# Expose only macros (zero base components and zero base functions):
+processor = A2uiRequestProcessor(
+    catalogs=[basic],
+    transformers=[
+        ComponentPruningTransformer([], catalog_id=basic.catalog_id),
+        FunctionPruningTransformer([], catalog_id=basic.catalog_id),
+        MacroExpander([ProductCard]),
+    ],
+)
 ```
+
+At the end of `TransformerPipeline.transform_catalogs`, any inference catalog pruned down to zero components and zero catalog-declared functions is dropped automatically, keeping prompts and skills focused solely on the remaining catalogs. Note that pruning for macro hiding belongs in `A2uiRequestProcessor(transformers=...)` rather than `CatalogConfig(transformers=...)`, because `CatalogConfig` mutates the transport catalog used to validate expanded macro output.
 
 ### Error handling (`on_error`)
 
@@ -290,9 +314,10 @@ async def ArtistBadge(artist_name: str) -> Card:
     return Card(child=Text(text=f"{profile.name} ({profile.era})"))
 
 
+expander = MacroExpander([ArtistBadge], max_concurrency=16)  # default 16; None for unbounded
 transport_messages = await expander.transform_to_transport(
     messages,
-    max_concurrency=8,  # optional per-call bound on concurrent macro invocations
+    max_concurrency=8,  # optional per-call override of expander.max_concurrency
 )
 ```
 

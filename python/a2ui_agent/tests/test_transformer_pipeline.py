@@ -425,7 +425,7 @@ async def test_multi_turn_canvas_state_and_transactional_rollback():
             "components": [{
                 "id": "root",
                 "component": "CheckedBadge",
-                "@catalogId": "https://a2ui.org/catalogs/macros",
+                "@catalogId": "macros",
                 "label": "Updated",
             }],
         },
@@ -509,7 +509,7 @@ async def test_process_response_with_async_macro_and_all_four_formats():
             "components": [{
                 "id": "root",
                 "component": "AsyncGreeting",
-                "@catalogId": "https://a2ui.org/catalogs/macros",
+                "@catalogId": "macros",
                 "name": "Grace",
             }],
         },
@@ -671,8 +671,8 @@ async def test_direct_json_streaming_deduplicates_cumulative_macros_and_buffers_
     chunks = [
         '<a2ui-json>[{"version":"1.0","createSurface":{"surfaceId":"s1"}},',
         '{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[',
-        '{"id":"c1","component":"AsyncItem","@catalogId":"https://a2ui.org/catalogs/macros","label":"One"},',
-        '{"id":"c2","component":"AsyncItem","@catalogId":"https://a2ui.org/catalogs/macros","label":"Two"},',
+        '{"id":"c1","component":"AsyncItem","@catalogId":"macros","label":"One"},',
+        '{"id":"c2","component":"AsyncItem","@catalogId":"macros","label":"Two"},',
         '{"id":"root","component":"Column","@catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","children":["c1","c2"]}',
         "]}}]</a2ui-json>",
     ]
@@ -903,7 +903,7 @@ async def test_streaming_edge_cases_provisional_supersede_delete_recreate_cancel
     same_comp = {
         "id": "root",
         "component": "RetryBox",
-        "@catalogId": "https://a2ui.org/catalogs/macros",
+        "@catalogId": "macros",
         "label": "Same",
     }
     recreate_payload = json.dumps([
@@ -1120,7 +1120,7 @@ async def test_single_chunk_multi_block_streams_sync_state_between_blocks():
                     "components": [{
                         "id": "root",
                         "component": "RetryBox",
-                        "@catalogId": "https://a2ui.org/catalogs/macros",
+                        "@catalogId": "macros",
                         "label": label,
                     }],
                 },

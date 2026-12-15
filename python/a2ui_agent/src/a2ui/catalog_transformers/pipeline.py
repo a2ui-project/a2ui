@@ -103,7 +103,7 @@ class TransformerPipeline(CatalogMessageTransformer):
         for stage in self._transformers:
             if isinstance(stage, CatalogTransformer):
                 current = stage.transform_catalogs(current)
-        return current
+        return [c for c in current if c.components or c.functions]
 
     async def transform_to_transport(
         self, messages: Sequence[AgentToRendererMessage]
