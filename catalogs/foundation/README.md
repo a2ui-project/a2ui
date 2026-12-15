@@ -6,13 +6,13 @@ version used internally at Google.
 
 ## Schemas
 
-| Directory | Protocol | Catalog ID                                                                |
-| --------- | -------- | ------------------------------------------------------------------------- |
-| `v1/`     | v1.0     | `https://a2ui.org/specification/v1_0/catalogs/foundation/v1/catalog.json` |
+| Directory | Protocol | Catalog ID                                                                     |
+| --------- | -------- | ------------------------------------------------------------------------------ |
+| `v1/`     | v1.0     | `https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json` |
 
 ## Contents
 
-[`v1/catalog.json`](v1/catalog.json) (`1.0.0-alpha.8`) declares **26
+[`v1/catalog.json`](v1/catalog.json) (`1.0.0-alpha.9`) declares **26
 components**, **31 functions**, and shared semantic token and layout
 definitions:
 
