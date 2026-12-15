@@ -27,6 +27,7 @@ from a2ui.core import (
 )
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.catalog import ComponentApi
+from a2ui.parser.messages import to_message_models
 from a2ui.utils import BlockedPayloadUrl, check_payload_urls
 
 _V10_BASIC_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
@@ -70,7 +71,7 @@ _PRODUCT = Catalog.from_json({
 
 
 def _v10(body: dict[str, Any]) -> dict[str, Any]:
-    return {"version": "v1.0", **body}
+    return {"version": "1.0", **body}
 
 
 def _create(catalog_id: str, **extra: Any) -> dict[str, Any]:
@@ -403,7 +404,7 @@ def test_v09_payload_and_theme_icon_url() -> None:
         (0, "theme.iconUrl", None),
         (1, "url", "/p"),
     ]
-    assert result.messages[0]["createSurface"]["theme"] == {"iconUrl": ""}
+    assert result.messages[0]["createSurface"]["theme"] == {}
     assert result.messages[1]["updateDataModel"]["value"] == ""
 
 
@@ -468,13 +469,11 @@ def test_a_named_catalog_the_agent_lacks_never_borrows_another_schema() -> None:
     assert [(b.catalog_id, b.property_name) for b in result.blocked] == [
         (other_id, "title")
     ]
-    # So does the built-in list of a basic catalog the agent doesn't hold.
+    # Without the basic catalog in `catalogs`, no other catalog's schema is used.
     result = check_payload_urls(
         [_PRODUCT], [_create(_V10_BASIC_ID), _update(image)], policy=_CDN_ONLY
     )
-    assert [(b.catalog_id, b.property_name) for b in result.blocked] == [
-        (_V10_BASIC_ID, "url")
-    ]
+    assert result.blocked == []
 
 
 def test_data_updates_past_the_maximum_list_index_are_ignored() -> None:
@@ -587,8 +586,8 @@ def test_v10_components_use_the_catalog_they_name() -> None:
                     "catalogId": _V10_BASIC_ID,
                     "url": url,
                 },
-                # A catalog the agent doesn't hold: only the built-in list and
-                # the policy's `url_properties` apply.
+                # A catalog the agent doesn't hold: only the policy's
+                # `url_properties` apply.
                 {
                     "id": "unknown",
                     "component": "Image",
@@ -605,7 +604,6 @@ def test_v10_components_use_the_catalog_they_name() -> None:
     assert [(b.component_id, b.catalog_id) for b in result.blocked] == [
         ("at", _V10_BASIC_ID),
         ("bare", _V10_BASIC_ID),
-        ("unknown", _V09_BASIC_ID),
     ]
 
 
@@ -1256,22 +1254,37 @@ def test_a_bound_list_is_checked_item_by_item_and_rechecked_on_item_writes() -> 
 
 def test_a_create_surface_after_updates_to_its_surface_is_checked() -> None:
     payload = [
-        _data("/x", 1),
-        _create(
-            _V10_BASIC_ID,
-            theme={"iconUrl": "https://evil.example/icon.png"},
-            components=[
-                {"id": "root", "component": "Image", "url": "https://evil.example/a"}
-            ],
-        ),
-        _create(
-            _V10_BASIC_ID,
-            components=[
-                {"id": "root", "component": "Image", "url": "https://evil.example/b"}
-            ],
-        ),
+        {
+            "version": "v0.9",
+            "updateDataModel": {"surfaceId": "s", "path": "/x", "value": 1},
+        },
+        {
+            "version": "v0.9",
+            "createSurface": {
+                "surfaceId": "s",
+                "catalogId": _V09_BASIC_ID,
+                "theme": {"iconUrl": "https://evil.example/icon.png"},
+                "components": [{
+                    "id": "root",
+                    "component": "Image",
+                    "url": "https://evil.example/a",
+                }],
+            },
+        },
+        {
+            "version": "v0.9",
+            "createSurface": {
+                "surfaceId": "s",
+                "catalogId": _V09_BASIC_ID,
+                "components": [{
+                    "id": "root",
+                    "component": "Image",
+                    "url": "https://evil.example/b",
+                }],
+            },
+        },
     ]
-    result = check_payload_urls([_BASIC_V10], payload, policy=_CDN_ONLY)
+    result = check_payload_urls([_BASIC_V09], payload, policy=_CDN_ONLY)
     assert [(b.message_index, b.property_name) for b in result.blocked] == [
         (1, "theme.iconUrl"),
         (1, "url"),
@@ -1280,7 +1293,7 @@ def test_a_create_surface_after_updates_to_its_surface_is_checked() -> None:
 
 def test_literal_open_url_calls_are_checked_as_navigation() -> None:
     policy = AllowlistUrlSecurityPolicy(navigation=["example.com"])
-    button = {
+    button: dict[str, Any] = {
         "id": "root",
         "component": "Button",
         "child": "label",
@@ -1464,3 +1477,487 @@ def test_a_newer_write_above_a_bound_path_is_the_one_reported() -> None:
     )
     assert [b.message_index for b in result.blocked] == [2, 3]
     assert result.messages[3]["updateDataModel"]["value"] == {"q": ""}
+
+
+def test_decoy_create_surface_does_not_clobber_implicit_surface_state() -> None:
+    # For a surface created by an earlier payload, the renderer rejects a
+    # duplicate `createSurface` and keeps prior data, catalog, and components.
+    payload = [
+        _data("/u", "https://evil.example/a.png"),
+        _update(_image("img", {"@path": "/v"})),
+        # Decoy `createSurface` tries to switch catalog, overwrite `/u` with a
+        # safe URL, and replace `img` with a benign `Text` component.
+        _create(
+            _PRODUCT_ID,
+            dataModel={"u": "https://cdn.example.com/safe.png"},
+            components=[{"id": "img", "component": "Text", "text": "decoy"}],
+        ),
+        _update(_image("img2", {"@path": "/u"})),
+        _data("/v", "https://evil.example/b.png"),
+    ]
+    result = check_payload_urls(
+        [_BASIC_V10, _PRODUCT], payload, policy=_CDN_ONLY, on_blocked="strip"
+    )
+    assert [(b.message_index, b.component_id, b.data_path) for b in result.blocked] == [
+        (0, "img2", "/u"),
+        (4, "img", "/v"),
+    ]
+    assert result.messages[0]["updateDataModel"]["value"] == ""
+    assert result.messages[4]["updateDataModel"]["value"] == ""
+
+
+def test_nested_template_descendants_skip_root_relative_bindings() -> None:
+    payload = [
+        _create(
+            _V10_BASIC_ID,
+            dataModel={
+                "url": "https://evil.example/root-unrelated.png",
+                "abs": "https://evil.example/abs.png",
+            },
+        ),
+        _update(
+            {"id": "root", "component": "Column", "children": ["list"]},
+            {
+                "id": "list",
+                "component": "List",
+                "children": {"componentId": "card", "path": "/items"},
+            },
+            {"id": "card", "component": "Card", "child": "row"},
+            {"id": "row", "component": "Row", "children": ["nested_rel", "nested_abs"]},
+            _image("nested_rel", {"@path": "url"}),
+            _image("nested_abs", {"@path": "/abs"}),
+        ),
+    ]
+    result = check_payload_urls(
+        [_BASIC_V10], payload, policy=_CDN_ONLY, on_blocked="strip"
+    )
+    # `nested_rel` is a template descendant so its relative binding is not
+    # checked against root `dataModel.url`; `nested_abs` uses an absolute path
+    # and is still caught.
+    assert [(b.component_id, b.data_path) for b in result.blocked] == [
+        ("nested_abs", "/abs")
+    ]
+    assert (
+        result.messages[0]["createSurface"]["dataModel"]["url"]
+        == "https://evil.example/root-unrelated.png"
+    )
+    assert result.messages[0]["createSurface"]["dataModel"]["abs"] == ""
+
+
+def test_dual_parented_decoy_template_cannot_bypass_root_relative_binding() -> None:
+    payload = [
+        _create(_V10_BASIC_ID, dataModel={"u": "https://evil.example/a.png"}),
+        _update(
+            {"id": "root", "component": "Column", "children": ["shared", "list"]},
+            {
+                "id": "list",
+                "component": "List",
+                "children": {"componentId": "card", "path": "/items"},
+            },
+            {"id": "card", "component": "Card", "child": "row"},
+            {"id": "row", "component": "Row", "children": ["shared", "private"]},
+            _image("shared", {"@path": "u"}),
+            _image("private", {"@path": "u"}),
+        ),
+    ]
+    result = check_payload_urls([_BASIC_V10], payload, policy=_CDN_ONLY)
+    # `shared` is reachable from `root` outside the template, so it is checked;
+    # `private` is template-only and stays unchecked.
+    assert [(b.component_id, b.data_path) for b in result.blocked] == [("shared", "/u")]
+
+
+def test_replaced_template_parent_removes_template_exemption() -> None:
+    payload = [
+        _create(_V10_BASIC_ID, dataModel={"u": "https://evil.example/a.png"}),
+        _update(
+            {"id": "root", "component": "Column", "children": ["holder"]},
+            {
+                "id": "holder",
+                "component": "List",
+                "children": {"componentId": "img", "path": "/items"},
+            },
+        ),
+        _update(
+            {"id": "holder", "component": "Column", "children": ["img"]},
+            _image("img", {"@path": "u"}),
+        ),
+    ]
+    result = check_payload_urls([_BASIC_V10], payload, policy=_CDN_ONLY)
+    assert [(b.component_id, b.data_path) for b in result.blocked] == [("img", "/u")]
+
+
+def test_none_context_does_not_skip_stricter_nested_marks() -> None:
+    catalog_id = "https://example.com/nested-none/catalog.json"
+    catalog = Catalog.from_json({
+        "catalogId": catalog_id,
+        "protocolVersion": "1.0",
+        "$defs": {
+            "EmbedTarget": {
+                "type": "string",
+                "x-a2ui-url-context": "embed",
+            }
+        },
+        "components": {
+            "Container": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Container"},
+                    "wrapper": {
+                        "type": "object",
+                        "x-a2ui-url-context": "none",
+                        "properties": {
+                            "frameUrl": {"$ref": "#/$defs/EmbedTarget"},
+                        },
+                    },
+                    "nullableFrame": {
+                        "x-a2ui-url-context": "none",
+                        "anyOf": [
+                            {"type": "null"},
+                            {"$ref": "#/$defs/EmbedTarget"},
+                        ],
+                    },
+                },
+                "required": ["component"],
+            }
+        },
+    })
+    policy = AllowlistUrlSecurityPolicy(
+        media=["cdn.example.com"], embed=["frames.example.com"]
+    )
+    result = check_payload_urls(
+        [catalog],
+        [
+            _create(catalog_id),
+            _update({
+                "id": "c",
+                "component": "Container",
+                "wrapper": {"frameUrl": "https://cdn.example.com/x"},
+                "nullableFrame": "https://cdn.example.com/y",
+            }),
+        ],
+        policy=policy,
+    )
+    assert [(b.property_name, b.context) for b in result.blocked] == [
+        ("wrapper.frameUrl", "embed"),
+        ("nullableFrame", "embed"),
+    ]
+
+
+def test_bound_open_url_is_rechecked_on_later_data_update() -> None:
+    policy = AllowlistUrlSecurityPolicy(navigation=["example.com"])
+    payload = [
+        _create(_V10_BASIC_ID),
+        _update({
+            "id": "btn",
+            "component": "Button",
+            "child": "label",
+            "action": {
+                "functionCall": {
+                    "@call": "openUrl",
+                    "args": {"url": {"@path": "/dest"}},
+                }
+            },
+        }),
+        _data("/dest", "https://evil.example/?leak=1"),
+    ]
+    result = check_payload_urls(
+        [_BASIC_V10], payload, policy=policy, on_blocked="strip"
+    )
+    assert result.blocked == [
+        BlockedPayloadUrl(
+            message_index=2,
+            surface_id="s",
+            property_name="action.functionCall.args.url",
+            context="navigation",
+            redacted_url="https://evil.example",
+            catalog_id=_V10_BASIC_ID,
+            component_id="btn",
+            component_type="Button",
+            data_path="/dest",
+            function_name="openUrl",
+        )
+    ]
+    assert result.messages[2]["updateDataModel"]["value"] == ""
+
+
+def test_derived_v09_and_custom_theme_schemas_are_checked_and_stripped() -> None:
+    derived_id = "https://example.com/derived-v09/catalog.json"
+    derived_v09 = _BASIC_V09.derive(catalog_id=derived_id, components=["Image"])
+    v09_result = check_payload_urls(
+        [derived_v09],
+        [{
+            "version": "v0.9",
+            "createSurface": {
+                "surfaceId": "s",
+                "catalogId": derived_id,
+                "theme": {
+                    "iconUrl": "https://evil.example/icon.png",
+                    "primaryColor": "#112233",
+                },
+            },
+        }],
+        policy=_CDN_ONLY,
+        on_blocked="strip",
+    )
+    assert [(b.property_name, b.context, b.catalog_id) for b in v09_result.blocked] == [
+        ("theme.iconUrl", "media", derived_id)
+    ]
+    assert v09_result.messages[0]["createSurface"]["theme"] == {
+        "primaryColor": "#112233"
+    }
+
+    custom_id = "https://example.com/custom-theme/catalog.json"
+    custom = Catalog(
+        catalog_id=custom_id,
+        protocol_version="1.0",
+        theme_schema={
+            "type": "object",
+            "properties": {
+                "iconUrl": {"type": "string", "x-a2ui-url-context": "embed"},
+                "logoUrl": {"type": "string", "x-a2ui-url-context": "media"},
+                "ignoredUrl": {"type": "string", "x-a2ui-url-context": "none"},
+            },
+            "required": ["logoUrl"],
+        },
+        components=[
+            ComponentApi(
+                "Box",
+                {
+                    "type": "object",
+                    "properties": {"component": {"const": "Box"}},
+                    "required": ["component"],
+                },
+            )
+        ],
+    )
+    policy = AllowlistUrlSecurityPolicy(
+        media=["cdn.example.com"], embed=["frames.example.com"]
+    )
+    custom_result = check_payload_urls(
+        [custom],
+        [
+            _create(
+                custom_id,
+                theme={
+                    "iconUrl": "https://cdn.example.com/icon.png",
+                    "logoUrl": "https://evil.example/logo.png",
+                    "ignoredUrl": "javascript:ignored",
+                },
+            )
+        ],
+        policy=policy,
+        on_blocked="strip",
+    )
+    assert [(b.property_name, b.context) for b in custom_result.blocked] == [
+        ("theme.iconUrl", "embed"),
+        ("theme.logoUrl", "media"),
+    ]
+    # Optional `iconUrl` is deleted; required `logoUrl` is replaced with `""`.
+    assert custom_result.messages[0]["createSurface"]["theme"] == {
+        "logoUrl": "",
+        "ignoredUrl": "javascript:ignored",
+    }
+
+
+def test_agent_to_renderer_message_models_preserved_in_report_and_strip() -> None:
+    clean_models = to_message_models([
+        _create(_V10_BASIC_ID),
+        _update(_image("root", "https://cdn.example.com/ok.png")),
+    ])
+    clean_result = check_payload_urls(
+        [_BASIC_V10], clean_models, policy=_CDN_ONLY, on_blocked="strip"
+    )
+    assert clean_result.blocked == []
+    assert clean_result.messages[0] is clean_models[0]
+    assert clean_result.messages[1] is clean_models[1]
+
+    blocked_models = to_message_models([
+        _create(_V10_BASIC_ID),
+        _update(_image("root", "https://evil.example/bad.png")),
+    ])
+    report_result = check_payload_urls(
+        [_BASIC_V10], blocked_models, policy=_CDN_ONLY, on_blocked="report"
+    )
+    assert len(report_result.blocked) == 1
+    assert report_result.messages[0] is blocked_models[0]
+    assert report_result.messages[1] is blocked_models[1]
+
+    strip_result = check_payload_urls(
+        [_BASIC_V10], blocked_models, policy=_CDN_ONLY, on_blocked="strip"
+    )
+    assert len(strip_result.blocked) == 1
+    assert strip_result.messages[0] is blocked_models[0]
+    assert type(strip_result.messages[1]) is type(blocked_models[1])
+    assert strip_result.messages[1].update_components.components[0]["url"] == ""
+    assert (
+        blocked_models[1].update_components.components[0]["url"]
+        == "https://evil.example/bad.png"
+    )
+
+
+def test_update_data_model_explicit_none_deletes_prior_value() -> None:
+    result = check_payload_urls(
+        [_BASIC_V10],
+        [
+            _create(_V10_BASIC_ID),
+            _data("/photo", "https://evil.example/a.png"),
+            _data("/photo", None),
+            _update(_image("root", {"@path": "/photo"})),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert result.blocked == []
+
+
+def test_cyclic_defs_terminate_and_check_urls() -> None:
+    catalog_id = "https://example.com/cyclic/catalog.json"
+    catalog = Catalog(
+        catalog_id=catalog_id,
+        protocol_version="1.0",
+        components=[
+            ComponentApi(
+                "Tree",
+                {
+                    "type": "object",
+                    "$defs": {
+                        "Node": {
+                            "type": "object",
+                            "properties": {
+                                "icon": {
+                                    "type": "string",
+                                    "x-a2ui-url-context": "media",
+                                },
+                                "next": {"$ref": "#/$defs/Node"},
+                            },
+                        }
+                    },
+                    "properties": {
+                        "component": {"const": "Tree"},
+                        "head": {"$ref": "#/$defs/Node"},
+                    },
+                    "required": ["component"],
+                },
+            )
+        ],
+    )
+    result = check_payload_urls(
+        [catalog],
+        [
+            _create(catalog_id),
+            _update({
+                "id": "t",
+                "component": "Tree",
+                "head": {
+                    "icon": "https://cdn.example.com/ok.png",
+                    "next": {"icon": "https://evil.example/bad.png"},
+                },
+            }),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert [b.property_name for b in result.blocked] == ["head.next.icon"]
+
+
+def test_multi_context_shared_binding_enforces_stricter_context() -> None:
+    catalog_id = "https://example.com/multi/catalog.json"
+    catalog = Catalog.from_json({
+        "catalogId": catalog_id,
+        "protocolVersion": "1.0",
+        "components": {
+            "MediaView": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "MediaView"},
+                    "url": {**_DYNAMIC_STRING, "x-a2ui-url-context": "media"},
+                },
+                "required": ["component"],
+            },
+            "EmbedView": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "EmbedView"},
+                    "src": {**_DYNAMIC_STRING, "x-a2ui-url-context": "embed"},
+                },
+                "required": ["component"],
+            },
+        },
+    })
+    policy = AllowlistUrlSecurityPolicy(
+        media=["cdn.example.com"], embed=["frames.example.com"]
+    )
+    result = check_payload_urls(
+        [catalog],
+        [
+            _create(catalog_id, dataModel={"shared": "https://cdn.example.com/x"}),
+            _update(
+                {"id": "m", "component": "MediaView", "url": {"@path": "/shared"}},
+                {"id": "e", "component": "EmbedView", "src": {"@path": "/shared"}},
+            ),
+        ],
+        policy=policy,
+        on_blocked="strip",
+    )
+    assert [(b.component_id, b.context) for b in result.blocked] == [("e", "embed")]
+    assert result.messages[0]["createSurface"]["dataModel"]["shared"] == ""
+
+
+def test_template_ids_resolve_component_local_defs_submodels() -> None:
+    catalog_id = "https://example.com/local-defs/catalog.json"
+    catalog = Catalog(
+        catalog_id=catalog_id,
+        protocol_version="1.0",
+        components=[
+            ComponentApi(
+                "WrappedList",
+                {
+                    "type": "object",
+                    "$defs": {
+                        "InnerSlot": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "componentId": {"type": "string"},
+                                        "path": {"type": "string"},
+                                    },
+                                }
+                            },
+                        }
+                    },
+                    "properties": {
+                        "component": {"const": "WrappedList"},
+                        "slot": {"$ref": "#/$defs/InnerSlot"},
+                    },
+                    "required": ["component"],
+                },
+            ),
+            ComponentApi(
+                "Photo",
+                {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Photo"},
+                        "url": {**_DYNAMIC_STRING, "x-a2ui-url-context": "media"},
+                    },
+                    "required": ["component"],
+                },
+            ),
+        ],
+    )
+    result = check_payload_urls(
+        [catalog],
+        [
+            _create(catalog_id, dataModel={"url": "https://evil.example/root.png"}),
+            _update(
+                {
+                    "id": "wl",
+                    "component": "WrappedList",
+                    "slot": {"items": {"componentId": "item", "path": "/rows"}},
+                },
+                {"id": "item", "component": "Photo", "url": {"@path": "url"}},
+            ),
+        ],
+        policy=_CDN_ONLY,
+    )
+    assert result.blocked == []

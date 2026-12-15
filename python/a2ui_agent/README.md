@@ -77,14 +77,15 @@ The following directories contain the base protocol logic, parsing, and schema o
   `Parser.parse_response`), or an iterable of either. `policy` defaults to
   `PermissiveUrlSecurityPolicy` (built-in baseline checks), and `on_blocked`
   defaults to `"report"`. It finds URL properties from the catalogs'
-  `x-a2ui-url-context` marks, the basic catalogs' built-in list, and the
-  policy's `url_properties` map, and replays the payload in message order to
-  check literal values, literal and data-bound `openUrl` URLs, and data bindings
-  to values the same payload sets. It
+  `x-a2ui-url-context` marks (on both components and themes, including the basic
+  catalogs) and the policy's `url_properties` map, and replays the payload in
+  message order to check literal values, literal and data-bound `openUrl` URLs,
+  and data bindings to values the same payload sets. It
   can't resolve function calls such as
   `formatString`, relative bindings inside list templates, or data set by
   earlier payloads; the renderer still checks those. With
-  `on_blocked="strip"`, each blocked value becomes an empty string, which the
+  `on_blocked="strip"`, each blocked value becomes an empty string (or is
+  removed for optional `theme` keys), which the
   renderer treats as unset:
 
   ```python
