@@ -141,6 +141,10 @@ Catalog<ComponentApi, FunctionImplementation> makeCatalog() {
           },
         ),
       ),
+      _TestComponentApi(
+        'Box',
+        Schema.object(properties: {'value': CommonSchemas.dynamicValue}),
+      ),
     ],
     functions: [_ShoutFunction()],
   );
@@ -2217,20 +2221,20 @@ void main() {
         fixture.surface.dispose();
       });
       fixture.surface.dataModel.set('/tags', <Object?>['a']);
-      add(fixture.surface, 'root', 'Text', {
-        'text': {'path': '/tags'},
+      add(fixture.surface, 'root', 'Box', {
+        'value': {'path': '/tags'},
       });
       final ComponentNode root = fixture.resolver.rootNode.value!;
 
       // The published value is an unmodifiable snapshot; what the model
       // stores after a write-back must not be.
-      final first = props(root)['text'] as WritableBinding<Object?>;
+      final first = props(root)['value'] as WritableBinding<Object?>;
       first.set(first.value);
       fixture.surface.dataModel.set('/tags/1', 'b');
       expect(fixture.surface.dataModel.get('/tags'), ['a', 'b']);
 
       // A partial copy that still holds a snapshot is copied all the way down.
-      final second = props(root)['text'] as WritableBinding<Object?>;
+      final second = props(root)['value'] as WritableBinding<Object?>;
       second.set({'inner': second.value});
       fixture.surface.dataModel.set('/tags/inner/2', 'c');
       expect(fixture.surface.dataModel.get('/tags/inner'), ['a', 'b', 'c']);

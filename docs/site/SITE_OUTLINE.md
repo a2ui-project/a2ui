@@ -24,6 +24,9 @@ Every agent authoring or editing pages under `docs/site/` must follow these glob
         - **Inference format mechanics (Express, Direct JSON) & token/latency benchmark table**: Owned by [`Inference Formats`](#inference-formats) (`/concepts/inference-formats/`).
         - **Server-side `@macro` expansion & data baking**: Owned by [`Using Macros`](#macros) (`/guides/macros/`).
         - **Module blueprints & YAML conformance suites**: Owned by [`SDK Development`](#sdk-development) (`/guides/sdk-development/`).
+        - **Agent SDK extension points and how to build an extension**: Owned by `How to Extend the A2UI Agent SDK` (`/guides/extending-the-agent-sdk/`).
+        - **Inventory of published Agent SDK extensions and listing criteria**: Owned by `Agent SDK Extensions` (`/ecosystem/extensions/`).
+        - **Decision-model strategies, `DecisionFormat` and decision latency figures**: Owned by `How to Use Decision Models with A2UI` (`/guides/decision-models/`).
 5. **Specification JSON Schema Permalink Contract**:
     - Whenever any page links to a protocol or catalog JSON Schema definition, link to the human-browsable **JSON Schemas Explorer** route rather than raw `.json` files (where browsers ignore `#` fragments):
         - **Explorer Routes**: `/specification/v1.0/schemas/`, `/specification/v0.9.1/schemas/` (prefixed with `import.meta.env.BASE_URL` when constructing links in Astro components).
@@ -70,7 +73,10 @@ All cross-page links must target these exact Starlight routes (with `docs/site/s
 | **Guides**        | A2UI Dynamic Rendering within MCP Applications | **P1**   | `content/docs/guides/a2ui-in-mcp-apps.md`                                 | `/guides/a2ui-in-mcp-apps/`                                |
 | **Guides**        | Authoring Universal Web Components             | **P1**   | `content/docs/guides/authoring-universal-components.md`                   | `/guides/authoring-universal-components/`                  |
 | **Guides**        | SDK Development                                | **P2**   | `content/docs/guides/sdk-development.md`                                  | `/guides/sdk-development/`                                 |
+| **Guides**        | How to Extend the A2UI Agent SDK               | **P1**   | `content/docs/guides/extending-the-agent-sdk.mdx`                         | `/guides/extending-the-agent-sdk/`                         |
+| **Guides**        | How to Use Decision Models with A2UI           | **P2**   | `content/docs/guides/decision-models.mdx`                                 | `/guides/decision-models/`                                 |
 | **Roadmap**       | Roadmap                                        | **P1**   | `content/docs/roadmap.mdx`                                                | `/roadmap/`                                                |
+| **Ecosystem**     | Agent SDK Extensions                           | **P1**   | `content/docs/ecosystem/extensions.mdx`                                   | `/ecosystem/extensions/`                                   |
 | **Ecosystem**     | Community Projects                             | **P1**   | `content/docs/ecosystem/renderers.mdx`                                    | `/ecosystem/renderers/`                                    |
 | **Specification** | `<ver>` Protocol Specification                 | **P1**   | `content/docs/specification/<ver>-a2ui.md`                                | `/specification/<ver>-a2ui/`                               |
 | **Specification** | `<ver>` Custom Functions Guide                 | **P1**   | `content/docs/specification/<ver>-custom-functions.md`                    | `/specification/<ver>-custom-functions/`                   |
@@ -346,6 +352,7 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
     4. **Lever 3 — Right-Sizing the LLM**: Pairing catalog-generated skills with fast models (e.g. Flash / Flash-Lite tiers) for 2x–3x higher decode throughput.
     5. **Lever 4 — Tuning Thinking Budget**: Setting `thinking_budget = 0` for structured catalog UI generation to eliminate pre-first-token thinking delay.
     6. **Lever 5 — Unbuffered Transport Flushing**: Disabling proxy buffering and feeding messages incrementally into `MessageProcessor` (`processMessages` / `process_messages` / `process(message:)`).
+    7. **Lever 6 — Decision Models (Experimental)**: 1–2 sentence summary linking to [`/guides/decision-models/`](#decision-models), which owns the decision latency figures.
 
 <a id="mcp-catalog"></a>
 
@@ -391,6 +398,22 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
     2. **Module Blueprints**: Point to [`a2ui_core.blueprint.md`](../../blueprints/modules/a2ui_core.blueprint.md), [`a2ui_agent.blueprint.md`](../../blueprints/modules/a2ui_agent.blueprint.md), and [`a2ui_framework_adapter.blueprint.md`](../../blueprints/modules/a2ui_framework_adapter.blueprint.md).
     3. **YAML Conformance Suites**: Explain validating implementations against [`conformance/core/`](../../conformance/core/), [`conformance/agent/`](../../conformance/agent/), and [`conformance/README.md`](../../conformance/README.md).
 
+<a id="decision-models"></a>
+
+#### How to Use Decision Models with A2UI (`/guides/decision-models/`) [P2]
+
+- **Canonical Owner & Sources**: Single home for the experimental `a2ui-agent-experimental` package (Python only, so code sections use `sdk-lang` tabs with TypeScript and Dart marked not available yet; `DecisionFormat`, `ToolPointerBinder`, `GatedTemplateEvaluator` and `ProseSurfaceUpgrader` require v1.0 catalogs, the predicate agent functions use v1.0 `callAgentFunction`, and only `DecisionCascadeRouter` accepts v0.9 and v0.9.1). Grounded in [`python/a2ui_agent_experimental/README.md`](../../python/a2ui_agent_experimental/README.md) and its `CHANGELOG.md`, the Typeahead and Card Dealer READMEs in `a2ui-project/labs`, and [`samples/agent/adk/decision_playground/`](../../samples/agent/adk/decision_playground/). Every Python block must run against the published package and print the output shown beside it.
+- **Content Outline**:
+    1. **Decisions You Can Delegate**: Surface decision, component selection, template selection, optional components, and data binding, with the SDK class that delegates each one to a decision model, how the strategies stack, and the Express fallback, followed by the interactive `DecisionDelegation` diagram (`src/components/docs/DecisionDelegation.astro`), which steps through the decisions one at a time and ends with `DecisionFormat`.
+    2. **Combine the Strategies You Need**: A table from the reader's situation to the strategy and when it runs in a turn, followed by a Mermaid sequence that places each strategy in one turn, with each strategy in an optional `opt` block, and a note that decision models only choose among what you described in advance, so open-ended requests keep Express or its fallback.
+    3. **Install the Package** and **Connect Your Decision Model**: `pip install a2ui-agent-experimental`, `ask()` with `MockDecisionModel`, and a runnable custom `DecisionModel` built with `answer_from_distribution()`, plus a pointer to the internal `tools/decision_adapters`.
+    4. **Route Turns with `DecisionCascadeRouter`**: The router's questions and tiers.
+    5. **Reuse Your Screen Layouts with `DecisionFormat`**: The `DecisionBlock`, `BASIC_CATALOG_PRESET`, which strategies it skips by default, the Express fallback settings and the async-caller note, then **When the Decision Model Is Not Sure**: the order of paths (verified by running each one), a Mermaid flowchart of every branch with its decision calls, and a table of each path with the messages it sends.
+    6. **Add Cards to a Plain-Text Agent with `ProseSurfaceUpgrader`** and **Check Form Input with a Decision Predicate**: Each explains the strategy in plain words, shows its interactive diagram (`ProseUpgrade`, `PredicateCheck`) with a plain-language list of what it shows, then a runnable Python example with its output.
+    7. **Run the Samples** and **Latency and Evaluation**: The Typeahead and Card Dealer samples, each with its README recording converted to MP4 and served from the `docs-assets` release through `DemoVideo` (`src/components/docs/DemoVideo.astro`), a numbered list of what happens in the recording (the Markdown bundle drops the video, so the list carries its meaning), and a table mapping each strategy to the sample file that calls it; the decision playground; per-batch latency quoted from the Typeahead README; and the evaluation framework's `decision` strategy.
+
+Every section follows the same order: what the strategy does in plain words, its diagram if it has one, then `sdk-lang` tabs. All Python code, output and API details stay inside the Python tab, so the TypeScript and Dart tabs show only the not-available note.
+
 <a id="roadmap"></a>
 
 ### Roadmap (`/roadmap/`) [P1]
@@ -413,6 +436,14 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
     2. **Unified Community Renderers Table**: Project/package name, target platform/framework, supported protocol versions (`v0.8`, `v0.9.1`, `v1.0`), maintenance status, and repo/registry links.
     3. **Agent-Side Libraries & Ecosystem Utilities**: Community server libraries, transports, and developer tools.
     4. **Submitting to the Ecosystem**: PR instructions against `a2ui-project/a2ui`.
+
+### Agent SDK Extensions (`/ecosystem/extensions/`) [P1]
+
+- **Content Outline**:
+    1. **What an extension is**: A package built on the Agent SDK's public extension points. Agent-side only; renderers are unchanged.
+    2. **Extensions by SDK**: `sdk-lang` tabs for Python, TypeScript and Dart, each with a table of package, maintainer, status, what it adds, and a link to its guide, or a note that none are listed yet. First Python row: `a2ui-agent-experimental`.
+    3. **Build an extension**: One paragraph linking to `/guides/extending-the-agent-sdk/`.
+    4. **List your extension**: Listing criteria and PR instructions.
 
 ---
 

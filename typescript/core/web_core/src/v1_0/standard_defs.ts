@@ -296,7 +296,7 @@ export const V10_STANDARD_DEFS: Record<string, unknown> = {
   'FunctionCall': {
     'type': 'object',
     'description':
-      'Invokes a named function, combining common function properties with the catalog function definition.',
+      'Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog.',
     'allOf': [
       {
         '$ref': '#/$defs/FunctionCommon',
@@ -304,15 +304,31 @@ export const V10_STANDARD_DEFS: Record<string, unknown> = {
       {
         'oneOf': [
           {
-            '$ref': 'catalog.json#/$defs/anyFunction',
+            '$ref': '#/$defs/IndexSystemFunction',
           },
           {
-            '$ref': '#/$defs/IndexSystemFunction',
+            'type': 'object',
+            'properties': {
+              '@call': {
+                'type': 'string',
+                'pattern': '^[^@]',
+              },
+              'catalogId': {
+                'type': 'string',
+              },
+              'args': {
+                'type': 'object',
+                'description':
+                  "Arguments passed to the function, validated against the resolved catalog's function schema when declared.",
+                'additionalProperties': true,
+              },
+            },
+            'required': ['@call'],
+            'additionalProperties': false,
           },
         ],
       },
     ],
-    'unevaluatedProperties': false,
   },
   'CheckRule': {
     'type': 'object',
@@ -333,7 +349,8 @@ export const V10_STANDARD_DEFS: Record<string, unknown> = {
       },
       'message': {
         'type': 'string',
-        'description': 'Optional fallback error message.',
+        'description':
+          'Optional error message. Overrides the default message returned by a condition function call; used as a fallback when a @path-bound ValidationResult omits message.',
       },
     },
     'required': ['condition'],
@@ -428,7 +445,8 @@ export const V10_STANDARD_DEFS: Record<string, unknown> = {
         'description': 'The unique ID matching the initiating function call.',
       },
       'value': {
-        'description': 'The return value of the function.',
+        'description':
+          "The return value of the function. For functions with returnType 'void', set value to null.",
       },
       'error': {
         'type': 'object',

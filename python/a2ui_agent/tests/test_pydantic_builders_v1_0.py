@@ -692,3 +692,45 @@ def test_v1_0_custom_subclass_default_catalog_id_preserves_wire_alias() -> None:
         "accessibility": "custom-a11y",
         "extensions": "custom-ext",
     }]
+
+
+def test_v10_basic_catalog_constraints_registry_and_strict_dynamic_types():
+    """Verifies v1.0 basic catalog schema parity (Slider.steps, DateTimeInput.min/max, Tabs, Icon, registry)."""
+    from a2ui.builder.v1_0 import basic as v1_0_basic
+
+    assert v1_0_basic.CATALOG_ID == (
+        "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+    )
+    assert v1_0_basic.CATALOG_COMPONENTS["Slider"] is v1_0_basic.Slider
+    assert v1_0_basic.CATALOG_COMPONENTS["DateTimeInput"] is v1_0_basic.DateTimeInput
+    assert "Extensions" in v1_0_basic.__all__
+    assert "set_surface_extensions" in v1_0_basic.__all__
+    assert "OPEN_ENUM_CONTEXT" in v1_0_basic.__all__
+
+    # Slider.steps enforces integer >= 1
+    valid_slider = v1_0_basic.Slider(max=10, value=5, steps=2)
+    assert valid_slider.steps == 2
+    with pytest.raises(ValidationError):
+        v1_0_basic.Slider(max=10, value=5, steps=0)
+    with pytest.raises(ValidationError):
+        v1_0_basic.Slider(max=10, value=5, steps=1.5)  # type: ignore[arg-type]
+
+    # DateTimeInput.min and max are DynamicString (not Any)
+    dt = v1_0_basic.DateTimeInput(
+        value="2026-01-01",
+        min="2025-01-01",
+        max=DataBinding(path="/maxDate"),
+    )
+    assert dt.min == "2025-01-01"
+    with pytest.raises(ValidationError):
+        v1_0_basic.DateTimeInput(value="2026-01-01", min=123)  # type: ignore[arg-type]
+
+    # Tabs.tabs enforces min_length=1
+    with pytest.raises(ValidationError):
+        v1_0_basic.Tabs(tabs=[])
+
+    # Icon.name rejects FunctionCall
+    with pytest.raises(ValidationError):
+        v1_0_basic.Icon(
+            name=v1_0_basic.FormatString(value="check")  # type: ignore[arg-type]
+        )

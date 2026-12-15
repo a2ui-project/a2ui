@@ -1,0 +1,74 @@
+---
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// A screen recording stored as a docs-assets release asset (see
+// scripts/upload-doc-asset.mjs). The page text next to it must say what the
+// recording shows: the Markdown bundle for LLMs drops this component.
+import assetsManifest from '../../../assets-manifest.json';
+
+interface Props {
+  /** The asset id in assets-manifest.json. */
+  id: string;
+  /** What the recording shows, for screen readers. */
+  label: string;
+  /** A short caption under the recording. */
+  caption: string;
+}
+
+const {id, label, caption} = Astro.props;
+const entry = (
+  assetsManifest.assets as Record<string, {filename: string; width: number; height: number}>
+)[id];
+if (!entry) {
+  throw new Error(`Missing "${id}" in docs/site/assets-manifest.json.`);
+}
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const src = `${base}/docs-assets/${entry.filename}`;
+---
+
+<figure class="demo-video">
+  <video
+    src={src}
+    width={entry.width}
+    height={entry.height}
+    aria-label={label}
+    controls
+    muted
+    loop
+    playsinline
+    preload="metadata"></video>
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<style>
+  .demo-video {
+    margin: 1.5rem 0;
+  }
+  .demo-video video {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 8px;
+    background: var(--sl-color-gray-6);
+  }
+  .demo-video figcaption {
+    margin-top: 0.5rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-2);
+  }
+</style>

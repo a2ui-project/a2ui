@@ -455,8 +455,6 @@
     - ts-web-core
     - dart-core
     - swift-core
-  knownGaps:
-    dart-core: MessageProcessor._execute reads validationConfig instead of _config for _fallbackWireVersion, UpdateDataModelOp path prefixes, and CallRendererFunctionOp pre-checks.
 - id: F-AGT-01
   title: CatalogTransformer base pipeline and sequential chaining
   specAnchor: specification/v1_0/docs/sdks_spec.md#inference-sdk-a2ui_inference-a2uiinference
@@ -536,7 +534,7 @@
 - id: F-AGT-10
   title: Surface state tracking across turns during validation (RendererState integration)
   specAnchor: specification/v1_0/docs/a2ui_protocol.md#composition-validation-rules
-  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#surface-state-during-validation
+  blueprintAnchor: blueprints/modules/a2ui_agent.blueprint.md#rendererstate-a2uiutils
   claimedBy:
     - python-agent
     - ts-agent

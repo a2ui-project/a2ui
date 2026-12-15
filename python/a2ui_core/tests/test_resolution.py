@@ -2171,3 +2171,137 @@ def test_data_model_cascade_coalesces_binder_and_node_updates() -> None:
     assert node_updates == [("A2", "B2")]
     binder.dispose()
     resolver.dispose()
+
+
+def test_generic_binder_dynamic_string_coercion_primitives_and_edge_cases() -> None:
+    """DynamicString coerces primitives and edge-case floats while preserving None/containers."""
+    cat = Catalog("coerce-cat", protocol_version="1.0")
+    surface = SurfaceModel("s1", cat, protocol_version="1.0")
+    schema = {
+        "type": "object",
+        "properties": {
+            "text": {"$ref": "common_types.json#/$defs/DynamicString"},
+            "nullableInline": {
+                "oneOf": [
+                    {"type": "string"},
+                    {"type": "null"},
+                    {"$ref": "common_types.json#/$defs/DataBinding"},
+                ]
+            },
+            "nullableDynamic": {
+                "oneOf": [
+                    {"$ref": "common_types.json#/$defs/DynamicString"},
+                    {"type": "null"},
+                ]
+            },
+            "allOfRefined": {
+                "allOf": [
+                    {"$ref": "common_types.json#/$defs/DynamicValue"},
+                    {"$ref": "common_types.json#/$defs/DynamicString"},
+                ]
+            },
+            "mixedDynamicFirst": {
+                "oneOf": [
+                    {"$ref": "common_types.json#/$defs/DynamicString"},
+                    {"$ref": "common_types.json#/$defs/DynamicNumber"},
+                ]
+            },
+            "mixedNumberFirst": {
+                "oneOf": [
+                    {"$ref": "common_types.json#/$defs/DynamicNumber"},
+                    {"$ref": "common_types.json#/$defs/DynamicString"},
+                ]
+            },
+            "mixedLiteral": {
+                "oneOf": [
+                    {"$ref": "common_types.json#/$defs/DynamicString"},
+                    {"type": "number"},
+                ]
+            },
+        },
+    }
+
+    surface.data_model.set("/val", True)
+    surface.data_model.set("/nullable", 7)
+    surface.data_model.set("/allof", False)
+    surface.data_model.set("/num", 42)
+    surface.data_model.set("/a11yLabel", True)
+    surface.data_model.set("/a11yDesc", 3.5)
+
+    comp = ComponentModel(
+        "c1",
+        "Probe",
+        cat,
+        {
+            "text": {"@path": "/val"},
+            "nullableInline": {"@path": "/nullable"},
+            "nullableDynamic": {"@path": "/nullable"},
+            "allOfRefined": {"@path": "/allof"},
+            "mixedDynamicFirst": {"@path": "/num"},
+            "mixedNumberFirst": {"@path": "/num"},
+            "mixedLiteral": {"@path": "/num"},
+            "@accessibility": {
+                "label": {"@path": "/a11yLabel"},
+                "description": {"@path": "/a11yDesc"},
+            },
+        },
+    )
+    surface.components_model.add_component(comp)
+
+    binder = GenericBinder(
+        ComponentContext(comp, DataContext(surface, path="/")),
+        schema=schema,
+    )
+
+    assert binder.snapshot["text"] == "true"
+    assert binder.snapshot["nullableInline"] == "7"
+    assert binder.snapshot["nullableDynamic"] == "7"
+    assert binder.snapshot["allOfRefined"] == "false"
+    # Mixed unions must not coerce numeric values into strings.
+    assert binder.snapshot["mixedDynamicFirst"] == 42
+    assert binder.snapshot["mixedNumberFirst"] == 42
+    assert binder.snapshot["mixedLiteral"] == 42
+    assert binder.snapshot["@accessibility"]["label"] == "true"
+    assert binder.snapshot["@accessibility"]["description"] == "3.5"
+
+    cases: list[tuple[Any, Any]] = [
+        (False, "false"),
+        (0, "0"),
+        (0.0, "0"),
+        (-0.0, "0"),
+        (1.0, "1"),
+        (-42, "-42"),
+        (3.14, "3.14"),
+        (1e-5, "0.00001"),
+        (-1e-5, "-0.00001"),
+        (1.23e-5, "0.0000123"),
+        (1e-6, "0.000001"),
+        (1e-7, "1e-7"),
+        (-1e-7, "-1e-7"),
+        (float("nan"), "NaN"),
+        (float("inf"), "Infinity"),
+        (float("-inf"), "-Infinity"),
+        (1e19, "10000000000000000000"),
+        (1.23456789e20, "123456789000000000000"),
+        (1e21, "1e+21"),
+        (1e25, "1e+25"),
+        (-1e25, "-1e+25"),
+        (None, None),
+        ({"nested": 1}, '{"nested":1}'),
+        ([1, 2], "[1,2]"),
+    ]
+    for raw, expected in cases:
+        # Reset through a sentinel so Python's `False == 0 == 0.0` equality does
+        # not suppress data_model change notifications between consecutive cases.
+        surface.data_model.set("/val", "__reset__")
+        surface.data_model.set("/val", raw)
+        assert binder.snapshot["text"] == expected
+
+    # Reactive updates on @accessibility coerce to strings.
+    surface.data_model.set("/a11yLabel", 404)
+    surface.data_model.set("/a11yDesc", False)
+    assert binder.snapshot["@accessibility"]["label"] == "404"
+    assert binder.snapshot["@accessibility"]["description"] == "false"
+
+    binder.dispose()
+    surface.dispose()
