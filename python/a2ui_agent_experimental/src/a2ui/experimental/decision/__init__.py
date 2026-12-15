@@ -17,6 +17,13 @@
 Exports the question/answer/batch data models, vendor-agnostic `DecisionModel`
 callable contract, calibration and mock helpers, catalog decision graph, and
 payload pointer inspector.
+
+Subpackages build on the kernel. `a2ui.experimental.decision.format` provides
+the catalog-agnostic `DecisionFormat` inference format, in which a model writes
+compact `DecisionBlock` JSON and `ComposedDecisionSynthesizer` turns it into
+A2UI v1.0 messages for any catalog. `a2ui.experimental.decision.presets.basic`
+provides an optional `CatalogPreset` of `@macro` layout blocks and gated
+archetype templates for the Basic catalog.
 """
 
 from __future__ import annotations

@@ -125,7 +125,7 @@ A2UI v1.0 is defined by three interacting JSON schemas.
 
 The [`common_types.json`] schema defines reusable primitives used throughout the protocol.
 
-- **`DynamicString` / `DynamicNumber` / `DynamicBoolean` / `DynamicStringList`**: The core of the data binding system. Any property that can be bound to data is defined as a `Dynamic*` type. It accepts either a literal value, a `DataBinding` (`{"@path": "..."}` using [JSON Pointer]), or a `FunctionCall` (`{"@call": "...", "args": {...}}`). When a `DynamicBoolean` resolves to a `ValidationResult` object (an object with a boolean `valid` property), it is coerced to `result.valid`; strings, numbers, `null`, objects, and arrays are coerced as defined under [`DynamicBoolean` and `CheckRule` Coercion](#dynamicboolean-and-checkrule-coercion).
+- **`DynamicString` / `DynamicNumber` / `DynamicBoolean` / `DynamicStringList`**: The core of the data binding system. Any property that can be bound to data is defined as a `Dynamic*` type. It accepts either a literal value, a `DataBinding` (`{"@path": "..."}` using [JSON Pointer]), or a `FunctionCall` (`{"@call": "...", "args": {...}}`). When a `DynamicString` resolves to a non-string value other than `null`, booleans coerce to `"true"` or `"false"`, numbers format using ECMAScript `Number.prototype.toString` rules, and plain objects and arrays serialize as compact JSON. When a `DynamicBoolean` resolves to a `ValidationResult` object (an object with a boolean `valid` property), it is coerced to `result.valid`; strings, numbers, `null`, objects, and arrays are coerced as defined under [`DynamicBoolean` and `CheckRule` Coercion](#dynamicboolean-and-checkrule-coercion).
 - **`ChildList`**: Defines how containers hold children. It supports:
   - `array`: A static array of `ComponentId` component references.
   - `object`: A template for generating children from a list in the data model (requires a template `componentId` and a JSON Pointer `path` string; note that `path` here is a plain string property on the template object, not a `DataBinding` `{"@path": "..."}` object).
@@ -1270,7 +1270,7 @@ The [`catalogs/basic/catalog.json`] provides the baseline set of components and 
 | **@index**         | Returns the 0-based index of the current item during template rendering.        |
 | **required**       | Checks that the value is not null, undefined, or empty.                         |
 | **regex**          | Checks that the value contains a match for a pattern in the A2UI regex dialect. |
-| **length**         | Checks string length constraints in Unicode code points.                        |
+| **length**         | Checks string (Unicode code points) or array length constraints.                |
 | **numeric**        | Checks numeric range constraints.                                               |
 | **email**          | Checks that the value is a valid email address.                                 |
 | **formatString**   | Does string interpolation of data model values and registered functions.        |
@@ -1368,14 +1368,6 @@ A value longer than 4,096 code points does not match; `regex` returns `{"valid":
 
 - **Accepted**: `^[a-z]+@[a-z]+\.com$`, `^(?=.*\d).{8,}$`, `\w+\s+\w+`.
 - **Rejected**: `(a+)+$` (rule 2), `(a|ab)*c` (rule 3), `\d+\s*\d+` (rule 4), `(\w)\1` (backreference).
-
-### The `length` function
-
-The `length` validation function checks whether a string's length or an array's element count falls within optional `min` and `max` bounds:
-
-- **Strings**: Length is counted in Unicode code points, matching JSON Schema `minLength` and `maxLength` (RFC 8259), not UTF-16 code units or extended grapheme clusters. For example, `"Thumbs 👍"` has length 8 and `"👍🏽"` (U+1F44D followed by U+1F3FD) has length 2.
-- **Arrays**: Length is the number of elements in the array.
-- **Missing or `null` values**: Evaluated as length `0`.
 
 ### The `@index` function
 

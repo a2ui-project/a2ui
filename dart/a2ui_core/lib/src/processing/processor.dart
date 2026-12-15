@@ -463,14 +463,17 @@ class MessageProcessor<T extends ComponentApi> {
       }
       for (var i = 0; i < items.length; i++) {
         final Object? item = items[i];
+        Map<String, Object?>? routedJson;
         try {
           final _RoutedMessage routed = _route(item);
+          routedJson = routed.json;
           for (final Future<void>? work in _apply(routed, isUserActivated)) {
             if (work != null) unawaited(work);
           }
         } on A2uiError catch (error) {
-          final A2uiError enriched = _enrichEnvelopeError(error, item, i);
-          errors.add(_emitAndForwardError(enriched, rawMessage: item));
+          final Object? rawMessage = routedJson ?? item;
+          final A2uiError enriched = _enrichEnvelopeError(error, rawMessage, i);
+          errors.add(_emitAndForwardError(enriched, rawMessage: rawMessage));
         }
       }
       return errors;
@@ -501,11 +504,10 @@ class MessageProcessor<T extends ComponentApi> {
       );
       return;
     }
-    final List<Object?> items = _unwrapItems(payload);
-    final List<_RoutedMessage> routed = _withConfig(
-      validationConfig,
-      () => [for (var i = 0; i < items.length; i++) _routeAt(items[i], i)],
-    );
+    final List<_RoutedMessage> routed = _withConfig(validationConfig, () {
+      final List<Object?> items = _unwrapItems(payload);
+      return [for (var i = 0; i < items.length; i++) _routeAt(items[i], i)];
+    });
     for (final message in routed) {
       final List<Future<void>?> started = _withConfig(
         validationConfig,
@@ -697,7 +699,7 @@ class MessageProcessor<T extends ComponentApi> {
 
   String _fallbackWireVersion() {
     final String? explicit =
-        defaultVersion?.jsonValue ?? validationConfig?.targetVersion?.jsonValue;
+        defaultVersion?.jsonValue ?? _config?.targetVersion?.jsonValue;
     if (explicit != null) return explicit;
     final bool allV1 =
         catalogs.isNotEmpty &&
@@ -886,7 +888,7 @@ class MessageProcessor<T extends ComponentApi> {
       case UpdateDataModelOp():
         final SurfaceModel<T> surface = _surfaceFor(operation.surfaceId);
         final String? opPath = operation.path;
-        if (validationConfig != null &&
+        if (_config != null &&
             opPath != null &&
             opPath.isNotEmpty &&
             !opPath.startsWith('/')) {
@@ -916,7 +918,7 @@ class MessageProcessor<T extends ComponentApi> {
           _checkRendererFunctionCall(operation, isUserActivated);
           return null;
         }
-        if (validationConfig != null) {
+        if (_config != null) {
           _checkRendererFunctionCall(operation, isUserActivated);
         }
         return _callRendererFunction(operation, isUserActivated);

@@ -86,6 +86,23 @@ struct LengthFunctionTests {
     #expect(result == .boolean(false))
   }
 
+  @Test func schemaAcceptsStringAndArrayAndRejectsNumber() {
+    #expect(
+      function.api.schema.validate(
+        .object(["value": .string("hello"), "min": .integer(1)])
+      ).isValid)
+    #expect(
+      function.api.schema.validate(
+        .object([
+          "value": .array([.string("A"), .string("B")]), "min": .integer(2), "max": .integer(3),
+        ])
+      ).isValid)
+    #expect(
+      !function.api.schema.validate(
+        .object(["value": .integer(42), "min": .integer(1)])
+      ).isValid)
+  }
+
   @Test func countsUnicodeCodePointsForAstralAndMultiScalarStrings() throws {
     let v10 = LengthFunction(returnValidationResult: true)
 

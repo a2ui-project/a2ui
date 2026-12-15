@@ -29,7 +29,7 @@ public final class LengthFunction: FunctionImplementation, Sendable {
           {
             "type": "object",
             "properties": {
-              "value": { "type": "string" },
+              "value": { "oneOf": [{ "type": "string" }, { "type": "array" }] },
               "min": { "type": "integer", "minimum": 0 },
               "max": { "type": "integer", "minimum": 0 }
             },
