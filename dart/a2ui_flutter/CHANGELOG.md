@@ -16,20 +16,18 @@
 
 # [a2ui_flutter](https://pub.dev/packages/a2ui_flutter) Changelog
 
-## Unreleased
+## 0.7.0
 
-- **Breaking:** A Text that no `A2uiMarkdown` renders now renders simple
-  Markdown instead of only removing its markers: emphasis in italics, strong
-  text in bold, strikethrough with a line through it, and code spans in a
-  monospace font. A body Text also styles every heading line by its level and
-  starts list items with a bullet, which screen readers skip. Wrap the surface
-  in an `A2uiMarkdown` to render Markdown with a package of your choice
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- **Breaking:** Migrates from `package:flutter/material.dart` to the standalone `material_ui` package (`package:material_ui/material_ui.dart`, `^1.0.0`). Migrate your app to the standalone `material_ui` package following the [Flutter Material UI migration guide](https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui) (or wrap legacy `package:flutter/material.dart` subtrees with `MaterialUiCompatibilityBridge` during incremental migration) ([#3235](https://github.com/a2ui-project/a2ui/issues/3235), [#4280](https://github.com/a2ui-project/a2ui/pull/4280)).
-- `Image` renders a `data:` URL of an `image/*` type, such as an inline
-  base64 PNG, as the web renderers do since
-  [#3108](https://github.com/a2ui-project/a2ui/pull/3108). A `data:` URL of
-  another type, or one that does not decode, shows the broken-image icon.
+<!-- release-notes: dart-a2ui_flutter 0.7.0 range dart/a2ui_flutter/v0.6.0..f247affbfb1aaa5e2adb3f57c8fa5102fbfa8701 -->
+
+- Breaking: Requires `a2ui_core` `^0.11.0` (`a2ui_flutter` exposes `a2ui_core` types in its public API). Migration: update `a2ui_core: ^0.10.0` -> `a2ui_core: ^0.11.0` in `pubspec.yaml` and apply the `a2ui_core` `0.11.0` breaking changes.
+- Breaking: Migrate from `package:flutter/material.dart` to the standalone `material_ui` package (`package:material_ui/material_ui.dart`, `^1.0.0`). Migration: replace `package:flutter/material.dart` imports with `package:material_ui/material_ui.dart` (`import 'package:flutter/material.dart';` -> `import 'package:material_ui/material_ui.dart';`), or wrap legacy `package:flutter/material.dart` subtrees with `MaterialUiCompatibilityBridge` during incremental migration. ([#4280](https://github.com/a2ui-project/a2ui/pull/4280))
+- Breaking: Basic catalog `Text` without an enclosing `A2uiMarkdown` now renders simple Markdown (italic emphasis, bold strong text, strikethrough, monospace code spans, and for body text, styled headings and bulleted list items) instead of stripping Markdown markers. Migration: wrap the surface in `A2uiMarkdown` to supply custom Markdown rendering (`A2uiSurface(...)` -> `A2uiMarkdown(builder: ..., child: A2uiSurface(...))`). ([#4377](https://github.com/a2ui-project/a2ui/pull/4377))
+- Add `A2uiFallbacks`, `A2uiPendingInfo`, `A2uiErrorInfo`, `A2uiFallbackError`, the optional `fallbacks` parameter on `A2uiSurface`, and `buildChildOrNull` so apps can render custom widgets for pending, unknown-type, or cyclic components. ([#3997](https://github.com/a2ui-project/a2ui/pull/3997))
+- Support `data:` URLs with `image/*` MIME types (such as inline base64 PNGs) in the basic catalog `Image` component, showing the broken-image icon for non-image or undecodable data URLs. ([#3963](https://github.com/a2ui-project/a2ui/pull/3963))
+- Fix `DateTimeInput` to retry text as a time only when it contains `:`, avoiding parsing plain numbers like `42` as hours. ([#4466](https://github.com/a2ui-project/a2ui/pull/4466))
+- Fix `Slider` to treat infinite `min` or `max` bounds as absent instead of failing a Material assertion. ([#4108](https://github.com/a2ui-project/a2ui/pull/4108))
+- Fix `NodeView` to scope the bare `accessibility` property fallback to pre-1.0 surfaces (and version-less standalone hosts) so v1.0 components can define custom object-valued `accessibility` properties without colliding with protocol semantics. ([#4712](https://github.com/a2ui-project/a2ui/pull/4712))
 
 ## 0.6.0
 

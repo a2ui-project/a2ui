@@ -11,7 +11,7 @@ Triage of an issue is done when the issue has a priority and no comment from an 
 ## Rules for every item
 
 1. If an issue has no priority label, suggest one, or suggest closing the issue with `close_as`.
-2. If a `P0` or `P1` issue has no assignee, suggest one.
+2. If a `P0` issue has no assignee, or a `P1` issue has neither an assignee nor a milestone, suggest an assignee.
 3. If an out-of-team contributor asked something that no team member answered, draft an answer in `reply`. If you cannot answer it from the docs and code, say in `suggestion` who could.
 4. Add `status: first-line-handled` to an issue that does not have it.
 5. Suggest a `component: ...` label and a `type: ...` label when the item has none and the area is clear.
@@ -55,7 +55,7 @@ If another issue reports the same problem or asks for the same change, set `clos
 
 1. If the report has no reproduction steps or logs, and you cannot diagnose it without them, add `status: waiting-for-author-response` and use the [Requesting information](../../../../docs/contributing/triage/templates.md#requesting-information) template as the `reply`.
 2. Otherwise, add `type: bug`, suggest a priority, and say how you diagnosed it: from the logs, the specification, the code, or a reproduction.
-3. For `P0` and `P1`, suggest an owner of the affected area as the assignee (see step 4 of the [skill](../SKILL.md#step-4-research-the-item)).
+3. For `P0` when the issue has no assignee, and for `P1` when it has neither an assignee nor a milestone, suggest an owner of the affected area as the assignee (see step 4 of the [skill](../SKILL.md#step-4-research-the-item)).
 
 ### Feature requests
 

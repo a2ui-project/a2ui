@@ -273,6 +273,7 @@ describe('ComponentHostComponent', () => {
 
     it('should still re-resolve after a type change to a type missing from the catalog', () => {
       fixture.detectChanges();
+      expect(fixture.nativeElement.getAttribute('data-a2ui-id')).toBe('root');
       const consoleErrorSpy = spyOn(console, 'error');
 
       replaceRoot('UnknownType', {});
@@ -281,10 +282,12 @@ describe('ComponentHostComponent', () => {
         'Component type "UnknownType" not found in catalog "test-catalog"',
       );
       expect(fixture.debugElement.query(By.directive(TestChildComponent))).toBeFalsy();
+      expect(fixture.nativeElement.hasAttribute('data-a2ui-id')).toBeFalse();
 
       replaceRoot('OtherType', {text: 'World'});
       fixture.detectChanges();
       expect(fixture.debugElement.query(By.directive(TestOtherChildComponent))).toBeTruthy();
+      expect(fixture.nativeElement.getAttribute('data-a2ui-id')).toBe('root');
     });
 
     it('should warn and return if surface not found', () => {
@@ -594,6 +597,17 @@ describe('ComponentHostComponent', () => {
       expect(fixture.nativeElement.innerHTML).toContain('Child Component');
     });
 
+    it('should mark the host with the component id as data-a2ui-id once the component resolves', () => {
+      spyOn(console, 'warn');
+      surface.componentsModel.removeComponent('root');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.hasAttribute('data-a2ui-id')).toBeFalse();
+
+      addRoot('TestType', {text: 'Late'});
+      fixture.detectChanges();
+      expect(fixture.nativeElement.getAttribute('data-a2ui-id')).toBe('root');
+    });
+
     class MockWcElement extends HTMLElement {
       context: any;
       node: any;
@@ -631,6 +645,9 @@ describe('ComponentHostComponent', () => {
       expect(wcEl).toBeTruthy();
       expect(wcEl.node.componentId).toBe('root');
       expect(wcEl.context).toBeUndefined();
+      // The Web Component carries the id, so a query by id matches one element.
+      expect(wcEl.getAttribute('data-a2ui-id')).toBe('root');
+      expect(testFixture.nativeElement.hasAttribute('data-a2ui-id')).toBeFalse();
 
       surface.componentsModel.get('root')!.properties = {label: 'Updated label'};
       flush(testFixture);
@@ -647,6 +664,7 @@ describe('ComponentHostComponent', () => {
 
       expect(fixture.nativeElement.querySelector('mock-host-wc')).toBeNull();
       expect(fixture.debugElement.query(By.directive(UniversalOnlyComponent))).toBeTruthy();
+      expect(fixture.nativeElement.hasAttribute('data-a2ui-id')).toBeFalse();
     });
 
     it('should render Angular-backed entries natively at the host when useUniversalComponents is true', () => {
@@ -659,7 +677,34 @@ describe('ComponentHostComponent', () => {
       expect(testFixture.debugElement.query(By.directive(TestChildComponent))).toBeTruthy();
       expect(testFixture.nativeElement.querySelector('test-child')).toBeTruthy();
       expect(testFixture.nativeElement.querySelector('a2ui-ng-testtype')).toBeNull();
+      expect(testFixture.nativeElement.getAttribute('data-a2ui-id')).toBe('root');
       testFixture.destroy();
+    });
+
+    it('should update data-a2ui-id when componentKey switches to a different component', () => {
+      const switchCatalog = useCatalog([
+        createComponentImplementation(
+          {name: 'Parent', schema: z.object({child: ComponentIdSchema})},
+          TestOtherChildComponent as unknown as Type<CatalogComponentInstance>,
+        ),
+        createComponentImplementation(
+          TestTypeApi,
+          TestChildComponent as unknown as Type<CatalogComponentInstance>,
+        ),
+      ]);
+      surface.componentsModel.addComponent(
+        new ComponentModel('root', 'Parent', {child: 'other'}, switchCatalog),
+      );
+      surface.componentsModel.addComponent(
+        new ComponentModel('other', 'TestType', {text: 'Other'}, switchCatalog),
+      );
+
+      fixture.detectChanges();
+      expect(fixture.nativeElement.getAttribute('data-a2ui-id')).toBe('root');
+
+      fixture.componentRef.setInput('componentKey', 'other');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.getAttribute('data-a2ui-id')).toBe('other');
     });
 
     it('mounts plain Angular catalog entries via NgComponentOutlet at the host while universal containers render <a2ui-ng-*>', async () => {

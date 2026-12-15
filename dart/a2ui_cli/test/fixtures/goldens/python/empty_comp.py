@@ -35,6 +35,9 @@ from a2ui.builder.v0_9 import (
     AccessibilityAttributes,
     Action,
     ActionEvent,
+    AnyFunctionCall,
+    ArrayFunctionCall,
+    BooleanFunctionCall,
     BuilderBaseModel,
     CheckRule,
     Child,
@@ -43,12 +46,27 @@ from a2ui.builder.v0_9 import (
     ComponentRef,
     ComponentTree,
     DataBinding,
+    DynamicArray,
+    DynamicBoolean,
     DynamicChildList,
+    DynamicNumber,
+    DynamicString,
+    DynamicStringList,
+    DynamicValue,
     FunctionCall,
     IdAllocator,
+    NonVoidFunctionCall,
+    NumberFunctionCall,
     OPEN_ENUM,
+    OPEN_ENUM_CONTEXT,
+    ObjectFunctionCall,
+    StringFunctionCall,
+    VoidFunctionCall,
     flatten_component_tree,
 )
+
+
+CATALOG_ID = "empty_comp"
 
 
 # =============================================================================
@@ -63,14 +81,28 @@ class Divider(ComponentBuilderNode):
 
 
 # =============================================================================
+# Catalog Registry
+# =============================================================================
+
+CATALOG_COMPONENTS: dict[str, type[ComponentBuilderNode]] = {
+    "Divider": Divider,
+}
+
+
+# =============================================================================
 # Exports
 # =============================================================================
 
 __all__ = [
+    "CATALOG_ID",
+    "CATALOG_COMPONENTS",
     "Divider",
     "AccessibilityAttributes",
     "Action",
     "ActionEvent",
+    "AnyFunctionCall",
+    "ArrayFunctionCall",
+    "BooleanFunctionCall",
     "BuilderBaseModel",
     "CheckRule",
     "Child",
@@ -79,8 +111,21 @@ __all__ = [
     "ComponentRef",
     "ComponentTree",
     "DataBinding",
+    "DynamicArray",
+    "DynamicBoolean",
     "DynamicChildList",
+    "DynamicNumber",
+    "DynamicString",
+    "DynamicStringList",
+    "DynamicValue",
     "FunctionCall",
     "IdAllocator",
+    "NonVoidFunctionCall",
+    "NumberFunctionCall",
+    "OPEN_ENUM",
+    "OPEN_ENUM_CONTEXT",
+    "ObjectFunctionCall",
+    "StringFunctionCall",
+    "VoidFunctionCall",
     "flatten_component_tree",
 ]
