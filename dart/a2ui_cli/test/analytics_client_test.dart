@@ -1735,6 +1735,49 @@ void main() {
         equals(InstallChannel.other),
       );
     });
+
+    test('handles percent signs and spaces without decoding native paths', () {
+      expect(
+        detectInstallChannel(
+          null,
+          resolvedExecutable:
+              '/tmp/100%dir/app-bundles/a2ui_cli/hosted/0.6.0/bundle/bin/a2ui',
+        ),
+        equals(InstallChannel.pub),
+      );
+      expect(
+        detectInstallChannel(null, resolvedExecutable: '/tmp/100%dir/a2ui'),
+        equals(InstallChannel.other),
+      );
+      expect(
+        detectInstallChannel(
+          null,
+          resolvedExecutable: r'C:\Users\100%dev\a2ui.exe',
+        ),
+        equals(InstallChannel.other),
+      );
+      expect(
+        detectInstallChannel(null, resolvedExecutable: '/tmp/a%2Fb/a2ui'),
+        equals(InstallChannel.other),
+      );
+      expect(
+        detectInstallChannel(
+          Uri.file(
+            '/tmp/100%dir/my space/global_packages/a2ui_cli/bin/a2ui.dart-3.13.5.snapshot',
+          ),
+        ),
+        equals(InstallChannel.pub),
+      );
+      expect(
+        detectInstallChannel(
+          Uri.file(
+            r'C:\Users\100%dev\global_packages\a2ui_cli\bin\a2ui.dart-3.13.5.snapshot',
+            windows: true,
+          ),
+        ),
+        equals(InstallChannel.pub),
+      );
+    });
   });
 
   group('exceptionFrameLabel', () {

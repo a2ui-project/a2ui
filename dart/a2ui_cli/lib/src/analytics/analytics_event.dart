@@ -126,13 +126,13 @@ InstallChannel detectInstallChannel(
 }) {
   final List<String> scriptSegments = scriptUri == null
       ? const <String>[]
-      : _splitPath(scriptUri.path);
+      : scriptUri.pathSegments;
   if (scriptSegments.contains('global_packages')) {
     return InstallChannel.pub;
   }
   final List<String> executableSegments = resolvedExecutable == null
       ? const <String>[]
-      : _splitPath(resolvedExecutable);
+      : resolvedExecutable.split(RegExp(r'[/\\]'));
   final int bundles = executableSegments.indexOf('app-bundles');
   if (bundles >= 0 &&
       bundles + 2 < executableSegments.length &&
@@ -141,9 +141,6 @@ InstallChannel detectInstallChannel(
   }
   return InstallChannel.other;
 }
-
-List<String> _splitPath(String path) =>
-    Uri.decodeComponent(path).split(RegExp(r'[/\\]'));
 
 /// Common environment fields attached to every analytics event.
 final class AnalyticsCommonProperties {
