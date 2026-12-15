@@ -14,7 +14,6 @@
 
 import 'dart:io' as io;
 
-import 'package:a2ui_core/a2ui_core.dart' show A2uiError;
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
 
@@ -25,10 +24,6 @@ import 'commands/codegen_command.dart';
 import 'commands/lint_command.dart';
 
 const String _defaultPackageVersion = '0.6.0';
-
-/// Where the CLI asks users to report an unexpected exception.
-const String _issueTrackerUrl =
-    'https://github.com/a2ui-project/a2ui/issues/new/choose';
 
 /// The current version of the A2UI CLI package. Can be overridden at
 /// compile-time via `-DCLI_VERSION=<version>` during binary builds.
@@ -252,8 +247,6 @@ Future<int> runCliWithAnalytics(
 
   var exitCode = 0;
   var shouldSendCommandEvent = false;
-  String? exceptionType;
-  String? exceptionFrame;
   if (args.isEmpty) {
     runner.printUsage();
     exitCode = 0;
@@ -281,22 +274,9 @@ Future<int> runCliWithAnalytics(
         err.writeln(e.message);
       }
       exitCode = 64;
-    } catch (e, stackTrace) {
+    } catch (e) {
       err.writeln('Error: $e');
       exitCode = 1;
-      exceptionType = exceptionTypeLabel(e);
-      exceptionFrame = exceptionFrameLabel(stackTrace);
-      // An invalid catalog or a file system failure is the user's to fix.
-      // Anything else is a bug in the CLI.
-      if (e is! A2uiError && e is! io.IOException) {
-        err
-          ..writeln(stackTrace)
-          ..writeln(
-            'This is a bug in the A2UI CLI ($packageVersion). Please '
-            'report it, with the output above, at:',
-          )
-          ..writeln(_issueTrackerUrl);
-      }
     }
   }
 
@@ -309,8 +289,6 @@ Future<int> runCliWithAnalytics(
     exitCode: exitCode,
     durationMs: stopwatch.elapsedMilliseconds,
     shouldSendCommandEvent: shouldSendCommandEvent,
-    exceptionType: exceptionType,
-    exceptionFrame: exceptionFrame,
   );
   return exitCode;
 }
@@ -323,8 +301,6 @@ void _finishAnalytics({
   required int exitCode,
   required int durationMs,
   required bool shouldSendCommandEvent,
-  String? exceptionType,
-  String? exceptionFrame,
 }) {
   try {
     if (shouldSendCommandEvent && !runner._skipCommandFinishedEvent) {
@@ -340,8 +316,6 @@ void _finishAnalytics({
           fatalWarnings: command == 'lint'
               ? runner._lastLintFatalWarnings
               : null,
-          exceptionType: exceptionType,
-          exceptionFrame: exceptionFrame,
         ),
       );
     }

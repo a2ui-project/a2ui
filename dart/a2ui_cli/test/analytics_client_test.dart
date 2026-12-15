@@ -1021,46 +1021,7 @@ void main() {
       },
     );
 
-    test(
-      'an unexpected exception sends its type and source location',
-      () async {
-        await invoke(<String>['--help']);
-        transport.payloads.clear();
-
-        final Analytics analytics = buildClient();
-        final err = StringBuffer();
-        final int code = await runCliWithAnalytics(
-          <String>['codegen', '-c', minimalCatalogPath, '-o', tmpDir.path],
-          stdout: ThrowingSink(),
-          stderr: err,
-          analytics: analytics,
-        );
-        await analytics.close();
-
-        expect(code, equals(1));
-        validateAnalyticsPayload(transport.payloads.single);
-        final Map<String, Object?> params = _firstParams(
-          transport.payloads.single,
-        );
-        expect(params['outcome'], equals('failure'));
-        expect(params['exception_type'], equals('StateError'));
-        expect(
-          params['exception_frame'],
-          matches(
-            RegExp(
-              r'^package:a2ui_cli/src/commands/codegen_command\.dart:\d+$',
-            ),
-          ),
-        );
-        final String sent = jsonEncode(transport.payloads.single);
-        expect(sent, isNot(contains('sink is broken')));
-        expect(sent, isNot(contains(tmpDir.path)));
-        expect(sent, isNot(contains('file:')));
-      },
-    );
-
-    test('a RangeError sends failure with exception fields instead of '
-        'usage_error', () async {
+    test('a RangeError sends failure instead of usage_error', () async {
       await invoke(<String>['--help']);
       transport.payloads.clear();
 
@@ -1076,56 +1037,6 @@ void main() {
 
       expect(code, equals(1));
       validateAnalyticsPayload(transport.payloads.single);
-      final Map<String, Object?> params = _firstParams(
-        transport.payloads.single,
-      );
-      expect(params['outcome'], equals('failure'));
-      expect(params['exception_type'], equals('IndexError'));
-      expect(
-        params['exception_frame'],
-        matches(
-          RegExp(r'^package:a2ui_cli/src/commands/codegen_command\.dart:\d+$'),
-        ),
-      );
-    });
-
-    test('a catalog that fails to load sends its exception type and source '
-        'location', () async {
-      await invoke(<String>['--help']);
-      transport.payloads.clear();
-
-      final catalogFile = File(p.join(tmpDir.path, 'no_id.json'))
-        ..writeAsStringSync('{"protocolVersion":"v0.9.1","components":{}}');
-      final ({int exitCode, String stderr, String stdout}) res = await invoke(
-        <String>['codegen', '-c', catalogFile.path, '-o', tmpDir.path],
-      );
-
-      expect(res.exitCode, equals(1));
-      validateAnalyticsPayload(transport.payloads.single);
-      final Map<String, Object?> params = _firstParams(
-        transport.payloads.single,
-      );
-      expect(params['outcome'], equals('failure'));
-      expect(params['exception_type'], equals('A2uiCatalogError'));
-      expect(
-        params['exception_frame'],
-        matches(RegExp(r'^package:a2ui_core/[a-z0-9_/]+\.dart:\d+$')),
-      );
-      expect(
-        jsonEncode(transport.payloads.single),
-        isNot(contains('catalogId')),
-      );
-    });
-
-    test('a failure without an exception sends no exception fields', () async {
-      await invoke(<String>['--help']);
-      transport.payloads.clear();
-
-      final ({int exitCode, String stderr, String stdout}) res = await invoke(
-        <String>['lint', '--catalog', p.join(tmpDir.path, 'missing.json')],
-      );
-
-      expect(res.exitCode, equals(1));
       final Map<String, Object?> params = _firstParams(
         transport.payloads.single,
       );
@@ -1807,82 +1718,6 @@ void main() {
           ),
         ),
         equals(InstallChannel.pub),
-      );
-    });
-  });
-
-  group('exceptionFrameLabel', () {
-    String? label(String trace) =>
-        exceptionFrameLabel(StackTrace.fromString(trace));
-
-    test('reads frames with and without a column', () {
-      expect(
-        label('#0      Foo.bar (package:a2ui_cli/src/cli.dart:12:34)\n'),
-        equals('package:a2ui_cli/src/cli.dart:12'),
-      );
-      expect(
-        label('#0      Foo.bar (package:a2ui_cli/src/cli.dart:12)\n'),
-        equals('package:a2ui_cli/src/cli.dart:12'),
-      );
-    });
-
-    test('prefers the first A2UI frame over frames above it', () {
-      expect(
-        label(
-          '#0      List.[] (dart:core-patch/growable_array.dart:264:36)\n'
-          '#1      mapValues (package:collection/src/functions.dart:20:5)\n'
-          '#2      Catalog.fromJson (package:a2ui_core/src/core/catalog.dart:7:3)\n'
-          '#3      CodegenCommand.run (package:a2ui_cli/src/cli.dart:9:1)\n',
-        ),
-        equals('package:a2ui_core/src/core/catalog.dart:7'),
-      );
-    });
-
-    test('falls back to the first package or dart frame', () {
-      expect(
-        label(
-          '#0      main (file:///home/someone/bin/a2ui.dart:3:1)\n'
-          '<asynchronous suspension>\n'
-          '#1      List.[] (dart:core-patch/growable_array.dart:264:36)\n'
-          '#2      mapValues (package:collection/src/functions.dart:20:5)\n',
-        ),
-        equals('dart:core-patch/growable_array.dart:264'),
-      );
-    });
-
-    test('never returns a file path', () {
-      expect(
-        label(
-          '#0      main (file:///home/someone/bin/a2ui.dart:3:1)\n'
-          r'#1      run (C:\Users\someone\a2ui.dart:3:1)'
-          '\n'
-          '#2      run (/home/someone/a2ui.dart:3:1)\n'
-          '#3      run (package:a/file:///home/someone/a.dart:3:1)\n',
-        ),
-        isNull,
-      );
-      expect(label(''), isNull);
-      expect(label('not a stack trace'), isNull);
-    });
-
-    test('skips a frame longer than the parameter limit', () {
-      final longLibrary = 'package:a2ui_cli/${'a' * 100}.dart';
-      expect(
-        label(
-          '#0      run ($longLibrary:3:1)\n'
-          '#1      run (package:a2ui_cli/src/cli.dart:9:1)\n',
-        ),
-        equals('package:a2ui_cli/src/cli.dart:9'),
-      );
-    });
-  });
-
-  group('exceptionTypeLabel', () {
-    test('returns the runtime type name', () {
-      expect(exceptionTypeLabel(StateError('x')), equals('StateError'));
-      expect(
-        exceptionTypeLabel(const FormatException('x')),
-        equals('FormatException'),
       );
     });
   });

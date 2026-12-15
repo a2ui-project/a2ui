@@ -183,49 +183,6 @@ final class AnalyticsCommonProperties {
   };
 }
 
-/// Longest string value Google Analytics accepts for an event parameter.
-const int _maxParamLength = 100;
-
-final RegExp _stackFramePattern = RegExp(
-  r'\(((?:package|dart):[A-Za-z0-9_./\-]+):(\d+)(?::\d+)?\)\s*$',
-);
-
-/// Returns the runtime type name of [error] for the `exception_type` event
-/// parameter.
-String exceptionTypeLabel(Object error) {
-  final typeName = error.runtimeType.toString();
-  return typeName.length <= _maxParamLength
-      ? typeName
-      : typeName.substring(0, _maxParamLength);
-}
-
-/// Returns one source location from [stackTrace] for the `exception_frame`
-/// event parameter, as `<library URI>:<line>`, or `null` when no frame
-/// qualifies.
-///
-/// Only frames in `package:` and `dart:` libraries qualify, because other
-/// URIs are file paths on the user's machine. The first frame in an A2UI
-/// package is preferred over frames above it.
-String? exceptionFrameLabel(StackTrace stackTrace) {
-  String? first;
-  for (final String line in stackTrace.toString().split('\n')) {
-    final RegExpMatch? match = _stackFramePattern.firstMatch(line);
-    if (match == null) {
-      continue;
-    }
-    final String library = match.group(1)!;
-    final location = '$library:${match.group(2)}';
-    if (location.length > _maxParamLength) {
-      continue;
-    }
-    if (library.startsWith('package:a2ui_')) {
-      return location;
-    }
-    first ??= location;
-  }
-  return first;
-}
-
 /// Typed analytics event with fixed parameter keys and allowlisted values.
 sealed class AnalyticsEvent {
   /// Creates an [AnalyticsEvent].
@@ -258,14 +215,6 @@ final class CommandFinishedEvent extends AnalyticsEvent {
   /// Value of `--fatal-warnings` for `lint` runs, or `null` for other commands.
   final bool? fatalWarnings;
 
-  /// Runtime type name of the exception that ended the command, or `null`
-  /// when no exception did.
-  final String? exceptionType;
-
-  /// Source location the exception came from, or `null` when no exception
-  /// ended the command or its stack trace has no usable frame.
-  final String? exceptionFrame;
-
   /// Creates a [CommandFinishedEvent].
   const CommandFinishedEvent({
     required this.command,
@@ -273,8 +222,6 @@ final class CommandFinishedEvent extends AnalyticsEvent {
     required this.durationMs,
     this.lang,
     this.fatalWarnings,
-    this.exceptionType,
-    this.exceptionFrame,
   });
 
   @override
@@ -290,8 +237,6 @@ final class CommandFinishedEvent extends AnalyticsEvent {
     'duration_ms': durationMs < 0 ? 0 : durationMs,
     if (lang != null) 'lang': lang!.label,
     'fatal_warnings': ?fatalWarnings,
-    'exception_type': ?exceptionType,
-    'exception_frame': ?exceptionFrame,
   };
 }
 
