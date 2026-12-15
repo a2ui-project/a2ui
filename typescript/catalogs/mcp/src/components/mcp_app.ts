@@ -26,6 +26,13 @@ import {
 } from '@a2ui/sandbox';
 import {frameTitleFromProps, SandboxedFrameElement} from '@a2ui/sandbox/lit';
 import {
+  applyUrlSecurityPolicy,
+  PermissiveUrlSecurityPolicy,
+  redactUrl,
+  type UrlCheckInfo,
+  type UrlContext,
+} from '@a2ui/web_core';
+import {
   AccessibilityAttributesSchema,
   DynamicStringSchema,
   type ComponentApi,
@@ -35,6 +42,7 @@ import {
 import type {McpToolDataPayload} from '../functions/callMcpTool.js';
 import {getMcpCatalogConfig} from '../mcp_catalog_config.js';
 import {McpAppBridge} from './mcp_app_bridge.js';
+import {capCspByUrlPolicy} from './mcp_app_csp.js';
 
 /** Prefix of an `htmlContent` value that was `encodeURIComponent`-encoded for transport. */
 export const URL_ENCODED_PREFIX = 'url_encoded:';
@@ -44,6 +52,8 @@ export const URL_ENCODED_PREFIX = 'url_encoded:';
  * host grants. Form submission, modal dialogs and same-origin access stay denied.
  */
 export const MCP_APP_INNER_SANDBOX = 'allow-scripts';
+
+const DEFAULT_URL_POLICY = new PermissiveUrlSecurityPolicy();
 
 /** Accessible name of the frame when the component sets neither `accessibility.label` nor `title`. */
 export const DEFAULT_MCP_APP_TITLE = 'MCP App';
@@ -168,9 +178,59 @@ class McpAppElement extends SandboxedFrameElement<typeof McpAppApi> {
     return {
       html,
       sandbox: MCP_APP_INNER_SANDBOX,
-      ...(csp !== undefined ? {csp} : {}),
+      ...(csp !== undefined
+        ? {
+            csp: capCspByUrlPolicy(csp, (url, context) =>
+              this.sanitizeUrl(url, context, {propertyName: 'csp'}),
+            ),
+          }
+        : {}),
       ...(sandboxPermissions !== undefined ? {permissions: sandboxPermissions} : {}),
     };
+  }
+
+  /**
+   * Checks a URL against the surface's URL security policy. An element without a component
+   * context falls back to the default policy.
+   */
+  private sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined {
+    return this.context
+      ? this.context.sanitizeUrl(url, context, info)
+      : DEFAULT_URL_POLICY.sanitizeUrl(url, context, info);
+  }
+
+  /**
+   * Checks a `ui/open-link` URL against the surface's URL security policy and
+   * dispatches a `URL_BLOCKED` error on `surface.onError` on every blocked
+   * attempt (matching `openUrl`) rather than a deduplicated warning.
+   */
+  private sanitizeOpenLinkUrl(url: string, context: UrlContext): string | undefined {
+    const surface = this.context?.dataContext?.surface;
+    const componentId = this.context?.componentModel?.id;
+    const info: UrlCheckInfo = {
+      componentId,
+      functionName: 'ui/open-link',
+      surfaceId: surface?.id,
+    };
+    const allowed = applyUrlSecurityPolicy(
+      surface?.urlSecurityPolicy ?? DEFAULT_URL_POLICY,
+      url,
+      context,
+      info,
+    );
+    if (allowed === undefined && surface) {
+      const redactedUrl = redactUrl(url);
+      void surface.dispatchError({
+        code: 'URL_BLOCKED',
+        surfaceId: surface.id,
+        componentId,
+        functionName: 'ui/open-link',
+        message: `The URL security policy blocked a ${context} URL (${redactedUrl}) in ui/open-link.`,
+        redactedUrl,
+        context,
+      });
+    }
+    return allowed;
   }
 
   /** The component has no `height` property; the element keeps its default height until the app asks for one. */
@@ -226,6 +286,7 @@ class McpAppElement extends SandboxedFrameElement<typeof McpAppApi> {
         };
       },
       callTool: this.resolveCallTool(),
+      sanitizeUrl: (url, context) => this.sanitizeOpenLinkUrl(url, context),
       onSizeChange: (width, height) => {
         this.requestFrameSize(width, height);
       },

@@ -327,13 +327,13 @@ Each `McpApp` instance enforces the following rules across its two frames:
 
 1. The outer frame loads `sandbox.html` from `/a2ui-sandbox/` on your app's origin, or from a dedicated sandbox origin set via `configureMcpCatalog({sandbox: {baseUrl}})`. When hosted on a separate origin, `sandbox.html` runs a startup self-test verifying that it cannot reach `window.top`; on the same origin, `@a2ui/catalog-mcp` disables that check automatically.
 2. The inner frame receives `sandbox="allow-scripts"` only. Omitting `allow-same-origin` isolates cookies and storage, omitting `allow-top-navigation` and `allow-top-navigation-by-user-activation` prevents frame-busting redirects (`window.top.location = "..."`), and omitting `allow-popups`, `allow-forms`, and `allow-modals` blocks unprompted windows, form submissions, and modal dialogs.
-3. Before injecting `srcdoc`, the outer proxy applies any Content Security Policy domain allowlists in `csp` (`_meta.ui.csp`) and browser capability flags in `permissions` (`_meta.ui.permissions`, such as `camera`, `microphone`, `geolocation`, and `clipboard-write`).
+3. Before injecting `srcdoc`, the outer proxy applies any Content Security Policy domain allowlists in `csp` (`_meta.ui.csp`, capped by the host's URL security policy when configured) and browser capability flags in `permissions` (`_meta.ui.permissions`, such as `camera`, `microphone`, `geolocation`, and `clipboard-write`).
 
 If you are authoring an MCP App to run inside this sandbox, keep three browser restrictions in mind:
 
 1. `localStorage`, `sessionStorage`, `IndexedDB`, and cookies throw security errors inside an opaque `null` origin. Persist state on the MCP server via `tools/call` or synchronize it with the host surface via `data.paths`.
-2. `window.parent.document` and `window.top` are blocked. Request iframe height updates with `ui/notifications/size-changed`, and open external `http:` or `https:` links in a new tab with `ui/open-link`.
-3. External network requests, images, fonts, and subframes inside `srcdoc` are blocked unless the MCP resource lists their domains under `_meta.ui.csp` (`connectDomains`, `resourceDomains`, `frameDomains`, `baseUriDomains`).
+2. `window.parent.document` and `window.top` are blocked. Request iframe height updates with `ui/notifications/size-changed`, and open external `http:` or `https:` links in a new tab with `ui/open-link` (subject to the host's URL security policy, which may reject or rewrite navigation URLs).
+3. External network requests, images, fonts, and subframes inside `srcdoc` are blocked unless the MCP resource lists their domains under `_meta.ui.csp` (`connectDomains`, `resourceDomains`, `frameDomains`, `baseUriDomains`) and the host's URL security policy allows them.
 
 To serve `/a2ui-sandbox/` in your bundler and configure [`McpApp`](../mcp-catalog/#mcp_catalog.json/components/McpApp) properties, see [Set up McpApp in your web app](#set-up-mcpapp-in-your-web-app). For the startup handshake (`ui/notifications/sandbox-proxy-ready`, `ui/notifications/sandbox-resource-ready`, and `ui/initialize`), see the [MCP App component specification](https://github.com/a2ui-project/a2ui/blob/main/catalogs/mcp/v1/mcp_app_specification.md).
 

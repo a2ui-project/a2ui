@@ -20,6 +20,11 @@
  * `tests/` exercise the real proxy and a real application built on the App SDK.
  */
 
+import {
+  AllowlistUrlSecurityPolicy,
+  type A2uiErrorPayload,
+  type A2uiWarningPayload,
+} from '@a2ui/web_core';
 import {ErrorCode} from '@modelcontextprotocol/sdk/types.js';
 
 import {
@@ -549,6 +554,98 @@ describe('McpApp', () => {
       expect(ready.params!['htmlContent']).toBe('<p>recovered</p>');
     } finally {
       recoveredInbox.dispose();
+    }
+  });
+  it('caps the csp domain lists by the surface URL security policy', async () => {
+    harness.dispose();
+    harness = new FrameTestHarness(SURFACE_ID, parseExampleMessages(example), undefined, {
+      urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
+        media: ['api.example.com', '*.cdn.example.com'],
+        embed: ['embed.example.com'],
+        navigation: ['docs.example.com'],
+      }),
+    });
+    const warnings: A2uiWarningPayload[] = [];
+    harness.surface.onWarning.subscribe(warning => {
+      warnings.push(warning);
+    });
+    harness.updateComponent({
+      ...exampleComponent(),
+      csp: {
+        connectDomains: [
+          'https://api.example.com',
+          'wss://api.example.com',
+          'https://evil.example',
+        ],
+        resourceDomains: ['https://*.cdn.example.com', '*.example.com', 'https:', 'data:'],
+        frameDomains: ['https://embed.example.com', 'https://api.example.com'],
+        baseUriDomains: ['https://docs.example.com', 'https://embed.example.com'],
+      },
+    });
+    const {frame, inbox: messages} = await renderExample();
+    notify(frame, PROXY_READY_NOTIFICATION, {});
+
+    const ready = await messages.next(RESOURCE_READY_NOTIFICATION);
+    expect(ready.params!['csp']).toEqual({
+      connectDomains: ['https://api.example.com', 'wss://api.example.com'],
+      resourceDomains: ['https://*.cdn.example.com', 'data:'],
+      frameDomains: ['https://embed.example.com'],
+      baseUriDomains: ['https://docs.example.com'],
+    });
+    expect(warnings.length).toBeGreaterThan(0);
+    for (const warning of warnings) {
+      expect(warning.code).toBe('URL_BLOCKED');
+    }
+  });
+
+  it('keeps every csp domain under the default policy', async () => {
+    const csp = {
+      connectDomains: ['https://api.example.com', 'wss://*.example.com', 'http://localhost:*'],
+      resourceDomains: ['cdn.example.com', 'https:', 'blob:'],
+      frameDomains: ['https://embed.example.com'],
+      baseUriDomains: ['https://docs.example.com/base/'],
+    };
+    harness.updateComponent({...exampleComponent(), csp});
+    const {frame, inbox: messages} = await renderExample();
+    notify(frame, PROXY_READY_NOTIFICATION, {});
+
+    const ready = await messages.next(RESOURCE_READY_NOTIFICATION);
+    expect(ready.params!['csp']).toEqual(csp);
+  });
+
+  it('reports a redacted URL_BLOCKED error on every blocked ui/open-link request', async () => {
+    harness.dispose();
+    harness = new FrameTestHarness(SURFACE_ID, parseExampleMessages(example), undefined, {
+      urlSecurityPolicy: new AllowlistUrlSecurityPolicy({navigation: ['docs.example.com']}),
+    });
+    const errors: A2uiErrorPayload[] = [];
+    harness.surface.onError.subscribe(error => {
+      errors.push(error);
+    });
+    const {frame, inbox: messages} = await renderExample();
+    await initializeApp(frame, messages);
+
+    const reqId1 = request(frame, 'ui/open-link', {url: 'https://evil.example/secret?token=1'});
+    const response1 = await messages.response(reqId1);
+    expect(response1.result).toEqual({
+      isError: true,
+      error: 'URL blocked by the URL security policy',
+    });
+
+    // Repeated clicks on the same blocked URL also emit a URL_BLOCKED error.
+    const reqId2 = request(frame, 'ui/open-link', {url: 'https://evil.example/secret?token=1'});
+    const response2 = await messages.response(reqId2);
+    expect(response2.result).toEqual({
+      isError: true,
+      error: 'URL blocked by the URL security policy',
+    });
+
+    const urlBlockedErrors = errors.filter(
+      e => e.code === 'URL_BLOCKED' && e['functionName'] === 'ui/open-link',
+    );
+    expect(urlBlockedErrors.length).toBe(2);
+    for (const error of urlBlockedErrors) {
+      expect(JSON.stringify(error)).not.toContain('token=1');
     }
   });
 });

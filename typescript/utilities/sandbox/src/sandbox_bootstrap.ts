@@ -41,7 +41,11 @@ export type SandboxProtocol = 'a2ui' | 'mcp';
 export interface SandboxResource {
   /** Inline HTML, loaded through `srcdoc`. Takes precedence over `url`. */
   readonly html?: string;
-  /** External URL, loaded through `src`. */
+  /**
+   * External URL, loaded through `src`. The proxy loads it as given, so a component should take
+   * it from a property marked with `embedUrl()` from `@a2ui/web_core`, which applies the
+   * surface's URL security policy, or check it with `context.sanitizeUrl(url, 'embed')`.
+   */
   readonly url?: string;
   /** Sandbox flags of the inner frame; the proxy keeps its strict default when omitted. */
   readonly sandbox?: string;

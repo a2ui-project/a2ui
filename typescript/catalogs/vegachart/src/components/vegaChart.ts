@@ -18,10 +18,24 @@
 import {css, html, LitElement, type PropertyValues} from 'lit';
 import {property} from 'lit/decorators.js';
 
+import {PermissiveUrlSecurityPolicy, redactUrl, type UrlContext} from '@a2ui/web_core';
 import {A2uiLitElement} from '@a2ui/web_core/v1_0';
 
 import type {VegaChartApi} from '../v0_9/index.js';
 import type {VegaChartV1Api} from '../v1/index.js';
+import {observeCssUrls} from './url_policy_dom_css.js';
+import {
+  BlockedChartUrlError,
+  createUrlPolicyLoader,
+  type VegaBaseLoader,
+  type VegaLoaderLike,
+} from './url_policy_loader.js';
+import {
+  createUrlPolicyTooltipFormatter,
+  escapeTooltipHtml,
+  type VegaTooltipFormatter,
+  type VegaTooltipOptions,
+} from './url_policy_tooltip.js';
 
 /** Default chart height in pixels when `height` is not specified. */
 export const DEFAULT_HEIGHT = 290;
@@ -78,6 +92,7 @@ const DEFAULT_CHART_CONFIG = {
 export interface VegaEmbedResult {
   view?: {
     finalize?: () => void;
+    globalCursor?: (flag?: boolean) => boolean;
   };
   finalize?: () => void;
 }
@@ -86,6 +101,21 @@ export interface VegaEmbedResult {
 export interface VegaEmbedOptions {
   actions?: boolean | Record<string, boolean>;
   renderer?: 'canvas' | 'svg';
+  /**
+   * Vega loader that checks every URL in the spec (data, images, and `href`
+   * links) against the surface's URL security policy.
+   */
+  loader?: VegaLoaderLike;
+  /**
+   * Tooltip options whose formatter checks tooltip images against the
+   * surface's URL security policy.
+   */
+  tooltip?: VegaTooltipOptions;
+  /**
+   * Removes unsafe parameter bindings from the compiled Vega spec, which
+   * holds every binding a Vega-Lite spec can declare.
+   */
+  patch?: (vegaSpec: Record<string, unknown>) => Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -110,6 +140,209 @@ async function defaultVegaEmbed(
   };
   const embedFn = mod.default ?? mod.embed ?? (mod as unknown as VegaEmbedFn);
   return embedFn(el, chartSpec, options);
+}
+
+async function defaultVegaLoader(): Promise<VegaBaseLoader> {
+  const vega = (await import('vega')) as unknown as {
+    loader: (options?: {mode?: 'http' | 'file'}) => VegaBaseLoader;
+  };
+  return vega.loader({mode: 'http'});
+}
+
+let tooltipFormatter: VegaTooltipFormatter | undefined;
+let tooltipFormatterPromise: Promise<void> | undefined;
+
+/**
+ * Loads `vega-tooltip`'s formatter, which `vega-embed` loads too.
+ * Clears the cached promise on rejection so a transient failure can retry.
+ */
+function loadTooltipFormatter(): Promise<void> {
+  if (tooltipFormatter) return Promise.resolve();
+  tooltipFormatterPromise ??= import('vega-tooltip').then(
+    module => {
+      tooltipFormatter = (module as unknown as {formatValue: VegaTooltipFormatter}).formatValue;
+    },
+    () => {
+      tooltipFormatterPromise = undefined;
+    },
+  );
+  return tooltipFormatterPromise;
+}
+
+const defaultTooltipFormatter: VegaTooltipFormatter = (...args) =>
+  tooltipFormatter ? tooltipFormatter(...args) : '';
+
+const DEFAULT_URL_POLICY = new PermissiveUrlSecurityPolicy();
+
+const ALLOWED_WINDOW_EVENTS = [
+  'pointermove',
+  'pointerup',
+  'mousemove',
+  'mouseup',
+  'touchmove',
+  'touchend',
+  'resize',
+] as const;
+
+function sanitizeEventsConfig(existing: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...existing,
+    globalCursor: false,
+    bind: existing['bind'] === 'none' ? 'none' : 'container',
+    selector: false,
+    window: [...ALLOWED_WINDOW_EVENTS],
+  };
+}
+
+/**
+ * The `patch` embed option: sanitizes bindings on the compiled Vega spec and
+ * re-enforces event source restrictions.
+ */
+function patchVegaSpec(vegaSpec: Record<string, unknown>): Record<string, unknown> {
+  sanitizeSpecBindings(vegaSpec, true);
+  const existingEventConfig = isPlainObject(vegaSpec['eventConfig']) ? vegaSpec['eventConfig'] : {};
+  vegaSpec['eventConfig'] = sanitizeEventsConfig(existingEventConfig);
+  if (isPlainObject(vegaSpec['config'])) {
+    const existingEvents = isPlainObject(vegaSpec['config']['events'])
+      ? vegaSpec['config']['events']
+      : {};
+    vegaSpec['config']['events'] = sanitizeEventsConfig(existingEvents);
+  }
+  return vegaSpec;
+}
+
+/**
+ * The keys an input binding keeps. Vega sets every key of a binding with a
+ * free-form `input` type as an attribute of the generated `<input>`, so any
+ * other key (an `on*` handler, `src`, `formaction`, `style`) or an `element`
+ * target outside the chart is dropped.
+ */
+const INPUT_BIND_KEYS = [
+  'input',
+  'name',
+  'options',
+  'labels',
+  'min',
+  'max',
+  'step',
+  'debounce',
+  'placeholder',
+  'autocomplete',
+] as const;
+
+/** The `input` types a binding may use. Others, such as `image`, drop the binding. */
+const INPUT_BIND_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'select',
+  'range',
+  'text',
+  'number',
+  'color',
+  'date',
+  'time',
+  'datetime-local',
+  'month',
+  'week',
+  'search',
+  'email',
+  'url',
+  'tel',
+]);
+
+/** Returns the safe part of an input binding, or `undefined` to drop it. */
+function sanitizeInputBinding(bind: Record<string, unknown>): Record<string, unknown> | undefined {
+  const input = bind['input'];
+  if (typeof input !== 'string' || !INPUT_BIND_TYPES.has(input)) return undefined;
+  const safe: Record<string, unknown> = {};
+  for (const key of INPUT_BIND_KEYS) {
+    if (key in bind) safe[key] = bind[key];
+  }
+  return safe;
+}
+
+/**
+ * Validates a Vega-Lite `{legend: ...}` binding value. Allows string event
+ * names, event stream objects (without `input` or `element`), or a sanitized
+ * input binding if a Vega-Lite field is literally named `legend`.
+ */
+function sanitizeLegendBinding(legend: unknown): unknown {
+  if (typeof legend === 'string') return legend;
+  if (!isPlainObject(legend)) return undefined;
+  if ('input' in legend) return sanitizeInputBinding(legend);
+  if ('element' in legend) return undefined;
+  for (const key of Object.keys(legend)) {
+    if (key.toLowerCase().startsWith('on')) return undefined;
+  }
+  return legend;
+}
+
+/**
+ * Returns the safe part of a parameter's `bind`, or `undefined` to drop it.
+ * When `compiledVega` is true, only single `{input: ...}` bindings are
+ * permitted because compiled Vega signals do not support Vega-Lite shorthands
+ * or per-field maps.
+ */
+function sanitizeBinding(bind: unknown, compiledVega = false): unknown {
+  if (compiledVega) {
+    return isPlainObject(bind) && 'input' in bind ? sanitizeInputBinding(bind) : undefined;
+  }
+  if (bind === 'scales' || bind === 'legend') return bind;
+  if (!isPlainObject(bind)) return undefined;
+  if ('input' in bind) return sanitizeInputBinding(bind);
+  const entries = Object.entries(bind);
+  if (entries.length === 1 && entries[0][0] === 'legend') {
+    const safeLegend = sanitizeLegendBinding(entries[0][1]);
+    return safeLegend === undefined ? undefined : {legend: safeLegend};
+  }
+  const fields: Record<string, unknown> = {};
+  for (const [field, value] of entries) {
+    const safe = isPlainObject(value) ? sanitizeInputBinding(value) : undefined;
+    if (safe) fields[field] = safe;
+  }
+  return Object.keys(fields).length > 0 ? fields : undefined;
+}
+
+/** Replaces `holder.bind` with its safe part, or removes it. */
+function sanitizeBindOf(holder: Record<string, unknown>, compiledVega: boolean): void {
+  if (!('bind' in holder)) return;
+  const bind = sanitizeBinding(holder['bind'], compiledVega);
+  if (bind === undefined) {
+    delete holder['bind'];
+  } else {
+    holder['bind'] = bind;
+  }
+}
+
+/** Keys whose values hold data rather than spec, so no bindings. */
+const DATA_SPEC_KEYS = new Set(['data', 'datasets', 'values']);
+
+function sanitizeBindEntries(entries: Iterable<unknown>, compiledVega: boolean): void {
+  for (const entry of entries) {
+    if (isPlainObject(entry)) sanitizeBindOf(entry, compiledVega);
+  }
+}
+
+/**
+ * Sanitizes every parameter binding in a Vega or Vega-Lite spec: the `bind`
+ * of each entry of a `params` or `signals` list and of each deprecated
+ * `selection`, at any depth (views, `config`, Vega group marks), skipping data.
+ */
+function sanitizeSpecBindings(node: unknown, compiledVega = false): void {
+  if (Array.isArray(node)) {
+    for (const item of node) sanitizeSpecBindings(item, compiledVega);
+    return;
+  }
+  if (!isPlainObject(node)) return;
+  for (const [key, value] of Object.entries(node)) {
+    if (DATA_SPEC_KEYS.has(key)) continue;
+    if ((key === 'params' || key === 'signals') && Array.isArray(value)) {
+      sanitizeBindEntries(value, compiledVega);
+    } else if (!compiledVega && key === 'selection' && isPlainObject(value)) {
+      sanitizeBindEntries(Object.values(value), false);
+    }
+    sanitizeSpecBindings(value, compiledVega);
+  }
 }
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -357,6 +590,9 @@ function fixTemporalAxes(specObj: Record<string, unknown>) {
  * - Sets `width` and `height` from the container for standard charts, or
  *   per-subplot dimensions from `calculateFacetSize` for faceted charts.
  * - Applies `fixTemporalAxes`.
+ * - Removes `usermeta.embedOptions`, disables `globalCursor`, and confines
+ *   parameter bindings to the chart container without `element`, `src`,
+ *   `formaction`, `style`, or `input: 'image'`.
  *
  * @param vegaSpec The raw Vega-Lite specification.
  * @param containerHeight Target chart height in pixels.
@@ -379,17 +615,29 @@ export function transformSpec(
   const existingConfig = isPlainObject(transformedSpec['config']) ? transformedSpec['config'] : {};
   const existingAxis = isPlainObject(existingConfig['axis']) ? existingConfig['axis'] : {};
   const existingView = isPlainObject(existingConfig['view']) ? existingConfig['view'] : {};
+  const existingEvents = isPlainObject(existingConfig['events']) ? existingConfig['events'] : {};
 
   transformedSpec['config'] = {
     ...DEFAULT_CHART_CONFIG,
     ...existingConfig,
     axis: {...DEFAULT_CHART_CONFIG.axis, ...existingAxis},
     view: {...DEFAULT_CHART_CONFIG.view, ...existingView},
+    events: sanitizeEventsConfig(existingEvents),
   };
+
+  if (isPlainObject(transformedSpec['eventConfig'])) {
+    transformedSpec['eventConfig'] = sanitizeEventsConfig(transformedSpec['eventConfig']);
+  }
 
   transformedSpec['autosize'] = facetSize ? {type: 'pad'} : {type: 'fit', contains: 'padding'};
 
   fixTemporalAxes(transformedSpec);
+  sanitizeSpecBindings(transformedSpec);
+
+  const usermeta = transformedSpec['usermeta'];
+  if (isPlainObject(usermeta)) {
+    delete usermeta['embedOptions'];
+  }
 
   const effectiveHeight = Number(containerHeight) || DEFAULT_HEIGHT;
   if (facetSize) {
@@ -458,6 +706,13 @@ export class A2uiVegaChartElement extends A2uiLitElement<
       width: 100%;
       height: 100%;
     }
+
+    .vega-chart-blocked {
+      padding: var(--a2ui-spacing-m, 12px);
+      color: var(--a2ui-color-text-secondary, #5f6368);
+      font-size: 0.875rem;
+      text-align: center;
+    }
   `;
 
   private resizeObserver?: ResizeObserver;
@@ -467,6 +722,7 @@ export class A2uiVegaChartElement extends A2uiLitElement<
   private hostWidthApplied = false;
   private embedResult?: VegaEmbedResult;
   private renderAbortController?: AbortController;
+  private cssUrlGuardCleanup?: () => void;
 
   private get resolvedSpec(): Record<string, unknown> | null {
     const controllerSpec = this.controller?.props?.spec;
@@ -600,6 +856,8 @@ export class A2uiVegaChartElement extends A2uiLitElement<
   private destroyChart() {
     this.renderAbortController?.abort();
     this.renderAbortController = undefined;
+    this.cssUrlGuardCleanup?.();
+    this.cssUrlGuardCleanup = undefined;
     this.embedResult?.finalize?.();
     this.embedResult?.view?.finalize?.();
     this.embedResult = undefined;
@@ -625,6 +883,16 @@ export class A2uiVegaChartElement extends A2uiLitElement<
 
     const abortController = new AbortController();
     this.renderAbortController = abortController;
+    // The CSS guard of this render. A newer render replaces
+    // `cssUrlGuardCleanup`, so this render only clears it while it's still its own.
+    let cssUrlGuard: ReturnType<typeof observeCssUrls> | undefined;
+    const releaseCssUrlGuard = () => {
+      if (!cssUrlGuard) return;
+      cssUrlGuard.disconnect();
+      if (this.cssUrlGuardCleanup === cssUrlGuard.disconnect) {
+        this.cssUrlGuardCleanup = undefined;
+      }
+    };
 
     try {
       const effectiveWidth =
@@ -657,14 +925,80 @@ export class A2uiVegaChartElement extends A2uiLitElement<
       wrapper.style.height = '100%';
       container.appendChild(wrapper);
 
+      cssUrlGuard = observeCssUrls(wrapper);
+      this.cssUrlGuardCleanup = cssUrlGuard.disconnect;
+
+      // Snapshot the context for this render and fail closed once aborted so a
+      // superseded or detached render cannot fire fetches or downgrade policy.
+      const renderContext = this.context;
+      const sanitizeUrl = (url: string, context: UrlContext) => {
+        if (abortController.signal.aborted) return undefined;
+        return renderContext
+          ? renderContext.sanitizeUrl(url, context, {propertyName: 'spec'})
+          : DEFAULT_URL_POLICY.sanitizeUrl(url, context);
+      };
+      let dataUrlBlocked = false;
+      let baseLoader: Promise<VegaBaseLoader> | undefined;
+      const lazyBase = () => (baseLoader ??= defaultVegaLoader());
+      const loader = createUrlPolicyLoader(
+        {
+          sanitize: (uri, options) => lazyBase().then(base => base.sanitize(uri, options)),
+          http: (url, options) => lazyBase().then(base => base.http(url, options)),
+          file: path => lazyBase().then(base => base.file(path)),
+        },
+        sanitizeUrl,
+        {
+          onBlocked: ({url, context, vegaContext}) => {
+            if (abortController.signal.aborted) return;
+            if (vegaContext === 'href' || context === 'navigation') {
+              const surface = renderContext?.dataContext?.surface;
+              if (surface) {
+                const redactedUrl = redactUrl(url);
+                void surface.dispatchError({
+                  code: 'URL_BLOCKED',
+                  surfaceId: surface.id,
+                  componentId: renderContext.componentModel?.id,
+                  message: `The URL security policy blocked a navigation URL (${redactedUrl}) in VegaChart.`,
+                  redactedUrl,
+                  context: 'navigation',
+                });
+              }
+            } else if (vegaContext === 'dataflow' || vegaContext === undefined) {
+              dataUrlBlocked = true;
+            }
+          },
+        },
+      );
+      await loadTooltipFormatter();
+      if (abortController.signal.aborted) {
+        releaseCssUrlGuard();
+        return;
+      }
+      const formatTooltip = createUrlPolicyTooltipFormatter(defaultTooltipFormatter, sanitizeUrl);
       const embed = this.embedFn ?? A2uiVegaChartElement.defaultEmbedFn;
-      const result = await embed(wrapper, transformedSpec, {actions: false, renderer: 'svg'});
+      const result = await embed(wrapper, transformedSpec, {
+        actions: false,
+        renderer: 'svg',
+        loader,
+        tooltip: {formatTooltip, sanitize: escapeTooltipHtml},
+        patch: patchVegaSpec,
+      });
+      cssUrlGuard.flush();
 
       if (abortController.signal.aborted) {
+        releaseCssUrlGuard();
         result?.finalize?.();
         result?.view?.finalize?.();
         return;
       }
+      if (dataUrlBlocked) {
+        releaseCssUrlGuard();
+        result?.finalize?.();
+        result?.view?.finalize?.();
+        this.renderBlockedNotice(container);
+        return;
+      }
+      result?.view?.globalCursor?.(false);
       this.embedResult = result;
 
       // Sandboxed embedders render into an iframe; size and label it.
@@ -677,10 +1011,26 @@ export class A2uiVegaChartElement extends A2uiLitElement<
         if (!iframe.getAttribute('aria-label')) iframe.setAttribute('aria-label', label);
       }
     } catch (e) {
+      releaseCssUrlGuard();
+      // A failed embed can leave a live Vega view in its wrapper. Detach it so
+      // that view can't load URLs without the guard.
       if (!abortController.signal.aborted) {
-        console.error('A2uiVegaChart Error:', e);
+        if (e instanceof BlockedChartUrlError) {
+          this.renderBlockedNotice(container);
+        } else {
+          container.replaceChildren();
+          console.error('A2uiVegaChart Error:', e);
+        }
       }
     }
+  }
+
+  private renderBlockedNotice(container: HTMLElement): void {
+    const notice = document.createElement('div');
+    notice.className = 'vega-chart-blocked';
+    notice.setAttribute('role', 'status');
+    notice.textContent = 'Chart data was blocked by the URL security policy.';
+    container.replaceChildren(notice);
   }
 
   private resolveAccessibleLabel(vegaSpec: Record<string, unknown>): string {
