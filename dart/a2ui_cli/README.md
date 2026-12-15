@@ -85,7 +85,7 @@ Pass `--fatal-warnings` to treat warning findings as fatal and exit with code `1
 
 This version of the A2UI CLI contains no measurement identifiers and sends nothing. The rest of this section describes how analytics behaves once measurement identifiers are added to the source or passed at build time. Once configured, official release binaries, installs from pub.dev, and runs from a source checkout send pseudonymous usage data to Google Analytics 4 to help improve A2UI.
 
-On the first active run whose `stderr` is attached to a terminal, the CLI prints a notice to `stderr` and sends nothing on that run. Nothing is sent until the notice has been shown. Requests run in the background, wait at most 250 ms before exit, ignore network errors, and never change a command's output or exit code. This data is collected in accordance with the [Google Privacy Policy](https://policies.google.com/privacy).
+On the first active run whose `stderr` is attached to a terminal, the CLI prints a notice to `stderr` and sends nothing on that run. Nothing is sent until the notice has been shown. Events are sent when the command finishes, waiting at most 250 ms before exit (and dropping the event if the request does not finish in time). Network errors are ignored, and analytics never changes a command's output or exit code. This data is collected in accordance with the [Google Privacy Policy](https://policies.google.com/privacy).
 
 ### Data Sent
 
@@ -124,7 +124,7 @@ The CLI never sends:
 
 ### Opting Out and Controls
 
-You can inspect or control analytics at any time:
+You can control analytics at any time:
 
 - **Disable permanently:** run `a2ui --disable-analytics`. This sends one final `analytics_enabled` (`false`) event and deletes the local `client_id` (`~/.a2ui/analytics_session.json`).
 - **Re-enable:** run `a2ui --enable-analytics`. This generates a new `client_id` and sends one `analytics_enabled` (`true`) event.
