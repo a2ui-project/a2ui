@@ -88,7 +88,7 @@ export const appConfig: ApplicationConfig = {
 };
 ```
 
-That one option covers the [basic catalog](/concepts/glossary/#basic-catalog): `Image.url`, `Video.url`, `Video.posterUrl`, `AudioPlayer.url`, and the theme's `iconUrl` are checked as `media`, and `openUrl` checks its URL as `navigation`. A blocked URL resolves to no value, so a media component shows its empty state without making a request, and the policy never substitutes a placeholder such as `about:blank`.
+That one option covers the [basic catalog](/concepts/glossary/#basic-catalog): `Image.url`, `Video.url`, `Video.posterUrl`, `AudioPlayer.url`, and the theme's `iconUrl` are checked as `media`, and `openUrl` checks its URL as `navigation`. The basic catalog schemas (`catalogs/basic/v1/catalog.json`, as well as the v0.9 and v0.9.1 basic catalog schemas) carry `"x-a2ui-url-context": "media"` directly on those properties rather than relying on a hardcoded fallback list. A blocked URL resolves to no value, so a media component shows its empty state without making a request, and the policy never substitutes a placeholder such as `about:blank`.
 
 Leaving `urlSecurityPolicy` unset means `PermissiveUrlSecurityPolicy`, which applies only the [baseline](#url-contexts-and-the-baseline) checks every policy runs.
 
@@ -99,26 +99,29 @@ A custom component whose property holds a URL gets the same protection when its 
 - `mediaUrl()` for a URL the component loads without a user action, such as an image or video source.
 - `navigationUrl()` for a URL opened after a user action, such as a link target.
 - `embedUrl()` for a URL the component embeds in a frame.
+- `nonUrl()` for a property whose name looks like a URL (such as `urlLabel`) but whose value isn't one, emitting `"x-a2ui-url-context": "none"` so catalog audits skip it.
 
-Each helper takes an optional description and accepts the same values as `DynamicStringSchema`, including data bindings and function calls:
+Each helper takes either an optional description string or an options object `{base?, description?}` where `base` defaults to `DynamicStringSchema` (so the default accepts literals, data bindings, and function calls, and you can pass `{base: DynamicStringListSchema}` for a list of URLs):
 
 ```ts
 // product-card.api.ts
 import {z} from 'zod';
-import {type ComponentApi, mediaUrl, navigationUrl} from '@a2ui/web_core';
-import {DynamicStringSchema} from '@a2ui/web_core/v1_0';
+import {type ComponentApi, mediaUrl, navigationUrl, nonUrl} from '@a2ui/web_core';
+import {DynamicStringListSchema, DynamicStringSchema} from '@a2ui/web_core/v1_0';
 
 export const ProductCardApi = {
   name: 'ProductCard',
   schema: z.object({
     title: DynamicStringSchema,
     imageUrl: mediaUrl('Product photo.'),
+    galleryUrls: mediaUrl({base: DynamicStringListSchema, description: 'Gallery photos.'}),
     productPageUrl: navigationUrl('Opened when the card is tapped.'),
+    urlLabel: nonUrl('Accessible label for the link button.'),
   }),
 } satisfies ComponentApi;
 ```
 
-The resolver passes every value it resolves for a marked property through the policy before the component sees it, including values from data bindings, `formatString`, and nested properties such as `items[].imageUrl`. It checks again whenever the bound data changes. The component receives the allowed (or rewritten) URL, or `undefined` when the URL is blocked, and the resolved prop is typed `string | undefined`. Render nothing, or a fallback, when the value is `undefined`. The component needs no security code of its own.
+The resolver passes every value it resolves for a marked property through the policy before the component sees it, including values from data bindings, `formatString`, and nested properties such as `items[].imageUrl`. It checks again whenever the bound data changes. For a single URL property, the component receives the allowed (or rewritten) URL, or `undefined` when the URL is blocked, and the resolved prop is typed `string | undefined`. For a marked string list (`DynamicStringList`), blocked items are omitted from the resolved array (not replaced with `null`), and the resolved prop is typed `string[]`. Render nothing, or a fallback, when a single URL resolves to `undefined`. The component needs no security code of its own.
 
 ### Mark URL properties in catalog JSON
 
@@ -217,12 +220,12 @@ Every policy runs a built-in baseline before the host's rules, and runs it again
 | Context      | Allowed by the baseline                                                                                                                         |
 | :----------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `media`      | `http(s)` URLs with a host; relative URLs; `data:` URLs with an `image/*`, `audio/*`, or `video/*` type, except `data:image/svg+xml` by default |
-| `navigation` | `http(s)` URLs with a host; relative URLs; `mailto:`; `tel:`                                                                                    |
-| `embed`      | `http(s)` URLs with a host                                                                                                                      |
+| `navigation` | `http(s)` URLs with a host; `mailto:`; `tel:` (relative URLs are rejected by default unless opted in via `allowRelative`)                       |
+| `embed`      | `http(s)` URLs with a host (relative URLs are rejected)                                                                                         |
 
-The baseline blocks everything else, including `javascript:`, `file:`, `blob:`, and `data:` URLs outside `media`. It also blocks URLs that hide their real target:
+The baseline blocks everything else, including `javascript:`, `file:`, `blob:`, `data:` URLs outside `media`, and relative URLs in `embed` (and in `navigation` unless opted in via `allowRelative`). It also blocks URLs that hide their real target:
 
-- Any URL with a space, control character, or backslash anywhere in it.
+- Any URL with a space, Unicode whitespace, control character (C0, DEL, or C1), Unicode format character (including BOM `U+FEFF`), or backslash anywhere in it.
 - Protocol-relative URLs (`//evil.example`), and `http(s)` URLs without `//` and a host (`https:evil.example`).
 - `http(s)` URLs with userinfo (`https://user:pass@example.com/`), which can spoof hosts or leak credentials.
 - `http(s)` URLs whose host ends in a number but isn't a dotted-decimal IPv4 address such as `127.0.0.1`. Browsers read `127.1`, `0x7f.0.0.1`, and `2130706433` as `127.0.0.1`, and SDK URL parsers disagree on these forms.
@@ -242,7 +245,7 @@ SVG `data:` URLs are blocked by default because SVG can carry script and links. 
 - An entry without a port matches the host on any port. An entry with a port matches only that port.
 - `*.example.com` matches `a.example.com` and `a.b.example.com`, but not `example.com` itself. List both if you need both.
 - An entry that could never match makes the constructor throw a `TypeError`: anything that isn't a host or a `*.` wildcard (such as `https://cdn.example.com` or `cdn.example.com/images`), a leading `.`, a `%`, an IP address after `*.`, a numeric host the baseline blocks (`127.1`), or a non-ASCII host. List an internationalized name in its punycode form.
-- Relative URLs are blocked in every context by default. List a context in `allowRelative` to allow them, for example images served by your own app.
+- Relative URLs are blocked in every context by default. List `media` or `navigation` in `allowRelative` to allow them, for example images or internal routes served by your own app. Relative URLs remain rejected in `embed` by the baseline.
 - `data:`, `mailto:`, and `tel:` URLs have no host, so the lists don't apply to them. The baseline still limits them to their contexts.
 
 ```ts
@@ -301,7 +304,7 @@ class MapTilePolicy implements UrlSecurityPolicy {
 }
 ```
 
-The URLs your policy sees have already passed the baseline, and the baseline checks a rewritten result again. A policy that throws blocks the URL. Add the optional `allowedMediaDataTypes` and `urlProperties` fields to support those options.
+The URLs your policy sees have already passed the baseline, and the baseline checks a rewritten result again. A policy that throws blocks the URL. Add the optional `allowRelative`, `allowedMediaDataTypes`, and `urlProperties` fields to support those options.
 
 ### Customize openUrl on the catalog
 
@@ -315,7 +318,7 @@ By default, `openUrl` opens an allowed URL in a new browser tab. Hosts needing c
 
 ### Mark URL properties of catalogs you can't edit
 
-If you render a third-party catalog whose URL properties aren't marked, list them in the policy's `urlProperties` option instead, keyed by catalog ID, then component, then top-level property name. Both built-in policies accept it, and an entry wins over the catalog's own `x-a2ui-url-context`, so you can also use `none` to unmark a property.
+If you render a third-party catalog whose URL properties aren't marked, list them in the policy's `urlProperties` option instead, keyed by catalog ID, then component, then top-level property name. Both built-in policies accept it. Entries can add or tighten checks on top-level properties, but never downgrade a schema's URL mark to `none`.
 
 `urlProperties` applies only to explicit top-level component property names (not nested paths such as `items[].imageUrl` or dynamic pattern keys). Nested URL properties in third-party catalogs need `x-a2ui-url-context` in the catalog schema or an explicit `sanitizeUrl` call in component code:
 
@@ -332,7 +335,7 @@ new AllowlistUrlSecurityPolicy({
 
 ### Find unmarked URL properties
 
-A URL property without a mark isn't checked at all. Mark every catalog property whose value holds a URL with its `x-a2ui-url-context` (`media`, `navigation`, or `embed`), and mark properties whose name looks like a URL (`url`, `uri`, `href`, `src`, or a name ending in `Url`, `URL`, `Uri`, `URI`, `_url`, or `_uri`) but whose value isn't one with `"x-a2ui-url-context": "none"` so catalog validation tools skip them. The basic catalog's built-in URL properties count as marked.
+A URL property without a mark isn't checked at all. Mark every catalog property whose value holds a URL with its `x-a2ui-url-context` (`media`, `navigation`, or `embed`), and mark properties whose name looks like a URL (`url`, `uri`, `href`, `src`, or a name ending in `Url`, `URL`, `Uri`, `URI`, `_url`, or `_uri`) but whose value isn't one with `"x-a2ui-url-context": "none"` so catalog validation tools skip them. The basic catalog schemas (`catalogs/basic/v1/catalog.json`, as well as the v0.9 and v0.9.1 schemas) declare `"x-a2ui-url-context": "media"` directly on their media properties rather than relying on a hardcoded fallback list.
 
 ### What the policy can't cover
 
