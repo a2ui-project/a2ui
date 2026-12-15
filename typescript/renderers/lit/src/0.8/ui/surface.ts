@@ -18,6 +18,7 @@ import {html, css, nothing} from 'lit';
 import {customElement, property} from 'lit/decorators.js';
 import * as Types from '@a2ui/web_core/types/types';
 import {A2uiMessageProcessor} from '@a2ui/web_core/data/model-processor';
+import {checkMediaUrl} from './utils/media-url.js';
 import {Root} from './root.js';
 import {styleMap} from 'lit/directives/style-map.js';
 
@@ -59,12 +60,13 @@ export class Surface extends Root {
   ];
 
   #renderLogo() {
-    if (!this.surface?.styles.logoUrl) {
+    const logoUrl = checkMediaUrl(this.surface?.styles.logoUrl);
+    if (!logoUrl) {
       return nothing;
     }
 
     return html`<div id="surface-logo">
-      <img src=${this.surface.styles.logoUrl} />
+      <img src=${logoUrl} />
     </div>`;
   }
 

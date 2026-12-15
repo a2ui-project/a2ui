@@ -69,5 +69,5 @@ import {AudioPlayerApi} from '@a2ui/web_core/v0_9/basic_catalog';
 })
 export class AudioPlayerComponent extends BasicCatalogComponent<typeof AudioPlayerApi> {
   readonly description = computed(() => this.props()['description']?.value());
-  readonly url = computed(() => this.props()['url']?.value());
+  readonly url = computed(() => this.checkedMediaUrl(this.props()['url']?.value()));
 }

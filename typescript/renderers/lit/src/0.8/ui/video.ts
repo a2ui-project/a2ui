@@ -16,10 +16,10 @@
 
 import {html, css, nothing} from 'lit';
 import {customElement, property} from 'lit/decorators.js';
+import {checkMediaUrl} from './utils/media-url.js';
 import {Root} from './root.js';
 import {A2uiMessageProcessor} from '@a2ui/web_core/data/model-processor';
 import * as Primitives from '@a2ui/web_core/types/primitives';
-import {sanitizeMediaUrl} from '@a2ui/web_core';
 import {classMap} from 'lit/directives/class-map.js';
 import {styleMap} from 'lit/directives/style-map.js';
 import {structuralStyles} from './styles.js';
@@ -56,7 +56,7 @@ export class Video extends Root {
     }
 
     const render = (url: unknown) => {
-      const safeUrl = sanitizeMediaUrl(url);
+      const safeUrl = checkMediaUrl(url);
       if (!safeUrl) {
         return html`Invalid video URL`;
       }
