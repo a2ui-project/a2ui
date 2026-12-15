@@ -1,0 +1,136 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Model-free conformance suite for `a2ui.experimental.decision` kernel primitives:
+# `ask` (`yes_no`, `choice`, `score`), `Calibration` / `answer_from_distribution`,
+# `CatalogDecisionGraph`, and `DecisionErrorCode` validation/contract errors.
+
+- name: test_kernel_ask_yes_no_choice_and_score
+  description: ask() evaluates boolean yes_no, multiple-choice, and ordinal score questions in a single batch using MockDecisionModel scripted distributions.
+  operation: ask
+  state: "User asked to compare three flights."
+  scripted:
+    needs_ui: 0.92
+    layout: "table"
+    urgency:
+      low: 0.1
+      medium: 0.2
+      high: 0.7
+  questions:
+    needs_ui:
+      kind: yes_no
+      prompt: "Should we render a UI surface?"
+    layout:
+      kind: choice
+      prompt: "Which layout fits best?"
+      options: ["card", "table", "list"]
+      allow_none: true
+    urgency:
+      kind: score
+      prompt: "How urgent is this request?"
+      levels: ["low", "medium", "high"]
+  expect:
+    needs_ui:
+      top_label: "yes"
+      yes_min: 0.9
+    layout:
+      top_label: "table"
+      confidence_min: 0.8
+    urgency:
+      top_label: "high"
+      expected_value_min: 0.5
+
+- name: test_kernel_calibration_applies_temperature_scaling
+  description: Calibration.apply sharpens probabilities with temperature < 1.0 and renormalizes to sum to 1.0, and answer_from_distribution produces a valid DecisionAnswer.
+  operation: calibration
+  temperature: 0.5
+  question:
+    id: "q_cal"
+    kind: "boolean"
+    prompt: "Proceed with action?"
+  raw_probabilities:
+    "yes": 0.75
+    "no": 0.25
+  expect:
+    top_label: "yes"
+    yes_gt: 0.85
+    prob_sum: 1.0
+
+- name: test_kernel_catalog_decision_graph_extracts_slots_and_hierarchy
+  description: CatalogDecisionGraph extracts ComponentNodeSpec slots, container/action flags, allowedParents/allowedChildren, and enforces bare-name vs qualified-key lookup on multi-catalog graphs.
+  operation: catalog_graph
+  catalogs:
+    - catalogId: "https://example.com/cat/a"
+      protocolVersion: "1.0"
+      components:
+        Card:
+          type: object
+          description: "Card container"
+          allowedParents: ["Column"]
+          allowedChildren: ["Text", "ActionButton"]
+          properties:
+            child:
+              $ref: "common_types.json#/$defs/ComponentId"
+            variant:
+              type: string
+              enum: ["elevated", "outlined"]
+          required: ["child"]
+        ActionButton:
+          type: object
+          properties:
+            label:
+              $ref: "common_types.json#/$defs/DynamicString"
+            action:
+              $ref: "common_types.json#/$defs/Action"
+          required: ["label", "action"]
+    - catalogId: "https://example.com/cat/b"
+      protocolVersion: "1.0"
+      components:
+        Badge:
+          type: object
+          properties:
+            text:
+              type: string
+  expect:
+    protocol_version: "1.0"
+    surface_catalog_id: null
+    bare_lookup_card_is_null: true
+    qualified_components:
+      - catalog_id: "https://example.com/cat/a"
+        name: "Card"
+        is_container: true
+        has_action_slot: false
+        allowed_parents: ["Column"]
+        allowed_children: ["Text", "ActionButton"]
+        slot_kinds:
+          child: "child"
+          variant: "static_enum"
+      - catalog_id: "https://example.com/cat/a"
+        name: "ActionButton"
+        is_container: false
+        has_action_slot: true
+        slot_kinds:
+          label: "data_value"
+          action: "action"
+
+- name: test_kernel_invoke_error_codes_contract_and_invalid_option
+  description: invoke_decision_model raises DecisionModelError with DECISION_CONTRACT_ERROR when answers are missing and DECISION_INVALID_OPTION when an answer names an unknown candidate.
+  operation: invoke_errors
+  cases:
+    - mode: "missing_answer"
+      expect_code: "DECISION_CONTRACT_ERROR"
+    - mode: "invalid_option"
+      expect_code: "DECISION_INVALID_OPTION"
+    - mode: "backend_exception"
+      expect_code: "DECISION_BACKEND_ERROR"
