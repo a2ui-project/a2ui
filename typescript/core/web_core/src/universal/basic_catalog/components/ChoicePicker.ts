@@ -80,7 +80,6 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
     .a2ui-choice-picker {
       display: flex;
       flex-direction: column;
-      width: 100%;
       gap: var(--a2ui-choicepicker-gap, var(--a2ui-spacing-xs, 0.25rem));
       padding: var(--a2ui-choicepicker-padding, 0);
     }

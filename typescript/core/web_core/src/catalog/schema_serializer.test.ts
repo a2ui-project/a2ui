@@ -36,8 +36,9 @@ import {DEFAULT_PROTOCOL_VERSION} from './schema_loader.js';
 import {spec, specDef} from './spec_annotations.js';
 import {
   Catalog,
-  createFunctionImplementation,
+  type CatalogInterface,
   type ComponentApi,
+  createFunctionImplementation,
   type FunctionApi,
 } from './types.js';
 
@@ -1857,5 +1858,211 @@ describe('Catalog.derive', () => {
     const defs = derived.toJson().$defs as Record<string, unknown>;
     assert.ok(!('CatalogComponentCommon' in defs));
     assert.ok('theme' in defs);
+  });
+});
+
+describe('v1.0 catalog metadata and theme omission', () => {
+  it('rejects invalid v1.0 catalog-root metadata with A2uiCatalogError', () => {
+    assert.throws(
+      () =>
+        Catalog.fromJson({
+          catalogId: 'https://example.com/bad-root-meta-key',
+          protocolVersion: '1.0',
+          metadata: {extensions: {'x-invalid': true}},
+          components: {},
+        }),
+      A2uiCatalogError,
+    );
+    assert.throws(
+      () =>
+        Catalog.fromJson({
+          catalogId: 'https://example.com/bad-root-meta-field',
+          protocolVersion: '1.0',
+          metadata: {displayName: 'Disallowed'},
+          components: {},
+        }),
+      A2uiCatalogError,
+    );
+    assert.throws(
+      () =>
+        Catalog.fromJson({
+          catalogId: 'https://example.com/null-root-meta',
+          protocolVersion: '1.0',
+          metadata: null,
+          components: {},
+        }),
+      A2uiCatalogError,
+    );
+    assert.throws(
+      () =>
+        Catalog.fromJson({
+          catalogId: 'https://example.com/null-comp-meta',
+          protocolVersion: '1.0',
+          components: {
+            Text: {
+              type: 'object',
+              metadata: null,
+              properties: {component: {const: 'Text'}},
+            },
+          },
+        }),
+      A2uiCatalogError,
+    );
+  });
+
+  it('exposes frozen Catalog.metadata on CatalogInterface and guards non-object values', () => {
+    const catalog = Catalog.fromJson({
+      catalogId: 'https://example.com/with-meta',
+      protocolVersion: '1.0',
+      metadata: {extensions: {com_acme_vendor: {tier: 'gold'}}},
+      components: {
+        Text: {type: 'object', properties: {component: {const: 'Text'}}},
+      },
+    });
+    const iface: CatalogInterface<ComponentApi, FunctionApi> = catalog;
+
+    assert.deepStrictEqual(iface.metadata, {
+      extensions: {com_acme_vendor: {tier: 'gold'}},
+    });
+    assert.ok(Object.isFrozen(iface.metadata));
+    assert.ok(Object.isFrozen(iface.metadata?.extensions));
+    assert.deepStrictEqual(catalog.toJson().metadata, iface.metadata);
+
+    const derived = catalog.derive({catalogId: 'https://example.com/derived-meta'});
+    assert.deepStrictEqual(derived.metadata, iface.metadata);
+    assert.deepStrictEqual(derived.toJson().metadata, iface.metadata);
+
+    const nonObjectMeta = Catalog.fromJson({
+      catalogId: 'https://example.com/pre-v10-non-object-meta',
+      protocolVersion: '0.9',
+      metadata: 'not-an-object',
+      components: {},
+    });
+    assert.strictEqual(nonObjectMeta.metadata, undefined);
+
+    const arrayMeta = new Catalog('https://example.com/array-meta', '0.9', [], [], {
+      extensionFields: {metadata: ['not-an-object']},
+    });
+    assert.strictEqual(arrayMeta.metadata, undefined);
+  });
+
+  it('omits legacy theme, styles, themeSchema, $defs.theme, and themeLocation on v1.0+', () => {
+    const loaded = Catalog.fromJson({
+      catalogId: 'https://example.com/v10-legacy-themes',
+      protocolVersion: '1.0',
+      theme: {type: 'object', properties: {primaryColor: {type: 'string'}}},
+      styles: {primaryColor: {type: 'string'}},
+      themeSchema: {type: 'object', properties: {accent: {type: 'string'}}},
+      $defs: {
+        theme: {type: 'object', properties: {primaryColor: {type: 'string'}}},
+        ColorToken: {type: 'string'},
+      },
+      components: {
+        Text: {type: 'object', properties: {component: {const: 'Text'}}},
+      },
+    });
+
+    assert.strictEqual(loaded.themeSchema, undefined);
+    const out = loaded.toJson();
+    assert.ok(!('theme' in out));
+    assert.ok(!('styles' in out));
+    assert.ok(!('themeSchema' in out));
+    assert.ok(!('theme' in ((out.$defs as Record<string, unknown>) ?? {})));
+    assert.ok('ColorToken' in (out.$defs as Record<string, unknown>));
+    assert.ok(!('theme' in ((loaded.validationSchema.$defs as Record<string, unknown>) ?? {})));
+
+    const derivedOut = loaded.derive({catalogId: 'https://example.com/derived'}).toJson();
+    assert.ok(!('theme' in derivedOut));
+    assert.ok(!('styles' in derivedOut));
+    assert.ok(!('themeSchema' in derivedOut));
+    assert.ok(!('theme' in ((derivedOut.$defs as Record<string, unknown>) ?? {})));
+
+    const themeZod = z.object({primaryColor: z.string()});
+    for (const themeLocation of ['defs', 'styles'] as const) {
+      const codeBuilt = new Catalog(
+        'https://example.com/v10-code',
+        '1.0',
+        [{name: 'Text', schema: z.object({text: z.string()})}],
+        [],
+        {
+          themeSchema: themeZod,
+          themeLocation,
+          defs: {theme: {type: 'object'}},
+          extensionFields: {
+            theme: {type: 'object'},
+            styles: {primaryColor: {type: 'string'}},
+            themeSchema: {type: 'object'},
+          },
+        },
+      );
+      const codeOut = codeBuilt.toJson();
+      assert.ok(!('theme' in codeOut));
+      assert.ok(!('styles' in codeOut));
+      assert.ok(!('themeSchema' in codeOut));
+      assert.ok(!('theme' in ((codeOut.$defs as Record<string, unknown>) ?? {})));
+      assert.ok(
+        !('theme' in ((codeBuilt.validationSchema.$defs as Record<string, unknown>) ?? {})),
+      );
+    }
+  });
+
+  it('validates extensionFields.metadata in Catalog constructor and copyWith upgrades on v1.0+', () => {
+    for (const invalidMetadata of [
+      null,
+      ['not-an-object'],
+      {displayName: 'Legacy'},
+      {extensions: {'com.acme.dotted': true}},
+    ]) {
+      assert.throws(
+        () =>
+          new Catalog('https://example.com/v10-invalid-meta', '1.0', [], [], {
+            extensionFields: {metadata: invalidMetadata},
+          }),
+        A2uiCatalogError,
+      );
+    }
+
+    const v09 = new Catalog('https://example.com/v09-meta', '0.9', [], [], {
+      extensionFields: {metadata: {displayName: 'Legacy'}},
+    });
+    assert.throws(() => v09.copyWith({protocolVersion: '1.0'}), A2uiCatalogError);
+
+    const valid = new Catalog('https://example.com/v10-valid-meta', '1.0', [], [], {
+      extensionFields: {metadata: {extensions: {com_acme_vendor: 'acme'}}},
+    });
+    assert.deepStrictEqual(valid.metadata, {extensions: {com_acme_vendor: 'acme'}});
+  });
+
+  it('strips legacy theme keys from extensionFields and defs on v1.0+ constructor and copyWith', () => {
+    const direct = new Catalog('https://example.com/v10-theme-direct', '1.0', [], [], {
+      extensionFields: {
+        theme: {primaryColor: {type: 'string'}},
+        themeSchema: {type: 'object'},
+        styles: {font: {type: 'string'}},
+        metadata: {extensions: {com_acme_vendor: 'acme'}},
+      },
+      defs: {
+        theme: {type: 'object'},
+        SharedType: {type: 'string'},
+      },
+    });
+    assert.deepStrictEqual(direct.extensionFields, {
+      metadata: {extensions: {com_acme_vendor: 'acme'}},
+    });
+    assert.deepStrictEqual(direct.defs, {SharedType: {type: 'string'}});
+
+    const v09 = new Catalog('https://example.com/v09-theme-upgrade', '0.9', [], [], {
+      extensionFields: {
+        theme: {$ref: '#/$defs/ThemeOnlyDef'},
+        styles: {font: {type: 'string'}},
+      },
+      defs: {
+        theme: {type: 'object'},
+        ThemeOnlyDef: {type: 'string'},
+      },
+    });
+    const upgraded = v09.copyWith({protocolVersion: '1.0'});
+    assert.strictEqual(upgraded.extensionFields, undefined);
+    assert.strictEqual(upgraded.defs, undefined);
   });
 });

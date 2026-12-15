@@ -1,4 +1,14 @@
-## Unreleased
+## 0.14.1
+
+<!-- release-notes: a2ui-agent-sdk 0.14.1 range python/a2ui-agent-sdk/v0.14.0..ac188cda530814754cd65fe45de01e31933431a7 -->
+
+- Fix the `ExpressPromptGenerator` prompt so that models reply in plain text when no user interface is needed, instead of being told to always output A2UI Express ([#4675](https://github.com/a2ui-project/a2ui/issues/4675), [#4692](https://github.com/a2ui-project/a2ui/pull/4692)).
+- Fix the `ExpressPromptGenerator` surface targeting rule, which never described `surface(surfaceId, update=true)`. The rule now follows `allowed_messages`: it documents creating a surface when `createSurface` is allowed, `update=true` when `updateComponents` is allowed, and both when both are allowed or when `allowed_messages` is not set ([#4621](https://github.com/a2ui-project/a2ui/issues/4621), [#4692](https://github.com/a2ui-project/a2ui/pull/4692)).
+- Fix the `ExpressPromptGenerator` grammar rules to tell models to skip optional positional arguments with `_` and never with `null`, including before a validation message in `?` check rules ([#4675](https://github.com/a2ui-project/a2ui/issues/4675), [#4692](https://github.com/a2ui-project/a2ui/pull/4692)).
+
+## 0.14.0
+
+<!-- release-notes: a2ui-agent-sdk 0.14.0 range python/a2ui-agent-sdk/v0.13.0..e832da6f4c03324164b0ce31fb73533c7ebb428d -->
 
 - Added the unified `a2ui.agent` public facade package
   ([#4549](https://github.com/a2ui-project/a2ui/pull/4549)).
@@ -17,6 +27,12 @@
   `{componentId, path}` list template
   ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
   [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
+- (v1_0) `DirectJsonPromptGenerator.generate_base_rules` adds a workflow rule
+  telling the model that component IDs must be UAX 31 identifiers (letters,
+  digits and underscores, not starting with a digit), which v1.0 validators
+  require but the `ComponentId` schema does not state. Prompts for earlier
+  protocol versions are unchanged
+  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
 - Added `RendererState.commit(payload)` for atomic apply + topology validation
   and `RendererState.surface_catalogs` for reading tracked surface default
   catalogs, and updated `validate_payload` to preserve
@@ -49,6 +65,7 @@
   those surfaces
   ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
   [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
+- Package dependency updated to require `a2ui-core>=0.9.0,<0.10.0`.
 
 ## 0.13.0 (2026-12-02)
 

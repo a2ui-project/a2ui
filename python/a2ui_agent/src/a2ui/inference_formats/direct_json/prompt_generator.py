@@ -20,6 +20,7 @@ from collections.abc import Sequence
 
 from a2ui.constants import DEFAULT_WORKFLOW_RULES
 from a2ui.core import CatalogApi
+from a2ui.core.common import is_at_least_version
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.inference_formats._shared import check_catalogs
 from a2ui.inference_formats._shared import to_message_dicts
@@ -30,6 +31,16 @@ from a2ui.inference_formats.direct_json.schema_prompt import (
 )
 from a2ui.prompt import PromptGenerator
 from a2ui.utils import validate_payload
+
+# Workflow rule added for protocol v1.0 and later, whose validators require
+# component IDs to be UAX #31 identifiers. The `ComponentId` schema has no
+# pattern, so without this rule models often emit kebab-case IDs that
+# validation then rejects. Matches the TypeScript and Dart SDKs.
+_V1_0_COMPONENT_ID_RULE = (
+    "- Component IDs MUST be identifiers made of letters, digits and underscores, not"
+    " starting with a digit (UAX #31): `price_label` or `priceLabel` are valid,"
+    " `price-label` and `1st_item` are NOT."
+)
 
 __all__ = [
     "DEFAULT_WORKFLOW_RULES",
@@ -95,7 +106,12 @@ class DirectJsonPromptGenerator(PromptGenerator):
         protocol_block = protocol_schema_prompt(
             self._catalogs, allowed_messages=effective_allowed
         )
-        return f"{DEFAULT_WORKFLOW_RULES}\n\n{protocol_block}"
+        rules = DEFAULT_WORKFLOW_RULES
+        if self._catalogs and is_at_least_version(
+            self._catalogs[0].protocol_version, "1.0"
+        ):
+            rules = f"{rules}{_V1_0_COMPONENT_ID_RULE}\n"
+        return f"{rules}\n\n{protocol_block}"
 
     def generate_catalog_instructions(
         self,

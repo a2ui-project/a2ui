@@ -501,7 +501,7 @@ void main() {
 Triage report for triager, 2026-11-04 to 2026-11-10
 
 Triaged 4 items: 3 issues and 1 PR.
-Sent 1 issue to the team.
+Set "status: needs-team-input" on 1 issue.
 Remaining: 4.
 
 Assigned for triage:

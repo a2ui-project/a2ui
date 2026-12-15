@@ -600,4 +600,93 @@ describe('A2uiSurface v1.0 & Universal Custom Elements', () => {
     );
     expect(container.querySelector('a2ui-basic-text')).toBeNull();
   });
+
+  it('ignores a custom object-valued accessibility property on a v1.0 React component while applying @accessibility', async () => {
+    const CustomVenue = createComponentImplementation(
+      {
+        name: 'CustomVenue',
+        schema: z.object({
+          accessibility: z
+            .object({
+              label: z.string().optional(),
+              description: z.string().optional(),
+              live: z.enum(['off', 'polite', 'assertive']).optional(),
+              hidden: z.boolean().optional(),
+            })
+            .optional(),
+        }),
+      },
+      ({props}) => <div data-testid="venue">{props.accessibility?.label ?? 'none'}</div>,
+    );
+    const customCatalog = new Catalog<ReactCatalogComponent>('custom-venue-v1', '1.0', [
+      CustomVenue,
+    ]);
+    const processor = new MessageProcessor([customCatalog]);
+    processor.processMessages([
+      {
+        version: '1.0',
+        createSurface: {surfaceId: 's-custom-a11y', catalogId: customCatalog.id},
+      },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 's-custom-a11y',
+          components: [
+            {
+              id: 'root',
+              component: 'CustomVenue',
+              accessibility: {
+                label: 'Step-free entrance',
+                description: 'Ramp at main door',
+                live: 'polite',
+                hidden: true,
+              },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const surface = processor.model.getSurface('s-custom-a11y')!;
+    const {container} = render(<A2uiSurface surface={surface} />);
+
+    await waitFor(() => {
+      const host = container.querySelector('a2ui-react-customvenue') as HTMLElement | null;
+      expect(host).not.toBeNull();
+      expect(host!.textContent).toBe('Step-free entrance');
+      expect(host!.hasAttribute('role')).toBe(false);
+      expect(host!.hasAttribute('aria-label')).toBe(false);
+      expect(host!.hasAttribute('aria-description')).toBe(false);
+      expect(host!.hasAttribute('aria-live')).toBe(false);
+      expect(host!.hasAttribute('aria-hidden')).toBe(false);
+      expect(host!.inert).toBe(false);
+    });
+
+    await act(async () => {
+      processor.processMessages([
+        {
+          version: '1.0',
+          updateComponents: {
+            surfaceId: 's-custom-a11y',
+            components: [
+              {
+                id: 'root',
+                component: 'CustomVenue',
+                accessibility: {label: 'Step-free entrance'},
+                '@accessibility': {label: 'Venue card', live: 'polite'},
+              },
+            ],
+          },
+        },
+      ]);
+    });
+
+    await waitFor(() => {
+      const host = container.querySelector('a2ui-react-customvenue') as HTMLElement;
+      expect(host.textContent).toBe('Step-free entrance');
+      expect(host.getAttribute('role')).toBe('group');
+      expect(host.getAttribute('aria-label')).toBe('Venue card');
+      expect(host.getAttribute('aria-live')).toBe('polite');
+    });
+  });
 });
