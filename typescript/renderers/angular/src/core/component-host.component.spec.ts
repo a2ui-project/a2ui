@@ -273,6 +273,7 @@ describe('ComponentHostComponent', () => {
 
     it('should still re-resolve after a type change to a type missing from the catalog', () => {
       fixture.detectChanges();
+      expect(fixture.nativeElement.getAttribute('data-a2ui-id')).toBe('root');
       const consoleErrorSpy = spyOn(console, 'error');
 
       replaceRoot('UnknownType', {});
@@ -676,7 +677,34 @@ describe('ComponentHostComponent', () => {
       expect(testFixture.debugElement.query(By.directive(TestChildComponent))).toBeTruthy();
       expect(testFixture.nativeElement.querySelector('test-child')).toBeTruthy();
       expect(testFixture.nativeElement.querySelector('a2ui-ng-testtype')).toBeNull();
+      expect(testFixture.nativeElement.getAttribute('data-a2ui-id')).toBe('root');
       testFixture.destroy();
+    });
+
+    it('should update data-a2ui-id when componentKey switches to a different component', () => {
+      const switchCatalog = useCatalog([
+        createComponentImplementation(
+          {name: 'Parent', schema: z.object({child: ComponentIdSchema})},
+          TestOtherChildComponent as unknown as Type<CatalogComponentInstance>,
+        ),
+        createComponentImplementation(
+          TestTypeApi,
+          TestChildComponent as unknown as Type<CatalogComponentInstance>,
+        ),
+      ]);
+      surface.componentsModel.addComponent(
+        new ComponentModel('root', 'Parent', {child: 'other'}, switchCatalog),
+      );
+      surface.componentsModel.addComponent(
+        new ComponentModel('other', 'TestType', {text: 'Other'}, switchCatalog),
+      );
+
+      fixture.detectChanges();
+      expect(fixture.nativeElement.getAttribute('data-a2ui-id')).toBe('root');
+
+      fixture.componentRef.setInput('componentKey', 'other');
+      fixture.detectChanges();
+      expect(fixture.nativeElement.getAttribute('data-a2ui-id')).toBe('other');
     });
 
     it('mounts plain Angular catalog entries via NgComponentOutlet at the host while universal containers render <a2ui-ng-*>', async () => {
