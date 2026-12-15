@@ -2124,7 +2124,7 @@ describe('x-a2ui-url-context annotation preservation', () => {
               'x-a2ui-url-context': 'navigation',
             },
           },
-          required: ['component'],
+          required: ['component', 'directRef', 'overriddenRef', 'unionUrl'],
         },
       },
     };

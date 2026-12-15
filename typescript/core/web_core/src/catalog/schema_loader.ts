@@ -146,6 +146,15 @@ function canonicalJsonStringify(val: unknown): string {
   return `{${entries.join(',')}}`;
 }
 
+function attachUrlContext<T extends z.ZodTypeAny>(
+  schema: T,
+  propSchema: Record<string, unknown>,
+): T {
+  return typeof propSchema['x-a2ui-url-context'] === 'string'
+    ? spec(schema, {keywords: {'x-a2ui-url-context': propSchema['x-a2ui-url-context']}})
+    : schema;
+}
+
 /**
  * Applies `not`, `default`, and `description` modifiers to a converted Zod schema.
  *
@@ -156,15 +165,6 @@ function canonicalJsonStringify(val: unknown): string {
  * @param defCache Cache of previously converted definition schemas.
  * @return The modified Zod schema.
  */
-function attachUrlContext<T extends z.ZodTypeAny>(
-  schema: T,
-  propSchema: Record<string, unknown>,
-): T {
-  return typeof propSchema['x-a2ui-url-context'] === 'string'
-    ? spec(schema, {keywords: {'x-a2ui-url-context': propSchema['x-a2ui-url-context']}})
-    : schema;
-}
-
 function finalizePropertyZod(
   baseZod: z.ZodTypeAny,
   propSchema: Record<string, unknown>,
