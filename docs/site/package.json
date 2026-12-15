@@ -18,9 +18,9 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.32.0",
+    "@astrojs/starlight": "^0.43.3",
     "@pagefind/default-ui": "^1.6.0",
-    "astro": "^5.5.0",
+    "astro": "^7.5.1",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm": "^3.1.0",
     "mermaid": "^11.12.0",
