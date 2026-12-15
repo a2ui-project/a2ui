@@ -22,6 +22,7 @@ import 'package:a2ui_cli/src/analytics/analytics_client.dart';
 import 'package:a2ui_cli/src/analytics/analytics_event.dart';
 import 'package:a2ui_cli/src/analytics/analytics_state.dart';
 import 'package:a2ui_cli/src/analytics/analytics_transport.dart';
+import 'package:a2ui_cli/src/cli.dart' show runCliWithAnalytics;
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -104,7 +105,7 @@ void main() {
 
       final out = StringBuffer();
       final err = StringBuffer();
-      final int code = await runCli(
+      final int code = await runCliWithAnalytics(
         <String>['lint', '--catalog', minimalCatalogPath],
         stdout: out,
         stderr: err,
@@ -131,7 +132,7 @@ void main() {
 
       final disableOut = StringBuffer();
       final disableErr = StringBuffer();
-      final int disableCode = await runCli(
+      final int disableCode = await runCliWithAnalytics(
         const <String>['--disable-analytics'],
         stdout: disableOut,
         stderr: disableErr,
@@ -147,7 +148,7 @@ void main() {
 
       final enableOut = StringBuffer();
       final enableErr = StringBuffer();
-      final int enableCode = await runCli(
+      final int enableCode = await runCliWithAnalytics(
         const <String>['--enable-analytics'],
         stdout: enableOut,
         stderr: enableErr,
@@ -251,7 +252,7 @@ void main() {
           );
           final out = StringBuffer();
           final err = StringBuffer();
-          final int code = await runCli(
+          final int code = await runCliWithAnalytics(
             testCase.args,
             stdout: out,
             stderr: err,
@@ -294,7 +295,7 @@ void main() {
       );
       final out = StringBuffer();
       final err = StringBuffer();
-      final int code = await runCli(
+      final int code = await runCliWithAnalytics(
         <String>['lint', '--catalog', minimalCatalogPath],
         stdout: out,
         stderr: err,
@@ -330,7 +331,7 @@ void main() {
           );
           final out = StringBuffer();
           final err = StringBuffer();
-          final int code = await runCli(
+          final int code = await runCliWithAnalytics(
             <String>['lint', '--catalog', minimalCatalogPath],
             stdout: out,
             stderr: err,
@@ -420,7 +421,7 @@ void main() {
         overrideTransport: overrideTransport,
       );
       try {
-        final int code = await runCli(
+        final int code = await runCliWithAnalytics(
           args,
           stdout: out,
           stderr: err,
@@ -1028,7 +1029,7 @@ void main() {
 
         final Analytics analytics = buildClient();
         final err = StringBuffer();
-        final int code = await runCli(
+        final int code = await runCliWithAnalytics(
           <String>['codegen', '-c', minimalCatalogPath, '-o', tmpDir.path],
           stdout: ThrowingSink(),
           stderr: err,
@@ -1176,7 +1177,7 @@ void main() {
       final Analytics disableClient = buildClient(
         overrideTransport: disableTransport,
       );
-      final int disableExit = await runCli(
+      final int disableExit = await runCliWithAnalytics(
         const <String>['--disable-analytics'],
         stdout: StringBuffer(),
         stderr: StringBuffer(),
@@ -1200,7 +1201,7 @@ void main() {
       final Analytics enableClient = buildClient(
         overrideTransport: enableTransport,
       );
-      final int enableExit = await runCli(
+      final int enableExit = await runCliWithAnalytics(
         const <String>['--enable-analytics'],
         stdout: StringBuffer(),
         stderr: StringBuffer(),

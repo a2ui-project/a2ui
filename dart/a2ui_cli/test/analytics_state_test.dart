@@ -21,6 +21,7 @@ import 'package:a2ui_cli/src/analytics/analytics_client.dart';
 import 'package:a2ui_cli/src/analytics/analytics_environment.dart';
 import 'package:a2ui_cli/src/analytics/analytics_state.dart';
 import 'package:a2ui_cli/src/analytics/analytics_transport.dart';
+import 'package:a2ui_cli/src/cli.dart' show runCliWithAnalytics;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -543,7 +544,7 @@ void main() {
         transport: _DiscardingTransport(),
       );
       try {
-        final int code = await runCli(
+        final int code = await runCliWithAnalytics(
           args,
           stdout: out,
           stderr: err,

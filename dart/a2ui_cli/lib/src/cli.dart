@@ -40,20 +40,26 @@ const String packageVersion = String.fromEnvironment(
 class A2uiCommandRunner extends CommandRunner<int> {
   final StringSink outSink;
   final StringSink errSink;
-  final Analytics analytics;
+  final Analytics _analytics;
 
   String? _lastCommandName;
   CodegenLanguage? _lastCodegenLang;
   bool? _lastLintFatalWarnings;
   bool _skipCommandFinishedEvent = false;
 
-  A2uiCommandRunner({
+  A2uiCommandRunner({StringSink? outSink, StringSink? errSink})
+    : this._withAnalytics(
+        const NoOpAnalytics(),
+        outSink: outSink,
+        errSink: errSink,
+      );
+
+  A2uiCommandRunner._withAnalytics(
+    this._analytics, {
     StringSink? outSink,
     StringSink? errSink,
-    Analytics? analytics,
   }) : outSink = outSink ?? io.stdout,
        errSink = errSink ?? io.stderr,
-       analytics = analytics ?? const NoOpAnalytics(),
        super(
          'a2ui',
          'A2UI CLI developer tool and typesafe component generator',
@@ -159,7 +165,7 @@ class A2uiCommandRunner extends CommandRunner<int> {
   }
 
   Future<int> _setAnalyticsEnabled(bool enabled) async {
-    final bool updated = await analytics.setEnabled(enabled);
+    final bool updated = await _analytics.setEnabled(enabled);
     if (!updated) {
       errSink.writeln(
         'Error: Could not update analytics preferences in the user state '
@@ -168,7 +174,7 @@ class A2uiCommandRunner extends CommandRunner<int> {
       return 1;
     }
 
-    if (!analytics.isConfigured) {
+    if (!_analytics.isConfigured) {
       outSink.writeln(
         'Preference saved. This build of the A2UI CLI has no analytics '
         'configured and never sends usage data.',
@@ -198,37 +204,49 @@ class A2uiCommandRunner extends CommandRunner<int> {
 
 /// Runs the A2UI CLI with [args] and returns the process exit code.
 ///
-/// When [analytics] is omitted, an [Analytics] client is created for this run
-/// and closed before returning. When [analytics] is supplied by the caller,
-/// the caller owns closing it.
+/// Never sends analytics events.
 Future<int> runCli(
   List<String> args, {
   StringSink? stdout,
   StringSink? stderr,
-  Analytics? analytics,
+}) async {
+  Analytics analytics;
+  try {
+    analytics = createCliAnalytics(
+      args: args,
+      measurementId: '',
+      apiSecret: '',
+    );
+  } catch (_) {
+    analytics = const NoOpAnalytics();
+  }
+  try {
+    return await runCliWithAnalytics(
+      args,
+      stdout: stdout,
+      stderr: stderr,
+      analytics: analytics,
+    );
+  } finally {
+    await analytics.close();
+  }
+}
+
+/// Runs the A2UI CLI with [args] using [analytics] and returns the exit code.
+///
+/// The caller owns closing [analytics].
+Future<int> runCliWithAnalytics(
+  List<String> args, {
+  StringSink? stdout,
+  StringSink? stderr,
+  required Analytics analytics,
 }) async {
   final StringSink out = stdout ?? io.stdout;
   final StringSink err = stderr ?? io.stderr;
-  final ownsAnalytics = analytics == null;
-  Analytics resolvedAnalytics;
-  if (analytics != null) {
-    resolvedAnalytics = analytics;
-  } else {
-    try {
-      resolvedAnalytics = createCliAnalytics(
-        args: args,
-        measurementId: '',
-        apiSecret: '',
-      );
-    } catch (_) {
-      resolvedAnalytics = const NoOpAnalytics();
-    }
-  }
-
-  final runner = A2uiCommandRunner(
+  final runner = A2uiCommandRunner._withAnalytics(
+    analytics,
     outSink: out,
     errSink: err,
-    analytics: resolvedAnalytics,
   );
   final stopwatch = Stopwatch()..start();
 
@@ -236,76 +254,70 @@ Future<int> runCli(
   var shouldSendCommandEvent = false;
   String? exceptionType;
   String? exceptionFrame;
-  try {
-    if (args.isEmpty) {
-      runner.printUsage();
-      exitCode = 0;
-    } else {
-      shouldSendCommandEvent = true;
-      try {
-        final int? result = await runner.run(args);
-        exitCode = result ?? 0;
-      } on UsageException catch (e) {
-        final RegExpMatch? unknownOpt = RegExp(
-          r'Could not find an option named "([^"]+)"',
-        ).firstMatch(e.message);
-        final RegExpMatch? unknownFlag = RegExp(
-          r'Could not find an option or flag "([^"]+)"',
-        ).firstMatch(e.message);
-        if (unknownOpt != null) {
-          final String name = unknownOpt.group(1)!;
-          final formatted = name.startsWith('-') ? name : '--$name';
-          err.writeln("error: unknown option '$formatted'");
-        } else if (unknownFlag != null) {
-          final String name = unknownFlag.group(1)!;
-          final formatted = name.startsWith('-') ? name : '-$name';
-          err.writeln("error: unknown option '$formatted'");
-        } else {
-          err.writeln(e.message);
-        }
+  if (args.isEmpty) {
+    runner.printUsage();
+    exitCode = 0;
+  } else {
+    shouldSendCommandEvent = true;
+    try {
+      final int? result = await runner.run(args);
+      exitCode = result ?? 0;
+    } on UsageException catch (e) {
+      final RegExpMatch? unknownOpt = RegExp(
+        r'Could not find an option named "([^"]+)"',
+      ).firstMatch(e.message);
+      final RegExpMatch? unknownFlag = RegExp(
+        r'Could not find an option or flag "([^"]+)"',
+      ).firstMatch(e.message);
+      if (unknownOpt != null) {
+        final String name = unknownOpt.group(1)!;
+        final formatted = name.startsWith('-') ? name : '--$name';
+        err.writeln("error: unknown option '$formatted'");
+      } else if (unknownFlag != null) {
+        final String name = unknownFlag.group(1)!;
+        final formatted = name.startsWith('-') ? name : '-$name';
+        err.writeln("error: unknown option '$formatted'");
+      } else {
+        err.writeln(e.message);
+      }
+      exitCode = 64;
+    } catch (e, stackTrace) {
+      if (e is ArgumentError) {
+        err.writeln('Error: ${e.message}');
         exitCode = 64;
-      } catch (e, stackTrace) {
-        if (e is ArgumentError) {
-          err.writeln('Error: ${e.message}');
-          exitCode = 64;
-        } else {
-          err.writeln('Error: $e');
-          exitCode = 1;
-          exceptionType = exceptionTypeLabel(e);
-          exceptionFrame = exceptionFrameLabel(stackTrace);
-          // An invalid catalog or a file system failure is the user's to fix.
-          // Anything else is a bug in the CLI.
-          if (e is! A2uiError && e is! io.IOException) {
-            err
-              ..writeln(stackTrace)
-              ..writeln(
-                'This is a bug in the A2UI CLI ($packageVersion). Please '
-                'report it, with the output above, at:',
-              )
-              ..writeln(_issueTrackerUrl);
-          }
+      } else {
+        err.writeln('Error: $e');
+        exitCode = 1;
+        exceptionType = exceptionTypeLabel(e);
+        exceptionFrame = exceptionFrameLabel(stackTrace);
+        // An invalid catalog or a file system failure is the user's to fix.
+        // Anything else is a bug in the CLI.
+        if (e is! A2uiError && e is! io.IOException) {
+          err
+            ..writeln(stackTrace)
+            ..writeln(
+              'This is a bug in the A2UI CLI ($packageVersion). Please '
+              'report it, with the output above, at:',
+            )
+            ..writeln(_issueTrackerUrl);
         }
       }
     }
-
-    stopwatch.stop();
-    _finishAnalytics(
-      analytics: resolvedAnalytics,
-      runner: runner,
-      args: args,
-      errSink: err,
-      exitCode: exitCode,
-      durationMs: stopwatch.elapsedMilliseconds,
-      shouldSendCommandEvent: shouldSendCommandEvent,
-      exceptionType: exceptionType,
-      exceptionFrame: exceptionFrame,
-    );
-    return exitCode;
-  } finally {
-    if (ownsAnalytics) {
-      await resolvedAnalytics.close();
-    }
   }
+
+  stopwatch.stop();
+  _finishAnalytics(
+    analytics: analytics,
+    runner: runner,
+    args: args,
+    errSink: err,
+    exitCode: exitCode,
+    durationMs: stopwatch.elapsedMilliseconds,
+    shouldSendCommandEvent: shouldSendCommandEvent,
+    exceptionType: exceptionType,
+    exceptionFrame: exceptionFrame,
+  );
+  return exitCode;
 }
 
 void _finishAnalytics({
