@@ -1571,8 +1571,9 @@ surface("s1")
       expect(updStream.close(), isEmpty);
       final SurfaceModel<ComponentApi> multiSurface = multiClient.model
           .getSurface('s1')!;
-      final ComponentModel restoredHdr = multiSurface.componentsModel
-          .get('hdr')!;
+      final ComponentModel restoredHdr = multiSurface.componentsModel.get(
+        'hdr',
+      )!;
       expect(restoredHdr.type, 'Gauge');
       expect(restoredHdr.catalog, v1Custom.id);
       expect(restoredHdr.properties, {'value': 42});
