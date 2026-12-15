@@ -180,6 +180,21 @@
     - url: "https://example.com:8080\u00a0/a.png"
       context: media
       expect: null
+    - url: "\u00a0https://cdn.example.com/a.png"
+      context: media
+      expect: null
+    - url: "\ufeffhttps://cdn.example.com/a.png"
+      context: media
+      expect: null
+    - url: "\ufeffjavascript:alert(1)"
+      context: navigation
+      expect: null
+    - url: "\u0085https://cdn.example.com/a.png"
+      context: media
+      expect: null
+    - url: "https://cdn.example.com/a.png\u009f"
+      context: media
+      expect: null
     - url: " javascript:alert(1)"
       context: navigation
       expect: null
@@ -261,10 +276,16 @@
     - url: "https://cdn.example.com:0443/a.png"
       context: media
       expect: null
+    - url: "https://cdn.example.com:/a.png"
+      context: media
+      expect: null
     - url: "https://cdn.example.com:65536/a.png"
       context: media
       expect: null
     - url: "https://[fe80::1%25eth0]/a.png"
+      context: media
+      expect: null
+    - url: "https://%5B::1%5D/a.png"
       context: media
       expect: null
     - url: "https://cdn.example.com%2F.evil.example/a.png"
@@ -273,7 +294,19 @@
     - url: "https://example%00.com/a.png"
       context: media
       expect: null
+    - url: "https://.example.com/a.png"
+      context: media
+      expect: null
     - url: "https://a..b.example.com/a.png"
+      context: media
+      expect: null
+    - url: "https://example.com../a.png"
+      context: media
+      expect: null
+    - url: "./a:b.png"
+      context: media
+      expect: "./a:b.png"
+    - url: "a:b"
       context: media
       expect: null
 
@@ -395,7 +428,7 @@
       expect: "tel:+1-555-0100"
     - url: "/help"
       context: navigation
-      expect: "/help"
+      expect: null
     - url: "data:image/png;base64,iVBORw0KGgo="
       context: navigation
       expect: null
@@ -768,6 +801,9 @@
     - url: "https://cdn.example.com/a.png?w=10"
       context: media
       expect: "https://proxy.example.com/?u=https%3A%2F%2Fcdn.example.com%2Fa.png%3Fw%3D10"
+    - url: "https://cdn.example.com/a(1)'!~*.png?x=1&y=2#h"
+      context: media
+      expect: "https://proxy.example.com/?u=https%3A%2F%2Fcdn.example.com%2Fa(1)'!~*.png%3Fx%3D1%26y%3D2%23h"
     - url: "https://evil.example/a.png"
       context: media
       expect: null
@@ -972,6 +1008,14 @@
   catalogs:
     - catalogId: "https://example.com/catalogs/url_test/v1/catalog.json"
       protocolVersion: "1.0"
+      $defs:
+        ImageData:
+          type: object
+          properties:
+            url:
+              $ref: "common_types.json#/$defs/DynamicString"
+              x-a2ui-url-context: media
+            caption: {$ref: "common_types.json#/$defs/DynamicString"}
       components:
         ProductCard:
           type: object
@@ -996,12 +1040,25 @@
             gallery:
               type: array
               items:
-                type: object
-                properties:
-                  imageUrl:
+                $ref: "#/$defs/ImageData"
+            boundEmbeds:
+              oneOf:
+                - type: array
+                  items:
                     $ref: "common_types.json#/$defs/DynamicString"
-                    x-a2ui-url-context: media
-                  caption: {$ref: "common_types.json#/$defs/DynamicString"}
+                    x-a2ui-url-context: embed
+                - $ref: "common_types.json#/$defs/DataBinding"
+            boundImages:
+              oneOf:
+                - type: array
+                  items:
+                    $ref: "#/$defs/ImageData"
+                - $ref: "common_types.json#/$defs/DataBinding"
+            imageMap:
+              type: object
+              additionalProperties:
+                $ref: "common_types.json#/$defs/DynamicString"
+                x-a2ui-url-context: media
           required: [component]
   policy:
     type: allowlist
@@ -1016,6 +1073,10 @@
         dataModel:
           photo: "https://attacker.example/?d=secret"
           slides: ["https://cdn.example.com/s1.png", "https://attacker.example/?d=secret"]
+          embeds: ["https://apps.example.com/ok", "https://evil.example/bad"]
+          images:
+            - {url: "https://cdn.example.com/b1.png", caption: One}
+            - {url: "https://evil.example/b2.png", caption: Two}
         components:
           - id: root
             component: ProductCard
@@ -1026,8 +1087,13 @@
             embedUrl: "https://evil.example/embed"
             urlLabel: "javascript:alert(1)"
             gallery:
-              - {imageUrl: "https://cdn.example.com/1.png", caption: First}
-              - {imageUrl: "https://evil.example/2.png", caption: Second}
+              - {url: "https://cdn.example.com/1.png", caption: First}
+              - {url: "https://evil.example/2.png", caption: Second}
+            boundEmbeds: {"@path": /embeds}
+            boundImages: {"@path": /images}
+            imageMap:
+              good: "https://cdn.example.com/m1.png"
+              bad: "https://evil.example/m2.png"
   expect:
     components:
       root:
@@ -1035,11 +1101,18 @@
         imageUrl: null
         productPageUrl: "https://shop.example.com/p/123"
         embedUrl: null
-        slides: ["https://cdn.example.com/s1.png", null]
+        slides: ["https://cdn.example.com/s1.png"]
         urlLabel: "javascript:alert(1)"
         gallery:
-          - {imageUrl: "https://cdn.example.com/1.png", caption: First}
-          - {imageUrl: null, caption: Second}
+          - {url: "https://cdn.example.com/1.png", caption: First}
+          - {url: null, caption: Second}
+        boundEmbeds: ["https://apps.example.com/ok"]
+        boundImages:
+          - {url: "https://cdn.example.com/b1.png", caption: One}
+          - {url: null, caption: Two}
+        imageMap:
+          good: "https://cdn.example.com/m1.png"
+          bad: null
 
 - name: resolution_rewritten_url_is_checked_once
   features: [F-CORE-47]
@@ -1107,7 +1180,7 @@
     - dispatchAction: {surfaceId: main, componentId: blocked, userActivation: true}
       expect:
         openedUrls: []
-        errors: [{code: URL_BLOCKED, surfaceId: main, message: "^(?!.*secret)"}]
+        errors: [{code: URL_BLOCKED, surfaceId: main, message: "^(?![\\s\\S]*secret)[\\s\\S]*https://attacker\\.example"}]
     - dispatchAction: {surfaceId: main, componentId: allowed, userActivation: true}
       expect:
         openedUrls: ["https://shop.example.com/p/123"]
@@ -1181,7 +1254,7 @@
     - dispatchAction: {surfaceId: main, componentId: root, userActivation: true}
       expect:
         openedUrls: []
-        errors: [{code: URL_BLOCKED, surfaceId: main}]
+        errors: [{code: URL_BLOCKED, surfaceId: main, message: "^(?![\\s\\S]*evil)[\\s\\S]*https:"}]
 
 # ==============================================================================
 # url_policy_entries: which allowlist host entries an SDK accepts
@@ -1200,8 +1273,10 @@
     - {entry: cdn.example.com, valid: true}
     - {entry: CDN.Example.com, valid: true}
     - {entry: "*.example.com", valid: true}
+    - {entry: "*.example.com:8080", valid: true}
     - {entry: "localhost:8080", valid: true}
     - {entry: "example.com:443", valid: true}
+    - {entry: "example.com:0", valid: true}
     - {entry: 127.0.0.1, valid: true}
     - {entry: "[::1]", valid: true}
     - {entry: "[::1]:8443", valid: true}
@@ -1209,6 +1284,9 @@
     - {entry: "https://cdn.example.com", valid: false}
     - {entry: a/b, valid: false}
     - {entry: "*", valid: false}
+    - {entry: "*.com", valid: false}
+    - {entry: "*.*.example.com", valid: false}
+    - {entry: "cdn.example.com.", valid: false}
     - {entry: a@b, valid: false}
     - {entry: .example.com, valid: false}
     - {entry: "*.[::1]", valid: false}
@@ -1219,8 +1297,11 @@
     - {entry: "fa%C3%9F.de", valid: false}
     - {entry: "ex%61mple.com", valid: false}
     - {entry: "example.com:65536", valid: false}
+    - {entry: "example.com:0080", valid: false}
+    - {entry: "example.com:", valid: false}
     - {entry: "example.com:+80", valid: false}
     - {entry: "example.com:-1", valid: false}
+    - {entry: "::1", valid: false}
     - {entry: "[v1.x]", valid: false}
     - {entry: "[::%31]", valid: false}
 
@@ -1246,6 +1327,14 @@
       expect: "https:"
     - url: "https://cdn.example.com:443/x"
       expect: "https://cdn.example.com"
+    - url: "https://cdn.example.com:80/x"
+      expect: "https://cdn.example.com:80"
+    - url: "http://cdn.example.com:80/x"
+      expect: "http://cdn.example.com"
+    - url: "http://cdn.example.com:443/x"
+      expect: "http://cdn.example.com:443"
+    - url: "https://[::ffff:127.0.0.1]/a.png?secret=1"
+      expect: "https://[::ffff:7f00:1]"
     - url: "https://CDN.Example.COM/x"
       expect: "https://cdn.example.com"
     - url: "https://example.com./x"
@@ -1287,4 +1376,6 @@
     - url: "//evil.example/SECRET"
       expect: "relative"
     - url: " https://evil.example/SECRET"
+      expect: "relative"
+    - url: ""
       expect: "relative"

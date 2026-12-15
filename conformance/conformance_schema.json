@@ -1052,8 +1052,22 @@
       "properties": {
         "components": {
           "type": "object",
-          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null, at any depth, matches an absent key or a null value.",
+          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null on an object property matches an absent key or a null value.",
           "additionalProperties": {"type": "object"}
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Optional local-only surface warnings expected during resolution. Each entry checks only the keys it names; message is a regular expression.",
+          "items": {
+            "type": "object",
+            "required": ["code"],
+            "properties": {
+              "code": {"type": "string"},
+              "surfaceId": {"type": "string"},
+              "message": {"type": "string"}
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false
@@ -1063,7 +1077,7 @@
       "properties": {
         "components": {
           "type": "object",
-          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null, at any depth, matches an absent key or a null value.",
+          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null on an object property matches an absent key or a null value.",
           "additionalProperties": {"type": "object"}
         },
         "openedUrls": {
@@ -1074,6 +1088,20 @@
         "errors": {
           "type": "array",
           "description": "The exact surface errors reported during the step. Each entry checks only the keys it names; message is a regular expression. Only in dispatchAction steps; defaults to [].",
+          "items": {
+            "type": "object",
+            "required": ["code"],
+            "properties": {
+              "code": {"type": "string"},
+              "surfaceId": {"type": "string"},
+              "message": {"type": "string"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Optional local-only surface warnings expected during the step. Each entry checks only the keys it names; message is a regular expression.",
           "items": {
             "type": "object",
             "required": ["code"],
@@ -1101,7 +1129,7 @@
         "catalogPaths": {
           "type": "array",
           "items": {"type": "string"},
-          "description": "Catalog JSON paths relative to the repository root. The basic catalog's URL props are media until the published catalog carries x-a2ui-url-context."
+          "description": "Catalog JSON paths relative to the repository root."
         },
         "catalogs": {
           "type": "array",
