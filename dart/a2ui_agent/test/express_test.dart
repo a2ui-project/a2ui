@@ -1424,6 +1424,162 @@ surface("s1")
         isEmpty,
       );
     });
+
+    test('keeps RendererState and client renderer in sync when a healed '
+        'component is superseded by an explicit id', () {
+      List<Map<String, Object?>> snapshot(SurfaceModel<ComponentApi>? surface) {
+        if (surface == null) return const [];
+        final SurfaceComponentsModel cm = surface.componentsModel;
+        return [
+          for (final String id in cm.keys)
+            {
+              'id': id,
+              'type': cm.get(id)!.type,
+              'catalog': cm.get(id)!.catalog,
+              'properties': cm.get(id)!.properties,
+              'metadata': cm.get(id)!.metadata,
+            },
+        ];
+      }
+
+      // 1 & 2. v1.0 existing baseline restored across blocks and turns.
+      final v1Parser = ExpressParser([v1Basic]);
+      const createBlock =
+          '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\n'
+          'hdr = Text("Header")\nbody = Text("Initial")\n</a2ui>';
+      const updateChunks = [
+        '<a2ui>\nsurface("s1", update=true)\nhdr = Text("Upd',
+        'ated", id="body")\n</a2ui>',
+      ];
+
+      for (final responses in [
+        [
+          [createBlock, ...updateChunks],
+        ],
+        [
+          [createBlock],
+          updateChunks,
+        ],
+      ]) {
+        final state = RendererState([v1Basic]);
+        final client = MessageProcessor<ComponentApi>.forAgent(
+          catalogs: [v1Basic],
+          validationConfig: ValidationConfig.relaxed,
+        );
+        final sent = <AgentToRendererMessage>[];
+        for (final chunks in responses) {
+          final ResponseStream stream = v1Parser.openStream(state: state);
+          for (final chunk in chunks) {
+            for (final ResponsePart part in stream.feed(chunk)) {
+              if (part is A2uiPart) {
+                client.processMessages(part.a2ui);
+                sent.addAll(part.a2ui);
+              }
+            }
+            expect(
+              snapshot(state.getSurface('s1')),
+              snapshot(client.model.getSurface('s1')),
+            );
+          }
+          expect(stream.close(), isEmpty);
+        }
+        expect((sent.last as UpdateComponentsMessage).components, [
+          {'id': 'body', 'component': 'Text', 'text': 'Updated'},
+          {'id': 'hdr', 'component': 'Text', 'text': 'Header'},
+        ]);
+      }
+
+      // 4. v0.9 newly introduced provisional id stays in state to match client.
+      final v09Parser = ExpressParser([basic]);
+      final v09State = RendererState([basic]);
+      final v09Client = MessageProcessor<ComponentApi>.forAgent(
+        catalogs: [basic],
+        validationConfig: ValidationConfig.relaxed,
+      );
+      for (final chunks in [
+        [
+          '<a2ui>\nsurface("demo")\nroot = Column([title_heading])\n'
+              'title_heading = Text("Hello", id="title-heading")\n</a2ui>',
+        ],
+        [
+          '<a2ui>\nsurface("demo", update=true)\n'
+              'title_heading = Text("Welcome ab',
+          'oard", id="title-heading")\n</a2ui>',
+        ],
+      ]) {
+        final ResponseStream stream = v09Parser.openStream(state: v09State);
+        for (final chunk in chunks) {
+          for (final ResponsePart part in stream.feed(chunk)) {
+            if (part is A2uiPart) {
+              v09Client.processMessages(part.a2ui);
+            }
+          }
+          expect(
+            snapshot(v09State.getSurface('demo')),
+            snapshot(v09Client.model.getSurface('demo')),
+          );
+        }
+        expect(stream.close(), isEmpty);
+      }
+      final SurfaceComponentsModel demoComponents = v09State
+          .getSurface('demo')!
+          .componentsModel;
+      expect(
+        demoComponents.get('title-heading')!.properties['text'],
+        'Welcome aboard',
+      );
+      expect(
+        demoComponents.get('title_heading')!.properties['text'],
+        'Welcome ab',
+      );
+
+      // Multi-catalog @catalogId + @metadata restoration in v1.0.
+      final multiCatalogs = [v1Basic, v1Custom];
+      final multiParser = ExpressParser(multiCatalogs);
+      final multiState = RendererState(multiCatalogs);
+      final multiClient = MessageProcessor<ComponentApi>.forAgent(
+        catalogs: multiCatalogs,
+        validationConfig: ValidationConfig.relaxed,
+      );
+      final ResponseStream seedStream = multiParser.openStream(
+        state: multiState,
+      );
+      for (final ResponsePart part in seedStream.feed(
+        '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\n'
+        'hdr = Gauge(value=42, extensions={tag: "v1"})\n'
+        'body = Text("Initial")\n</a2ui>',
+      )) {
+        if (part is A2uiPart) multiClient.processMessages(part.a2ui);
+      }
+      expect(seedStream.close(), isEmpty);
+
+      final ResponseStream updStream = multiParser.openStream(
+        state: multiState,
+      );
+      for (final chunk in [
+        '<a2ui>\nsurface("s1", update=true)\nhdr = Text("Upd',
+        'ated", id="body")\n</a2ui>',
+      ]) {
+        for (final ResponsePart part in updStream.feed(chunk)) {
+          if (part is A2uiPart) multiClient.processMessages(part.a2ui);
+        }
+        expect(
+          snapshot(multiState.getSurface('s1')),
+          snapshot(multiClient.model.getSurface('s1')),
+        );
+      }
+      expect(updStream.close(), isEmpty);
+      final SurfaceModel<ComponentApi> multiSurface = multiClient.model
+          .getSurface('s1')!;
+      final ComponentModel restoredHdr = multiSurface.componentsModel
+          .get('hdr')!;
+      expect(restoredHdr.type, 'Gauge');
+      expect(restoredHdr.catalog, v1Custom.id);
+      expect(restoredHdr.properties, {'value': 42});
+      expect(restoredHdr.metadata, {
+        'extensions': {'tag': 'v1'},
+      });
+    });
   });
 
   group('public API', () {

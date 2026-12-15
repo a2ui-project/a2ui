@@ -18,6 +18,8 @@ import pytest
 
 from a2ui.core import A2uiIntegrityError
 from a2ui.core import A2uiParseError
+from a2ui.core import Catalog
+from a2ui.core import MessageProcessor
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.express import DEFAULT_EXPRESS_PROGRESSIVE_KEYS
@@ -550,3 +552,206 @@ def test_express_stream_emits_update_components_for_rootless_component_scope():
         },
     }]
     assert unwrapped.close() == []
+
+
+def _snapshot_surface_components(surface) -> list[dict]:
+    if surface is None:
+        return []
+    cm = surface.components_model
+    out = []
+    for cid in cm.keys:
+        comp = cm.get(cid)
+        out.append({
+            "id": comp.id,
+            "type": comp.type,
+            "catalog_id": comp.catalog.catalog_id if comp.catalog else None,
+            "properties": comp.properties,
+            "metadata": comp.metadata,
+        })
+    return out
+
+
+def test_express_stream_superseded_baseline_reemits_and_matches_client():
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    parser = ExpressParser([catalog], surface_id="s1")
+    create_block = (
+        '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\n'
+        'hdr = Text("Header")\nbody = Text("Initial")\n</a2ui>'
+    )
+    update_chunks = [
+        '<a2ui>\nsurface("s1", update=true)\nhdr = Text("Upd',
+        'ated", id="body")\n</a2ui>',
+    ]
+
+    for responses in (
+        [[create_block, *update_chunks]],
+        [[create_block], update_chunks],
+    ):
+        state = RendererState([catalog])
+        client = MessageProcessor([catalog])
+        all_sent = []
+        for chunks in responses:
+            stream = parser.open_stream(state=state)
+            for chunk in chunks:
+                for part in stream.feed(chunk):
+                    if not isinstance(part, TextPart):
+                        dumped = [
+                            m.model_dump(by_alias=True, exclude_none=True)
+                            for m in part.a2ui
+                        ]
+                        client.process_messages(dumped)
+                        all_sent.extend(dumped)
+                assert _snapshot_surface_components(
+                    state.get_surface("s1")
+                ) == _snapshot_surface_components(client.model.get_surface("s1"))
+            assert stream.close() == []
+
+        assert all_sent[-1] == {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": "s1",
+                "components": [
+                    {"id": "body", "component": "Text", "text": "Updated"},
+                    {"id": "hdr", "component": "Text", "text": "Header"},
+                ],
+            },
+        }
+        assert (
+            state.get_surface("s1").components_model.get("hdr").properties["text"]
+            == "Header"
+        )
+        assert (
+            client.model.get_surface("s1")
+            .components_model.get("hdr")
+            .properties["text"]
+            == "Header"
+        )
+
+
+def test_express_stream_superseded_new_provisional_id_stays_in_sync_with_client():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    parser = ExpressParser([catalog], surface_id="demo")
+    state = RendererState([catalog])
+    client = MessageProcessor([catalog])
+
+    for chunks in (
+        [
+            '<a2ui>\nsurface("demo")\nroot = Column([title_heading])\n'
+            'title_heading = Text("Hello", id="title-heading")\n</a2ui>'
+        ],
+        [
+            '<a2ui>\nsurface("demo", update=true)\ntitle_heading = Text("Welcome ab',
+            'oard", id="title-heading")\n</a2ui>',
+        ],
+    ):
+        stream = parser.open_stream(state=state)
+        for chunk in chunks:
+            for part in stream.feed(chunk):
+                if not isinstance(part, TextPart):
+                    client.process_messages([
+                        m.model_dump(by_alias=True, exclude_none=True)
+                        for m in part.a2ui
+                    ])
+            assert _snapshot_surface_components(
+                state.get_surface("demo")
+            ) == _snapshot_surface_components(client.model.get_surface("demo"))
+        assert stream.close() == []
+
+    assert (
+        state.get_surface("demo")
+        .components_model.get("title-heading")
+        .properties["text"]
+        == "Welcome aboard"
+    )
+    assert (
+        state.get_surface("demo")
+        .components_model.get("title_heading")
+        .properties["text"]
+        == "Welcome ab"
+    )
+
+
+def test_express_stream_superseded_baseline_preserves_catalog_and_metadata():
+    basic = BasicCatalog(ProtocolVersion.V1_0)
+    secondary = Catalog.from_json(
+        {
+            "catalogId": "https://example.com/custom-v1.json",
+            "protocolVersion": "1.0",
+            "components": {
+                "Badge": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Badge"},
+                        "label": {"type": "string"},
+                    },
+                    "required": ["component", "label"],
+                }
+            },
+        },
+        protocol_version=ProtocolVersion.V1_0,
+    )
+    catalogs = [basic, secondary]
+    parser = ExpressParser(catalogs, surface_id="s1")
+    state = RendererState(catalogs)
+    client = MessageProcessor(catalogs)
+
+    stream1 = parser.open_stream(state=state)
+    for part in stream1.feed(
+        '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\n'
+        'hdr = Badge(label="Orig", extensions={tag: "v1"})\n'
+        'body = Text("Initial")\n</a2ui>'
+    ):
+        if not isinstance(part, TextPart):
+            client.process_messages(
+                [m.model_dump(by_alias=True, exclude_none=True) for m in part.a2ui]
+            )
+    assert stream1.close() == []
+
+    stream2 = parser.open_stream(state=state)
+    for chunk in (
+        '<a2ui>\nsurface("s1", update=true)\nhdr = Text("Upd',
+        'ated", id="body")\n</a2ui>',
+    ):
+        for part in stream2.feed(chunk):
+            if not isinstance(part, TextPart):
+                client.process_messages(
+                    [m.model_dump(by_alias=True, exclude_none=True) for m in part.a2ui]
+                )
+        assert _snapshot_surface_components(
+            state.get_surface("s1")
+        ) == _snapshot_surface_components(client.model.get_surface("s1"))
+    assert stream2.close() == []
+
+    restored_hdr = client.model.get_surface("s1").components_model.get("hdr")
+    assert restored_hdr.type == "Badge"
+    assert restored_hdr.catalog.catalog_id == secondary.catalog_id
+    assert restored_hdr.properties == {"label": "Orig"}
+    assert restored_hdr.metadata == {"extensions": {"tag": "v1"}}
+
+
+def test_express_stream_superseded_baseline_before_delete_surface():
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    parser = ExpressParser([catalog], surface_id="s1")
+    state = RendererState([catalog])
+    client = MessageProcessor([catalog])
+
+    stream = parser.open_stream(state=state)
+    for chunk in (
+        (
+            '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\n'
+            'hdr = Text("Header")\nbody = Text("Initial")\n</a2ui>'
+        ),
+        '<a2ui>\nsurface("s1", update=true)\nhdr = Text("Upd',
+        'ated", id="body")\ndeleteSurface("s1")\n</a2ui>',
+    ):
+        for part in stream.feed(chunk):
+            if not isinstance(part, TextPart):
+                client.process_messages(
+                    [m.model_dump(by_alias=True, exclude_none=True) for m in part.a2ui]
+                )
+        assert _snapshot_surface_components(
+            state.get_surface("s1")
+        ) == _snapshot_surface_components(client.model.get_surface("s1"))
+    assert stream.close() == []
+    assert state.get_surface("s1") is None
+    assert client.model.get_surface("s1") is None

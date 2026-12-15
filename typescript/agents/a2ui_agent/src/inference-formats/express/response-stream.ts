@@ -30,7 +30,7 @@ import {A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG} from '../../parser/co
 import {ResponsePart, StreamPart} from '../../parser/response-part.js';
 import {ResponseStream} from '../../parser/response-stream.js';
 import {TextRun} from '../../parser/text-run.js';
-import {RendererState} from '../../utils/renderer-state.js';
+import {getProvisionalBaselineComponent, RendererState} from '../../utils/renderer-state.js';
 import {ExpressCompiler, ExpressScopeSession, formatErrorMessage} from './compiler.js';
 import {
   ExpressCompilerError,
@@ -991,9 +991,8 @@ export class ExpressResponseStream<
       try {
         this.state.transaction(() => {
           const prefixMsgs = this.compileStep(completePrefix, false, true);
-          if (prefixMsgs.length > 0) {
-            this.apply(prefixMsgs);
-            readyMessages.push(...prefixMsgs);
+          if (prefixMsgs.length > 0 || this.session.supersededComponents.length > 0) {
+            readyMessages.push(...this.apply(prefixMsgs));
           }
         });
         this.lastCompiledPrefix = completePrefix;
@@ -1025,8 +1024,8 @@ export class ExpressResponseStream<
     try {
       return this.state.transaction(() => {
         const msgs = this.compileStep(combined, false, false);
-        if (msgs.length > 0) {
-          this.apply(msgs);
+        if (msgs.length > 0 || this.session.supersededComponents.length > 0) {
+          return this.apply(msgs);
         }
         return msgs;
       });
@@ -1050,11 +1049,11 @@ export class ExpressResponseStream<
         } catch (e) {
           throw wrapExpressCompilationError(e, payload);
         }
-        this.apply(models);
+        models = this.apply(models);
       } else {
-        models = this.compileStep(payload, true, true);
-        if (models.length > 0) {
-          this.apply(models);
+        const stepModels = this.compileStep(payload, true, true);
+        if (stepModels.length > 0 || this.session.supersededComponents.length > 0) {
+          models = this.apply(stepModels);
         }
       }
       this.state.checkTopology(this.touched);
@@ -1080,16 +1079,138 @@ export class ExpressResponseStream<
     }
   }
 
-  private apply(messages: readonly AgentToRendererMessage[]): void {
-    for (const [surfaceId, compId] of this.session.supersededComponents) {
+  private apply(messages: readonly AgentToRendererMessage[]): AgentToRendererMessage[] {
+    const superseded = this.session.supersededComponents;
+    this.session.supersededComponents = [];
+
+    const emittedBySurface = collectEmittedComponentIds(messages);
+    const restoredBySurface = new Map<string, Record<string, unknown>[]>();
+    const toUnmark: Array<[string, string]> = [];
+    const seen = new Set<string>();
+
+    for (const [surfaceId, compId] of superseded) {
+      const key = `${surfaceId}\0${compId}`;
+      if (seen.has(key) || emittedBySurface.get(surfaceId)?.has(compId)) {
+        continue;
+      }
+      seen.add(key);
+      toUnmark.push([surfaceId, compId]);
+      const baseline = getProvisionalBaselineComponent(this.state, surfaceId, compId);
+      if (baseline !== undefined) {
+        let list = restoredBySurface.get(surfaceId);
+        if (!list) {
+          list = [];
+          restoredBySurface.set(surfaceId, list);
+        }
+        list.push(baseline);
+      }
+    }
+
+    const finalMessages = mergeRestoredComponents(
+      messages,
+      restoredBySurface,
+      this.session.version,
+    );
+    if (finalMessages.length > 0) {
+      const touched = this.state.apply(finalMessages);
+      for (const id of touched) {
+        this.touched.add(id);
+      }
+    }
+    for (const [surfaceId, compId] of toUnmark) {
       this.state.dropProvisionalComponent(surfaceId, compId);
     }
-    this.session.supersededComponents = [];
-    const touched = this.state.apply(messages);
-    for (const id of touched) {
-      this.touched.add(id);
+    return finalMessages;
+  }
+}
+
+function collectEmittedComponentIds(
+  messages: readonly AgentToRendererMessage[],
+): Map<string, Set<string>> {
+  const result = new Map<string, Set<string>>();
+  const deleted = new Set<string>();
+  for (const msg of messages) {
+    const rec = msg as unknown as Record<string, unknown>;
+    const del = rec.deleteSurface as Record<string, unknown> | undefined;
+    if (del && typeof del.surfaceId === 'string') {
+      deleted.add(del.surfaceId);
+      continue;
+    }
+    for (const key of ['updateComponents', 'createSurface']) {
+      const body = rec[key] as Record<string, unknown> | undefined;
+      if (
+        !body ||
+        typeof body.surfaceId !== 'string' ||
+        deleted.has(body.surfaceId) ||
+        !Array.isArray(body.components)
+      ) {
+        continue;
+      }
+      let ids = result.get(body.surfaceId);
+      if (!ids) {
+        ids = new Set();
+        result.set(body.surfaceId, ids);
+      }
+      for (const comp of body.components as Record<string, unknown>[]) {
+        if (typeof comp?.id === 'string') {
+          ids.add(comp.id);
+        }
+      }
     }
   }
+  return result;
+}
+
+function mergeRestoredComponents(
+  messages: readonly AgentToRendererMessage[],
+  restoredBySurface: ReadonlyMap<string, Record<string, unknown>[]>,
+  version: string,
+): AgentToRendererMessage[] {
+  const output: AgentToRendererMessage[] = [...messages];
+  if (restoredBySurface.size === 0) {
+    return output;
+  }
+  for (const [surfaceId, restored] of restoredBySurface.entries()) {
+    let targetIdx = -1;
+    let deleteIdx = -1;
+    for (let i = 0; i < output.length; i++) {
+      const rec = output[i] as unknown as Record<string, unknown>;
+      const del = rec.deleteSurface as Record<string, unknown> | undefined;
+      if (del && del.surfaceId === surfaceId) {
+        deleteIdx = i;
+        break;
+      }
+      const upd = rec.updateComponents as Record<string, unknown> | undefined;
+      if (upd && upd.surfaceId === surfaceId && Array.isArray(upd.components)) {
+        targetIdx = i;
+      }
+    }
+    if (targetIdx >= 0) {
+      const orig = output[targetIdx] as unknown as Record<string, unknown>;
+      const upd = orig.updateComponents as Record<string, unknown>;
+      output[targetIdx] = {
+        ...orig,
+        updateComponents: {
+          ...upd,
+          components: [...(upd.components as Record<string, unknown>[]), ...restored],
+        },
+      } as unknown as AgentToRendererMessage;
+    } else {
+      const msg = {
+        version,
+        updateComponents: {
+          surfaceId,
+          components: restored,
+        },
+      } as unknown as AgentToRendererMessage;
+      if (deleteIdx >= 0) {
+        output.splice(deleteIdx, 0, msg);
+      } else {
+        output.push(msg);
+      }
+    }
+  }
+  return output;
 }
 
 function isResponsePart(part: StreamPart): part is ResponsePart {
