@@ -48,6 +48,16 @@ from a2ui.core import (
     to_protocol_version,
 )
 from a2ui.core.schema import ProtocolVersion
+from a2ui.core.schema.v0_9 import (
+    AccessibilityAttributes as _CoreAccessibilityV09,
+    ActionEvent as _CoreActionEventV09,
+    CheckRule as _CoreCheckRuleV09,
+)
+from a2ui.core.schema.v1_0 import (
+    AccessibilityAttributes as _CoreAccessibilityV10,
+    ActionEvent as _CoreActionEventV10,
+    CheckRule as _CoreCheckRuleV10,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +83,14 @@ _ACTION_TYPES: tuple[type, ...] = (
 _CHECK_RULE_TYPES: tuple[type, ...] = (
     builder_v0_9.CheckRule,
     builder_v1_0.CheckRule,
+    _CoreCheckRuleV09,
+    _CoreCheckRuleV10,
 )
 _ACCESSIBILITY_TYPES: tuple[type, ...] = (
     builder_v0_9.AccessibilityAttributes,
     builder_v1_0.AccessibilityAttributes,
+    _CoreAccessibilityV09,
+    _CoreAccessibilityV10,
 )
 _DYNAMIC_CHILD_LIST_TYPES: tuple[type, ...] = (
     builder_v0_9.DynamicChildList,
@@ -111,6 +125,9 @@ _V1_0_MODEL_TYPES: tuple[type, ...] = (
     builder_v1_0.DataBinding,
     builder_v1_0.DynamicChildList,
     builder_v1_0.FunctionCall,
+    _CoreAccessibilityV10,
+    _CoreActionEventV10,
+    _CoreCheckRuleV10,
 )
 _V0_9_MODEL_TYPES: tuple[type, ...] = (
     builder_v0_9.AccessibilityAttributes,
@@ -120,6 +137,9 @@ _V0_9_MODEL_TYPES: tuple[type, ...] = (
     builder_v0_9.DataBinding,
     builder_v0_9.DynamicChildList,
     builder_v0_9.FunctionCall,
+    _CoreAccessibilityV09,
+    _CoreActionEventV09,
+    _CoreCheckRuleV09,
 )
 
 

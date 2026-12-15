@@ -58,6 +58,9 @@ List<String> _runtimeImportsFor(bool isV1) => <String>[
   'AccessibilityAttributes',
   'Action',
   'ActionEvent',
+  'AnyFunctionCall',
+  'ArrayFunctionCall',
+  'BooleanFunctionCall',
   'BuilderBaseModel',
   'CheckRule',
   'Child',
@@ -66,6 +69,7 @@ List<String> _runtimeImportsFor(bool isV1) => <String>[
   'ComponentRef',
   'ComponentTree',
   'DataBinding',
+  'DynamicArray',
   'DynamicBoolean',
   'DynamicChildList',
   'DynamicNumber',
@@ -75,8 +79,14 @@ List<String> _runtimeImportsFor(bool isV1) => <String>[
   if (isV1) 'Extensions',
   'FunctionCall',
   'IdAllocator',
+  'NonVoidFunctionCall',
+  'NumberFunctionCall',
   'OPEN_ENUM',
   'OPEN_ENUM_CONTEXT',
+  'ObjectFunctionCall',
+  'StringFunctionCall',
+  if (isV1) 'ValidationResultFunctionCall',
+  'VoidFunctionCall',
   'flatten_component_tree',
   if (isV1) 'set_surface_extensions',
 ];
@@ -584,9 +594,17 @@ class PythonEmitter {
       }
       pyName = candidate;
       seenParams.add(pyName);
-      final String pyType = typeToPython(entry.value.type);
+      final bool isV1Any =
+          _isV1 &&
+          entry.value.type is PrimitiveType &&
+          (entry.value.type as PrimitiveType).primitive == PrimitiveKind.any;
+      final String pyType = isV1Any
+          ? 'DynamicValue'
+          : typeToPython(entry.value.type);
       if (entry.value.isRequired) {
-        final paramType = entry.value.isNullable ? 'Optional[$pyType]' : pyType;
+        final paramType = isV1Any
+            ? 'DynamicValue | None'
+            : (entry.value.isNullable ? 'Optional[$pyType]' : pyType);
         params.add('$pyName: $paramType');
         requiredArgs.add('${_pyString(rawName)}: $pyName');
       } else {
@@ -627,8 +645,20 @@ class PythonEmitter {
       );
     }
 
+    final String baseClass = switch (fn.returnKind) {
+      A2uiReturnType.string => 'StringFunctionCall',
+      A2uiReturnType.number => 'NumberFunctionCall',
+      A2uiReturnType.boolean => 'BooleanFunctionCall',
+      A2uiReturnType.array => 'ArrayFunctionCall',
+      A2uiReturnType.object => 'ObjectFunctionCall',
+      A2uiReturnType.validationResult =>
+        _isV1 ? 'ValidationResultFunctionCall' : 'BooleanFunctionCall',
+      A2uiReturnType.void_ => 'VoidFunctionCall',
+      A2uiReturnType.any => 'AnyFunctionCall',
+    };
+
     final classLines = <String>[
-      'class $className(FunctionCall):',
+      'class $className($baseClass):',
       '    $doc',
       '',
       _wrapCall(
