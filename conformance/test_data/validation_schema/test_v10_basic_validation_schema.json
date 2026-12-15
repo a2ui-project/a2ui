@@ -424,7 +424,8 @@
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the audio to be played."
+          "description": "The URL of the audio to be played.",
+          "x-a2ui-url-context": "media"
         },
         "weight": {
           "$ref": "#/$defs/Weight"
@@ -938,7 +939,8 @@
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the image to display."
+          "description": "The URL of the image to display.",
+          "x-a2ui-url-context": "media"
         },
         "variant": {
           "default": "mediumFeature",
@@ -1277,11 +1279,13 @@
         },
         "posterUrl": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the poster image to display before the video plays."
+          "description": "The URL of the poster image to display before the video plays.",
+          "x-a2ui-url-context": "media"
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the video to display."
+          "description": "The URL of the video to display.",
+          "x-a2ui-url-context": "media"
         },
         "weight": {
           "$ref": "#/$defs/Weight"
