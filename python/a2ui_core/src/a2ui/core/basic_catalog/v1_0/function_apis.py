@@ -302,9 +302,10 @@ class PluralizeApi(FunctionApi):
     return_type = "string"
     description = (
         "Returns a localized string based on the count. Explicit 'zero' (when value is"
-        " 0) and 'two' (when value is 2) arguments take precedence when provided;"
-        " otherwise resolves the Common Locale Data Repository (CLDR) plural category"
-        " (zero, one, two, few, many, other). Requires an 'other' fallback."
+        " 0), 'one' (when value is 1), and 'two' (when value is 2) arguments take"
+        " precedence when provided; otherwise resolves the Common Locale Data"
+        " Repository (CLDR) plural category (zero, one, two, few, many, other)."
+        " Requires an 'other' fallback. For English, just use 'one' and 'other'."
     )
 
 
