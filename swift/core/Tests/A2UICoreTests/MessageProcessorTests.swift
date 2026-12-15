@@ -504,7 +504,7 @@ struct MessageProcessorTests {
     try processor.addCatalog(late)
     try processor.addCatalog(oldV09)
 
-    let surface = try #require(processor.surfaceGroupModel.getSurface(id: "s1"))
+    let surface = try #require(processor.surfaceGroupModel.surfacesMap["s1"])
     #expect(surface.catalogs["late"] != nil)
     #expect(surface.catalogs["old_v09"] == nil)
 
