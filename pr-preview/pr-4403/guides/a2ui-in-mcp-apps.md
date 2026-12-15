@@ -4,11 +4,25 @@
 
 Canonical URL: https://a2ui.org/guides/a2ui-in-mcp-apps/
 
-The `@a2ui/embed` library packages an A2UI v1.0 [renderer](/concepts/glossary/#renderer) and your [catalogs](/concepts/glossary/#catalog) into a single-file **[MCP App](https://modelcontextprotocol.io/extensions/apps/overview)** (`ui://` HTML resource with MIME type `text/html;profile=mcp-app`), so external [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) Apps hosts such as Claude Desktop, VS Code, Cursor, Windsurf, Antigravity, Goose, or OpenAI Codex Desktop display interactive A2UI [surfaces](/concepts/glossary/#surface) without adding A2UI code to the host. If you own and control the host application, integrate an A2UI [Renderer SDK](/concepts/sdks/#renderer-sdk) natively instead of embedding an iframe.
+The `@a2ui/embed` library packages an A2UI v1.0 [renderer](/concepts/glossary/#renderer) and your [catalogs](/concepts/glossary/#catalog) into a single-file **[MCP App](https://modelcontextprotocol.io/extensions/apps/overview)** View (`ui://` HTML resource with MIME type `text/html;profile=mcp-app`), so external [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) Apps hosts such as Claude Desktop, VS Code, Cursor, Windsurf, Antigravity, Goose, or OpenAI Codex Desktop display interactive A2UI [surfaces](/concepts/glossary/#surface) without adding A2UI code to the host. If you own and control the host application, integrate an A2UI [Renderer SDK](/concepts/sdks/#renderer-sdk) natively instead of embedding an MCP App View.
+
+How MCP Apps (SEP-1865) roles map to A2UI v1.0 concepts:
+
+- **MCP Apps host**: The outer application (Claude Desktop, VS Code,
+  Antigravity, or a mobile chat app) that owns the conversation, runs the host
+  model, connects as an MCP client, and renders the View inside a sandboxed
+  container (an iframe on web/desktop, or a WebView on native mobile).
+- **MCP App View**: The single-file `ui://` HTML bundle built by
+  `a2ui-embed build`, which runs the A2UI
+  [renderer](/concepts/glossary/#renderer).
+- **MCP server**: Your server process (`@a2ui/embed/mcp/server`), which serves
+  the View bundle, compiles and validates A2UI messages, and handles inbound
+  A2UI [events](/concepts/glossary/#event) (either from host-authored
+  Express or from a backend A2UI [agent](/concepts/glossary/#agent)).
 
 ## Choose an authoring mode
 
-Both modes build on the same `@a2ui/embed` iframe runtime, `a2ui-embed build` CLI, and `structuredContent.a2ui` contract. They differ in whether the outer host model or a backend agent authors the [A2UI Express](/concepts/inference-formats/) layout:
+Both modes build on the same `@a2ui/embed` MCP App View runtime, `a2ui-embed build` CLI, and `structuredContent.a2ui` contract. They differ in whether the outer host model or a backend agent authors the [A2UI Express](/concepts/inference-formats/) layout:
 
 | Mode                                                                | Packages                                 | Who authors A2UI  | Server LLM needed | Best fit                                                                                                                                                  |
 | :------------------------------------------------------------------ | :--------------------------------------- | :---------------- | :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -19,21 +33,21 @@ The guide below starts with a host-authored rendering kit (requiring no backend 
 
 > **Note**
   See the [MCP Integration Overview](/guides/mcp-overview/) to compare all four MCP patterns. Use this
-  guide when an external host supports MCP Apps (`ui://` HTML iframes) rather than A2UI natively.
-  For the inverse pattern (embedding third-party MCP App widgets inside your own A2UI host), see
-  [Embed MCP Apps in A2UI Surfaces](/guides/mcp-apps-in-a2ui/). When both host and server support A2UI
-  natively, see [Serve A2UI Layouts from an MCP Server](/guides/a2ui-over-mcp/) and [Call MCP Tools from
+  guide when an external host supports MCP Apps (`ui://` HTML Views) rather than A2UI natively. For
+  the inverse pattern (embedding third-party MCP App widgets inside your own A2UI host), see [Embed
+  MCP Apps in A2UI Surfaces](/guides/mcp-apps-in-a2ui/). When both host and server support A2UI natively,
+  see [Serve A2UI Layouts from an MCP Server](/guides/a2ui-over-mcp/) and [Call MCP Tools from
   A2UI](/guides/mcp-catalog/).
 
 ## Build a host-authored rendering kit
 
-A domain rendering kit pairs custom Web Components with `app.registerExpressTools` from `@a2ui/embed/mcp/server` so the host model can render specialized interactive views for one narrow field without running a backend LLM. A kit works over data the host already gathered from local tools, web search, or other MCP servers, and can optionally register custom server actions.
+In this guide, a **rendering kit** means a host-authored MCP server that pairs custom Web Components with `app.registerExpressTools` from `@a2ui/embed/mcp/server` so the host model can render specialized interactive views for one narrow domain without running a backend LLM. A kit works over data the host model already gathered from local tools, web search, or other MCP servers, and can optionally register custom MCP server actions.
 
 The steps below walk through a **flights** kit that displays and selects flight options. Flights is an illustrative domain example; replace the flights catalog, widgets, and tool names with your own domain.
 
 ### Step 1: Install dependencies
 
-In a Node.js TypeScript project (`"type": "module"`), install `@a2ui/embed`, the A2UI web renderer, the MCP TypeScript SDK, and Zod. No LLM provider SDK or API key is required on the server:
+In a Node.js TypeScript project (`"type": "module"`), install `@a2ui/embed`, the A2UI web renderer, the MCP TypeScript SDK, and Zod. No LLM provider SDK or API key is required on the MCP server:
 
 ```bash
 npm install @a2ui/embed @a2ui/web_core @a2ui/lit lit @modelcontextprotocol/sdk zod
@@ -70,7 +84,7 @@ export const flightsCatalog = new Catalog<WebComponentImplementation>(
 );
 ```
 
-Declare your catalogs in `a2ui-embed.config.ts` next to `package.json`. Pass `[basicCatalog, flightsCatalog]` to combine Basic Catalog primitives (`Card`, `Column`, `Text`, `Button`, `Slider`) and built-in functions (`formatString`, `formatNumber`, `formatCurrency`) with your domain components, or pass `[flightsCatalog]` alone when your kit only needs custom widgets and you want to keep the host model's guide compact:
+Declare your catalogs in `a2ui-embed.config.ts` next to `package.json`. Pass `[basicCatalog, flightsCatalog]` to combine Basic catalog primitives (`Card`, `Column`, `Text`, `Button`, `Slider`) and built-in functions (`formatString`, `formatNumber`, `formatCurrency`) with your domain components, or pass `[flightsCatalog]` alone when your kit only needs custom widgets and you want to keep the host model's guide compact:
 
 ```typescript
 // a2ui-embed.config.ts
@@ -98,7 +112,7 @@ The command writes two files relative to `a2ui-embed.config.ts`:
 - `dist/a2ui-app.catalog.json`, the JSON Schemas, `protocolVersion`, and
   optional `instructions` of your bundled catalogs keyed by catalog ID, used by
   `@a2ui/embed/mcp/server` for validation, Express guide generation, and
-  Express-to-JSON transformation in Node.js without importing browser component
+  Express-to-JSON compilation in Node.js without importing browser component
   code.
 
 Keep two rules in mind when building catalogs with `a2ui-embed build`:
@@ -113,7 +127,7 @@ Call `createA2uiApp` from `@a2ui/embed/mcp/server` to serve `dist/a2ui-app.html`
 - `app.registerExpressTools` registers two tools automatically: a plain-text
   guide tool (`get_flights_ui_guide`) returning your catalog signatures,
   registered actions, and optional Express examples, and an MCP App render tool
-  (`render_flights_view`) that transforms host-authored Express format into A2UI
+  (`render_flights_view`) that compiles host-authored Express format into A2UI
   v1.0 JSON format, enables `sendDataModel: true` by default, validates every
   message against `dist/a2ui-app.catalog.json`, and returns actionable repair
   diagnostics on error.
@@ -165,9 +179,9 @@ export function createFlightsKitServer(): McpServer {
 Passing `examples` is optional because `get_flights_ui_guide` already generates the Express grammar and every component signature automatically from `dist/a2ui-app.catalog.json`. To add 1 to 3 few-shot templates that steer the host model toward your preferred layouts, hand the output of `handle.getGuide()` (or `dist/a2ui-app.catalog.json`) to an AI coding assistant to draft Express snippets, or write them from [Inference Formats](/concepts/inference-formats/). Validate every template in unit tests with `handle.compile({express})` and `app.validate(messages)` (where `handle` is the `ExpressToolsHandle` returned by `app.registerExpressTools`) so examples stay valid as your catalog evolves.
 
 <details>
-<summary>View host-authored Express and transformed JSON wire payload</summary>
+<summary>View host-authored Express and compiled JSON wire payload</summary>
 
-After gathering flight options from web search or another MCP tool and calling `get_flights_ui_guide` once per session, the host model calls `render_flights_view` with compact Express (shown below using Basic Catalog primitives):
+After gathering flight options from web search or another MCP tool and calling `get_flights_ui_guide` once per session, the host model calls `render_flights_view` with compact Express (shown below using Basic catalog primitives):
 
 ```text
 surface("flight_options", sendDataModel=true)
@@ -178,7 +192,7 @@ submit_btn = Button(Text("Select flight"), variant="primary", action=Event("subm
 root = Card(Column([heading, summary, submit_btn]))
 ```
 
-`app.registerExpressTools` transforms that Express block into a v1.0 JSON `createSurface` message, validates the result against the catalog schema, and returns `structuredContent.a2ui`:
+`app.registerExpressTools` compiles that Express block into a v1.0 JSON `createSurface` message, validates the result against the catalog schema, and returns `structuredContent.a2ui`:
 
 ```json
 [
@@ -241,7 +255,7 @@ root = Card(Column([heading, summary, submit_btn]))
 ]
 ```
 
-`app.tool` wraps the validated messages in an MCP `CallToolResult` where `content` holds the short summary for the host model and `structuredContent.a2ui.messages` holds the A2UI JSON payload:
+`app.registerExpressTools` wraps the validated messages in an MCP `CallToolResult` where `content` holds the short summary for the host model and `structuredContent.a2ui.messages` holds the A2UI JSON payload:
 
 ```json
 {
@@ -294,16 +308,16 @@ For hosts that lazy-load MCP tool schemas or bundle plugins with skills and rule
 2. Call `get_flights_ui_guide` once per session before authoring Express.
 3. Call `render_flights_view` as the final tool call of the turn so the host keeps the interactive card hoisted inline above the assistant's reply instead of collapsing it inside intermediate tool steps.
 
-Ask the host to compare nonstop flights from SFO to Tokyo. The host gathers the options, authors a compact Express layout over your flights catalog, displays the interactive card inline, and receives your selection back through `sendDataModel` and `submit`.
+Ask the host model to compare nonstop flights from SFO to Tokyo. The host model gathers the options, authors a compact Express layout over your flights catalog, displays the interactive card inline through the MCP App View, and receives your selection back through `sendDataModel` and `submit`.
 
 ### Handle custom actions
 
 When a kit needs custom button behavior beyond the built-in `submit` action, register handlers with `app.action` before calling `app.registerExpressTools` (omitting `allowSubmit` when domain actions replace generic submission).
 
-Every action routes through the app-only `a2ui_action` tool (`_meta.ui.visibility: ['app']`) and validates `event.context` against `argsSchema`. A single handler can return:
+Every `app.action` handler processes inbound A2UI [`Event`](/concepts/glossary/#event) (`action.event`) messages routed through the app-only `a2ui_action` tool (`_meta.ui.visibility: ['app']`) and validates `event.context` against `argsSchema`. A single handler can return:
 
-- **In-place surface updates (`a2ui`)**: Targeted [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) or component updates applied inside the iframe without starting a new model turn.
-- **A chat turn (`userMessage`)**: Plain text posted back to the conversation via `ui/message` (you can return `a2ui` and `userMessage` together to update the card and advance the chat in one click). `@a2ui/embed` strips unsafe control and bidirectional formatting characters and caps UTF-8 byte length at 4 KiB by default (`maxUserMessageBytes` on `createA2uiApp` or per `app.action`; pass `null` to disable the cap). Constrain untrusted fields tightly in `argsSchema` (enums, regexes, length limits) when interpolating them into `userMessage`. If a host does not advertise or declines `ui/message`, `@a2ui/embed` displays the text in an inline notice so the user can still copy or send it.
+- **In-place surface updates (`a2ui`)**: Targeted [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) or component updates applied inside the MCP App View without starting a new model turn.
+- **A chat turn (`userMessage`)**: Plain text constructed by your MCP server and posted back to the conversation via MCP Apps `ui/message` (you can return `a2ui` and `userMessage` together to update the card and advance the chat in one click). This server-returned `userMessage` is distinct from A2UI v1.0's renderer-side `Event.userMessage`, which `@a2ui/embed` ignores so untrusted Express cannot inject chat turns. `@a2ui/embed` strips unsafe control and bidirectional formatting characters and caps UTF-8 byte length at 4 KiB by default (`maxUserMessageBytes` on `createA2uiApp` or per `app.action`; pass `null` to disable the cap). Constrain untrusted fields tightly in `argsSchema` (enums, regexes, length limits) when interpolating them into `userMessage`. If a host does not advertise or declines `ui/message`, `@a2ui/embed` displays the text in an inline notice so the user can still copy or send it.
 
 ```typescript
 // src/server.ts (custom action handlers)
@@ -341,7 +355,7 @@ app.action(
 );
 ```
 
-`app.registerExpressTools` automatically documents every registered `app.action` contract in `get_flights_ui_guide` so the host model binds buttons only to actions your server accepts.
+`app.registerExpressTools` automatically documents every registered `app.action` contract in `get_flights_ui_guide` so the host model binds buttons only to events your MCP server accepts.
 
 ---
 
@@ -375,7 +389,7 @@ export function createFlightsComposer(
               instructions: [
                 catalog.instructions,
                 'Start <a2ui> with surface("flight_options", sendDataModel=true) and bind itineraries to $/itineraries.',
-                'Available actions: Event("swap_cabin", {cabin}) and Event("draft_itinerary_summary", {flightNumber, date}).',
+                'Available events: Event("swap_cabin", {cabin}) and Event("draft_itinerary_summary", {flightNumber, date}).',
               ]
                 .filter(Boolean)
                 .join('\n\n'),
@@ -446,10 +460,10 @@ app.tool(
 
 ### Share surface state with the host model
 
-Setting `sendDataModel: true` on [`createSurface`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/CreateSurfaceMessage) (`app.registerExpressTools` sets this by default) tells `@a2ui/embed` to share user-driven changes to the surface [Data Model](/concepts/data-binding/) with the outer host model.
+Setting `sendDataModel: true` on [`createSurface`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/CreateSurfaceMessage) (`app.registerExpressTools` sets this by default) tells `@a2ui/embed` to share user-driven changes to the surface [data model](/concepts/data-binding/) with the outer host model.
 
 Whenever the user edits a bound input or triggers an action whose response
-mutates the surface Data Model, `@a2ui/embed` waits for 300 ms of inactivity and
+mutates the surface data model, `@a2ui/embed` waits for 300 ms of inactivity and
 sends `ui/update-model-context` to the host. Supporting hosts attach that JSON
 snapshot to the user's next chat message without starting a new turn, so the
 user can ask follow-up questions about their current selection without calling
@@ -466,7 +480,7 @@ Any MCP server in Python, Go, Rust, or Java can serve an HTML file built by `a2u
 2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"messages": [...]}}` in `structuredContent`.
 3. Register an app-only `a2ui_action` tool (`_meta: {"ui": {"visibility": ["app"]}}`) accepting `{name, surfaceId, sourceComponentId?, context}` to handle button clicks and `userMessage` chat turns.
 
-In Python (`pip install "mcp>=1.20,<2" a2ui-agent-sdk`), transform Express format into A2UI v1.0 JSON from either the host model or a backend model with `A2uiGenerator` and wrap the resulting messages in `CallToolResult`:
+In Python (`pip install "mcp>=1.20,<2" a2ui-agent-sdk`), compile Express format into A2UI v1.0 JSON from either the host model or a backend model with `A2uiGenerator` and wrap the resulting messages in `CallToolResult`:
 
 ```python
 # Inside your MCP server's call_tool handler
@@ -504,9 +518,9 @@ return types.CallToolResult(
 
 ### Configure Content Security Policy, images, theming, and tool names
 
-MCP Apps iframes default to `default-src 'none'` with inline `<script>` and `<style>` tags plus `data:` and `blob:` media. Wildcard origins such as `https:` are dropped by compliant hosts, and servers should never fetch arbitrary LLM-authored URLs on the user's behalf (doing so creates a covert data-exfiltration channel via URL paths or query strings, defeating the MCP Apps no-egress sandbox). Choose one of three image strategies depending on where your images live:
+MCP App Views run inside a sandboxed container (an iframe on web/desktop hosts, or a WebView on native mobile hosts) that defaults to `default-src 'none'` with inline `<script>` and `<style>` tags plus `data:` and `blob:` media. Wildcard origins such as `https:` are dropped by compliant hosts, and MCP servers should never fetch arbitrary LLM-authored URLs on the user's behalf (doing so creates a covert data-exfiltration channel via URL paths or query strings, defeating the MCP Apps no-egress sandbox). Choose one of three image strategies depending on where your images live:
 
-- **Known domain CDN (`csp.resourceDomains`)**: For servers backed by a
+- **Known domain CDN (`csp.resourceDomains`)**: For MCP servers backed by a
   predictable image host, allowlist those explicit origins on `createA2uiApp`.
   This applies only to URLs loaded at runtime (such as image URLs in tool
   results). `a2ui-embed build` rejects static external references in the bundle
@@ -517,7 +531,7 @@ MCP Apps iframes default to `default-src 'none'` with inline `<script>` and `<st
   fonts (`.woff`, `.woff2`, `.ttf`) inside your custom catalog components and
   let `a2ui-embed build` inline them as `data:` URIs in `dist/a2ui-app.html`
   with zero network requests and zero CSP changes.
-- **Server-side `data:` URI hydration (`transformMessages`)**: When your server hydrates partner image hosts across varying origins, pass a `transformMessages` hook to `app.registerExpressTools` that fetches and downscales **only server-owned or allowlisted URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
+- **Server-side `data:` URI hydration (`transformMessages`)**: When your MCP server hydrates partner image hosts across varying origins, pass a `transformMessages` hook to `app.registerExpressTools` that fetches and downscales **only server-owned or allowlisted URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
 
 `createA2uiApp` also accepts optional `csp.connectDomains`, `resourceUri` (default: `'ui://a2ui/app.html'`), `resourceName` (default: `'A2UI app'`), `prefersBorder` (default: host decides), and `maxUserMessageBytes` (default: `4096` bytes / 4 KiB; pass `null` to disable):
 
@@ -531,14 +545,14 @@ const app = createA2uiApp(server, {
 
 Keep three additional host behaviors in mind:
 
-- Clicking `http:`, `https:`, or `mailto:` links inside Markdown `Text` components dispatches `ui/open-link` to the host rather than navigating the sandboxed iframe.
-- `@a2ui/embed` syncs light and dark color schemes, fonts, and MCP Apps `--color-*` host style variables onto `--a2ui-*` Basic Catalog CSS properties whenever `ui/notifications/host-context-changed` fires.
+- Clicking `http:`, `https:`, or `mailto:` links inside Markdown `Text` components dispatches `ui/open-link` to the host rather than navigating the sandboxed View container.
+- `@a2ui/embed` syncs light and dark color schemes, fonts, and MCP Apps `--color-*` host style variables onto `--a2ui-*` Basic catalog CSS properties whenever `ui/notifications/host-context-changed` fires.
 - Give model-facing tools clear domain names (`get_flights_ui_guide`, `render_flights_view`) because hosts that lazy-load MCP tool schemas select tools by name before reading descriptions, and keep full prefixed names (`mcp_<plugin>_<server>_<tool>`) within 64 characters.
 
 <details>
 <summary>Host CSS variable mappings and layout overrides</summary>
 
-`@a2ui/embed` maps standard MCP Apps host variables onto Basic Catalog tokens with `:where(.a2ui-embed)` rules (zero CSS specificity), falling back to Basic Catalog defaults when a host omits a variable:
+`@a2ui/embed` maps standard MCP Apps host variables onto Basic catalog tokens with `:where(.a2ui-embed)` rules (zero CSS specificity), falling back to Basic catalog defaults when a host omits a variable:
 
 | A2UI CSS property                                                                                             | MCP Apps host variable         |
 | :------------------------------------------------------------------------------------------------------------ | :----------------------------- |
@@ -570,7 +584,7 @@ Any rule targeting `.a2ui-embed` overrides these defaults as well as the contain
 
 ## Server and app contract reference
 
-`@a2ui/embed/contract` defines the wire contract between an MCP server and the embedded app iframe. Because MCP Apps hosts may prefetch and cache `ui://` HTML resources keyed by `_meta.ui.resourceUri` (and MCP `resources/read` has no cache TTL header), use a new `resourceUri` (for example `ui://a2ui/v2/app.html`) whenever you ship breaking wire or catalog changes so hosts fetch the matching bundle automatically instead of serving stale HTML.
+`@a2ui/embed/contract` defines the wire contract between an MCP server and the MCP App View (A2UI renderer). Because MCP Apps hosts may prefetch and cache `ui://` HTML resources keyed by `_meta.ui.resourceUri` (and MCP `resources/read` has no cache TTL header), use a new `resourceUri` (for example `ui://a2ui/v2/app.html`) whenever you ship breaking wire or catalog changes so hosts fetch the matching bundle automatically instead of serving stale HTML.
 
 | Contract element    | Value and shape                                                                                                                                                                                                         |
 | :------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -597,17 +611,17 @@ return toToolResult({
 ```mermaid
 sequenceDiagram
     participant Host as MCP Apps Host (Host Model)
-    participant Server as Flights Kit Server (@a2ui/embed)
-    participant App as App Iframe (ui://a2ui/app.html)
+    participant Server as Flights Kit MCP Server (@a2ui/embed)
+    participant App as MCP App View (A2UI Renderer, ui://a2ui/app.html)
 
     Host->>Server: tools/call (get_flights_ui_guide, once per session)
     Server-->>Host: Catalog signatures + registered actions + optional examples
     Host->>Server: tools/call (render_flights_view with Express)
-    Server->>Server: Transform Express to JSON, run transformMessages, validate
+    Server->>Server: Compile Express to JSON, run transformMessages, validate
     Server-->>Host: CallToolResult (content summary + structuredContent.a2ui)
     Host->>Server: resources/read (ui://a2ui/app.html)
     Server-->>Host: Single-file HTML bundle
-    Host->>App: Mount sandboxed iframe + ui/initialize
+    Host->>App: Mount sandboxed View (iframe / WebView) + ui/initialize
     Host->>App: ui/notifications/tool-result (structuredContent.a2ui)
     App->>App: Validate batch and render <a2ui-surface>
     Note over App,Host: User clicks submit or a domain action button

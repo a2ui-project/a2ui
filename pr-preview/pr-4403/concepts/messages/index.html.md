@@ -14,39 +14,7 @@ Alongside explicit A2UI messages, implementations can use [metadata](#metadata) 
 
 Agent-to-renderer messages construct surfaces, update component hierarchies and reactive data models, clean up surfaces, invoke client-side functions, and return results for agent-side function calls. Each wire message in either direction is a JSON object with a `"version"` field (`"1.0"` in v1.0, or `"v0.9"` / `"v0.9.1"` in v0.9.1) and a single message key.
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json',
-      title: 'v1.0 Agent-to-Renderer Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json',
-      title: 'v0.9.1 Server-to-Client Message Schema',
-    },
-  ]}
-/>
-
 ### createSurface
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#CreateSurfaceMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/CreateSurfaceMessage',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json#CreateSurfaceMessage',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json/$defs/CreateSurfaceMessage',
-    },
-  ]}
-/>
 
 The `createSurface` message allocates a new UI surface identified by `surfaceId`. The `surfaceId` must be globally unique within the rendering context (the `MessageProcessor` instance on the renderer), which is typically a conversation. Creating a surface implicitly instantiates the reserved [`Surface`](/specification/v1.0/schemas/#common_types.json/$defs/Surface) container component with `child: "root"`. In v1.0, `createSurface` can also include optional surface-level custom extensions under `metadata.extensions` ([`Extensions`](/specification/v1.0/schemas/#common_types.json/$defs/Extensions)).
 
@@ -126,21 +94,6 @@ Creating a `"flight_search"` surface:
 ---
 
 ### updateComponents
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#UpdateComponentsMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateComponentsMessage',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json#UpdateComponentsMessage',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json/$defs/UpdateComponentsMessage',
-    },
-  ]}
-/>
 
 The `updateComponents` message adds or replaces component definitions in an existing surface. Relationships between components are expressed by ID references in a flat adjacency list rather than nested JSON trees, and one component in the surface must have `id: "root"`. In v1.0, individual component definitions in `components` can also carry optional component-level extensions via `@metadata.extensions` ([`ComponentCommon`](/specification/v1.0/schemas/#common_types.json/$defs/ComponentCommon)).
 
@@ -246,21 +199,6 @@ Populating a surface with a `Column`, header `Text`, and interactive `Button`:
 
 ### updateDataModel
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#UpdateDataModelMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json#UpdateDataModelMessage',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json/$defs/UpdateDataModelMessage',
-    },
-  ]}
-/>
-
 The `updateDataModel` message updates the surface data model at a targeted location using an [RFC 6901 JSON Pointer](https://datatracker.ietf.org/doc/html/rfc6901), allowing the agent to refresh bound values without resending component definitions.
 
 #### Properties
@@ -344,21 +282,6 @@ Deleting `/selectedFlight` in v0.9.1 by omitting `value`:
 
 ### deleteSurface
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#DeleteSurfaceMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/DeleteSurfaceMessage',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json#DeleteSurfaceMessage',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json/$defs/DeleteSurfaceMessage',
-    },
-  ]}
-/>
-
 The `deleteSurface` message instructs the renderer to unmount the surface identified by `surfaceId` and release its component tree and data model state.
 
 #### Properties
@@ -397,16 +320,6 @@ Deleting the `"flight_search"` surface:
 
 ### callRendererFunction (v1.0 only)
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#CallRendererFunctionMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/CallRendererFunctionMessage',
-    },
-  ]}
-/>
-
 The `callRendererFunction` message is an agent-initiated remote procedure call (RPC) that directs the renderer to execute a catalog function registered on the client (for example, reading device timezone or screen dimensions). Only catalog functions declaring `allowedCallers` as `"agentOnly"` or `"rendererOrAgent"` may be called by the agent.
 
 > **Note**
@@ -444,16 +357,6 @@ Calling a client-side `getDeviceTimezone` function on the renderer:
 
 ### agentFunctionResponse (v1.0 only)
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#AgentFunctionResponseMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/AgentFunctionResponseMessage',
-    },
-  ]}
-/>
-
 The `agentFunctionResponse` message returns the execution result or structured error for a preceding [`callAgentFunction`](#callagentfunction-v10-only) message sent by the renderer.
 
 #### Properties
@@ -488,39 +391,7 @@ Returning baggage allowance data for an agent function call:
 
 Renderer-to-agent messages report user interactions, invoke remote functions on the agent, and return results from agent-initiated client function calls.
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json',
-      title: 'v1.0 Renderer-to-Agent Event Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json',
-      title: 'v0.9.1 Client-to-Server Event Schema',
-    },
-  ]}
-/>
-
 ### action
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json#action',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json/properties/action',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json#action',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json/properties/action',
-    },
-  ]}
-/>
 
 The `action` message notifies the agent that the user triggered an event action on an interactive component (such as clicking a `Button` configured with `action.event`). Before dispatching the message, the renderer resolves any data bindings inside `action.event.context` and `action.event.userMessage` against the local data model. In v1.0, `action` can also include optional renderer-side custom extensions under `metadata.extensions` ([`Extensions`](/specification/v1.0/schemas/#common_types.json/$defs/Extensions)).
 
@@ -581,16 +452,6 @@ Reporting a `"select_flight"` button action with resolved context:
 
 ### callAgentFunction (v1.0 only)
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json#callAgentFunction',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json/properties/callAgentFunction',
-    },
-  ]}
-/>
-
 The `callAgentFunction` message is a renderer-initiated RPC requesting that the agent execute a function remotely (for example, checking live baggage rules or verifying a backend identifier).
 
 #### Properties
@@ -627,16 +488,6 @@ Invoking `getBaggageAllowance` on the agent from the renderer:
 
 ### rendererFunctionResponse (v1.0 only)
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json#rendererFunctionResponse',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json/properties/rendererFunctionResponse',
-    },
-  ]}
-/>
-
 The `rendererFunctionResponse` message delivers the renderer's return value or structured execution error for a preceding [`callRendererFunction`](#callrendererfunction-v10-only) message.
 
 #### Properties
@@ -667,31 +518,6 @@ Returning the device timezone for a preceding `callRendererFunction` call:
 ---
 
 ### Metadata
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_capabilities.json',
-      href: '/specification/v1.0/schemas/#renderer_capabilities.json',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_capabilities.json',
-      href: '/specification/v0.9.1/schemas/#client_capabilities.json',
-    },
-    {
-      version: 'v1.0',
-      label: 'renderer_data_model.json',
-      href: '/specification/v1.0/schemas/#renderer_data_model.json',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_data_model.json',
-      href: '/specification/v0.9.1/schemas/#client_data_model.json',
-    },
-  ]}
-/>
 
 Transport metadata lets the renderer attach A2UI context to outgoing requests sent for other purposes (such as user text prompts in A2A or request metadata in MCP), flowing from the renderer to the agent.
 
