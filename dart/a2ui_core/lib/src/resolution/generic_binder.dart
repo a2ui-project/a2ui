@@ -108,13 +108,15 @@ class BehaviorNode {
     return catchall ?? BehaviorNode(Behavior.static);
   }
 
-  /// Whether this node or one below it has a URL context.
-  bool get carriesUrl =>
-      urlContext != null ||
+  /// Whether a node below this one has a URL context.
+  bool get carriesNestedUrl =>
       (shape?.values.any((node) => node.carriesUrl) ?? false) ||
       (element?.carriesUrl ?? false) ||
       (catchall?.carriesUrl ?? false) ||
       (patterns?.any((entry) => entry.$2.carriesUrl) ?? false);
+
+  /// Whether this node or one below it has a URL context.
+  bool get carriesUrl => urlContext != null || carriesNestedUrl;
 }
 
 Object? _coerceDynamicString(Object? value) {
@@ -311,14 +313,13 @@ class GenericBinder {
             ? (value[atLeastV10 ? '@path' : 'path'] as String)
             : null;
         ResolvedBinding<Object?> wrap(Object? current) {
-          final UrlContext? urlContext = behavior.urlContext;
           final Object? coerced = behavior.isBoolean
               ? coerceDynamicBoolean(current)
-              : behavior.isString
+              : (behavior.isString && behavior.urlContext == null)
               ? _coerceDynamicString(current)
               : current;
-          final Object? filtered = urlContext != null
-              ? _filterUrl(coerced, path, urlContext)
+          final Object? filtered = behavior.carriesUrl
+              ? _filterDynamicUrls(coerced, behavior, path)
               : coerced;
           final Object? snapshot = _snapshotBindingValue(filtered);
           return boundPath == null
@@ -618,13 +619,27 @@ class GenericBinder {
   ///
   /// Returns the URL to use, null when a string is blocked, or [value]
   /// unchanged when it is not a string. A list, such as a binding that resolves
-  /// to several URLs, is checked item by item.
+  /// to several URLs, is checked item by item, omitting blocked string items
+  /// while preserving non-string items unchanged.
   Object? _filterUrl(Object? value, List<String> path, UrlContext urlContext) {
     if (value is List) {
-      return [
-        for (var i = 0; i < value.length; i++)
-          _filterUrl(value[i], [...path, '$i'], urlContext),
-      ];
+      final out = <Object?>[];
+      for (var i = 0; i < value.length; i++) {
+        final Object? item = value[i];
+        if (item is String) {
+          final String? allowed = context.sanitizeUrl(
+            item,
+            urlContext,
+            info: UrlCheckInfo(propertyName: _propertyNameOf([...path, '$i'])),
+          );
+          if (allowed != null) out.add(allowed);
+        } else if (item is List) {
+          out.add(_filterUrl(item, [...path, '$i'], urlContext));
+        } else {
+          out.add(item);
+        }
+      }
+      return out;
     }
     if (value is! String) return value;
     return context.sanitizeUrl(
@@ -632,6 +647,66 @@ class GenericBinder {
       urlContext,
       info: UrlCheckInfo(propertyName: _propertyNameOf(path)),
     );
+  }
+
+  /// Filters URLs inside a resolved [Behavior.dynamic] value according to
+  /// [behavior]: a direct [BehaviorNode.urlContext] checks strings and string
+  /// lists (omitting blocked string elements), while nested
+  /// [BehaviorNode.element], [BehaviorNode.shape], [BehaviorNode.catchall],
+  /// and [BehaviorNode.patterns] (preserved from container-level unions with
+  /// `DataBinding`) filter nested arrays and maps in place.
+  Object? _filterDynamicUrls(
+    Object? value,
+    BehaviorNode behavior,
+    List<String> path,
+  ) {
+    if (behavior.urlContext != null) {
+      final Object? filtered = _filterUrl(value, path, behavior.urlContext!);
+      if (value is String || !behavior.carriesNestedUrl) return filtered;
+      value = filtered;
+    }
+    if (value is List &&
+        behavior.element != null &&
+        behavior.element!.carriesUrl) {
+      final BehaviorNode elem = behavior.element!;
+      final omitBlockedStrings = elem.urlContext != null;
+      final out = <Object?>[];
+      for (var i = 0; i < value.length; i++) {
+        final Object? item = value[i];
+        if (omitBlockedStrings && item is String) {
+          final String? allowed = context.sanitizeUrl(
+            item,
+            elem.urlContext!,
+            info: UrlCheckInfo(propertyName: _propertyNameOf([...path, '$i'])),
+          );
+          if (allowed != null) out.add(allowed);
+        } else {
+          out.add(_filterDynamicUrls(item, elem, [...path, '$i']));
+        }
+      }
+      return out;
+    }
+    if (value is Map &&
+        ((behavior.shape?.values.any((n) => n.carriesUrl) ?? false) ||
+            (behavior.catchall?.carriesUrl ?? false) ||
+            (behavior.patterns?.any((e) => e.$2.carriesUrl) ?? false))) {
+      final out = <Object?, Object?>{};
+      for (final MapEntry<Object?, Object?> entry in value.entries) {
+        final Object? key = entry.key;
+        if (key is String) {
+          final BehaviorNode child = behavior.childBehavior(key);
+          out[key] = child.carriesUrl
+              ? _filterDynamicUrls(entry.value, child, [...path, key])
+              : entry.value;
+        } else {
+          out[key] = entry.value;
+        }
+      }
+      return value.keys.every((k) => k is String)
+          ? out.cast<String, Object?>()
+          : out;
+    }
+    return value;
   }
 
   void _updateDeepValue(List<String> path, Object? newValue) {
@@ -830,10 +905,56 @@ class GenericBinder {
             !_isDynamicBranch(b, atLeastV10: atLeastV10) &&
             _schemaReader.schemas(b).any(_isNonStringLiteralType),
       );
+      final branchAncestors = Set<Object>.identity()
+        ..addAll(ancestors ?? const {})
+        ..add(schema);
+      BehaviorNode? mergedElement;
+      Map<String, BehaviorNode>? mergedShape;
+      BehaviorNode? mergedCatchall;
+      List<(RegExp, BehaviorNode)>? mergedPatterns;
+      for (final branch in unionBranches) {
+        if (_isDynamicBranch(branch, atLeastV10: atLeastV10)) continue;
+        final BehaviorNode branchNode = _scrapeSchemaBehavior(
+          branch,
+          propertyName,
+          branchAncestors,
+        );
+        if (!branchNode.carriesUrl) continue;
+        if (branchNode.element != null && branchNode.element!.carriesUrl) {
+          mergedElement = mergedElement == null
+              ? branchNode.element
+              : _mergeUrlBehaviors(mergedElement, branchNode.element!);
+        }
+        if (branchNode.shape != null &&
+            branchNode.shape!.values.any((n) => n.carriesUrl)) {
+          mergedShape ??= <String, BehaviorNode>{};
+          for (final MapEntry<String, BehaviorNode> entry
+              in branchNode.shape!.entries) {
+            if (!entry.value.carriesUrl) continue;
+            final BehaviorNode? existing = mergedShape[entry.key];
+            mergedShape[entry.key] = existing == null
+                ? entry.value
+                : _mergeUrlBehaviors(existing, entry.value);
+          }
+        }
+        if (branchNode.catchall != null && branchNode.catchall!.carriesUrl) {
+          mergedCatchall = mergedCatchall == null
+              ? branchNode.catchall
+              : _mergeUrlBehaviors(mergedCatchall, branchNode.catchall!);
+        }
+        if (branchNode.patterns != null &&
+            branchNode.patterns!.any((e) => e.$2.carriesUrl)) {
+          (mergedPatterns ??= []).addAll(branchNode.patterns!);
+        }
+      }
       return BehaviorNode(
         Behavior.dynamic,
         isBoolean: hasBoolBranch && !hasNonBoolLiteral,
         isString: !hasBoolBranch && hasStringBranch && !hasNonStringLiteral,
+        element: mergedElement,
+        shape: mergedShape,
+        catchall: mergedCatchall,
+        patterns: mergedPatterns,
       );
     }
 
@@ -1060,6 +1181,7 @@ class GenericBinder {
       shape: node.shape?.map((key, child) => MapEntry(key, inherit(child))),
       element: node.element == null ? null : inherit(node.element!),
       isBoolean: node.isBoolean,
+      isString: node.isString,
       urlContext: context,
       declaresUrlContext: true,
       catchall: node.type == Behavior.object
@@ -1071,30 +1193,60 @@ class GenericBinder {
     );
   }
 
-  /// Applies the URL properties listed for the component outside its
-  /// schema: the built-in list for the basic catalogs' components (in their
-  /// own catalogs and in any catalog reusing them), where the schema says
-  /// nothing, and then the host's [UrlSecurityPolicy.urlProperties], which
-  /// wins over the schema. Top-level properties resolved as values, lists or
-  /// objects can be marked; a mark on a list or object covers the values
-  /// inside.
+  /// Merges the URL-carrying parts of two [BehaviorNode]s from different
+  /// union branches, choosing the stricter [UrlContext] where both declare
+  /// one.
+  static BehaviorNode _mergeUrlBehaviors(BehaviorNode a, BehaviorNode b) {
+    final Map<String, BehaviorNode>? shape;
+    if (a.shape == null && b.shape == null) {
+      shape = null;
+    } else {
+      shape = <String, BehaviorNode>{...?a.shape};
+      for (final MapEntry<String, BehaviorNode> entry
+          in (b.shape ?? const {}).entries) {
+        final BehaviorNode? existing = shape[entry.key];
+        shape[entry.key] = existing == null
+            ? entry.value
+            : _mergeUrlBehaviors(existing, entry.value);
+      }
+    }
+    return BehaviorNode(
+      a.type,
+      shape: shape,
+      element: a.element == null
+          ? b.element
+          : b.element == null
+          ? a.element
+          : _mergeUrlBehaviors(a.element!, b.element!),
+      isBoolean: a.isBoolean,
+      isString: a.isString,
+      urlContext: stricterUrlContext(a.urlContext, b.urlContext),
+      declaresUrlContext: a.declaresUrlContext || b.declaresUrlContext,
+      catchall: a.catchall == null
+          ? b.catchall
+          : b.catchall == null
+          ? a.catchall
+          : _mergeUrlBehaviors(a.catchall!, b.catchall!),
+      patterns: (a.patterns == null && b.patterns == null)
+          ? null
+          : [...?a.patterns, ...?b.patterns],
+    );
+  }
+
+  /// Applies the host's [UrlSecurityPolicy.urlProperties] overrides for the
+  /// component, which win over the catalog schema. Top-level properties
+  /// resolved as values, lists or objects can be marked; a mark on a list or
+  /// object covers the values inside.
   BehaviorNode _withUrlPropertyOverrides(BehaviorNode root, String catalogId) {
     final Map<String, BehaviorNode>? shape = root.shape;
     if (root.type != Behavior.object || shape == null) return root;
     final String type = context.componentModel.type;
-    final Map<String, UrlContext>? builtIn = basicCatalogIds.contains(catalogId)
-        ? basicCatalogUrlProperties[type]
-        : basicComponentUrlsOf(
-            context.surface
-                .resolveCatalog(context.componentModel.catalog)
-                .components[type],
-          );
     final Map<String, UrlContext?>? host =
         context.surface.urlSecurityPolicy.urlProperties?[catalogId]?[type];
-    if (builtIn == null && host == null) return root;
+    if (host == null) return root;
 
     final next = Map<String, BehaviorNode>.of(shape);
-    void apply(String property, UrlContext? urlContext, bool overrideSchema) {
+    host.forEach((property, urlContext) {
       final BehaviorNode node = root.childBehavior(property);
       if (!const {
         Behavior.dynamic,
@@ -1104,15 +1256,7 @@ class GenericBinder {
       }.contains(node.type)) {
         return;
       }
-      if (!overrideSchema && node.declaresUrlContext) return;
       next[property] = _withUrlContext(node, urlContext);
-    }
-
-    builtIn?.forEach((property, urlContext) {
-      apply(property, urlContext, false);
-    });
-    host?.forEach((property, urlContext) {
-      apply(property, urlContext, true);
     });
     return root.copyWith(shape: next);
   }

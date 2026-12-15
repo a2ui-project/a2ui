@@ -98,6 +98,9 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
   final List<String> allowedMediaDataTypes;
 
   @override
+  Set<UrlContext> get allowRelative => _allowRelative;
+
+  @override
   final UrlPropertyMap? urlProperties;
 
   final Map<UrlContext, _HostMatcher> _matchers;
@@ -111,6 +114,7 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
       url,
       context,
       allowedMediaDataTypes: allowedMediaDataTypes,
+      allowRelative: _allowRelative,
     );
     if (kind == null) return null;
     final _HostMatcher matcher = _matchers[context]!;
@@ -133,6 +137,7 @@ class AllowlistUrlSecurityPolicy extends UrlSecurityPolicy {
       rewrite(url, context, info),
       context,
       allowedMediaDataTypes: allowedMediaDataTypes,
+      allowRelative: _allowRelative,
     );
   }
 }

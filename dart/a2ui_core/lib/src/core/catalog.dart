@@ -970,9 +970,11 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     byName[name] = item;
   }
 
-  /// Keywords whose schema applies to keys a document doesn't name and whose
-  /// values the binder does not resolve.
-  static const Set<String> _mapValueKeywords = {'unevaluatedProperties'};
+  /// Keywords whose schema applies to values the binder does not resolve.
+  static const Set<String> _mapValueKeywords = {
+    'unevaluatedProperties',
+    'prefixItems',
+  };
 
   /// Throws [A2uiCatalogError] when a component or definition of [json]
   /// marks a URL with an `x-a2ui-url-context` value other than `media`,
@@ -1239,9 +1241,6 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
         writesFunctionUnion: functionUnion,
       ),
     );
-    if (basicCatalogIds.contains(catalog.id)) {
-      markBasicComponentUrls(components);
-    }
     // Flattening each component checks its definition now, rather than when
     // a renderer or validator first needs it.
     components.forEach(catalog._flatOf);

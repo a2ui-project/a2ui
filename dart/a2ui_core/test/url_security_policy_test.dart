@@ -869,7 +869,7 @@ void main() {
             'p': {'@path': '/list'},
           }),
         );
-        expect(unwrap(_props(surface, 'g')['p']), [null, good, 3]);
+        expect(unwrap(_props(surface, 'g')['p']), [good, 3]);
         await _flush();
         expect(warnings.single.details, containsPair('propertyName', 'p[]'));
       });
@@ -967,6 +967,9 @@ void main() {
       final errors = <A2uiRendererError>[];
       final processor = MessageProcessor<ComponentApi>(
         catalogs: [BasicCatalog.v1_0(openUrl: opened.add)],
+        urlSecurityPolicy: const PermissiveUrlSecurityPolicy(
+          allowRelative: {UrlContext.navigation},
+        ),
         onError: errors.add,
       );
       addTearDown(processor.dispose);

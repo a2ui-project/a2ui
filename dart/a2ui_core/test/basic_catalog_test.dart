@@ -1061,17 +1061,48 @@ void main() {
       expect(opened, isEmpty);
     });
 
-    test('passes a relative URL as the policy returned it', () {
+    test('blocks a relative URL by default unless allowRelative opts in', () {
       final opened = <Uri>[];
       final _RendererCatalog catalog = BasicCatalog.v1_0(openUrl: opened.add);
-      _call(catalog, 'openUrl', {'url': '/help'});
+      expect(
+        () => _call(catalog, 'openUrl', {'url': '/help'}),
+        throwsA(
+          isA<A2uiUrlBlockedError>().having(
+            (e) => e.code,
+            'code',
+            'URL_BLOCKED',
+          ),
+        ),
+      );
+      expect(opened, isEmpty);
+
+      const policy = PermissiveUrlSecurityPolicy(
+        allowRelative: {UrlContext.navigation},
+      );
+      final DataContext ctx = DataContext(
+        DataModel(),
+        catalog.invoke,
+        '/',
+        urlSanitizer: (url, context, {info}) =>
+            applyUrlSecurityPolicy(policy, url, context, info: info),
+      ).withUserActivation();
+      _call(catalog, 'openUrl', {'url': '/help'}, context: ctx);
       expect(opened, [Uri.parse('/help')]);
     });
 
-    test('ignores an empty URL', () {
+    test('rejects an empty URL with URL_BLOCKED', () {
       final opened = <Uri>[];
       final _RendererCatalog catalog = BasicCatalog.v1_0(openUrl: opened.add);
-      expect(_call(catalog, 'openUrl', {'url': ''}), isNull);
+      expect(
+        () => _call(catalog, 'openUrl', {'url': ''}),
+        throwsA(
+          isA<A2uiUrlBlockedError>().having(
+            (e) => e.code,
+            'code',
+            'URL_BLOCKED',
+          ),
+        ),
+      );
       expect(opened, isEmpty);
     });
 

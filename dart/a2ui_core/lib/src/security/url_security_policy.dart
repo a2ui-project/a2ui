@@ -164,6 +164,12 @@ abstract class UrlSecurityPolicy {
   /// matched case-insensitively without parameters. Empty by default.
   List<String> get allowedMediaDataTypes => const <String>[];
 
+  /// Contexts that opt into relative URLs. Under the default baseline,
+  /// `media` allows relative URLs, `navigation` requires opt-in via
+  /// `allowRelative`, and `embed` never allows relative URLs. Empty by
+  /// default.
+  Set<UrlContext> get allowRelative => const <UrlContext>{};
+
   /// URL properties of catalogs the host can't annotate. An entry here wins
   /// over a catalog's own `x-a2ui-url-context` annotation. Null by default.
   UrlPropertyMap? get urlProperties => null;
@@ -183,15 +189,20 @@ abstract class UrlSecurityPolicy {
 /// ```
 class PermissiveUrlSecurityPolicy extends UrlSecurityPolicy {
   /// Creates a permissive policy, optionally allowing extra `data:` media
-  /// types as `media` and listing URL properties of catalogs the host can't
-  /// edit.
+  /// types as `media`, opting into relative URLs for specific contexts
+  /// (such as `navigation`), and listing URL properties of catalogs the host
+  /// can't edit.
   const PermissiveUrlSecurityPolicy({
     this.allowedMediaDataTypes = const <String>[],
+    this.allowRelative = const <UrlContext>{},
     this.urlProperties,
   });
 
   @override
   final List<String> allowedMediaDataTypes;
+
+  @override
+  final Set<UrlContext> allowRelative;
 
   @override
   final UrlPropertyMap? urlProperties;
@@ -202,6 +213,7 @@ class PermissiveUrlSecurityPolicy extends UrlSecurityPolicy {
         url,
         context,
         allowedMediaDataTypes: allowedMediaDataTypes,
+        allowRelative: allowRelative,
       );
 }
 
@@ -216,33 +228,68 @@ const UrlSecurityPolicy defaultUrlSecurityPolicy =
 /// Package-internal.
 enum BaselineUrlKind { http, relative, data, mailto, tel }
 
-/// Whether [url] has a control character, space, DEL, or backslash. URL
-/// parsers strip or ignore some of them and browsers treat backslashes as
-/// path separators, either of which can hide a different host from a check.
+/// Whether [url] has a C0/C1 control character, ASCII or Unicode
+/// `White_Space` character, Unicode format character (`Cf`, including
+/// `U+FEFF`), DEL, or backslash. URL parsers strip or ignore some of them
+/// and browsers treat backslashes as path separators, either of which can
+/// hide a different host from a check.
 ///
 /// A loop over the code units rather than a regular expression, which is
 /// several times slower on a `data:` URL megabytes long.
 bool _hasUnsafeCharacter(String url) {
   for (var i = 0; i < url.length; i++) {
     final int unit = url.codeUnitAt(i);
-    if (unit <= 0x20 || unit == 0x7f || unit == 0x5c) return true;
-    // Unicode White_Space code points, plus U+FEFF.
-    if (unit >= 0x85 &&
-        (unit == 0x85 ||
-            unit == 0xa0 ||
-            unit == 0x1680 ||
-            (unit >= 0x2000 && unit <= 0x200a) ||
-            unit == 0x2028 ||
-            unit == 0x2029 ||
-            unit == 0x202f ||
-            unit == 0x205f ||
-            unit == 0x3000 ||
-            unit == 0xfeff)) {
-      return true;
+    if (unit < 0x80) {
+      if (unit <= 0x20 || unit == 0x7f || unit == 0x5c) return true;
+      continue;
+    }
+    // C1 control characters (U+0080..U+009F, including U+0085 NEL).
+    if (unit <= 0x9f) return true;
+    if (_isUnsafeBmpUnit(unit)) return true;
+    if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < url.length) {
+      final int low = url.codeUnitAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        final int rune = 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00);
+        if (_isUnsafeSupplementaryRune(rune)) return true;
+        i++;
+      }
     }
   }
   return false;
 }
+
+/// Whether BMP code unit [unit] (>= 0xA0) is Unicode `White_Space` or `Cf`
+/// (Format, including U+FEFF BOM).
+bool _isUnsafeBmpUnit(int unit) =>
+    unit == 0x00a0 ||
+    unit == 0x00ad ||
+    (unit >= 0x0600 && unit <= 0x0605) ||
+    unit == 0x061c ||
+    unit == 0x06dd ||
+    unit == 0x070f ||
+    unit == 0x0890 ||
+    unit == 0x0891 ||
+    unit == 0x08e2 ||
+    unit == 0x1680 ||
+    unit == 0x180e ||
+    (unit >= 0x2000 && unit <= 0x200f) ||
+    (unit >= 0x2028 && unit <= 0x202f) ||
+    unit == 0x205f ||
+    (unit >= 0x2060 && unit <= 0x2064) ||
+    (unit >= 0x2066 && unit <= 0x206f) ||
+    unit == 0x3000 ||
+    unit == 0xfeff ||
+    (unit >= 0xfff9 && unit <= 0xfffb);
+
+/// Whether supplementary code point [rune] is Unicode `Cf` (Format).
+bool _isUnsafeSupplementaryRune(int rune) =>
+    rune == 0x110bd ||
+    rune == 0x110cd ||
+    (rune >= 0x13430 && rune <= 0x1343f) ||
+    (rune >= 0x1bca0 && rune <= 0x1bca3) ||
+    (rune >= 0x1d173 && rune <= 0x1d17a) ||
+    rune == 0xe0001 ||
+    (rune >= 0xe0020 && rune <= 0xe007f);
 
 final RegExp _scheme = RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*):');
 // `https://` followed by a host, not by another slash (which a WHATWG URL
@@ -292,8 +339,9 @@ bool _isAllowedDataMediaUrl(String url, List<String> allowedMediaDataTypes) {
 ///    via [allowedMediaDataTypes]), or another type listed in
 ///    [allowedMediaDataTypes].
 /// 4. `mailto:` and `tel:` are allowed only as `navigation`.
-/// 5. Relative URLs are allowed as `media` and `navigation`, not as
-///    `embed`.
+/// 5. Relative URLs are allowed as `media`, allowed as `navigation` only
+///    when [allowRelative] includes [UrlContext.navigation], and never
+///    allowed as `embed`.
 /// 6. Every other scheme (`javascript:`, `file:`, `blob:`, and so on) is
 ///    rejected.
 ///
@@ -302,6 +350,7 @@ BaselineUrlKind? classifyBaselineUrl(
   Object? url,
   UrlContext context, {
   List<String> allowedMediaDataTypes = const <String>[],
+  Set<UrlContext> allowRelative = const <UrlContext>{},
 }) {
   if (url is! String || url.isEmpty || _hasUnsafeCharacter(url)) {
     return null;
@@ -309,7 +358,12 @@ BaselineUrlKind? classifyBaselineUrl(
   final String? scheme = _scheme.firstMatch(url)?.group(1)?.toLowerCase();
   if (scheme == null) {
     if (url.startsWith('//')) return null;
-    return context == UrlContext.embed ? null : BaselineUrlKind.relative;
+    if (context == UrlContext.media) return BaselineUrlKind.relative;
+    if (context == UrlContext.navigation &&
+        allowRelative.contains(UrlContext.navigation)) {
+      return BaselineUrlKind.relative;
+    }
+    return null;
   }
   switch (scheme) {
     case 'http':
@@ -376,11 +430,13 @@ String? checkUrlBaseline(
   Object? url,
   UrlContext context, {
   List<String> allowedMediaDataTypes = const <String>[],
+  Set<UrlContext> allowRelative = const <UrlContext>{},
 }) =>
     classifyBaselineUrl(
           url,
           context,
           allowedMediaDataTypes: allowedMediaDataTypes,
+          allowRelative: allowRelative,
         ) ==
         null
     ? null
@@ -429,7 +485,13 @@ String? applyUrlSecurityPolicy(
   UrlCheckInfo? info,
 }) {
   final List<String> allowedTypes = policy.allowedMediaDataTypes;
-  if (checkUrlBaseline(url, context, allowedMediaDataTypes: allowedTypes) ==
+  final Set<UrlContext> allowRelative = policy.allowRelative;
+  if (checkUrlBaseline(
+        url,
+        context,
+        allowedMediaDataTypes: allowedTypes,
+        allowRelative: allowRelative,
+      ) ==
       null) {
     return null;
   }
@@ -445,7 +507,12 @@ String? applyUrlSecurityPolicy(
   if (result == null) return null;
   return result == url
       ? result
-      : checkUrlBaseline(result, context, allowedMediaDataTypes: allowedTypes);
+      : checkUrlBaseline(
+          result,
+          context,
+          allowedMediaDataTypes: allowedTypes,
+          allowRelative: allowRelative,
+        );
 }
 
 bool _hasEmptyHostLabel(String host) {

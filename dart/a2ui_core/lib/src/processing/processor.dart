@@ -1281,10 +1281,10 @@ class MessageProcessor<T extends ComponentApi> {
     }
   }
 
-  /// Passes the basic catalog theme's `iconUrl` through [urlSecurityPolicy]
-  /// as `media`. A blocked URL is removed from the theme and returned for
-  /// reporting, and a rewritten one (for example, through a media proxy)
-  /// replaces the original.
+  /// Passes a catalog theme's `iconUrl` (when marked with `x-a2ui-url-context`
+  /// in the catalog's theme schema) through [urlSecurityPolicy]. A blocked URL
+  /// is removed from the theme and returned for reporting, and a rewritten one
+  /// (for example, through a media proxy) replaces the original.
   (Map<String, dynamic>, String?) _sanitizeThemeIconUrl(
     Map<String, dynamic> theme,
     Catalog<T, FunctionImplementation>? catalog,
@@ -1292,17 +1292,16 @@ class MessageProcessor<T extends ComponentApi> {
   ) {
     final Object? iconUrl = theme['iconUrl'];
     final Object? themeProps = catalog?.themeSchema?.value['properties'];
-    final bool hasThemeIconUrl =
-        catalog != null &&
-        (basicCatalogIds.contains(catalog.id) ||
-            (themeProps is Map && themeProps.containsKey('iconUrl')));
-    if (!hasThemeIconUrl || iconUrl is! String) {
+    final UrlContext? iconUrlContext = themeProps is Map
+        ? urlAnnotationOf(themeProps['iconUrl']).context
+        : null;
+    if (catalog == null || iconUrlContext == null || iconUrl is! String) {
       return (theme, null);
     }
     final String? allowed = applyUrlSecurityPolicy(
       urlSecurityPolicy,
       iconUrl,
-      UrlContext.media,
+      iconUrlContext,
       info: UrlCheckInfo(
         surfaceId: operation.surfaceId,
         catalogId: catalog.id,

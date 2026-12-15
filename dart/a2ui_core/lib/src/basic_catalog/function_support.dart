@@ -322,7 +322,8 @@ Future<void>? openUrl(
   );
   if (allowed == null) {
     throw A2uiUrlBlockedError(
-      'The URL security policy blocked the URL passed to openUrl.',
+      'The URL security policy blocked the URL passed to openUrl: '
+      '${redactUrl(url)}.',
       expression: 'openUrl',
     );
   }
@@ -342,15 +343,14 @@ Future<void>? openUrl(
       expression: 'openUrl',
     );
   }
-  final OpenUrlCallback? handler = onOpen;
-  if (handler == null) {
+  if (onOpen == null) {
     throw A2uiExpressionError(
       'openUrl has no handler; pass an OpenUrlCallback when building the '
       'basic catalog.',
       expression: 'openUrl',
     );
   }
-  final FutureOr<void> result = handler(uri);
+  final FutureOr<void> result = onOpen(uri);
   return result is Future<void> ? result : null;
 }
 
