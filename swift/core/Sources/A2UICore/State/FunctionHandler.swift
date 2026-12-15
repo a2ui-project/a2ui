@@ -58,6 +58,39 @@ public protocol FunctionHandler: AnyObject, Sendable {
   /// - Returns: The agent's result, or `nil` while the call awaits it or after it failed. A
   ///   function call that takes the value as an argument then doesn't run.
   func agentFunctionValue(for call: AgentFunctionCall) -> JSONValue?
+
+  /// The URL security policy of the surface this handler belongs to.
+  ///
+  /// A ``DataContext`` keeps it when it is created, so the policy still applies after the handler,
+  /// which the context holds weakly, is gone. The default is ``PermissiveURLSecurityPolicy``,
+  /// which runs the built-in ``URLBaseline`` checks only (kept as the default for source
+  /// compatibility with existing test mocks and custom handlers).
+  ///
+  /// > Important: Any wrapper or delegating ``FunctionHandler`` MUST explicitly forward
+  /// > `urlSecurityPolicy` and both `sanitizeURL` overloads to its underlying handler; relying on
+  /// > the default implementation would silently fall back to ``PermissiveURLSecurityPolicy``.
+  var urlSecurityPolicy: any URLSecurityPolicy { get }
+
+  /// Checks a URL against the URL security policy of the surface this handler belongs to.
+  ///
+  /// ``DataContext/sanitizeURL(_:context:info:)`` calls this. The default implementation applies
+  /// ``urlSecurityPolicy`` without reporting blocked URLs.
+  ///
+  /// - Parameters:
+  ///   - url: The URL to check.
+  ///   - context: How the URL is used.
+  ///   - info: Where the URL comes from, when known.
+  /// - Returns: The URL to use, possibly rewritten, or `nil` when it is blocked.
+  func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String?
+
+  /// Checks a URL like ``sanitizeURL(_:context:info:)``, reporting blocked URLs only when
+  /// `reportsBlockedURL` is `true`.
+  func sanitizeURL(
+    _ url: String,
+    context: URLContext,
+    info: URLCheckInfo?,
+    reportsBlockedURL: Bool
+  ) -> String?
 }
 
 extension FunctionHandler {
@@ -75,5 +108,25 @@ extension FunctionHandler {
 
   public func agentFunctionValue(for call: AgentFunctionCall) -> JSONValue? {
     nil
+  }
+
+  public var urlSecurityPolicy: any URLSecurityPolicy {
+    PermissiveURLSecurityPolicy()
+  }
+
+  public func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String? {
+    URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
+  }
+
+  public func sanitizeURL(
+    _ url: String,
+    context: URLContext,
+    info: URLCheckInfo?,
+    reportsBlockedURL: Bool
+  ) -> String? {
+    if reportsBlockedURL {
+      return sanitizeURL(url, context: context, info: info)
+    }
+    return URLPolicyEvaluator.apply(urlSecurityPolicy, to: url, context: context, info: info)
   }
 }

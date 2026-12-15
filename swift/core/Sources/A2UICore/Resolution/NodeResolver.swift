@@ -36,10 +36,25 @@ public final class NodeResolver: Sendable {
   public weak var actionHandler: (any ActionHandling)?
   public let protocolVersion: A2UIProtocolVersion?
 
+  /// The policy that every URL resolved or checked on this resolver goes through.
+  ///
+  /// Properties a catalog marks with `x-a2ui-url-context` (see ``URLSchema``) and the properties
+  /// listed in ``URLSecurityPolicy/urlProperties`` resolve to the URL the policy returns, or to
+  /// `null` when it blocks the URL.
+  public let urlSecurityPolicy: any URLSecurityPolicy
+
   private struct CachedComponentSchema {
     let propertiesSchema: [String: JSONValue]
     let classifiedTypes: [String: PropertyType]
     let hasMultipleChildBearingProperties: Bool
+    /// Local `$defs` declared on the component schema, for resolving `#/$defs/` references.
+    let defs: OrderedDictionary<String, JSONValue>?
+    /// The URL annotation of each top-level property (see
+    /// ``urlAnnotations(for:componentType:catalogID:defs:)``), worked out once per component type
+    /// instead of on every resolution.
+    let urlAnnotations: [String: URLContextAnnotation]
+    /// Properties whose annotation came from the host's ``URLSecurityPolicy/urlProperties``.
+    let hostURLOverrides: Set<String>
   }
 
   private struct ComponentIdentity: Equatable {
@@ -203,6 +218,36 @@ public final class NodeResolver: Sendable {
   private var dirtyAgentCalls: Set<AgentFunctionCall> = []
   private var isDisposed = false
   private let agentCallSettledSubject = PassthroughSubject<Void, Never>()
+  private let urlBlockedSubject = PassthroughSubject<URLBlockedWarning, Never>()
+  /// Where the URLs of the node being resolved come from: the surface, catalog, component type
+  /// and component identifier. The resolver adds the property name.
+  private var currentURLCheckInfo: URLCheckInfo?
+  /// The blocked URLs already reported, so each is reported once, oldest first.
+  private var reportedBlockedURLs: Set<BlockedURLKey> = []
+  private var reportedBlockedURLOrder: [BlockedURLKey] = []
+  /// The most blocked URLs remembered as reported. Past it, the oldest is forgotten.
+  private static let maxReportedBlockedURLs = 256
+  /// How many leading characters of a blocked URL its dedupe key keeps.
+  private static let maxBlockedURLKeyPrefix = 2048
+
+  /// Identifies a blocked URL by where it appears, to report it once.
+  ///
+  /// It keeps the URL's length and only its first ``maxBlockedURLKeyPrefix`` characters, so
+  /// remembering large `data:` or query URLs doesn't hold their full text.
+  private struct BlockedURLKey: Hashable {
+    let urlPrefix: String
+    let urlLength: Int
+    let context: URLContext
+    let componentID: String?
+    let propertyName: String?
+    let functionName: String?
+  }
+
+  /// Publishes a ``URLBlockedWarning`` the first time the URL security policy blocks a URL in a
+  /// given place on this resolver: a component property or a function.
+  public var urlBlockedPublisher: AnyPublisher<URLBlockedWarning, Never> {
+    urlBlockedSubject.eraseToAnyPublisher()
+  }
 
   /// Publishes when a call that a resolved node makes settles, so that the tree should be
   /// resolved again to pick up the result or the failure. ``SurfaceViewModel`` rebuilds its tree.
@@ -253,9 +298,11 @@ public final class NodeResolver: Sendable {
     componentsModel: SurfaceComponentsModel? = nil,
     dataModel: DataModel? = nil,
     actionHandler: (any ActionHandling)? = nil,
-    protocolVersion: A2UIProtocolVersion? = nil
+    protocolVersion: A2UIProtocolVersion? = nil,
+    urlSecurityPolicy: (any URLSecurityPolicy)? = nil
   ) {
     self.surfaceID = surfaceID
+    self.urlSecurityPolicy = urlSecurityPolicy ?? PermissiveURLSecurityPolicy()
     let compatibleCatalogs = catalogs.filterCompatible(with: protocolVersion)
     self.catalogs = compatibleCatalogs
     self.defaultCatalogID = compatibleCatalogs.resolveDefaultCatalogID(
@@ -300,7 +347,8 @@ public final class NodeResolver: Sendable {
       componentsModel: surface.componentsModel,
       dataModel: surface.dataModel,
       actionHandler: actionHandler ?? surface.actionHandler,
-      protocolVersion: protocolVersion ?? surface.nodeResolver.protocolVersion
+      protocolVersion: protocolVersion ?? surface.nodeResolver.protocolVersion,
+      urlSecurityPolicy: surface.urlSecurityPolicy
     )
   }
 
@@ -311,7 +359,8 @@ public final class NodeResolver: Sendable {
     componentsModel: SurfaceComponentsModel? = nil,
     dataModel: DataModel? = nil,
     actionHandler: (any ActionHandling)? = nil,
-    protocolVersion: A2UIProtocolVersion? = nil
+    protocolVersion: A2UIProtocolVersion? = nil,
+    urlSecurityPolicy: (any URLSecurityPolicy)? = nil
   ) {
     let anyCatalogs = catalogs.map { $0.eraseToAnyCatalog() }
     let dict = Dictionary(anyCatalogs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -322,7 +371,8 @@ public final class NodeResolver: Sendable {
       componentsModel: componentsModel,
       dataModel: dataModel,
       actionHandler: actionHandler,
-      protocolVersion: protocolVersion
+      protocolVersion: protocolVersion,
+      urlSecurityPolicy: urlSecurityPolicy
     )
   }
 
@@ -1057,6 +1107,8 @@ public final class NodeResolver: Sendable {
     modelCancellables.removeAll()
     agentCallCancellable = nil
     resetResolutionState()
+    reportedBlockedURLs.removeAll()
+    reportedBlockedURLOrder.removeAll()
   }
 
   /// The schema of the accessibility mixin: `AccessibilityAttributes`.
@@ -1080,7 +1132,8 @@ public final class NodeResolver: Sendable {
       return cached
     }
     let schemaJSON = catalog?.components[type]?.schema.jsonValue ?? .object([:])
-    var propertiesSchema = extractPropertiesSchema(from: schemaJSON)
+    let defs = schemaJSON["$defs"]?.objectValue
+    var propertiesSchema = extractPropertiesSchema(from: schemaJSON, defs: defs)
     // The shared v1.0 `Checkable` definition declares only `@checks`. A v0.9 component, or a
     // v1.0 component sent with the legacy bare key, still carries its checks as `checks`, so a
     // checkable component that declares no `checks` of its own accepts that key as the mixin.
@@ -1109,13 +1162,49 @@ public final class NodeResolver: Sendable {
         if childBearingCount > 1 { break }
       }
     }
+    let (urlAnnotations, hostURLOverrides) = urlAnnotations(
+      for: propertiesSchema,
+      componentType: type,
+      catalogID: catalog?.id ?? catalogID,
+      defs: defs
+    )
     let entry = CachedComponentSchema(
       propertiesSchema: propertiesSchema,
       classifiedTypes: classifiedTypes,
-      hasMultipleChildBearingProperties: childBearingCount > 1
+      hasMultipleChildBearingProperties: childBearingCount > 1,
+      defs: defs,
+      urlAnnotations: urlAnnotations,
+      hostURLOverrides: hostURLOverrides
     )
     schemaCache[cacheKey] = entry
     return entry
+  }
+
+  private func urlAnnotations(
+    for propertiesSchema: [String: JSONValue],
+    componentType: String,
+    catalogID: String?,
+    defs: OrderedDictionary<String, JSONValue>?
+  ) -> (annotations: [String: URLContextAnnotation], hostOverrides: Set<String>) {
+    var propertyNames = Set(propertiesSchema.keys)
+    let hostProperties = catalogID.flatMap { urlSecurityPolicy.urlProperties?[$0]?[componentType] }
+    if let hostProperties {
+      propertyNames.formUnion(hostProperties.keys)
+    }
+    var annotations: [String: URLContextAnnotation] = [:]
+    var hostOverrides: Set<String> = []
+    for property in propertyNames {
+      if let hostAnnotation = hostProperties?[property] {
+        annotations[property] = hostAnnotation
+        hostOverrides.insert(property)
+      } else if let schemaAnnotation = URLSchema.effectiveAnnotation(
+        of: propertiesSchema[property] ?? .boolean(true),
+        defs: defs
+      ) {
+        annotations[property] = schemaAnnotation
+      }
+    }
+    return (annotations, hostOverrides)
   }
 
   private func propertyCanBearChildren(
@@ -1225,6 +1314,7 @@ public final class NodeResolver: Sendable {
     let previousAgentCalls = currentNodeAgentCalls
     let previousCyclicKeys = currentNodeCyclicKeys
     let previousCyclicTargetCycleKeys = currentNodeCyclicTargetCycleKeys
+    let previousURLCheckInfo = currentURLCheckInfo
     currentComponentKey = nodeKey
     currentNodeCycleKey = cycleKey
     currentNodeDepth = depth
@@ -1254,11 +1344,18 @@ public final class NodeResolver: Sendable {
       currentNodeAgentCalls = previousAgentCalls
       currentNodeCyclicKeys = previousCyclicKeys
       currentNodeCyclicTargetCycleKeys = previousCyclicTargetCycleKeys
+      currentURLCheckInfo = previousURLCheckInfo
     }
 
     let type = component.type
     let effectiveCatalogID = component.catalogID ?? defaultCatalogID
     let targetCatalog = getCatalog(id: effectiveCatalogID)
+    currentURLCheckInfo = URLCheckInfo(
+      surfaceID: surfaceID,
+      catalogID: targetCatalog?.id ?? effectiveCatalogID,
+      componentType: type,
+      componentID: definitionID
+    )
     let isRegisteredType = targetCatalog?.components[type] != nil
     let nodeState: NodeState = isRegisteredType ? .resolved : .unknownType
     if !isRegisteredType {
@@ -1356,6 +1453,7 @@ public final class NodeResolver: Sendable {
       existing.state == nodeState
         && existing.type == type
         && existing.catalogID == effectiveCatalogID
+        && existing.componentID == definitionID
     {
       existing.updateProperties(resolvedProperties, metadata: component.metadata)
       return existing
@@ -1363,6 +1461,7 @@ public final class NodeResolver: Sendable {
 
     let node = Node(
       id: instanceID,
+      componentID: definitionID,
       type: type,
       catalogID: effectiveCatalogID,
       state: nodeState,
@@ -1409,7 +1508,10 @@ public final class NodeResolver: Sendable {
       components: components,
       data: data,
       checks: checks,
-      recurseIntoChildren: recurseIntoChildren
+      recurseIntoChildren: recurseIntoChildren,
+      defs: cached.defs,
+      urlAnnotation: cached.urlAnnotations[key],
+      isHostURLOverride: cached.hostURLOverrides.contains(key)
     )
   }
 
@@ -1771,7 +1873,15 @@ public final class NodeResolver: Sendable {
     return .standard
   }
 
-  private func extractPropertiesSchema(from schemaJSON: JSONValue) -> [String: JSONValue] {
+  private static let maxSchemaTraversalDepth = 16
+
+  private func extractPropertiesSchema(
+    from schemaJSON: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>? = nil,
+    visitedRefs: Set<String> = [],
+    depth: Int = 0
+  ) -> [String: JSONValue] {
+    guard depth < Self.maxSchemaTraversalDepth else { return [:] }
     var result: [String: JSONValue] = [:]
     if let props = schemaJSON["properties"]?.objectValue {
       for (k, v) in props {
@@ -1779,16 +1889,94 @@ public final class NodeResolver: Sendable {
       }
     }
     if let ref = schemaJSON["$ref"]?.stringValue,
-      let def = lookupCommonDef(ref: ref)
+      !visitedRefs.contains(ref),
+      let def = URLSchema.localDef(for: ref, in: defs) ?? lookupCommonDef(ref: ref)
     {
-      result.merge(extractPropertiesSchema(from: def)) { _, new in new }
+      let nextVisited = visitedRefs.union([ref])
+      result.merge(
+        extractPropertiesSchema(from: def, defs: defs, visitedRefs: nextVisited, depth: depth + 1)
+      ) { old, new in
+        URLSchema.mergingAnnotation(of: old, into: new, defs: defs)
+      }
     }
     for keyword in ["allOf", "oneOf", "anyOf"] {
       for subSchema in schemaJSON[keyword]?.arrayValue ?? [] {
-        result.merge(extractPropertiesSchema(from: subSchema)) { _, new in new }
+        // A URL mark in one branch survives a branch that lists the property without one.
+        result.merge(
+          extractPropertiesSchema(
+            from: subSchema, defs: defs, visitedRefs: visitedRefs, depth: depth + 1)
+        ) { old, new in
+          URLSchema.mergingAnnotation(of: old, into: new, defs: defs)
+        }
       }
     }
     return result
+  }
+
+  private func extractItemsSchema(
+    from schemaJSON: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>? = nil,
+    visitedRefs: Set<String> = [],
+    depth: Int = 0
+  ) -> JSONValue? {
+    guard depth < Self.maxSchemaTraversalDepth else { return nil }
+    var found: JSONValue? = schemaJSON["items"]
+    if let ref = schemaJSON["$ref"]?.stringValue,
+      !visitedRefs.contains(ref),
+      let def = URLSchema.localDef(for: ref, in: defs) ?? lookupCommonDef(ref: ref),
+      let refItems = extractItemsSchema(
+        from: def, defs: defs, visitedRefs: visitedRefs.union([ref]), depth: depth + 1)
+    {
+      found =
+        found.map { URLSchema.mergingAnnotation(of: $0, into: refItems, defs: defs) }
+        ?? refItems
+    }
+    for keyword in ["allOf", "oneOf", "anyOf"] {
+      for subSchema in schemaJSON[keyword]?.arrayValue ?? [] {
+        if let branchItems = extractItemsSchema(
+          from: subSchema, defs: defs, visitedRefs: visitedRefs, depth: depth + 1)
+        {
+          found =
+            found.map { URLSchema.mergingAnnotation(of: $0, into: branchItems, defs: defs) }
+            ?? branchItems
+        }
+      }
+    }
+    return found
+  }
+
+  private func extractAdditionalPropertiesSchema(
+    from schemaJSON: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>? = nil,
+    visitedRefs: Set<String> = [],
+    depth: Int = 0
+  ) -> JSONValue? {
+    guard depth < Self.maxSchemaTraversalDepth else { return nil }
+    var found: JSONValue? =
+      schemaJSON["additionalProperties"]?.objectValue != nil
+      ? schemaJSON["additionalProperties"] : nil
+    if let ref = schemaJSON["$ref"]?.stringValue,
+      !visitedRefs.contains(ref),
+      let def = URLSchema.localDef(for: ref, in: defs) ?? lookupCommonDef(ref: ref),
+      let refAddl = extractAdditionalPropertiesSchema(
+        from: def, defs: defs, visitedRefs: visitedRefs.union([ref]), depth: depth + 1)
+    {
+      found =
+        found.map { URLSchema.mergingAnnotation(of: $0, into: refAddl, defs: defs) }
+        ?? refAddl
+    }
+    for keyword in ["allOf", "oneOf", "anyOf"] {
+      for subSchema in schemaJSON[keyword]?.arrayValue ?? [] {
+        if let branchAddl = extractAdditionalPropertiesSchema(
+          from: subSchema, defs: defs, visitedRefs: visitedRefs, depth: depth + 1)
+        {
+          found =
+            found.map { URLSchema.mergingAnnotation(of: $0, into: branchAddl, defs: defs) }
+            ?? branchAddl
+        }
+      }
+    }
+    return found
   }
 
   private func lookupCommonDef(ref: String) -> JSONValue? {
@@ -1812,28 +2000,32 @@ public final class NodeResolver: Sendable {
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck] = [],
-    recurseIntoChildren: Bool = true
+    recurseIntoChildren: Bool = true,
+    defs: OrderedDictionary<String, JSONValue>? = nil,
+    urlAnnotation: URLContextAnnotation? = nil,
+    isHostURLOverride: Bool = false
   ) -> (any Resolved)? {
     let previousPropertyPath = currentPropertyPath
     currentPropertyPath = propertyKey
     defer {
       currentPropertyPath = previousPropertyPath
     }
+    let resolved: (any Resolved)?
     switch type {
     case .dynamicBoolean:
-      return resolveDynamicBoolean(value, basePath: basePath, index: index, data: data)
+      resolved = resolveDynamicBoolean(value, basePath: basePath, index: index, data: data)
     case .dynamicString:
-      return resolveDynamicString(value, basePath: basePath, index: index, data: data)
+      resolved = resolveDynamicString(value, basePath: basePath, index: index, data: data)
     case .dynamicNumber:
-      return resolveDynamicNumber(value, basePath: basePath, index: index, data: data)
+      resolved = resolveDynamicNumber(value, basePath: basePath, index: index, data: data)
     case .dynamicValue:
-      return resolveDynamicValueBinding(value, basePath: basePath, index: index, data: data)
+      resolved = resolveDynamicValueBinding(value, basePath: basePath, index: index, data: data)
     case .dynamicStringList:
-      return resolveDynamicStringList(value, basePath: basePath, index: index, data: data)
+      resolved = resolveDynamicStringList(value, basePath: basePath, index: index, data: data)
     case .checks:
-      return resolveChecks(value, basePath: basePath, index: index, data: data)
+      resolved = resolveChecks(value, basePath: basePath, index: index, data: data)
     case .action:
-      return resolveAction(
+      resolved = resolveAction(
         value,
         checks: checks,
         basePath: basePath,
@@ -1842,7 +2034,7 @@ public final class NodeResolver: Sendable {
         data: data
       )
     case .childList:
-      return resolveChildList(
+      resolved = resolveChildList(
         value,
         basePath: basePath,
         index: index,
@@ -1854,7 +2046,7 @@ public final class NodeResolver: Sendable {
         recurseIntoChildren: recurseIntoChildren
       )
     case .componentID:
-      return resolveComponentIDProperty(
+      resolved = resolveComponentIDProperty(
         value: value,
         slotLocation: slotLocation,
         basePath: basePath,
@@ -1865,11 +2057,11 @@ public final class NodeResolver: Sendable {
         recurseIntoChildren: recurseIntoChildren
       )
     case .number:
-      return value.doubleValue
+      resolved = value.doubleValue
     case .integer:
-      return value.intValue
+      resolved = value.intValue
     case .standard:
-      return resolveStandardProperty(
+      resolved = resolveStandardProperty(
         value: value,
         schema: schema,
         basePath: basePath,
@@ -1881,9 +2073,23 @@ public final class NodeResolver: Sendable {
         components: components,
         data: data,
         checks: checks,
-        recurseIntoChildren: recurseIntoChildren
+        recurseIntoChildren: recurseIntoChildren,
+        defs: defs,
+        urlAnnotation: urlAnnotation,
+        isHostURLOverride: isHostURLOverride
       )
     }
+    if isHostURLOverride, urlAnnotation == .notURL {
+      return resolved
+    }
+    if resolved is ResolvedArray {
+      // `resolveStandardArrayProperty` already merged any outer annotation with `items`.
+      return resolved
+    }
+    if let urlContext = urlAnnotation?.urlContext {
+      return filterURL(resolved, context: urlContext, propertyPath: propertyKey)
+    }
+    return filterNestedURLs(in: resolved, schema: schema, defs: defs, propertyPath: propertyKey)
   }
 
   private func resolveComponentIDProperty(
@@ -1924,7 +2130,10 @@ public final class NodeResolver: Sendable {
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck],
-    recurseIntoChildren: Bool = true
+    recurseIntoChildren: Bool = true,
+    defs: OrderedDictionary<String, JSONValue>? = nil,
+    urlAnnotation: URLContextAnnotation? = nil,
+    isHostURLOverride: Bool = false
   ) -> (any Resolved)? {
     if let array = value.arrayValue {
       return resolveStandardArrayProperty(
@@ -1940,15 +2149,20 @@ public final class NodeResolver: Sendable {
         components: components,
         data: data,
         checks: checks,
-        recurseIntoChildren: recurseIntoChildren
+        recurseIntoChildren: recurseIntoChildren,
+        defs: defs,
+        outerURLAnnotation: urlAnnotation,
+        isHostURLOverride: isHostURLOverride
       )
     }
     if let object = value.objectValue {
-      let objectProperties = extractPropertiesSchema(from: schema)
-      if !objectProperties.isEmpty {
+      let objectProperties = extractPropertiesSchema(from: schema, defs: defs)
+      let additionalPropsSchema = extractAdditionalPropertiesSchema(from: schema, defs: defs)
+      if !objectProperties.isEmpty || additionalPropsSchema != nil {
         return resolveStandardObjectProperty(
           object: object,
           objectProperties: objectProperties,
+          additionalPropertiesSchema: additionalPropsSchema,
           basePath: basePath,
           index: index,
           instanceSuffix: instanceSuffix,
@@ -1958,7 +2172,8 @@ public final class NodeResolver: Sendable {
           components: components,
           data: data,
           checks: checks,
-          recurseIntoChildren: recurseIntoChildren
+          recurseIntoChildren: recurseIntoChildren,
+          defs: defs
         )
       }
     }
@@ -1978,13 +2193,28 @@ public final class NodeResolver: Sendable {
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck],
-    recurseIntoChildren: Bool = true
+    recurseIntoChildren: Bool = true,
+    defs: OrderedDictionary<String, JSONValue>? = nil,
+    outerURLAnnotation: URLContextAnnotation? = nil,
+    isHostURLOverride: Bool = false
   ) -> (any Resolved)? {
-    let itemsSchema = schema["items"] ?? .boolean(true)
+    let itemsSchema = extractItemsSchema(from: schema, defs: defs) ?? .boolean(true)
     let itemType = classifySchema(itemsSchema)
     if itemType == .checks {
       return resolveChecks(rawValue, basePath: basePath, index: index, data: data)
     }
+    let itemAnnotation: URLContextAnnotation?
+    if isHostURLOverride, outerURLAnnotation == .notURL {
+      itemAnnotation = .notURL
+    } else if isHostURLOverride, let outerURLAnnotation {
+      itemAnnotation = outerURLAnnotation
+    } else {
+      itemAnnotation = URLSchema.stricter(
+        outerURLAnnotation,
+        URLSchema.effectiveAnnotation(of: itemsSchema, defs: defs)
+      )
+    }
+    let itemHasURLContext = itemAnnotation?.urlContext != nil
     var resolvedArray: [any Resolved] = []
     resolvedArray.reserveCapacity(array.count)
     for (itemIndex, item) in array.enumerated() {
@@ -2002,8 +2232,15 @@ public final class NodeResolver: Sendable {
         components: components,
         data: data,
         checks: checks,
-        recurseIntoChildren: recurseIntoChildren
+        recurseIntoChildren: recurseIntoChildren,
+        defs: defs,
+        urlAnnotation: itemAnnotation,
+        isHostURLOverride: isHostURLOverride && outerURLAnnotation == .notURL
       ) {
+        // Blocked strings in a marked list are omitted rather than replaced with null.
+        if itemHasURLContext, item != .null, (resolved as? JSONValue) == .null {
+          continue
+        }
         resolvedArray.append(resolved)
       } else if item == .null {
         resolvedArray.append(item)
@@ -2015,6 +2252,7 @@ public final class NodeResolver: Sendable {
   private func resolveStandardObjectProperty(
     object: OrderedDictionary<String, JSONValue>,
     objectProperties: [String: JSONValue],
+    additionalPropertiesSchema: JSONValue? = nil,
     basePath: String?,
     index: Int?,
     instanceSuffix: String?,
@@ -2024,12 +2262,13 @@ public final class NodeResolver: Sendable {
     components: [String: ComponentModel],
     data: JSONValue,
     checks: [ResolvedCheck],
-    recurseIntoChildren: Bool = true
+    recurseIntoChildren: Bool = true,
+    defs: OrderedDictionary<String, JSONValue>? = nil
   ) -> ResolvedDictionary {
     var resolvedObject: [String: any Resolved] = [:]
     let bindingKey = atLeastV10 ? "@path" : "path"
     for (key, propertyValue) in object {
-      let nestedPropSchema = objectProperties[key] ?? .boolean(true)
+      let nestedPropSchema = objectProperties[key] ?? additionalPropertiesSchema ?? .boolean(true)
       let classified = classifySchema(nestedPropSchema)
       let nestedPropType: PropertyType =
         (classified == .standard && propertyValue.objectValue?[bindingKey] != nil)
@@ -2047,7 +2286,9 @@ public final class NodeResolver: Sendable {
         components: components,
         data: data,
         checks: checks,
-        recurseIntoChildren: recurseIntoChildren
+        recurseIntoChildren: recurseIntoChildren,
+        defs: defs,
+        urlAnnotation: URLSchema.effectiveAnnotation(of: nestedPropSchema, defs: defs)
       ) {
         resolvedObject[key] = resolvedValue
       }
@@ -3209,6 +3450,9 @@ extension NodeResolver: FunctionHandler {
       error = executionError.underlying
       code = "EXECUTION_ERROR"
     }
+    if error is URLBlockedError {
+      code = URLBlockedError.code
+    }
     if let functionError = error as? FunctionError, functionError.rpcCode == "CANCELLED" {
       return
     }
@@ -3335,5 +3579,341 @@ extension NodeResolver {
       }
     }
     actionHandler?.handle(error: error, from: surfaceID)
+  }
+}
+
+// MARK: - URL Security
+
+extension NodeResolver {
+  /// Checks a URL against ``urlSecurityPolicy``: the baseline, the policy, and the baseline again
+  /// on a rewritten URL.
+  ///
+  /// A blocked URL is published once on ``urlBlockedPublisher`` as a ``URLBlockedWarning``,
+  /// which carries a redacted form of the URL and never the full URL.
+  ///
+  /// - Parameters:
+  ///   - url: The URL to check.
+  ///   - context: How the URL is used.
+  ///   - info: Where the URL comes from. The surface identifier is filled in.
+  /// - Returns: The URL to use, possibly rewritten, or `nil` when it is blocked.
+  public func sanitizeURL(_ url: String, context: URLContext, info: URLCheckInfo?) -> String? {
+    sanitizeURL(url, context: context, info: info, reportsBlockedURL: true)
+  }
+
+  public func sanitizeURL(
+    _ url: String,
+    context: URLContext,
+    info: URLCheckInfo?,
+    reportsBlockedURL: Bool
+  ) -> String? {
+    var fullInfo = info ?? URLCheckInfo()
+    fullInfo.surfaceID = surfaceID
+    let result = URLPolicyEvaluator.apply(
+      urlSecurityPolicy, to: url, context: context, info: fullInfo)
+    if result == nil, reportsBlockedURL {
+      reportBlockedURL(url, context: context, info: fullInfo)
+    }
+    return result
+  }
+
+  /// Passes a resolved value of a URL property through ``sanitizeURL(_:context:info:)``.
+  ///
+  /// A string value becomes the URL the policy returns, while non-string values stay unchanged.
+  /// A blocked string becomes `JSONValue.null` (or is omitted from a string list), so the
+  /// component sees no URL and makes no request. The component doesn't check the result again,
+  /// which keeps a rewritten URL (such as a proxy URL) from being checked against the allowlist
+  /// a second time.
+  private func filterURL(
+    _ resolved: (any Resolved)?,
+    context: URLContext,
+    propertyPath: String
+  ) -> (any Resolved)? {
+    guard let resolved else { return nil }
+    let info = urlCheckInfo(forPath: propertyPath)
+    switch resolved {
+    case let binding as DataBinding<String>:
+      guard let value = binding.value else { return binding }
+      guard let allowed = sanitizeURL(value, context: context, info: info) else {
+        return JSONValue.null
+      }
+      guard allowed != value else { return binding }
+      return DataBinding<String>(identity: binding.identity, value: allowed) { binding.set($0) }
+    case let string as String:
+      return sanitizeURL(string, context: context, info: info) ?? JSONValue.null
+    case let binding as DataBinding<JSONValue>:
+      guard let value = binding.value, value != .null else { return binding }
+      let filtered = filterJSONValue(value, context: context, info: info)
+      if value.stringValue != nil, filtered == .null { return JSONValue.null }
+      guard filtered != value else { return binding }
+      return DataBinding<JSONValue>(identity: binding.identity, value: filtered) {
+        binding.set($0)
+      }
+    case let json as JSONValue:
+      return filterJSONValue(json, context: context, info: info)
+    case let array as ResolvedArray:
+      var filtered: [any Resolved] = []
+      for (index, element) in array.elements.enumerated() {
+        let checked = filterURL(element, context: context, propertyPath: "\(propertyPath)/\(index)")
+        if (element as? JSONValue) != .null, (checked as? JSONValue) == .null { continue }
+        if let checked { filtered.append(checked) }
+      }
+      return ResolvedArray(filtered)
+    case let binding as DataBinding<[String]>:
+      return filterStringListBinding(binding, context: context, info: info)
+    default:
+      return resolved
+    }
+  }
+
+  private func filterJSONValue(
+    _ json: JSONValue,
+    context: URLContext,
+    info: URLCheckInfo
+  ) -> JSONValue {
+    guard json != .null else { return json }
+    if let items = json.arrayValue {
+      return filterURLList(items, context: context, info: info)
+    }
+    guard let string = json.stringValue else { return json }
+    return sanitizeURL(string, context: context, info: info).map(JSONValue.string) ?? .null
+  }
+
+  private func filterStringListBinding(
+    _ binding: DataBinding<[String]>,
+    context: URLContext,
+    info: URLCheckInfo
+  ) -> DataBinding<[String]> {
+    guard let values = binding.value else { return binding }
+    var itemInfo = info
+    itemInfo.propertyName = (info.propertyName ?? "") + "[]"
+    let filtered = values.compactMap { sanitizeURL($0, context: context, info: itemInfo) }
+    guard filtered != values else { return binding }
+    return DataBinding<[String]>(identity: binding.identity, value: filtered) { binding.set($0) }
+  }
+
+  /// Walks a resolved dynamic value (such as a bound container object or array) against its
+  /// schema to filter any nested URL properties, array items, or `additionalProperties` values.
+  private func filterNestedURLs(
+    in resolved: (any Resolved)?,
+    schema: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>?,
+    propertyPath: String
+  ) -> (any Resolved)? {
+    guard let resolved else { return nil }
+    switch resolved {
+    case let binding as DataBinding<JSONValue>:
+      guard let value = binding.value, value != .null else { return binding }
+      let filtered = filterNestedJSON(value, schema: schema, defs: defs, propertyPath: propertyPath)
+      guard filtered != value else { return binding }
+      return DataBinding<JSONValue>(identity: binding.identity, value: filtered) {
+        binding.set($0)
+      }
+    case let json as JSONValue:
+      guard json != .null else { return json }
+      return filterNestedJSON(json, schema: schema, defs: defs, propertyPath: propertyPath)
+    case let binding as DataBinding<[String]>:
+      guard let itemsSchema = extractItemsSchema(from: schema, defs: defs),
+        let itemContext = URLSchema.effectiveAnnotation(of: itemsSchema, defs: defs)?.urlContext
+      else {
+        return binding
+      }
+      return filterStringListBinding(
+        binding, context: itemContext, info: urlCheckInfo(forPath: propertyPath))
+    default:
+      return resolved
+    }
+  }
+
+  private func filterNestedJSON(
+    _ json: JSONValue,
+    schema: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>?,
+    propertyPath: String,
+    outerContext: URLContext? = nil,
+    depth: Int = 0
+  ) -> JSONValue {
+    guard depth < Self.maxSchemaTraversalDepth else { return json }
+    let directContext = URLSchema.stricter(
+      outerContext.map(URLContextAnnotation.init),
+      URLSchema.effectiveAnnotation(of: schema, defs: defs)
+    )?.urlContext
+    switch json {
+    case .string(let str):
+      guard let directContext else { return json }
+      let info = urlCheckInfo(forPath: propertyPath)
+      return sanitizeURL(str, context: directContext, info: info).map(JSONValue.string) ?? .null
+    case .array(let items):
+      return filterNestedJSONArray(
+        items,
+        schema: schema,
+        defs: defs,
+        propertyPath: propertyPath,
+        directContext: directContext,
+        depth: depth
+      )
+    case .object(let obj):
+      let objectProps = extractPropertiesSchema(from: schema, defs: defs)
+      let addlProps = extractAdditionalPropertiesSchema(from: schema, defs: defs)
+      guard !objectProps.isEmpty || addlProps != nil else { return json }
+      var filtered = OrderedDictionary<String, JSONValue>(minimumCapacity: obj.count)
+      for (key, value) in obj {
+        if let childSchema = objectProps[key] ?? addlProps {
+          filtered[key] = filterNestedJSON(
+            value,
+            schema: childSchema,
+            defs: defs,
+            propertyPath: "\(propertyPath)/\(key)",
+            depth: depth + 1
+          )
+        } else {
+          filtered[key] = value
+        }
+      }
+      return .object(filtered)
+    default:
+      return json
+    }
+  }
+
+  private func filterNestedJSONArray(
+    _ items: [JSONValue],
+    schema: JSONValue,
+    defs: OrderedDictionary<String, JSONValue>?,
+    propertyPath: String,
+    directContext: URLContext?,
+    depth: Int
+  ) -> JSONValue {
+    let itemsSchema = extractItemsSchema(from: schema, defs: defs)
+    let itemDirectContext = URLSchema.stricter(
+      directContext.map(URLContextAnnotation.init),
+      itemsSchema.flatMap { URLSchema.effectiveAnnotation(of: $0, defs: defs) }
+    )?.urlContext
+    guard itemDirectContext != nil || itemsSchema != nil else { return .array(items) }
+    var filtered: [JSONValue] = []
+    filtered.reserveCapacity(items.count)
+    for (index, item) in items.enumerated() {
+      let itemPath = "\(propertyPath)/\(index)"
+      if let itemDirectContext {
+        if item == .null {
+          filtered.append(item)
+        } else if let str = item.stringValue {
+          if let allowed = sanitizeURL(
+            str, context: itemDirectContext, info: urlCheckInfo(forPath: itemPath))
+          {
+            filtered.append(.string(allowed))
+          }
+        } else if item.arrayValue != nil {
+          filtered.append(
+            filterNestedJSON(
+              item,
+              schema: itemsSchema ?? .boolean(true),
+              defs: defs,
+              propertyPath: itemPath,
+              outerContext: itemDirectContext,
+              depth: depth + 1
+            )
+          )
+        } else if let itemsSchema {
+          filtered.append(
+            filterNestedJSON(
+              item, schema: itemsSchema, defs: defs, propertyPath: itemPath, depth: depth + 1)
+          )
+        } else {
+          filtered.append(item)
+        }
+      } else if let itemsSchema {
+        filtered.append(
+          filterNestedJSON(
+            item, schema: itemsSchema, defs: defs, propertyPath: itemPath, depth: depth + 1)
+        )
+      }
+    }
+    return .array(filtered)
+  }
+
+  private func urlCheckInfo(forPath propertyPath: String) -> URLCheckInfo {
+    var info = currentURLCheckInfo ?? URLCheckInfo(surfaceID: surfaceID)
+    info.propertyName = Self.urlPropertyName(fromPath: propertyPath)
+    return info
+  }
+
+  /// Checks each item of a list of URLs, keeping allowed (possibly rewritten) strings, checking
+  /// nested lists item by item, omitting blocked strings, and leaving non-string, non-list items
+  /// unchanged.
+  ///
+  /// Items are reported with `[]` added to the property name, such as `srcs[]`, as items of a
+  /// marked list property are.
+  private func filterURLList(
+    _ items: [JSONValue],
+    context: URLContext,
+    info: URLCheckInfo
+  ) -> JSONValue {
+    var itemInfo = info
+    itemInfo.propertyName = (info.propertyName ?? "") + "[]"
+    return .array(
+      items.compactMap { item in
+        if item == .null { return item }
+        if let nested = item.arrayValue {
+          return filterURLList(nested, context: context, info: itemInfo)
+        }
+        guard let string = item.stringValue else { return item }
+        return sanitizeURL(string, context: context, info: itemInfo).map(JSONValue.string)
+      }
+    )
+  }
+
+  /// Writes a resolver property path as ``URLCheckInfo/propertyName`` does: dotted, with `[]`
+  /// for list items, such as `items[].imageUrl` for `items/0/imageUrl`.
+  private static func urlPropertyName(fromPath path: String) -> String {
+    var name = ""
+    for segment in path.split(separator: "/", omittingEmptySubsequences: false) {
+      if !segment.isEmpty, segment.allSatisfy({ $0.isASCII && $0.isNumber }) {
+        name += "[]"
+      } else {
+        name += name.isEmpty ? String(segment) : ".\(segment)"
+      }
+    }
+    return name
+  }
+
+  /// Publishes a warning for a blocked URL, unless the same URL in the same place was reported
+  /// already.
+  func reportBlockedURL(_ url: String, context: URLContext, info: URLCheckInfo) {
+    guard !isDisposed else { return }
+    let key = BlockedURLKey(
+      urlPrefix: String(url.prefix(Self.maxBlockedURLKeyPrefix)),
+      urlLength: url.utf8.count,
+      context: context,
+      componentID: info.componentID,
+      propertyName: info.propertyName,
+      functionName: info.functionName
+    )
+    guard reportedBlockedURLs.insert(key).inserted else { return }
+    reportedBlockedURLOrder.append(key)
+    if reportedBlockedURLOrder.count > Self.maxReportedBlockedURLs {
+      reportedBlockedURLs.remove(reportedBlockedURLOrder.removeFirst())
+    }
+    let source: String
+    if let propertyName = info.propertyName {
+      source = "property '\(propertyName)'" + (info.componentID.map { " of '\($0)'" } ?? "")
+    } else if let functionName = info.functionName {
+      source = "function '\(functionName)'"
+    } else {
+      source = "a component"
+    }
+    // The full URL may carry the data being exfiltrated in its path or query, so only a
+    // redacted form leaves the resolver.
+    let redactedURL = URLBaseline.redact(url)
+    let article = context == .embed ? "an" : "a"
+    urlBlockedSubject.send(
+      URLBlockedWarning(
+        surfaceID: surfaceID,
+        context: context,
+        redactedURL: redactedURL,
+        info: info,
+        message: "The URL security policy blocked \(article) \(context.rawValue) URL "
+          + "(\(redactedURL)) in \(source)."
+      )
+    )
   }
 }

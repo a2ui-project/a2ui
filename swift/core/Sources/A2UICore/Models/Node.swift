@@ -29,6 +29,7 @@ package final class NodeBox: Observable {
   private let registrar = ObservationRegistrar()
 
   nonisolated let id: String
+  nonisolated let componentID: String
   nonisolated let type: String
   nonisolated let catalogID: String?
   nonisolated let state: NodeState
@@ -59,6 +60,7 @@ package final class NodeBox: Observable {
 
   nonisolated init(
     id: String,
+    componentID: String? = nil,
     type: String,
     catalogID: String? = nil,
     state: NodeState = .resolved,
@@ -69,6 +71,7 @@ package final class NodeBox: Observable {
     protocolVersion: A2UIProtocolVersion? = nil
   ) {
     self.id = id
+    self.componentID = componentID ?? id
     self.type = type
     self.catalogID = catalogID
     self.state = state
@@ -318,6 +321,12 @@ public struct Node: Identifiable, @preconcurrency Equatable, Sendable {
   package let box: NodeBox
 
   public var id: String { box.id }
+  /// The identifier of the component this node renders, as the agent wrote it in its
+  /// `updateComponents` message.
+  ///
+  /// It differs from ``id`` for nodes inside a template, whose ``id`` is unique per instance.
+  /// Warnings and errors about the component, such as a ``URLBlockedWarning``, use this one.
+  public var componentID: String { box.componentID }
   public var type: String { box.type }
   public var catalogID: String? { box.catalogID }
   public var state: NodeState { box.state }
@@ -337,8 +346,13 @@ public struct Node: Identifiable, @preconcurrency Equatable, Sendable {
   public var identity: ObjectIdentifier { ObjectIdentifier(box) }
 
   /// Creates a new resolved component node.
+  ///
+  /// - Parameters:
+  ///   - id: The identifier of this node instance in the tree.
+  ///   - componentID: The identifier of the component it renders. Defaults to `id`.
   public init(
     id: String,
+    componentID: String? = nil,
     type: String,
     catalogID: String? = nil,
     state: NodeState = .resolved,
@@ -349,6 +363,7 @@ public struct Node: Identifiable, @preconcurrency Equatable, Sendable {
   ) {
     self.box = NodeBox(
       id: id,
+      componentID: componentID,
       type: type,
       catalogID: catalogID,
       state: state,
