@@ -37,6 +37,21 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@a2ui/agent-experimental@workspace:typescript/agents/a2ui_agent_experimental":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/agent-experimental@workspace:typescript/agents/a2ui_agent_experimental"
+  dependencies:
+    "@a2ui/agent": "workspace:*"
+    "@types/js-yaml": "npm:^4.0.9"
+    "@types/node": "npm:^25.9.3"
+    eslint: "npm:^10.4.1"
+    js-yaml: "npm:^4.3.0"
+    typescript: "npm:6.0.3"
+    vitest: "npm:^4.1.8"
+    wireit: "npm:^0.15.0-pre.2"
+  languageName: unknown
+  linkType: soft
+
 "@a2ui/agent-restaurant-node@workspace:samples/agent/node/restaurant_finder":
   version: 0.0.0-use.local
   resolution: "@a2ui/agent-restaurant-node@workspace:samples/agent/node/restaurant_finder"
