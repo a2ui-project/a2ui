@@ -90,6 +90,9 @@ function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
   const copy = cloneSchema(schema, description);
   rawDescribeMethods.set(copy, z.ZodType?.prototype?.describe ?? copy.describe);
   annotations.set(copy, nextAnnotation);
+  if (copy._def && typeof copy._def === 'object') {
+    annotations.set(copy._def, nextAnnotation);
+  }
   copy.describe = (nextDescription: string) =>
     cloneWithDefAnnotation(copy, annotations.get(copy) ?? nextAnnotation, nextDescription);
   return copy;
@@ -108,13 +111,15 @@ function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
  * @return An annotated copy of `schema`.
  */
 export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotation): T {
-  const copy = cloneSchema(schema, schema.description);
-  const merged = {...annotations.get(schema), ...annotation};
-  annotations.set(copy, merged);
-  if (copy._def && typeof copy._def === 'object') {
-    annotations.set(copy._def, merged);
-  }
-  return copy;
+  const prev = annotations.get(schema);
+  const merged: SpecAnnotation = {
+    ...prev,
+    ...annotation,
+    ...(prev?.keywords || annotation.keywords
+      ? {keywords: {...prev?.keywords, ...annotation.keywords}}
+      : {}),
+  };
+  return cloneWithDefAnnotation(schema, merged, schema.description);
 }
 
 /**
@@ -132,16 +137,24 @@ export function specDef<T extends z.ZodTypeAny>(
   schema: T,
   annotation: Omit<SpecAnnotation, 'defName' | 'defModel' | 'mixins'> = {},
 ): T {
+  const prev = annotations.get(schema);
   const copy = cloneWithDefAnnotation(schema, {
-    ...annotations.get(schema),
+    ...prev,
     ...annotation,
+    ...(prev?.keywords || annotation.keywords
+      ? {keywords: {...prev?.keywords, ...annotation.keywords}}
+      : {}),
     defName: name,
   });
-  annotations.set(copy, {
+  const finalAnnotation: SpecAnnotation = {
     ...annotations.get(copy),
     defName: name,
     defModel: copy,
-  });
+  };
+  annotations.set(copy, finalAnnotation);
+  if (copy._def && typeof copy._def === 'object') {
+    annotations.set(copy._def, finalAnnotation);
+  }
   return copy;
 }
 

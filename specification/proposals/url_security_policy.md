@@ -41,7 +41,7 @@ The keyword is part of how catalogs are written, not part of the messages an age
 
 ## The baseline
 
-Every policy runs a built-in baseline first. A host policy can narrow or rewrite what the baseline allows, but never widen it.
+Every policy runs a built-in baseline first. A host policy can narrow or rewrite what the baseline allows, but never widen it beyond the two explicit baseline opt-ins (`allowedMediaDataTypes` and `allowRelative`).
 
 The baseline blocks a URL that:
 
@@ -55,11 +55,11 @@ The baseline blocks a URL that:
 
 Scheme names compare without regard to case. A URL without a scheme (a scheme is letters, digits, `+`, `-`, or `.`, starting with a letter and followed by `:`) is relative. What passes depends on the context:
 
-| Context      | Allowed                                                                                                                                                                                                                                                                                              |
-| :----------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `media`      | `http(s)` URLs with a host; `data:` URLs containing `,` whose media type before the first `;` or `,` (matched case-insensitively as RFC 9110 `type/subtype` tokens) is `image/*`, `audio/*`, or `video/*` (excluding `image/svg+xml`) or explicitly listed in `allowedMediaDataTypes`; relative URLs |
-| `navigation` | `http(s)` URLs with a host; `mailto:`; `tel:` (relative URLs are blocked by default unless explicitly opted in via `allowRelative`)                                                                                                                                                                  |
-| `embed`      | `http(s)` URLs with a host                                                                                                                                                                                                                                                                           |
+| Context      | Allowed                                                                                                                                                                                                                                                                                                                           |
+| :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `media`      | `http(s)` URLs with a host; `data:` URLs containing `,` before any `#` whose media type before the first `;` or `,` (matched case-insensitively as RFC 9110 `type/subtype` tokens excluding `#`) is `image/*`, `audio/*`, or `video/*` (excluding `image/svg+xml`) or explicitly listed in `allowedMediaDataTypes`; relative URLs |
+| `navigation` | `http(s)` URLs with a host; `mailto:`; `tel:` (relative URLs are blocked by default unless explicitly opted in via `allowRelative`)                                                                                                                                                                                               |
+| `embed`      | `http(s)` URLs with a host                                                                                                                                                                                                                                                                                                        |
 
 Everything else is blocked, including `javascript:`, `vbscript:`, `file:`, `blob:`, relative URLs in `navigation` (without `allowRelative`) and `embed`, and `data:` URLs outside `media`. SVG `data:` URLs are blocked by default because SVG can carry script and links.
 
@@ -69,9 +69,12 @@ An allowed URL is returned exactly as written. The policy doesn't trim, normaliz
 
 Each core SDK provides two ready-made policies.
 
-The permissive policy is the default. It allows every URL the baseline allows. Its one option, `allowedMediaDataTypes`, opts into specific additional `data:` media types (such as `image/svg+xml`) in the `media` context, matched case-insensitively without parameters; hosts should only list media types safe to render in passive media elements and avoid active document types such as `text/html`.
+The permissive policy is the default. It allows every URL the baseline allows. It accepts two optional baseline opt-ins:
 
-The allowlist policy adds a host list per context, defaults to HTTPS-only and fail-closed for omitted contexts, and accepts `allowedMediaDataTypes` too:
+- `allowedMediaDataTypes`: opts into specific additional `data:` media types (such as `image/svg+xml`) in the `media` context, matched case-insensitively without parameters; hosts should only list media types safe to render in passive media elements and avoid active document types such as `text/html`.
+- `allowRelative`: lists contexts that opt into relative URLs (`navigation` is blocked by default; `media` is already allowed in the permissive baseline; `embed` never allows relative URLs).
+
+The allowlist policy adds a host list per context, defaults to HTTPS-only and fail-closed for omitted contexts, and accepts `allowedMediaDataTypes` and `allowRelative` too:
 
 1. An omitted context defaults to an empty host list (`[]`), failing closed for `http(s)` and relative URLs in that context so configuring `media` never accidentally leaves `navigation` or `embed` open.
 2. An `http(s)` URL passes only if its host matches an entry in that context's list **and** its scheme is `https:` (or `http:` when that context is listed in `allowHttp`). An empty list matches nothing.
@@ -97,14 +100,15 @@ The order for every URL is: baseline, then the policy (host check, then rewrite)
 4. A URL is checked once. A value the resolver already checked isn't checked again by component code, so a rewritten URL that points at a proxy doesn't need the proxy's host on the list.
 5. After the user-activation check passes, `openUrl` checks its resolved string URL in the `navigation` context before calling the host's open-URL handler (missing or non-string values fail as invalid arguments). A blocked URL fails with the error code `URL_BLOCKED` and never reaches the host's open-URL handler. The handler only sees allowed URLs and is for presentation, such as a confirmation dialog, not for security decisions.
 6. Components and functions that build a URL themselves, such as a Markdown renderer or a chart that loads data, call the policy through the context object they already receive.
+7. When `createSurface` supplies a `theme` object (such as in v0.9/v0.9.1 or any catalog declaring a `theme` schema), properties marked with `x-a2ui-url-context` (for example `$defs.theme.properties.iconUrl` marked `media`) are checked against the policy before the surface exposes `theme`. A blocked theme URL property is omitted from the resolved `theme` (it does not reject `createSurface`) and emits a local-only `URL_BLOCKED` warning.
 
 ## Reporting blocked URLs
 
-A blocked component-prop URL produces a **local-only** `URL_BLOCKED` warning on the surface warning channel (never sent as an outbound wire error to the agent, as v1.0 wire errors have no warning severity). A blocked `openUrl` call produces a `URL_BLOCKED` error on the surface error channel. Neither channel ever carries the raw URL itself, only a redacted form:
+A blocked component-prop or theme URL produces a **local-only** `URL_BLOCKED` warning on the surface warning channel (never sent as an outbound wire error to the agent, as v1.0 wire errors have no warning severity). A blocked `openUrl` call produces a `URL_BLOCKED` error on the surface error channel. Neither channel ever carries the raw URL itself, only a redacted form:
 
 1. An `http(s)` URL with no unsafe characters (baseline items 2 and 3, anywhere in the URL) that starts with `scheme://`, has no `@` userinfo in the authority, and whose host and optional numeric port (`0` to `65535`, without empty or leading-zero ports) pass the baseline checks redacts to lowercase `scheme://host[:port]`. The host is written as the allowlist compares it: percent-decoded, lowercase, with one trailing dot dropped, and IPv6 addresses in compressed form (IPv4-mapped IPv6 in WHATWG hex form). A default port (`80` for `http`, `443` for `https`) is left out.
 2. Any other `http(s)` URL redacts to its lowercase scheme alone (`http:` or `https:`).
-3. A `data:` URL with no unsafe characters anywhere in the URL, containing `,`, and starting with a valid RFC 9110 `type/subtype` token pair terminated by `;` or `,` redacts to lowercase `data:type/subtype`; any other `data:` URL redacts to `data:`. Other schemes redact to lowercase `scheme:`, and any input without a leading scheme (including empty strings, `//...`, or inputs with leading whitespace) redacts to `relative`.
+3. A `data:` URL with no unsafe characters anywhere in the URL, containing `,` before any `#`, and starting with a valid RFC 9110 `type/subtype` token pair (excluding `#`) terminated by `;` or `,` redacts to lowercase `data:type/subtype`; any other `data:` URL redacts to `data:`. Other schemes redact to lowercase `scheme:`, and any input without a leading scheme (including empty strings, `//...`, or inputs with leading whitespace) redacts to `relative`.
 
 Userinfo, path, query, fragment, and `data:` payloads never appear in a report.
 

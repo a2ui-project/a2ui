@@ -156,6 +156,15 @@ function canonicalJsonStringify(val: unknown): string {
  * @param defCache Cache of previously converted definition schemas.
  * @return The modified Zod schema.
  */
+function attachUrlContext<T extends z.ZodTypeAny>(
+  schema: T,
+  propSchema: Record<string, unknown>,
+): T {
+  return typeof propSchema['x-a2ui-url-context'] === 'string'
+    ? spec(schema, {keywords: {'x-a2ui-url-context': propSchema['x-a2ui-url-context']}})
+    : schema;
+}
+
 function finalizePropertyZod(
   baseZod: z.ZodTypeAny,
   propSchema: Record<string, unknown>,
@@ -189,10 +198,7 @@ function finalizePropertyZod(
   if (typeof propSchema.description === 'string') {
     result = result.describe(propSchema.description);
   }
-  if (typeof propSchema['x-a2ui-url-context'] === 'string') {
-    result = spec(result, {keywords: {'x-a2ui-url-context': propSchema['x-a2ui-url-context']}});
-  }
-  return result;
+  return attachUrlContext(result, propSchema);
 }
 
 /**
@@ -224,9 +230,7 @@ function convertRefToZod(
         ? `REF:common_types.json#/$defs/${defName}|${propSchema.description}`
         : resolvedProtocol.description;
     const base = desc ? resolvedProtocol.describe(desc) : resolvedProtocol;
-    return typeof propSchema['x-a2ui-url-context'] === 'string'
-      ? spec(base, {keywords: {'x-a2ui-url-context': propSchema['x-a2ui-url-context']}})
-      : base;
+    return attachUrlContext(base, propSchema);
   }
 
   if (rootDoc && ref.startsWith('#/')) {
@@ -241,7 +245,7 @@ function convertRefToZod(
     }
     if (visitedPointers.has(ref)) {
       let cached = defCache.get(ref);
-      return z.lazy(() => {
+      const lazy = z.lazy(() => {
         if (!cached) {
           cached =
             defCache.get(ref) ??
@@ -250,6 +254,7 @@ function convertRefToZod(
         }
         return cached;
       });
+      return attachUrlContext(lazy, propSchema);
     }
     let zodType = defCache.get(ref);
     if (!zodType) {
@@ -261,7 +266,7 @@ function convertRefToZod(
     if (typeof propSchema.description === 'string') {
       zodType = zodType.describe(propSchema.description);
     }
-    return zodType;
+    return attachUrlContext(zodType, propSchema);
   }
   return undefined;
 }
@@ -314,7 +319,8 @@ function convertUnionToZod(
   const desc =
     (typeof propSchema.description === 'string' ? propSchema.description : undefined) ||
     (enumBranch && hasBinding ? 'REF:common_types.json#/$defs/DynamicString' : undefined);
-  return desc ? unionZod.describe(desc) : unionZod;
+  const described = desc ? unionZod.describe(desc) : unionZod;
+  return attachUrlContext(described, propSchema);
 }
 
 /**

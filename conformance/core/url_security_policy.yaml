@@ -409,8 +409,9 @@
 - name: baseline_navigation_schemes
   features: [F-CORE-47]
   description: >-
-    Navigation allows http(s) URLs with a host, mailto:, tel: and relative URLs.
-    mailto: and tel: are blocked in the other contexts, and data: URLs are blocked here.
+    Navigation allows http(s) URLs with a host, mailto:, and tel:. Relative URLs
+    are blocked by default; mailto: and tel: are blocked in the other contexts,
+    and data: URLs are blocked here.
   action: url_policy_check
   policy: {type: permissive}
   steps:
@@ -432,12 +433,72 @@
     - url: "data:image/png;base64,iVBORw0KGgo="
       context: navigation
       expect: null
+    - url: "data:image/png#foo,x"
+      context: media
+      expect: null
     - url: "mailto:help@example.com"
       context: media
       expect: null
     - url: "tel:+1-555-0100"
       context: embed
       expect: null
+
+- name: permissive_allow_relative_navigation
+  features: [F-CORE-47]
+  description: >-
+    Opting into allowRelative: [navigation] on a permissive policy allows relative
+    navigation URLs while embed still blocks relative URLs.
+  action: url_policy_check
+  policy:
+    type: permissive
+    allowRelative: [navigation]
+  steps:
+    - url: "/help"
+      context: navigation
+      expect: "/help"
+    - url: "/embed"
+      context: embed
+      expect: null
+
+- name: allowlist_allow_relative_navigation
+  features: [F-CORE-47]
+  description: >-
+    Opting into allowRelative: [navigation] on an allowlist policy allows relative
+    navigation URLs while relative media and embed URLs remain blocked.
+  action: url_policy_check
+  policy:
+    type: allowlist
+    media: [cdn.example.com]
+    navigation: [docs.example.com]
+    allowRelative: [navigation]
+  steps:
+    - url: "/help"
+      context: navigation
+      expect: "/help"
+    - url: "/images/logo.png"
+      context: media
+      expect: null
+    - url: "/frame"
+      context: embed
+      expect: null
+
+- name: allowlist_ipv4_mapped_ipv6_isolation
+  features: [F-CORE-47]
+  description: >-
+    IPv4-mapped IPv6 addresses compare in WHATWG hex form ([::ffff:7f00:1]) and
+    do not match bare IPv4 entries (127.0.0.1).
+  action: url_policy_check
+  policy:
+    type: allowlist
+    media: ["127.0.0.1"]
+    navigation: ["[::ffff:7f00:1]"]
+  steps:
+    - url: "https://[::ffff:127.0.0.1]/a.png"
+      context: media
+      expect: null
+    - url: "https://[::ffff:127.0.0.1]/page"
+      context: navigation
+      expect: "https://[::ffff:127.0.0.1]/page"
 
 - name: baseline_embed_schemes
   features: [F-CORE-47]
@@ -889,6 +950,22 @@
       blocked: {url: null}
       video: {url: "https://cdn.example.com/v.mp4", posterUrl: null}
       audio: {url: null}
+    warnings:
+      - {
+          code: URL_BLOCKED,
+          surfaceId: main,
+          message: "^(?![\\s\\S]*secret)[\\s\\S]*https://evil\\.example",
+        }
+      - {
+          code: URL_BLOCKED,
+          surfaceId: main,
+          message: "^(?![\\s\\S]*poster\\.png)[\\s\\S]*https://evil\\.example",
+        }
+      - {
+          code: URL_BLOCKED,
+          surfaceId: main,
+          message: "^(?![\\s\\S]*a\\.mp3)[\\s\\S]*https://evil\\.example",
+        }
 
 - name: resolution_permissive_default_runs_the_baseline
   features: [F-CORE-47]
@@ -1016,6 +1093,14 @@
               $ref: "common_types.json#/$defs/DynamicString"
               x-a2ui-url-context: media
             caption: {$ref: "common_types.json#/$defs/DynamicString"}
+        TreeNode:
+          type: object
+          properties:
+            iconUrl:
+              $ref: "common_types.json#/$defs/DynamicString"
+              x-a2ui-url-context: media
+            child:
+              $ref: "#/$defs/TreeNode"
       components:
         ProductCard:
           type: object
@@ -1034,9 +1119,23 @@
             urlLabel:
               $ref: "common_types.json#/$defs/DynamicString"
               x-a2ui-url-context: none
+            strictCombinedUrl:
+              allOf:
+                - $ref: "common_types.json#/$defs/DynamicString"
+                  x-a2ui-url-context: media
+                - x-a2ui-url-context: embed
             slides:
               $ref: "common_types.json#/$defs/DynamicStringList"
               x-a2ui-url-context: media
+            mixedSlides:
+              type: array
+              x-a2ui-url-context: media
+              items:
+                oneOf:
+                  - type: string
+                  - type: "null"
+            tree:
+              $ref: "#/$defs/TreeNode"
             gallery:
               type: array
               items:
@@ -1086,6 +1185,12 @@
             productPageUrl: "https://shop.example.com/p/123"
             embedUrl: "https://evil.example/embed"
             urlLabel: "javascript:alert(1)"
+            strictCombinedUrl: "https://cdn.example.com/only-media.png"
+            mixedSlides: [null, "https://attacker.example/x.png", "https://cdn.example.com/ok.png"]
+            tree:
+              iconUrl: "https://cdn.example.com/root.png"
+              child:
+                iconUrl: "https://evil.example/leaf.png"
             gallery:
               - {url: "https://cdn.example.com/1.png", caption: First}
               - {url: "https://evil.example/2.png", caption: Second}
@@ -1103,6 +1208,12 @@
         embedUrl: null
         slides: ["https://cdn.example.com/s1.png"]
         urlLabel: "javascript:alert(1)"
+        strictCombinedUrl: null
+        mixedSlides: [null, "https://cdn.example.com/ok.png"]
+        tree:
+          iconUrl: "https://cdn.example.com/root.png"
+          child:
+            iconUrl: null
         gallery:
           - {url: "https://cdn.example.com/1.png", caption: First}
           - {url: null, caption: Second}
@@ -1137,6 +1248,7 @@
   expect:
     components:
       root: {url: "https://proxy.example.com/?u=https%3A%2F%2Fcdn.other.com%2Fa.png"}
+    warnings: []
 
 - name: resolution_open_url_checks_the_policy_before_the_host_handler
   features: [F-CORE-47]
@@ -1313,6 +1425,102 @@
     - {entry: "[::%31]", valid: false}
 
 # ==============================================================================
+# url_policy_catalog: catalog load validation for x-a2ui-url-context
+# ==============================================================================
+
+- name: catalog_rejects_invalid_and_unsupported_url_annotations
+  features: [F-CORE-47]
+  description: >-
+    Catalog loading accepts valid x-a2ui-url-context values (media, navigation,
+    embed, none) and rejects unknown/non-string values as well as non-none marks
+    under unsupported schema keywords (patternProperties, unevaluatedProperties,
+    prefixItems).
+  action: url_policy_catalog
+  protocolVersion: "1.0"
+  steps:
+    - description: Valid catalog with supported x-a2ui-url-context values
+      valid: true
+      catalog:
+        catalogId: "https://example.com/catalogs/url_valid/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              url: {type: string, x-a2ui-url-context: media}
+              label: {type: string, x-a2ui-url-context: none}
+            required: [component]
+    - description: Rejects unknown string context (wrong case)
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_bad_case/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              url: {type: string, x-a2ui-url-context: Media}
+            required: [component]
+    - description: Rejects non-string x-a2ui-url-context value
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_non_string/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              url: {type: string, x-a2ui-url-context: true}
+            required: [component]
+    - description: Rejects mark under unsupported patternProperties keyword
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_pattern_props/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              extras:
+                type: object
+                patternProperties:
+                  "^url_": {type: string, x-a2ui-url-context: media}
+            required: [component]
+    - description: Rejects mark under unsupported unevaluatedProperties keyword
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_uneval_props/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              extras:
+                type: object
+                unevaluatedProperties: {type: string, x-a2ui-url-context: media}
+            required: [component]
+    - description: Rejects mark under unsupported prefixItems keyword
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_prefix_items/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              pair:
+                type: array
+                prefixItems:
+                  - {type: string, x-a2ui-url-context: media}
+            required: [component]
+
+# ==============================================================================
 # url_redact: the redacted form URL_BLOCKED warnings carry
 # ==============================================================================
 
@@ -1368,6 +1576,8 @@
       expect: "data:image/png"
     - url: "data:image/png;charset=SECRET,x"
       expect: "data:image/png"
+    - url: "data:image/svg+xml#SECRET,x"
+      expect: "data:"
     - url: "data:,SECRET"
       expect: "data:"
     - url: "data:SECRET"
