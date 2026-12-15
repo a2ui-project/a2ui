@@ -117,7 +117,13 @@ describe('isCspSourceAllowed', () => {
       new AllowlistUrlSecurityPolicy({media: ['api.example.com:80'], allowHttp: ['media']}),
     );
     expect(isCspSourceAllowed('http://api.example.com', 'media', port80Only)).toBeFalse();
-    expect(isCspSourceAllowed('http://api.example.com:80', 'media', port80Only)).toBeTrue();
+    expect(isCspSourceAllowed('http://api.example.com:80', 'media', port80Only)).toBeFalse();
+    expect(isCspSourceAllowed('ws://api.example.com:80', 'media', port80Only)).toBeFalse();
+    expect(cspSourceToUrls('http://api.example.com:80')).toEqual([
+      'http://api.example.com:80/',
+      'https://api.example.com:80/',
+      'https://api.example.com/',
+    ]);
   });
 
   it('blocks sources whose host is not on the allowlist', () => {
@@ -151,9 +157,17 @@ describe('isCspSourceAllowed', () => {
     expect(isCspSourceAllowed('http://localhost:*', 'media', allowlist)).toBeFalse();
   });
 
-  it('keeps data: and blob: sources, which load nothing from a server', () => {
+  it('allows data: and blob: only in media contexts and probes data: against the policy', () => {
     expect(isCspSourceAllowed('data:', 'media', allowlist)).toBeTrue();
     expect(isCspSourceAllowed('blob:', 'media', allowlist)).toBeTrue();
+    expect(isCspSourceAllowed('data:', 'embed', allowlist)).toBeFalse();
+    expect(isCspSourceAllowed('blob:', 'embed', allowlist)).toBeFalse();
+    expect(isCspSourceAllowed('data:', 'navigation', allowlist)).toBeFalse();
+    expect(isCspSourceAllowed('blob:', 'navigation', allowlist)).toBeFalse();
+
+    const noData = (url: string, context: UrlContext) =>
+      url.startsWith('data:') ? undefined : allowlist(url, context);
+    expect(isCspSourceAllowed('data:', 'media', noData)).toBeFalse();
   });
 
   it('drops sources it cannot map, whatever the policy', () => {

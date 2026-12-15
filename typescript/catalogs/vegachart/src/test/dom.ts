@@ -36,6 +36,7 @@ for (const name of [
   'Element',
   'Node',
   'Event',
+  'CustomEvent',
   'MutationObserver',
   'requestAnimationFrame',
   'cancelAnimationFrame',

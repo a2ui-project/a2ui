@@ -25,7 +25,13 @@ import {
   type SandboxResource,
 } from '@a2ui/sandbox';
 import {frameTitleFromProps, SandboxedFrameElement} from '@a2ui/sandbox/lit';
-import {PermissiveUrlSecurityPolicy, type UrlCheckInfo, type UrlContext} from '@a2ui/web_core';
+import {
+  applyUrlSecurityPolicy,
+  PermissiveUrlSecurityPolicy,
+  redactUrl,
+  type UrlCheckInfo,
+  type UrlContext,
+} from '@a2ui/web_core';
 import {
   AccessibilityAttributesSchema,
   DynamicStringSchema,
@@ -193,6 +199,40 @@ class McpAppElement extends SandboxedFrameElement<typeof McpAppApi> {
       : DEFAULT_URL_POLICY.sanitizeUrl(url, context, info);
   }
 
+  /**
+   * Checks a `ui/open-link` URL against the surface's URL security policy and
+   * dispatches a `URL_BLOCKED` error on `surface.onError` on every blocked
+   * attempt (matching `openUrl`) rather than a deduplicated warning.
+   */
+  private sanitizeOpenLinkUrl(url: string, context: UrlContext): string | undefined {
+    const surface = this.context?.dataContext?.surface;
+    const componentId = this.context?.componentModel?.id;
+    const info: UrlCheckInfo = {
+      componentId,
+      functionName: 'ui/open-link',
+      surfaceId: surface?.id,
+    };
+    const allowed = applyUrlSecurityPolicy(
+      surface?.urlSecurityPolicy ?? DEFAULT_URL_POLICY,
+      url,
+      context,
+      info,
+    );
+    if (allowed === undefined && surface) {
+      const redactedUrl = redactUrl(url);
+      void surface.dispatchError({
+        code: 'URL_BLOCKED',
+        surfaceId: surface.id,
+        componentId,
+        functionName: 'ui/open-link',
+        message: `The URL security policy blocked a ${context} URL (${redactedUrl}) in ui/open-link.`,
+        redactedUrl,
+        context,
+      });
+    }
+    return allowed;
+  }
+
   /** The component has no `height` property; the element keeps its default height until the app asks for one. */
   protected resolveHeight(): number | undefined {
     return undefined;
@@ -246,7 +286,7 @@ class McpAppElement extends SandboxedFrameElement<typeof McpAppApi> {
         };
       },
       callTool: this.resolveCallTool(),
-      sanitizeUrl: (url, context) => this.sanitizeUrl(url, context, {functionName: 'ui/open-link'}),
+      sanitizeUrl: (url, context) => this.sanitizeOpenLinkUrl(url, context),
       onSizeChange: (width, height) => {
         this.requestFrameSize(width, height);
       },

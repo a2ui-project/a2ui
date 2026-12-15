@@ -19,7 +19,11 @@ import {FakeResizeObserver, latestResizeObserver, mockRect, settle} from '../tes
 import * as assert from 'node:assert';
 import {afterEach, beforeEach, describe, it} from 'node:test';
 
-import {AllowlistUrlSecurityPolicy, type A2uiWarningPayload} from '@a2ui/web_core';
+import {
+  AllowlistUrlSecurityPolicy,
+  type A2uiErrorPayload,
+  type A2uiWarningPayload,
+} from '@a2ui/web_core';
 import {
   ComponentContext,
   ComponentModel,
@@ -106,11 +110,22 @@ describe('transformSpec', () => {
           },
         ],
       });
-      assert.deepStrictEqual((out['config'] as Spec)['events'], {
+      const expectedEvents = {
         globalCursor: false,
         bind: 'container',
-      });
-      assert.deepStrictEqual(out['eventConfig'], {globalCursor: false, bind: 'container'});
+        selector: false,
+        window: [
+          'pointermove',
+          'pointerup',
+          'mousemove',
+          'mouseup',
+          'touchmove',
+          'touchend',
+          'resize',
+        ],
+      };
+      assert.deepStrictEqual((out['config'] as Spec)['events'], expectedEvents);
+      assert.deepStrictEqual(out['eventConfig'], expectedEvents);
       assert.strictEqual('bind' in ((out['params'] as Spec[])[0] as Spec), false);
       const signalBind = ((out['signals'] as Spec[])[0] as Spec)['bind'] as Spec;
       assert.deepStrictEqual(signalBind, {input: 'range', min: 0, max: 10});
@@ -537,10 +552,25 @@ describe('A2uiVegaChartElement', () => {
       config: {signals: [{name: 'c', bind: {element: '#outside'}}]},
       marks: [{type: 'group', signals: [{name: 'g', bind: evil}]}],
     });
+    const expectedEvents = {
+      globalCursor: false,
+      bind: 'container',
+      selector: false,
+      window: [
+        'pointermove',
+        'pointerup',
+        'mousemove',
+        'mouseup',
+        'touchmove',
+        'touchend',
+        'resize',
+      ],
+    };
     assert.deepStrictEqual(patched, {
       signals: [{name: 's', bind: {input: 'text'}}],
-      config: {signals: [{name: 'c'}]},
+      config: {signals: [{name: 'c'}], events: expectedEvents},
       marks: [{type: 'group', signals: [{name: 'g', bind: {input: 'text'}}]}],
+      eventConfig: expectedEvents,
     });
   });
 
@@ -632,6 +662,10 @@ describe('A2uiVegaChartElement', () => {
       surface.onWarning.subscribe(warning => {
         warnings.push(warning);
       });
+      const errors: A2uiErrorPayload[] = [];
+      surface.onError.subscribe(error => {
+        errors.push(error);
+      });
       surface.componentsModel.addComponent(
         new ComponentModel(
           'chart-1',
@@ -653,7 +687,15 @@ describe('A2uiVegaChartElement', () => {
       latestResizeObserver()?.trigger(500, 290);
       await settle();
       assert.strictEqual(embedOptions.length, 1);
-      return {loader: embedOptions[0].loader!, tooltip: embedOptions[0].tooltip!, warnings};
+      return {
+        el,
+        container,
+        loader: embedOptions[0].loader!,
+        tooltip: embedOptions[0].tooltip!,
+        patch: embedOptions[0].patch!,
+        warnings,
+        errors,
+      };
     }
 
     for (const [label, catalog] of [
@@ -708,6 +750,77 @@ describe('A2uiVegaChartElement', () => {
         'a rewritten image replaces the original',
       );
       assert.strictEqual(format('plain'), 'plain');
+      assert.ok(
+        !format({image: 'data:image/png,x"onerror="alert(1)'}).includes('"onerror='),
+        'quote-bearing data URL cannot break out of <img src>',
+      );
+      assert.strictEqual(tooltip.sanitize?.('<img "x">'), '&lt;img &quot;x&quot;&gt;');
+    });
+
+    it('sanitizes legend bindings, compiled Vega signals, and event sources', async () => {
+      const transformed = transformSpec({
+        mark: 'point',
+        config: {events: {selector: true, window: true, globalCursor: true}},
+        eventConfig: {selector: true, window: true, globalCursor: true},
+        params: [
+          {
+            name: 'legendField',
+            bind: {legend: {input: 'text', onfocus: 'alert(1)'}},
+          },
+          {
+            name: 'legendEvent',
+            bind: {legend: 'dblclick'},
+          },
+        ],
+      });
+      const events = (transformed['config'] as Spec)['events'] as Spec;
+      assert.strictEqual(events['selector'], false);
+      assert.ok(Array.isArray(events['window']));
+      assert.strictEqual((transformed['eventConfig'] as Spec)['selector'], false);
+      const params = transformed['params'] as Spec[];
+      assert.deepStrictEqual(params[0]['bind'], {legend: {input: 'text'}});
+      assert.deepStrictEqual(params[1]['bind'], {legend: 'dblclick'});
+
+      const {patch} = await mountOnSurface(vegachartV1Catalog);
+      const patched = patch({
+        signals: [
+          {
+            name: 'malicious',
+            bind: {onfocus: {input: 'text'}, autofocus: {input: 'text'}},
+          },
+          {name: 'scales', bind: 'scales'},
+          {name: 'ok', bind: {input: 'range', min: 0, max: 10, onfocus: 'alert(1)'}},
+        ],
+      });
+      const signals = patched['signals'] as Spec[];
+      assert.strictEqual('bind' in signals[0], false, 'per-field map dropped on compiled Vega');
+      assert.strictEqual(
+        'bind' in signals[1],
+        false,
+        'Vega-Lite shorthand dropped on compiled Vega',
+      );
+      assert.deepStrictEqual(signals[2]['bind'], {input: 'range', min: 0, max: 10});
+      assert.strictEqual((patched['eventConfig'] as Spec)['selector'], false);
+    });
+
+    it('reports blocked href clicks on surface.onError and fails closed after abort', async () => {
+      const {el, loader, errors} = await mountOnSurface(vegachartV1Catalog);
+
+      await assert.rejects(loader.sanitize('https://evil.example/secret?t=1', {context: 'href'}));
+      await assert.rejects(loader.sanitize('https://evil.example/secret?t=1', {context: 'href'}));
+      const hrefErrors = errors.filter(e => e.code === 'URL_BLOCKED');
+      assert.strictEqual(hrefErrors.length, 2, 'every blocked href click emits URL_BLOCKED error');
+      for (const err of hrefErrors) {
+        assert.ok(!JSON.stringify(err).includes('t=1'), 'error payload is redacted');
+      }
+
+      // Disconnecting aborts the render; the captured loader fails closed even if context is cleared.
+      el.remove();
+      (el as unknown as {context: unknown}).context = undefined;
+      await assert.rejects(
+        loader.sanitize('https://cdn.example.com/data.csv', {context: 'dataflow'}),
+        new RegExp(BLOCKED_CHART_URL_MESSAGE),
+      );
     });
 
     it('uses a URL the policy rewrites', async () => {
@@ -786,7 +899,10 @@ describe('A2uiVegaChartElement', () => {
         mockRect(container, 500, 290);
         latestResizeObserver()?.trigger(500, 290);
         await settle();
-        await new Promise(r => setTimeout(r, 150));
+        for (let i = 0; i < 100 && !container.querySelector('svg'); i++) {
+          await new Promise(r => setTimeout(r, 20));
+        }
+        await settle();
 
         assert.ok(container.querySelector('svg'), 'real vega-embed rendered an svg');
         assert.strictEqual(
@@ -815,6 +931,74 @@ describe('A2uiVegaChartElement', () => {
           'url(https://evil.example/c.png), auto',
         );
         assert.ok(container.querySelector('[clip-path^="url(#"]'), 'local clip-path preserved');
+      } finally {
+        for (const [name, desc] of restore) {
+          if (desc) Object.defineProperty(globalThis, name, desc);
+          else delete (globalThis as Record<string, unknown>)[name];
+        }
+      }
+    });
+
+    it('renders an accessible blocked-content notice when real vega-embed blocks data.url', async () => {
+      const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+      const docWin = document.defaultView as unknown as Record<string, unknown>;
+      for (const name of ['location', 'getComputedStyle', 'Image']) {
+        restore.push([name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+        if (docWin[name] !== undefined) {
+          Object.defineProperty(globalThis, name, {
+            value: docWin[name],
+            configurable: true,
+            writable: true,
+          });
+        }
+      }
+      try {
+        const blockedSurface = new SurfaceModel(
+          'surface-blocked',
+          vegachartV1Catalog,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {urlSecurityPolicy: policy},
+        );
+        blockedSurface.componentsModel.addComponent(
+          new ComponentModel(
+            'chart-blocked',
+            'VegaChart',
+            {
+              spec: {
+                $schema: 'https://vega.github.io/schema/vega-lite/v5.json',
+                data: {url: 'https://evil.example/blocked.json'},
+                mark: 'bar',
+                encoding: {
+                  x: {field: 'a', type: 'ordinal'},
+                  y: {field: 'b', type: 'quantitative'},
+                },
+              },
+            },
+            vegachartV1Catalog,
+          ),
+        );
+        const blockedEl = new A2uiVegaChartElement();
+        blockedEl.embedFn = A2uiVegaChartElement.defaultEmbedFn;
+        blockedEl.context = new ComponentContext(blockedSurface, 'chart-blocked');
+        host.appendChild(blockedEl);
+        await blockedEl.updateComplete;
+        const blockedContainer = blockedEl.querySelector<HTMLElement>('#chart-container')!;
+        mockRect(blockedContainer, 500, 290);
+        latestResizeObserver()?.trigger(500, 290);
+        for (let i = 0; i < 100 && !blockedContainer.querySelector('[role="status"]'); i++) {
+          await new Promise(r => setTimeout(r, 20));
+        }
+        const notice = blockedContainer.querySelector('[role="status"]');
+        assert.ok(notice, 'blocked data.url renders an accessible status notice');
+        assert.match(notice.textContent ?? '', /blocked/i);
+        assert.strictEqual(blockedContainer.querySelector('svg'), null);
       } finally {
         for (const [name, desc] of restore) {
           if (desc) Object.defineProperty(globalThis, name, desc);

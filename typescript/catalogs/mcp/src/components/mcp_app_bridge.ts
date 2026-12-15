@@ -487,24 +487,24 @@ export class McpAppBridge {
     }
   }
 
-  private async handleOpenLink(url: string): Promise<{isError?: boolean}> {
+  private async handleOpenLink(url: string): Promise<{isError?: boolean; error?: string}> {
     let parsed: URL;
     try {
       parsed = new URL(url);
     } catch {
       console.warn(`${LOG_PREFIX} Invalid URL in ui/open-link`);
-      return {isError: true};
+      return {isError: true, error: 'Invalid URL'};
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       console.warn(`${LOG_PREFIX} Disallowed URL protocol in ui/open-link:`, parsed.protocol);
-      return {isError: true};
+      return {isError: true, error: 'Disallowed URL protocol'};
     }
     const href = this.options.sanitizeUrl
       ? this.options.sanitizeUrl(url, 'navigation')
       : parsed.href;
     if (href === undefined) {
       console.warn(`${LOG_PREFIX} ui/open-link URL blocked by the URL security policy`);
-      return {isError: true};
+      return {isError: true, error: 'URL blocked by the URL security policy'};
     }
     if (this.options.openLink) {
       await this.options.openLink(href);

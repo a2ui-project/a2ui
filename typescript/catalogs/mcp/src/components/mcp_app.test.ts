@@ -20,7 +20,11 @@
  * `tests/` exercise the real proxy and a real application built on the App SDK.
  */
 
-import {AllowlistUrlSecurityPolicy, type A2uiWarningPayload} from '@a2ui/web_core';
+import {
+  AllowlistUrlSecurityPolicy,
+  type A2uiErrorPayload,
+  type A2uiWarningPayload,
+} from '@a2ui/web_core';
 import {ErrorCode} from '@modelcontextprotocol/sdk/types.js';
 
 import {
@@ -609,26 +613,39 @@ describe('McpApp', () => {
     expect(ready.params!['csp']).toEqual(csp);
   });
 
-  it('reports a redacted URL_BLOCKED warning with ui/open-link source when open-link is blocked', async () => {
+  it('reports a redacted URL_BLOCKED error on every blocked ui/open-link request', async () => {
     harness.dispose();
     harness = new FrameTestHarness(SURFACE_ID, parseExampleMessages(example), undefined, {
       urlSecurityPolicy: new AllowlistUrlSecurityPolicy({navigation: ['docs.example.com']}),
     });
-    const warnings: A2uiWarningPayload[] = [];
-    harness.surface.onWarning.subscribe(warning => {
-      warnings.push(warning);
+    const errors: A2uiErrorPayload[] = [];
+    harness.surface.onError.subscribe(error => {
+      errors.push(error);
     });
     const {frame, inbox: messages} = await renderExample();
     await initializeApp(frame, messages);
 
-    const reqId = request(frame, 'ui/open-link', {url: 'https://evil.example/secret?token=1'});
-    const response = await messages.response(reqId);
-    expect((response.result as {isError?: boolean}).isError).toBeTrue();
-    expect(
-      warnings.some(w => w.code === 'URL_BLOCKED' && w.functionName === 'ui/open-link'),
-    ).toBeTrue();
-    for (const warning of warnings) {
-      expect(JSON.stringify(warning)).not.toContain('token=1');
+    const reqId1 = request(frame, 'ui/open-link', {url: 'https://evil.example/secret?token=1'});
+    const response1 = await messages.response(reqId1);
+    expect(response1.result).toEqual({
+      isError: true,
+      error: 'URL blocked by the URL security policy',
+    });
+
+    // Repeated clicks on the same blocked URL also emit a URL_BLOCKED error.
+    const reqId2 = request(frame, 'ui/open-link', {url: 'https://evil.example/secret?token=1'});
+    const response2 = await messages.response(reqId2);
+    expect(response2.result).toEqual({
+      isError: true,
+      error: 'URL blocked by the URL security policy',
+    });
+
+    const urlBlockedErrors = errors.filter(
+      e => e.code === 'URL_BLOCKED' && e['functionName'] === 'ui/open-link',
+    );
+    expect(urlBlockedErrors.length).toBe(2);
+    for (const error of urlBlockedErrors) {
+      expect(JSON.stringify(error)).not.toContain('token=1');
     }
   });
 });

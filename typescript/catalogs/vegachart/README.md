@@ -98,19 +98,22 @@ applies only the baseline checks.
 
 CSS `url(...)` and `image-set(...)` references written outside the loader (such
 as `cursor` signals or SVG `fill`/`stroke` attributes) are scrubbed from the
-chart DOM, keeping only same-document `#id` paint references for Vega gradients
-and clip paths. Global cursor updates on `document.body` are disabled.
-Parameter bindings keep only `'scales'`, `'legend'`, legend bindings, and input
-bindings with a known `input` type (`checkbox`, `radio`, `select`, `range`,
-`text`, `number`, `color`, `date`, `time`, `datetime-local`, `month`, `week`,
-`search`, `email`, `url`, or `tel`). An input binding keeps only `input`, `name`,
-`options`, `labels`, `min`, `max`, `step`, `debounce`, `placeholder`, and
-`autocomplete`, since Vega copies other keys (such as `onfocus` or `src`) onto
-the generated `<input>` as attributes. Any other binding, including one with an
-external `element` target, is removed. This applies to every binding in the spec
-(`params`, `signals`, `config`, and the deprecated `selection`) and again to the
-compiled Vega spec, through a `patch` embed option. Hosts should still include
-an `img-src` Content Security Policy as defense in depth.
+chart DOM as best-effort defense in depth, keeping only same-document `#id`
+paint references for Vega gradients and clip paths. Global cursor updates on
+`document.body`, host-document `selector` listeners, and unrestricted `window`
+event listeners are disabled. Parameter bindings keep only `'scales'`,
+`'legend'`, validated legend bindings, and input bindings with a known `input`
+type (`checkbox`, `radio`, `select`, `range`, `text`, `number`, `color`, `date`,
+`time`, `datetime-local`, `month`, `week`, `search`, `email`, `url`, or `tel`).
+An input binding keeps only `input`, `name`, `options`, `labels`, `min`, `max`,
+`step`, `debounce`, `placeholder`, and `autocomplete`, since Vega copies other
+keys (such as `onfocus` or `src`) onto the generated `<input>` as attributes.
+Any other binding, including one with an external `element` target, is removed.
+This applies to every binding in the spec (`params`, `signals`, `config`, and
+the deprecated `selection`) and again to the compiled Vega spec, through a
+`patch` embed option. Because synchronous layout reads in the same turn can
+flush styles before the DOM observer runs, hosts should enforce an `img-src`
+Content Security Policy for a strict no-fetch guarantee.
 
 Tooltip images (the `image` field of an object tooltip, which `vega-tooltip`
 renders as an `<img>` without going through the loader) are checked as `media`
@@ -122,9 +125,11 @@ The loader, the tooltip options, and the binding patch are passed to the embed
 function as `options.loader`, `options.tooltip`, and `options.patch`. A custom
 embed function must pass all three on to `vega-embed` for the policy to apply.
 
-A renderer that runs Vega in another frame cannot receive these functions. It
-must apply the policy inside the frame or call back to the host for each
-`loader.sanitize` and `loader.load` request.
+A renderer that runs Vega in another frame cannot receive these functions, and
+the host's DOM observer cannot inspect the iframe's document. It must apply the
+policy inside the frame (or call back to the host) for `loader.sanitize`,
+`loader.load`, and tooltip `image` URLs, patch compiled Vega bindings, and scrub
+or restrict CSS `url()` references (for example with a strict frame CSP).
 
 ### Custom embed function
 

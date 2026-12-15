@@ -116,6 +116,13 @@ describe('url_policy_dom_css', () => {
     assert.strictEqual(el.getAttribute('style'), 'fill: url(#grad1); color: red');
   });
 
+  it('scrubs inline styles where a quoted string tries to swallow a disallowed url()', () => {
+    const el = document.createElement('div');
+    el.setAttribute('style', `content: "url('#x"; background: url(${EVIL_URL}); content: "')"`);
+    scrubCssUrls(el);
+    assert.doesNotMatch(el.getAttribute('style') ?? '', /evil\.example/);
+  });
+
   it('strips src, formaction, and type=image from form elements', () => {
     const root = document.createElement('div');
     const input = document.createElement('input');
@@ -162,6 +169,21 @@ describe('url_policy_dom_css', () => {
 
     assert.strictEqual(root.style.cursor, 'default');
     assert.strictEqual(rect.hasAttribute('fill'), false);
+
+    // Dynamic attribute mutations on existing form and SVG elements are scrubbed too.
+    const input = document.createElement('input');
+    const form = document.createElement('form');
+    root.append(input, form);
+    await Promise.resolve();
+
+    input.setAttribute('onfocus', 'alert(1)');
+    form.setAttribute('action', EVIL_URL);
+    rect.setAttribute('cursor', `url(${EVIL_URL}), auto`);
+    await Promise.resolve();
+
+    assert.strictEqual(input.hasAttribute('onfocus'), false);
+    assert.strictEqual(form.hasAttribute('action'), false);
+    assert.strictEqual(rect.hasAttribute('cursor'), false);
 
     // Host document.body cursor is not mutated by the chart's observer.
     document.body.style.cursor = `url(${EVIL_URL}), auto`;

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type {UrlContext} from '@a2ui/web_core';
+import {PermissiveUrlSecurityPolicy, type UrlContext} from '@a2ui/web_core';
 
 /**
  * Checks a URL against the surface's URL security policy, as
@@ -55,6 +55,27 @@ export interface VegaBaseLoader {
 /** Message of the error a blocked URL rejects with; it never includes the URL. */
 export const BLOCKED_CHART_URL_MESSAGE = 'URL blocked by the URL security policy';
 
+/** Error thrown when the URL security policy blocks a chart URL. */
+export class BlockedChartUrlError extends Error {
+  readonly urlContext: UrlContext;
+  readonly vegaContext?: string;
+
+  constructor(urlContext: UrlContext, vegaContext?: string) {
+    super(BLOCKED_CHART_URL_MESSAGE);
+    this.name = 'BlockedChartUrlError';
+    this.urlContext = urlContext;
+    this.vegaContext = vegaContext;
+  }
+}
+
+/** Optional callbacks for {@link createUrlPolicyLoader}. */
+export interface UrlPolicyLoaderOptions {
+  /** Called whenever a URL is rejected by the policy or local-file guard. */
+  readonly onBlocked?: (info: {url: string; context: UrlContext; vegaContext?: string}) => void;
+}
+
+const BASELINE_POLICY = new PermissiveUrlSecurityPolicy();
+
 /**
  * Returns a Vega loader that checks every URL in a spec against the URL
  * security policy before Vega fetches, loads, or opens it.
@@ -65,20 +86,23 @@ export const BLOCKED_CHART_URL_MESSAGE = 'URL blocked by the URL security policy
  * checked as `navigation` and every other URL as `media`. A blocked URL
  * rejects, so Vega doesn't request or open it; an allowed one, possibly
  * rewritten, goes through the base loader's own checks and `baseURL`
- * handling, and is fetched by the base loader. When the base loader changes
- * the URL (for example resolving it against `baseURL`), the result is checked
- * again, so the URL Vega fetches or opens is always one the policy allowed.
+ * handling, and is fetched over HTTP by the base loader (local filesystem
+ * access is always rejected). When the base loader changes an unrewritten URL
+ * (for example resolving it against `baseURL`), the result is checked again,
+ * so the URL Vega fetches or opens is always one the policy allowed.
  *
  * The policy check runs synchronously when Vega calls the loader, so `base`
  * may still be loading.
  *
- * @param base The loader to delegate to, usually `vega.loader()`, or a
- *   promise of it.
+ * @param base The loader to delegate to, usually `vega.loader({mode: 'http'})`,
+ *   or a promise of it.
  * @param sanitizeUrl The policy check, usually the component's `sanitizeUrl`.
+ * @param loaderOptions Optional callbacks for blocked URLs.
  */
 export function createUrlPolicyLoader(
   base: VegaBaseLoader | Promise<VegaBaseLoader>,
   sanitizeUrl: ChartUrlSanitizer,
+  loaderOptions?: UrlPolicyLoaderOptions,
 ): VegaLoaderLike {
   const ready = Promise.resolve(base);
   // A base that fails to load rejects each call that awaits it, not here.
@@ -86,18 +110,33 @@ export function createUrlPolicyLoader(
   const loader: VegaLoaderLike = {
     async sanitize(uri, options) {
       const context: UrlContext = options?.context === 'href' ? 'navigation' : 'media';
+      const blockedError = () => {
+        loaderOptions?.onBlocked?.({
+          url: typeof uri === 'string' ? uri : '',
+          context,
+          vegaContext: options?.context,
+        });
+        return new BlockedChartUrlError(context, options?.context);
+      };
       const allowed = typeof uri === 'string' ? sanitizeUrl(uri, context) : undefined;
       if (allowed === undefined) {
-        throw new Error(BLOCKED_CHART_URL_MESSAGE);
+        throw blockedError();
       }
+      const wasRewritten = allowed !== uri;
       const sanitized = await (await ready).sanitize(allowed, options);
+      if (sanitized.localFile) {
+        throw blockedError();
+      }
       // The base loader may resolve the URL further, for example against a
-      // `baseURL` option. What it resolves to is checked too, so the URL that
-      // is fetched or opened is always one the policy allowed.
+      // `baseURL` option. Re-run full policy checks only for unrewritten URLs
+      // so a host's relative proxy rewrite isn't rejected or double-wrapped;
+      // rewritten URLs still pass the built-in baseline check.
       if (sanitized.href !== allowed) {
-        const resolved = sanitizeUrl(sanitized.href, context);
+        const resolved = wasRewritten
+          ? BASELINE_POLICY.sanitizeUrl(sanitized.href, context)
+          : sanitizeUrl(sanitized.href, context);
         if (resolved === undefined) {
-          throw new Error(BLOCKED_CHART_URL_MESSAGE);
+          throw blockedError();
         }
         sanitized.href = resolved;
       }
@@ -105,10 +144,14 @@ export function createUrlPolicyLoader(
     },
     async load(uri, options) {
       const sanitized = await loader.sanitize(uri, options);
+      if (sanitized.localFile) {
+        throw new BlockedChartUrlError(
+          options?.context === 'href' ? 'navigation' : 'media',
+          options?.context,
+        );
+      }
       const resolved = await ready;
-      return sanitized.localFile
-        ? resolved.file(sanitized.href)
-        : resolved.http(sanitized.href, options);
+      return resolved.http(sanitized.href, options);
     },
   };
   return loader;

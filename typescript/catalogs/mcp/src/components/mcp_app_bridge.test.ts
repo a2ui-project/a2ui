@@ -518,7 +518,7 @@ describe('McpAppBridge', () => {
       );
 
       const blockedResult = await app.openLink({url: 'javascript:alert(1)'});
-      expect(blockedResult).toEqual({isError: true});
+      expect(blockedResult).toEqual({isError: true, error: 'Disallowed URL protocol'});
       expect(openSpy.calls.count()).toBe(1);
     });
 
@@ -546,11 +546,20 @@ describe('McpAppBridge', () => {
 
       expect(await app.openLink({url: 'https://docs.example.com/a'})).toEqual({});
       expect(await app.openLink({url: 'https://proxied.example.com/b'})).toEqual({});
-      expect(await app.openLink({url: 'https://evil.example/c'})).toEqual({isError: true});
+      expect(await app.openLink({url: 'https://evil.example/c'})).toEqual({
+        isError: true,
+        error: 'URL blocked by the URL security policy',
+      });
 
-      expect(await app.openLink({url: 'javascript:alert(1)'})).toEqual({isError: true});
+      expect(await app.openLink({url: 'javascript:alert(1)'})).toEqual({
+        isError: true,
+        error: 'Disallowed URL protocol',
+      });
       warn.calls.reset();
-      expect(await app.openLink({url: ':not-a-url?secret=1'})).toEqual({isError: true});
+      expect(await app.openLink({url: ':not-a-url?secret=1'})).toEqual({
+        isError: true,
+        error: 'Invalid URL',
+      });
       expect(warn.calls.allArgs().flat().join(' ')).not.toContain('secret=1');
 
       expect(checks).toEqual([

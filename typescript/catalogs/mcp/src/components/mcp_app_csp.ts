@@ -68,8 +68,7 @@ const PROBE_PORT = '1';
  *   `http://*.example.com/` and `https://*.example.com/`, and `*` as
  *   `http://*\/` and `https://*\/`. A host allowlist compares the `*` label
  *   literally, so a wildcard source only passes a wildcard entry that covers
- *   it (`*.example.com` or `*.com`), never an exact host such as
- *   `cdn.example.com`.
+ *   it (`*.example.com`), never an exact host such as `cdn.example.com`.
  * - A scheme source (`https:`) allows every host (`https://*\/`; `http:` and
  *   `ws:` also check `https://*\/`).
  * - A port wildcard (`:*`) is checked with the default port and with port 1,
@@ -97,7 +96,19 @@ export function cspSourceToUrls(source: string): string[] | undefined {
     ]);
   }
   const portSuffix = port === undefined ? '' : `:${port}`;
-  return schemes.map(scheme => `${scheme}://${host}${portSuffix}${urlPath}`);
+  const urls = schemes.map(scheme => `${scheme}://${host}${portSuffix}${urlPath}`);
+  // Under CSP3 port-upgrade matching, an explicit default port `:80` on
+  // `http:`/`ws:` (or scheme-less) also matches upgraded `https:`/`wss:` on
+  // default port 443.
+  if (
+    port === '80' &&
+    (rawScheme === undefined ||
+      rawScheme.toLowerCase() === 'http' ||
+      rawScheme.toLowerCase() === 'ws')
+  ) {
+    urls.push(`https://${host}${urlPath}`);
+  }
+  return urls;
 }
 
 /**
@@ -107,8 +118,10 @@ export function cspSourceToUrls(source: string): string[] | undefined {
  * Every URL from {@link cspSourceToUrls} must be allowed. A policy that
  * rewrites a URL to another scheme or host (for example to route it through a
  * proxy) doesn't allow the source: the app would still connect to the original
- * host directly. `data:` and `blob:` sources load nothing from a server and are
- * always kept.
+ * host directly. `data:` and `blob:` are only permitted in `media` contexts
+ * (`connectDomains` and `resourceDomains`), never in `embed` (`frameDomains`)
+ * or `navigation` (`baseUriDomains`), and `data:` is probed against `sanitize`
+ * so custom policies that disable `data:` are honored.
  *
  * @param source A CSP source expression from a `_meta.ui.csp` list.
  * @param context How the app uses the source.
@@ -119,7 +132,11 @@ export function isCspSourceAllowed(
   context: UrlContext,
   sanitize: CspUrlSanitizer,
 ): boolean {
-  if (LOCAL_SCHEMES.has(SCHEME_SOURCE.exec(source)?.[1].toLowerCase() ?? '')) return true;
+  const localScheme = SCHEME_SOURCE.exec(source)?.[1].toLowerCase();
+  if (localScheme && LOCAL_SCHEMES.has(localScheme)) {
+    if (context !== 'media') return false;
+    return localScheme === 'data' ? sanitize('data:image/png,', 'media') !== undefined : true;
+  }
   const urls = cspSourceToUrls(source);
   if (!urls) return false;
   return urls.every(url => {

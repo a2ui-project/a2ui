@@ -145,15 +145,47 @@ describe('createUrlPolicyLoader', () => {
     assert.strictEqual(checks.length, 3, 'an unchanged URL is checked once');
   });
 
-  it('loads local files through the base file loader', async () => {
+  it('does not double-check a proxy-rewritten URL when baseURL resolves or normalizes it', async () => {
     const {base, calls} = recordingBase();
-    const loader = createUrlPolicyLoader(base, url => url);
+    const resolving: VegaBaseLoader = {
+      ...base,
+      async sanitize(url, options) {
+        const resolved = url.startsWith('/') ? `https://host.example${url}` : url;
+        return base.sanitize(resolved, options);
+      },
+    };
+    const checks: string[] = [];
+    const loader = createUrlPolicyLoader(resolving, url => {
+      checks.push(url);
+      if (url === 'https://cdn.example.com/data.csv') return '/api/proxy?u=data.csv';
+      return undefined;
+    });
 
-    assert.strictEqual(await loader.load('file:///data.csv'), 'file:file:///data.csv');
+    const text = await loader.load('https://cdn.example.com/data.csv', {context: 'dataflow'});
+    assert.strictEqual(text, 'http:https://host.example/api/proxy?u=data.csv');
+    assert.deepStrictEqual(checks, ['https://cdn.example.com/data.csv']);
     assert.deepStrictEqual(
       calls.map(c => c.method),
-      ['sanitize', 'file'],
+      ['sanitize', 'http'],
     );
+  });
+
+  it('rejects local file loads even when the base loader sets localFile', async () => {
+    const {base, calls} = recordingBase();
+    const localFileBase: VegaBaseLoader = {
+      ...base,
+      async sanitize(url, options) {
+        calls.push({method: 'sanitize', url, options});
+        const result = {href: url};
+        Object.defineProperty(result, 'localFile', {value: true});
+        return result;
+      },
+    };
+    const loader = createUrlPolicyLoader(localFileBase, url => url);
+
+    await assert.rejects(loader.sanitize('/etc/passwd'), new RegExp(BLOCKED_CHART_URL_MESSAGE));
+    await assert.rejects(loader.load('/etc/passwd'), new RegExp(BLOCKED_CHART_URL_MESSAGE));
+    assert.ok(!calls.some(c => c.method === 'file'), 'base.file is never called');
   });
 
   it('checks the URL before a pending base loader resolves', async () => {

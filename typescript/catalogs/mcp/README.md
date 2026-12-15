@@ -427,10 +427,10 @@ Each CSP source is checked as a URL:
 1. A host source is checked with every URL scheme it can match in CSP: `https:` and `wss:` check `https`, while `http:`, `ws:`, and scheme-less hosts check both `http` and `https` (because CSP allows scheme upgrades and scheme-less hosts follow the frame origin), with the source's host, port and path (`/` when it has none).
 2. A wildcard stays in the host: `https://*.example.com` is checked as `https://*.example.com/` (and `*.example.com` as both `http://*.example.com/` and `https://*.example.com/`). An `AllowlistUrlSecurityPolicy` only allows it when a wildcard entry covers it (`*.example.com`), not for an exact host such as `cdn.example.com`. `*`, `http:`, and `ws:` are checked as `http://*/` and `https://*/` (`https:` and `wss:` as `https://*/`). Custom policies receive `*` as a host label for CSP wildcards and must reject it unless they intend to allow every matching host.
 3. A port wildcard (`:*`) passes only when the policy allows both the default port and another port.
-4. `data:` and `blob:` load nothing from a server and are kept as declared.
+4. `data:` and `blob:` are only allowed in `connectDomains` and `resourceDomains` (and `data:` is probed against the URL security policy so custom policies that disallow `data:` are honored); they are rejected in `frameDomains` and `baseUriDomains`. The sandbox proxy also drops `data:`, `blob:`, bare wildcards (`*`, `https://*`), and scheme-only entries (`https:`) from `frameDomains`.
 5. A source the policy rewrites to another scheme or host, for example to route it through a proxy, is removed, because the app would still connect to the original host.
 
-Sources that can't be mapped to a URL (`'self'`, other schemes) are removed. Without a policy, every source that passes the built-in baseline checks is kept.
+Sources that can't be mapped to a URL (`'self'`, other schemes) are removed. Without a policy, every source that passes the built-in baseline checks (subject to the `frameDomains` restrictions above) is kept.
 
 Every payload from the app is checked for prototype pollution keys, nesting depth and size before it is used. Anything that fails is rejected with a JSON-RPC error (requests) or dropped with a `console.warn` (notifications). Property changes are applied live: a new `htmlContent` reloads the app and connects a fresh bridge, and the allowlists are read on every request.
 

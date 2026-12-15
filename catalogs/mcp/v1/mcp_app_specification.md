@@ -276,7 +276,7 @@ The host logs the diagnostic message to the developer console.
 
 ### F. External link navigation (`ui/open-link`)
 
-Dispatched when the embedded app requests opening an external URL. The host validates that the URL uses `http:` or `https:` (rejecting other schemes such as `javascript:` or `data:` with `InvalidParams`) and opens it in a new tab with `noopener,noreferrer` (or delegates to a host-supplied `openLink` callback).
+Dispatched when the embedded app requests opening an external URL. The host validates that the URL uses `http:` or `https:` (rejecting other schemes such as `javascript:` or `data:`), checks it as `navigation` against the surface's URL security policy when configured (which may reject or rewrite the URL), and opens the allowed URL in a new tab with `noopener,noreferrer` (or delegates to a host-supplied `openLink` callback).
 
 ### G. Chat message request (`ui/message`)
 
@@ -427,7 +427,7 @@ To prevent the application from sending network requests or submitting forms ext
 />
 ```
 
-This blocks connection protocols like fetch, XHR, WebSockets, and Server-Sent Events, as well as form submissions and navigations (`form-action 'none'`), forcing all communication to be routed through the `AppBridge` channel to the host.
+This blocks connection protocols like fetch, XHR, WebSockets, and Server-Sent Events, as well as form submissions and navigations (`form-action 'none'`), forcing all communication to be routed through the `AppBridge` channel to the host. When a resource declares `_meta.ui.csp` domain allowlists (`connectDomains`, `resourceDomains`, `frameDomains`, `baseUriDomains`), hosts configured with a URL security policy cap those lists before building the CSP, removing any source the host policy does not allow.
 
 ### Dynamic resizing controls
 

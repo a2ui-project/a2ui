@@ -23,15 +23,24 @@ const SVG_URL_ATTRIBUTES = [
   'marker-start',
   'marker-mid',
   'marker-end',
+  'cursor',
 ] as const;
 
 const FORM_ELEMENT_TAGS = new Set(['input', 'button', 'form', 'select']);
-const FORM_URL_ATTRIBUTES = ['src', 'formaction'] as const;
+const FORM_URL_ATTRIBUTES = ['src', 'formaction', 'action'] as const;
+
+const WATCHED_ATTRIBUTES = new Set<string>([
+  'style',
+  'type',
+  ...FORM_URL_ATTRIBUTES,
+  ...SVG_URL_ATTRIBUTES,
+]);
 
 const CSS_URL_FUNCTION_RE = /url\s*\(|image-set\s*\(|-webkit-image-set\s*\(/i;
 const CSS_IMAGE_SET_RE = /image-set\s*\(|-webkit-image-set\s*\(/i;
-const CSS_URL_TOKEN_RE = /url\s*\(\s*(?:'[^']*'|"[^"]*"|[^)'"\s]*)\s*\)/gi;
+const CSS_URL_TOKEN_RE = /url\s*\(\s*(?:'[^'";()]*'|"[^"';()]*"|[^)'"\s;]*)\s*\)/gi;
 const SINGLE_CSS_URL_RE = /^\s*url\(\s*(?:'([^']*)'|"([^"]*)"|([^)'"\s]+))\s*\)\s*$/i;
+const SAFE_FRAGMENT_RE = /^#[^\s'"();\\]+$/;
 const STYLE_PROPERTIES_WITH_URLS = [
   'cursor',
   'background',
@@ -66,9 +75,13 @@ function isAllowedSameDocumentCssUrl(value: string): boolean {
   const match = SINGLE_CSS_URL_RE.exec(value);
   if (!match) return false;
   const target = (match[1] ?? match[2] ?? match[3] ?? '').trim();
-  if (target.startsWith('#')) return target.length > 1;
+  if (target.startsWith('#')) return SAFE_FRAGMENT_RE.test(target);
   const base = currentDocumentBase();
-  return Boolean(base) && target.startsWith(`${base}#`) && target.length > base.length + 1;
+  return (
+    Boolean(base) &&
+    target.startsWith(`${base}#`) &&
+    SAFE_FRAGMENT_RE.test(target.slice(base.length))
+  );
 }
 
 function hasUnsafeCssUrl(value: string | null): boolean {
@@ -164,9 +177,12 @@ export function scrubCssUrls(root: Element): void {
  * form image inputs outside the loader. Same-document `#id` paint references
  * (used for Vega gradients and clip paths) are preserved.
  *
- * The observer runs in the microtask queue before style recalculation so the
- * browser never fetches a blocked URL. Call `disconnect()` on cleanup to stop
- * observing, and `flush()` after synchronous embed steps.
+ * The observer runs in the microtask queue as best-effort defense in depth:
+ * synchronous layout or style reads in the same turn (such as tooltip
+ * positioning) can flush styles before the observer runs, so hosts should still
+ * enforce an `img-src` Content Security Policy for a strict no-fetch guarantee.
+ * Call `disconnect()` on cleanup to stop observing, and `flush()` after
+ * synchronous embed steps.
  *
  * @param root The container element passed to `vega-embed`.
  * @return A handle with `flush()` (runs a synchronous pass) and `disconnect()`.
@@ -188,7 +204,10 @@ export function observeCssUrls(root: Element): {flush: () => void; disconnect: (
   const rootObserver = new Observer(records => {
     for (const record of records) {
       if (record.type === 'attributes' && isElementNode(record.target)) {
-        scrubElementCssUrls(record.target);
+        const attr = record.attributeName?.toLowerCase();
+        if (!attr || attr.startsWith('on') || WATCHED_ATTRIBUTES.has(attr)) {
+          scrubElementCssUrls(record.target);
+        }
         continue;
       }
       for (const node of record.addedNodes) {
@@ -202,7 +221,6 @@ export function observeCssUrls(root: Element): {flush: () => void; disconnect: (
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['style', 'type', ...FORM_URL_ATTRIBUTES, ...SVG_URL_ATTRIBUTES],
   });
 
   return {
