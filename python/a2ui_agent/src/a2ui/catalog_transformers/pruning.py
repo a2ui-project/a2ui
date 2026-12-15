@@ -74,20 +74,31 @@ class ComponentPruningTransformer(CatalogTransformer):
     don't apply the transformer. Functions and the other definitions are kept.
     """
 
-    def __init__(self, allowed_components: Sequence[str] | None = None) -> None:
+    def __init__(
+        self,
+        allowed_components: Sequence[str] | None = None,
+        *,
+        catalog_id: str | None = None,
+    ) -> None:
         """Initializes the transformer.
 
         Args:
             allowed_components: The names of the components to keep, or None
               to keep no components.
+            catalog_id: Optional catalog ID filter. When set, only catalogs
+              whose ``catalog_id`` matches are pruned; other catalogs pass
+              through unchanged.
 
         Raises:
             TypeError: If `allowed_components` is a single string.
         """
         self.allowed_components = _allowlist(allowed_components, "allowed_components")
+        self.catalog_id = catalog_id
 
     def transform(self, catalog: CatalogApi) -> CatalogApi:
         """Returns a copy of `catalog` with only the allowlisted components."""
+        if self.catalog_id is not None and catalog.catalog_id != self.catalog_id:
+            return catalog
         return _pruned(catalog, components=self.allowed_components)
 
 
@@ -99,18 +110,29 @@ class FunctionPruningTransformer(CatalogTransformer):
     apply the transformer. Components and the other definitions are kept.
     """
 
-    def __init__(self, allowed_functions: Sequence[str] | None = None) -> None:
+    def __init__(
+        self,
+        allowed_functions: Sequence[str] | None = None,
+        *,
+        catalog_id: str | None = None,
+    ) -> None:
         """Initializes the transformer.
 
         Args:
             allowed_functions: The names of the functions to keep, or None
               to keep no functions.
+            catalog_id: Optional catalog ID filter. When set, only catalogs
+              whose ``catalog_id`` matches are pruned; other catalogs pass
+              through unchanged.
 
         Raises:
             TypeError: If `allowed_functions` is a single string.
         """
         self.allowed_functions = _allowlist(allowed_functions, "allowed_functions")
+        self.catalog_id = catalog_id
 
     def transform(self, catalog: CatalogApi) -> CatalogApi:
         """Returns a copy of `catalog` with only the allowlisted functions."""
+        if self.catalog_id is not None and catalog.catalog_id != self.catalog_id:
+            return catalog
         return _pruned(catalog, functions=self.allowed_functions)
