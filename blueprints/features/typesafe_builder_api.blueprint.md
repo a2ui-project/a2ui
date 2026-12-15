@@ -152,22 +152,22 @@ Ordering and collision invariants:
 
 ## Bidirectional wire deserialization
 
-Wire deserialization is the inverse of flattening: it reconstructs a strongly-typed, mutable `ComponentTree` from flat wire components or message envelopes so middleware can inspect, mutate, and re-flatten payloads while preserving original wire IDs (`ComponentTree.flatten()` uses `preserve_ids=true`).
+Wire deserialization is the inverse of flattening: it reconstructs a strongly-typed, editable `ComponentTree` from flat wire components or message envelopes so middleware can inspect, mutate, and re-flatten payloads while preserving original wire IDs (`ComponentTree.flatten()` uses `preserve_ids=true`).
 
 ### Entry point and accepted inputs
 
-The conceptual entry point is `deserialize(payload, catalogs, root_id, surface_id, catalog_id, strict)` (or an idiomatic `ComponentTree.fromWire(...)` factory), where every parameter after `payload` is optional and versioned facades default `catalogs` to that protocol version's Basic Catalog. Core runtimes expose a version-agnostic variant taking an explicit catalog registry.
+The conceptual entry point is `deserialize(payload, catalogs, root_id, surface_id, catalog_id, strict)` (or an idiomatic `ComponentTree.fromWire(...)` factory), where every parameter after `payload` is optional and versioned facades default `catalogs` to that protocol version's Basic Catalog. Core runtimes expose a version-agnostic variant taking an explicit catalog registry and optional protocol version.
 
 Accepted `payload` shapes:
 
 1. A JSON string (malformed JSON raises a validation error).
 2. A single wire component object or a flat sequence of component objects (an empty sequence returns an empty `ComponentTree`; duplicate component IDs within one flat list raise a validation error).
-3. A single `createSurface` or `updateComponents` envelope (plain object or typed `a2ui_core` message model) or a sequence of envelopes:
+3. A single A2UI message envelope (plain object or typed `a2ui_core` message model) or a sequence of envelopes (mixing raw component objects and envelopes in one sequence raises a validation error):
    1. Reject unsupported v0.8 envelopes (`beginRendering`, `surfaceUpdate`, `dataModelUpdate`) and envelopes whose `version` contradicts the versioned facade.
    2. Reject envelopes targeting multiple distinct `surfaceId` values unless `surface_id` is supplied to filter to one surface.
-   3. `createSurface` records `surface_id` and `catalog_id`, resets prior accumulated components for that surface, and ingests any inline v1.0 `components` (rejecting duplicate IDs within the same message).
-   4. `updateComponents` merges components in sequence order: a later message defining an existing `id` replaces the earlier definition, while duplicate IDs within a single message fail validation.
-   5. `deleteSurface` clears accumulated components and `catalog_id` for that surface; non-component messages (`updateDataModel`, function RPCs) are ignored.
+   3. `createSurface` requires a non-empty `surfaceId`, records `surface_id` and `catalog_id` (resetting prior accumulated components and `catalog_id` for that surface), and in v1.0 ingests any inline `components` (rejecting duplicate IDs within the same message).
+   4. `updateComponents` requires a non-empty `surfaceId` and a `components` sequence, may appear without a preceding `createSurface`, and merges components in sequence order: a later message defining an existing `id` replaces the earlier definition, while duplicate IDs within a single message fail validation.
+   5. `deleteSurface` requires a non-empty `surfaceId` and clears accumulated components and `catalog_id` for that surface; non-component messages (`updateDataModel`, `callRendererFunction`, `agentFunctionResponse`) are ignored.
 4. Every wire component object must carry a non-empty string `id` and a non-empty string `component`.
 
 ### `UnknownComponent` versus `ComponentRef`
@@ -179,13 +179,13 @@ Deserialization preserves two orthogonal fallback concepts:
 | `UnknownComponent` | Yes         | Wire component with no matching builder type (unknown name, unregistered catalog, or overlap) | Emits `component`, `id`, and all captured wire properties (including explicit `null`) |
 | `ComponentRef`     | No          | Existing surface component referenced only by string ID in a typed child slot                 | Emits its literal `id` string in the parent slot; never emits a component object      |
 
-`UnknownComponent` requires a non-empty `component` name and never guesses which of its extra string fields are child IDs. Any known components in the payload referenced only by an `UnknownComponent` therefore have zero known incoming references and are preserved as strongly-typed subtrees in `ComponentTree.dangling_components`.
+`UnknownComponent` requires a non-empty `component` name and never guesses which of its extra string fields are child IDs. Any known components in the payload referenced only by an `UnknownComponent` therefore have zero known incoming references and are preserved as strongly-typed subtrees in `ComponentTree.dangling_components`. `UnknownComponent` is assignable wherever a `Child` is accepted (and as a `ComponentTree` root or dangling subtree), carries an optional `id`, and emits its own `component` and `id` without letting captured extra properties shadow them.
 
 ### Multi-catalog resolution
 
 Catalog registries map `(catalog_id, component_name)` pairs (plus any unscoped custom component types) to concrete builder types or decoders:
 
-1. Compute `effective_catalog_id`: in v1.0, read `component["@catalogId"]` (an empty string raises a validation error), else the explicit `catalog_id` override, else `createSurface.catalogId`; in pre-1.0, use the explicit `catalog_id` override, else `createSurface.catalogId`.
+1. Compute `effective_catalog_id`: in v1.0, read `component["@catalogId"]` (a non-string or empty string raises a validation error), else the explicit `catalog_id` override, else `createSurface.catalogId`; in pre-1.0, use the explicit `catalog_id` override, else `createSurface.catalogId`. Explicit `root_id`, `surface_id`, and `catalog_id` arguments must be non-empty strings when provided.
 2. When `effective_catalog_id` is present: look up strictly within that catalog. If the catalog is unregistered or does not define `component_name`, never fall back to a component with the same name in a different catalog—treat it as unknown (`UnknownComponent` in lenient mode, or raise a validation error when `strict` is `true`).
 3. When `effective_catalog_id` is absent: resolve `component_name` across registered catalogs when exactly one distinct builder type matches; zero matches or ambiguous multi-catalog matches are treated as unknown (`UnknownComponent` when lenient, validation error when `strict` is `true`).
 
@@ -193,9 +193,9 @@ Catalog registries map `(catalog_id, component_name)` pairs (plus any unscoped c
 
 1. Schema-aware resolution: only typed child slots (`Child`, `ChildList`, `DynamicChildList.template`, child slots inside promoted item models such as `TabItem.child`, and custom `Child` fields) resolve wire string IDs. Plain string fields (such as `Text.text`) never resolve as component references even if their value matches a component ID. An empty string `""` in a child slot raises a validation error.
 2. Single-pass memoized DFS: traverse every component ID in the payload in input order with an active ancestor set and a memoized resolved map so every component validates at most once and cycles anywhere (including inside disconnected subtrees) fail immediately:
-   - An ID in the active ancestor set raises a validation error naming the cycle path.
-   - An already-resolved ID returns the cached node (preserving shared object identity in reference-type hosts so diamond DAGs deduplicate back to one wire component on `flatten()`; value-type hosts such as Swift may clone or represent shared targets with `ComponentRef`).
-   - An ID absent from the payload resolves to `ComponentRef(id)`.
+   1. An ID in the active ancestor set raises a validation error naming the cycle path.
+   2. An already-resolved ID returns the cached node (preserving shared object identity in reference-type hosts so diamond DAGs deduplicate back to one wire component on `flatten()`; value-type hosts such as Swift may clone or represent shared targets with `ComponentRef`).
+   3. An ID absent from the payload resolves to `ComponentRef(id)`.
 3. Track every resolved in-payload child edge in `referenced_ids` to obtain exact schema-aware incoming references across all slot names (`child`, `children`, `trigger`, `content`, `tabs[*].child`, `componentId`, and custom slots).
 
 ### Root discovery and `dangling_components`
@@ -210,12 +210,12 @@ Let `zero_in_degree` be all component IDs in the payload not present in `referen
 
 Deserialization defaults to forward-compatible lenient mode (`strict=false`) without weakening Phase 1 authoring strictness:
 
-| Wire condition                                                         | Authoring | `deserialize(..., strict=false)`                                             | `deserialize(..., strict=true)` |
-| :--------------------------------------------------------------------- | :-------- | :--------------------------------------------------------------------------- | :------------------------------ |
-| Unknown string enum value                                              | Rejected  | Accepted via open-enum parser mode; preserved verbatim across mutations      | Rejected                        |
-| Unknown component, unregistered catalog, or ambiguous unscoped name    | N/A       | Deserialized as `UnknownComponent` preserving all wire properties            | Rejected                        |
-| Unrecognized extra property on a known component or promoted item      | Rejected  | Captured and preserved across field mutations and `flatten()` (incl. `null`) | Rejected                        |
-| Invalid type, missing required field, bounds error, cycle, or bad JSON | Rejected  | **Always rejected**                                                          | **Always rejected**             |
+| Wire condition                                                         | Authoring | `deserialize(..., strict=false)`                                                                                   | `deserialize(..., strict=true)` |
+| :--------------------------------------------------------------------- | :-------- | :----------------------------------------------------------------------------------------------------------------- | :------------------------------ |
+| Unknown string enum value                                              | Rejected  | Accepted via open-enum parser mode; preserved verbatim across mutations                                            | Rejected                        |
+| Unknown component, unregistered catalog, or ambiguous unscoped name    | N/A       | Deserialized as `UnknownComponent` preserving all wire properties                                                  | Rejected                        |
+| Unrecognized extra property on a known component or promoted item      | Rejected  | Captured and preserved across field mutations or copies (such as `copyWith`/spread) and `flatten()` (incl. `null`) | Rejected                        |
+| Invalid type, missing required field, bounds error, cycle, or bad JSON | Rejected  | **Always rejected**                                                                                                | **Always rejected**             |
 
 ---
 
@@ -228,7 +228,7 @@ Deserialization defaults to forward-compatible lenient mode (`strict=false`) wit
    1. Required nullable properties (schema `required` plus `type: [..., "null"]`, a `{"type": "null"}` union branch, or `null` in `enum`) must accept `null` and serialize explicitly as `"<key>": null`.
    2. Optional non-nullable properties omit their wire key when unauthored (including `undefined` in TypeScript, or `nil`/`null` default optional parameters in Swift and Dart) and reject explicit JSON `null` during wire deserialization.
    3. Optional nullable properties omit their wire key when unauthored. In languages that distinguish absent from explicit `null` (such as TypeScript `undefined` vs `null`), explicit `null` serializes as `"<key>": null`; in languages whose optional parameters conflate absence and `null` (Python `Optional[T] = None`, Swift `T? = nil`, Dart `T?`), omitting the key on `null` is acceptable unless the SDK adds a tri-state wrapper.
-3. Unknown properties: passing undeclared properties to components or promoted item models is forbidden.
+3. Unknown properties: passing undeclared properties when authoring components or promoted item models is forbidden (lenient wire deserialization preserves unrecognized properties as specified above).
 4. Verbatim data paths: `DataBinding` (`{"@path": "..."}`) and `DynamicChildList.path` preserve paths verbatim. A leading `/` is absolute from the data model root, a path without leading `/` is relative to the enclosing `DynamicChildList` scope, and `""` addresses the current scope per RFC 6901.
 
 ### Strict primitives, bounds, and `Dynamic*` types
@@ -270,7 +270,7 @@ Function serialization rules:
 
 1. Self-stamping (provenance exception to default omission): when a catalog schema defines a non-empty `catalogId`, generated v1.0 components stamp `"@catalogId": "<CATALOG_ID>"` and generated v1.0 non-system catalog functions stamp `"catalogId": "<CATALOG_ID>"` on the wire by default. Untyped component nodes (where offered), untyped `FunctionCall`, `@`-prefixed system functions, and catalogs with an empty `catalogId` do not self-stamp.
 2. Opt-out, override, and custom types: omitting `catalog_id` (including `undefined` in TypeScript) applies the type's default `CATALOG_ID`; explicitly clearing it (for example, `null` / `None`, as an explicit exception to optional-nullable `null` emission) omits `"@catalogId"` or `"catalogId"` from the wire and never emits `null`; passing a non-empty catalog ID string overrides it; passing empty string `""` raises a validation error. Hand-written custom v1.0 components and functions can bind a type-level default `catalogId` idiomatically (via base class, protocol extension, or factory) while preserving per-instance opt-out and override.
-3. Component envelope keys and extensions: authoring properties `catalog_id`, `accessibility`, `checks` (on checkable components), and `extensions` serialize strictly to `@catalogId`, `@accessibility`, `@checks`, and `@metadata: {"extensions": {...}}`. Every extension key must match the UAX #31 Unicode identifier pattern (`^[\p{XID_Start}_][\p{XID_Continue}]*$`) before serialization. If a catalog component declares its own bare property named `catalogId`, `accessibility`, `metadata`, `extensions`, or `checks`, codegen disambiguates the host field name and serializes it to the bare wire key without colliding with the `@`-prefixed envelope key.
+3. Component envelope keys and extensions: authoring properties `catalog_id`, `accessibility`, `checks` (on checkable components), and `extensions` serialize strictly to `@catalogId`, `@accessibility`, `@checks`, and `@metadata: {"extensions": {...}}`. Every extension key must match the UAX #31 Unicode identifier pattern (`^[\p{XID_Start}_][\p{XID_Continue}]*$`) before serialization. If a catalog component declares its own bare property named `catalogId`, `accessibility`, `metadata`, `extensions`, or `checks`, codegen disambiguates the host field name and serializes it to the bare wire key without colliding with the `@`-prefixed envelope key. During deserialization, accept an empty `"@metadata": {}` object as unset `extensions`.
 4. `DynamicChildList(path, template)`: flattens `template` as a sibling component and serializes as `{"path": "<path>", "componentId": "<template_id>"}`.
 5. `Action`: represents a mutually exclusive choice between `event: ActionEvent` (`{"event": ...}`) and `functionCall` (`{"functionCall": ...}`). In structurally typed unions (such as TypeScript), each branch excludes the opposite key (`functionCall?: never` / `event?: never`) so values containing both keys fail static checks.
 
