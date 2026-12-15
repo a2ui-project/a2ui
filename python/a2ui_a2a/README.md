@@ -31,14 +31,22 @@ This installs `a2ui-agent-sdk` and `a2a-sdk` (0.3 or 1.x) as dependencies.
   prefer them, and `try_activate_a2ui_extension`, over reading `Part.root` or
   calling `RequestContext.add_activated_extension`. On 1.x,
   `get_a2ui_datapart` returns a read-only copy of the part's `data` and
-  `metadata`. `to_a2a_parts` converts
-  the parts that `A2uiRequestProcessor.parse_response()` returns, and
-  `stream_response_to_parts` reads a streamed response through a
-  `ResponseStream`, such as one from `A2uiRequestProcessor.open_stream()`.
-  Both leave validation errors to the caller. `parse_content_to_parts`
-  parses a whole response with a `Parser`, such as
-  `A2uiRequestProcessor.parser`, and logs and drops one that fails. A canvas
-  agent passes it the `RendererState` it keeps with `state=`.
+  `metadata`. `to_a2a_parts` converts the parts that
+  `A2uiRequestProcessor.process_response()` (or deprecated `parse_response()`)
+  returns, and `stream_response_to_parts` reads a streamed response through an
+  `AsyncResponseStream` (from `A2uiRequestProcessor.create_stream()`, required
+  for processor pipelines such as `MacroExpander`) or a synchronous
+  `ResponseStream` (from `Parser.open_stream()` or deprecated
+  `A2uiRequestProcessor.open_stream()`). Both leave validation errors to the
+  caller. `process_content_to_parts` awaits
+  `A2uiRequestProcessor.process_response()` (or runs a raw `Parser`), logging
+  and dropping responses that fail so sync and `async def` macros and
+  transformers run before transport validation. `parse_content_to_parts` is the
+  synchronous counterpart for a `Parser` or a pipeline-free
+  `A2uiRequestProcessor` (deprecated for processors; raises `RuntimeError` if a
+  processor pipeline is configured — pass catalog-only pruning transformers to
+  `CatalogConfig` for synchronous use). A canvas agent passes either helper the
+  `RendererState` it keeps with `state=`.
   `extract_a2ui_json_to_parts` extracts text and `<a2ui-json>` blocks into
   A2A parts without requiring a `Parser` or `Catalog`.
 - RPC helpers (v1.0): `get_a2ui_messages` returns the A2UI messages in an

@@ -406,20 +406,68 @@ async def test_run_async_reads_direct_json_with_its_processor():
 
 @pytest.mark.asyncio
 async def test_run_async_validates_against_all_the_processors_catalogs():
-    other = Catalog(catalog_id="other", protocol_version="0.9")
-    processor = A2uiRequestProcessor(
-        [_BASIC, other], format_factory=DirectJsonFormatFactory()
+    other = Catalog.from_json(
+        {
+            "catalogId": "other",
+            "protocolVersion": "1.0",
+            "components": {
+                "Badge": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Badge"},
+                        "label": {"type": "string"},
+                    },
+                    "required": ["component", "label"],
+                }
+            },
+        },
+        protocol_version="1.0",
     )
-    payload = [_update({"text": "Hello"})]
+    basic_v10 = BasicCatalog("1.0")
+    processor = A2uiRequestProcessor(
+        [basic_v10, other], format_factory=DirectJsonFormatFactory()
+    )
+    payload = [{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s1",
+            "components": [
+                {
+                    "id": "root",
+                    "component": "Card",
+                    "@catalogId": basic_v10.catalog_id,
+                    "child": "b1",
+                },
+                {
+                    "id": "b1",
+                    "component": "Badge",
+                    "@catalogId": "other",
+                    "label": "New",
+                },
+            ],
+        },
+    }]
 
-    with patch(
-        "a2ui.adk.send_a2ui_to_client_toolset.validate_payload"
-    ) as mock_validate:
-        await _Tool(processor).run_async(
-            args={_ARG: json.dumps(payload)}, tool_context=_tool_context()
-        )
+    result = await _Tool(processor).run_async(
+        args={_ARG: json.dumps(payload)}, tool_context=_tool_context()
+    )
+    assert result == {_RESULT: payload}
 
-    mock_validate.assert_called_once_with([_BASIC, other], payload)
+    bad_payload = [{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s2",
+            "components": [{
+                "id": "root",
+                "component": "UnknownWidget",
+                "@catalogId": "other",
+            }],
+        },
+    }]
+    bad_result = await _Tool(processor).run_async(
+        args={_ARG: json.dumps(bad_payload)}, tool_context=_tool_context()
+    )
+    assert _Tool.TOOL_ERROR_KEY in bad_result
 
 
 @pytest.mark.asyncio
