@@ -16,11 +16,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from inspect_ai.solver import Solver
 
 from ..runner import validate_strategy
+from .decision import decision_solver, validate_decision_url
 from .format import (
     compile_format_payload,
     format_solver,
@@ -39,6 +41,7 @@ from .subagent_tool import (
 STRATEGY_OPTION_KEYS: tuple[str, ...] = (
     "max_validation_retries",
     "subagent_format",
+    "strategy_options",
 )
 
 
@@ -46,6 +49,7 @@ def _format_strategy(format_name: str) -> Callable[..., list[Solver]]:
     """Builds the factory for a strategy that is one inference format."""
 
     def build(version: str, **options: Any) -> list[Solver]:
+        """Constructs the solver chain for `format_name` at `version`."""
         return format_solver(
             format_name,
             version,
@@ -56,6 +60,7 @@ def _format_strategy(format_name: str) -> Callable[..., list[Solver]]:
 
 
 def _subagent_strategy(version: str, **options: Any) -> list[Solver]:
+    """Constructs the subagent tool strategy solver chain."""
     return subagent_tool_strategy(
         version,
         subagent_format=options.get("subagent_format") or "direct_json",
@@ -64,9 +69,32 @@ def _subagent_strategy(version: str, **options: Any) -> list[Solver]:
 
 
 def _skill_mode(version: str, **options: Any) -> list[Solver]:
+    """Constructs the skill mode strategy solver chain."""
     return skill_mode_strategy(
         "express",
         version,
+        max_validation_retries=options.get("max_validation_retries", 0),
+    )
+
+
+# Names each strategy accepts inside `strategy_options`.
+STRATEGY_SPECIFIC_OPTIONS: dict[str, frozenset[str]] = {
+    "decision": frozenset({"decision_backend", "decision_model", "decision_url"}),
+}
+
+
+def _decision_strategy(version: str, **options: Any) -> list[Solver]:
+    """Constructs the decision strategy solver chain."""
+    strategy_options = options.get("strategy_options") or {}
+    allowed = STRATEGY_SPECIFIC_OPTIONS["decision"]
+    unknown = sorted(set(strategy_options) - allowed)
+    if unknown:
+        raise ValueError(f"Unknown decision strategy option(s): {', '.join(unknown)}")
+    return decision_solver(
+        version,
+        decision_backend=strategy_options.get("decision_backend"),
+        decision_model=strategy_options.get("decision_model"),
+        decision_url=strategy_options.get("decision_url"),
         max_validation_retries=options.get("max_validation_retries", 0),
     )
 
@@ -78,6 +106,7 @@ STRATEGIES: dict[str, Callable[..., list[Solver]]] = {
     "skill_mode": _skill_mode,
     "elemental": _format_strategy("elemental"),
     "atom": _format_strategy("atom"),
+    "decision": _decision_strategy,
 }
 
 
@@ -87,8 +116,8 @@ def get_solver(strategy: str, version: str, **options: Any) -> list[Solver]:
     Args:
         strategy: A key of `STRATEGIES`.
         version: The protocol version the solvers target.
-        **options: Any of `STRATEGY_OPTION_KEYS`: `max_validation_retries` and
-            `subagent_format`.
+        **options: Any of `STRATEGY_OPTION_KEYS`: `max_validation_retries`,
+            `subagent_format`, and `strategy_options`.
 
     Raises:
         ValueError: If the strategy is unknown or an option name is not
@@ -108,6 +137,7 @@ __all__ = [
     "PAYLOAD_STORE_KEY",
     "STRATEGIES",
     "STRATEGY_OPTION_KEYS",
+    "STRATEGY_SPECIFIC_OPTIONS",
     "a2ui_specialist",
     "compile_format_payload",
     "extract_subagent_payload",

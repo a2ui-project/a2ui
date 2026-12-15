@@ -47,7 +47,7 @@ struct PayloadValidatorTests {
     }
   }
 
-  private func makeTestCatalog() throws -> AnyCatalog {
+  private func makeTestCatalog(protocolVersion: String = "1.0") throws -> AnyCatalog {
     let textSchema = try Schema(
       instance: """
         {
@@ -79,7 +79,7 @@ struct PayloadValidatorTests {
     )
     return Catalog(
       id: "https://example.com/catalogs/test/v1/catalog.json",
-      protocolVersion: "1.0",
+      protocolVersion: protocolVersion,
       components: [AnyComponentAPI(name: "Text", schema: textSchema)],
       functions: [MockAddFunction()],
       themeSchema: themeSchema
@@ -304,10 +304,10 @@ struct PayloadValidatorTests {
   }
 
   @Test func validateThemeSuccessAndFailure() throws {
-    let catalog = try makeTestCatalog()
+    let catalog = try makeTestCatalog(protocolVersion: "0.9")
     let validator = PayloadValidator(
       catalog: catalog,
-      config: ValidationConfig(protocolVersion: .v10)
+      config: ValidationConfig(protocolVersion: .v09)
     )
 
     // Valid theme

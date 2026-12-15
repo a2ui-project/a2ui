@@ -2615,6 +2615,275 @@ void main() {
       });
     });
   });
+
+  group('v1.0 catalog metadata and theme omission', () {
+    test(
+      'rejects invalid v1.0 catalog-root metadata with A2uiCatalogError',
+      () {
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/bad-root-meta-key',
+            'protocolVersion': '1.0',
+            'metadata': {
+              'extensions': {'x-invalid': true},
+            },
+            'components': <String, Object?>{},
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/bad-root-meta-field',
+            'protocolVersion': '1.0',
+            'metadata': {'displayName': 'Disallowed'},
+            'components': <String, Object?>{},
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/null-root-meta',
+            'protocolVersion': '1.0',
+            'metadata': null,
+            'components': <String, Object?>{},
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/null-comp-meta',
+            'protocolVersion': '1.0',
+            'components': {
+              'Text': {
+                'type': 'object',
+                'metadata': null,
+                'properties': {
+                  'component': {'const': 'Text'},
+                },
+              },
+            },
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+      },
+    );
+
+    test(
+      'accepts and validates metadata in the public Catalog constructor',
+      () {
+        final Map<String, Object?> inputMeta = {
+          'extensions': {
+            'com_acme_vendor': {'tier': 'gold'},
+          },
+        };
+        final Catalog<ComponentApi, FunctionApi> catalog = Catalog(
+          id: 'https://example.com/ctor-meta',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: const [],
+          metadata: inputMeta,
+        );
+        expect(catalog.metadata, equals(inputMeta));
+        expect(
+          () => (catalog.metadata!['extensions']! as Map)['injected'] = true,
+          throwsUnsupportedError,
+        );
+        expect(catalog.toJson()['metadata'], equals(inputMeta));
+        expect(catalog.copyWith().metadata, equals(inputMeta));
+        expect(
+          catalog.derive(catalogId: 'https://example.com/derived').metadata,
+          equals(inputMeta),
+        );
+
+        expect(
+          () => Catalog<ComponentApi, FunctionApi>(
+            id: 'https://example.com/ctor-bad-meta',
+            protocolVersion: A2uiProtocolVersion.v1_0,
+            components: const [],
+            metadata: const {
+              'extensions': {'x-invalid': true},
+            },
+          ),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+      },
+    );
+
+    test(
+      'exposes unmodifiable Catalog.metadata and preserves it on derive',
+      () {
+        final Catalog<ComponentApi, FunctionApi> catalog = Catalog.fromJson({
+          'catalogId': 'https://example.com/with-meta',
+          'protocolVersion': '1.0',
+          'metadata': {
+            'extensions': {
+              'com_acme_vendor': {'tier': 'gold'},
+            },
+          },
+          'components': {
+            'Text': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'Text'},
+              },
+            },
+          },
+        });
+
+        expect(catalog.metadata, {
+          'extensions': {
+            'com_acme_vendor': {'tier': 'gold'},
+          },
+        });
+        expect(
+          () => (catalog.metadata!['extensions']! as Map)['injected'] = true,
+          throwsUnsupportedError,
+        );
+        expect(catalog.toJson()['metadata'], equals(catalog.metadata));
+
+        final Catalog<ComponentApi, FunctionApi> derived = catalog.derive(
+          catalogId: 'https://example.com/derived-meta',
+        );
+        expect(derived.metadata, equals(catalog.metadata));
+        expect(derived.toJson()['metadata'], equals(catalog.metadata));
+
+        final Catalog<ComponentApi, FunctionApi> preV10NonMap =
+            Catalog.fromJson({
+              'catalogId': 'https://example.com/non-map-meta',
+              'protocolVersion': '0.9',
+              'metadata': 'not-a-map',
+              'components': <String, Object?>{},
+            });
+        expect(preV10NonMap.metadata, isNull);
+        expect(
+          () =>
+              preV10NonMap.copyWith(protocolVersion: A2uiProtocolVersion.v1_0),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+
+        final Catalog<ComponentApi, FunctionApi> preV10LegacyCompMeta =
+            Catalog.fromJson({
+              'catalogId': 'https://example.com/v09-comp-meta',
+              'protocolVersion': '0.9',
+              'components': {
+                'Card': {
+                  'type': 'object',
+                  'metadata': {'displayName': 'Legacy Card'},
+                  'properties': {
+                    'component': {'const': 'Card'},
+                  },
+                },
+              },
+            });
+        expect(preV10LegacyCompMeta.components.containsKey('Card'), isTrue);
+      },
+    );
+
+    test('strips legacy styles and themeSchema on v1.0 catalogs', () {
+      final Catalog<ComponentApi, FunctionApi> loaded = Catalog.fromJson({
+        'catalogId': 'https://example.com/v10-legacy-keys',
+        'protocolVersion': '1.0',
+        'styles': {
+          'primaryColor': {'type': 'string'},
+        },
+        'themeSchema': {'type': 'object'},
+        'components': <String, Object?>{},
+      });
+      final Map<String, Object?> doc = loaded.toJson();
+      expect(doc.containsKey('styles'), isFalse);
+      expect(doc.containsKey('themeSchema'), isFalse);
+
+      final Catalog<ComponentApi, FunctionApi> v09 = Catalog.fromJson({
+        'catalogId': 'https://example.com/v09-legacy-keys',
+        'protocolVersion': '0.9',
+        'styles': {
+          'primaryColor': {'type': 'string'},
+        },
+        'themeSchema': {'type': 'object'},
+        'components': <String, Object?>{},
+      });
+      final Map<String, Object?> upgradedDoc = v09
+          .copyWith(protocolVersion: A2uiProtocolVersion.v1_0)
+          .toJson();
+      expect(upgradedDoc.containsKey('styles'), isFalse);
+      expect(upgradedDoc.containsKey('themeSchema'), isFalse);
+    });
+
+    test('omits legacy theme and \$defs.theme on v1.0 catalogs', () {
+      final Catalog<ComponentApi, FunctionApi> fromTopLevel = Catalog.fromJson({
+        'catalogId': 'https://example.com/v10-top-theme',
+        'protocolVersion': '1.0',
+        'theme': {
+          'type': 'object',
+          'properties': {
+            'primaryColor': {'type': 'string'},
+          },
+        },
+        'components': <String, Object?>{},
+      });
+      expect(fromTopLevel.themeSchema, isNull);
+      expect(fromTopLevel.toJson().containsKey('theme'), isFalse);
+      expect(
+        (fromTopLevel.validationSchema[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+
+      final Catalog<ComponentApi, FunctionApi> fromDefs = Catalog.fromJson({
+        'catalogId': 'https://example.com/v10-defs-theme',
+        'protocolVersion': '1.0',
+        r'$defs': {
+          'theme': {
+            'type': 'object',
+            'properties': {
+              'primaryColor': {'type': 'string'},
+            },
+          },
+          'ColorToken': {'type': 'string'},
+        },
+        'components': <String, Object?>{},
+      });
+      expect(fromDefs.themeSchema, isNull);
+      expect(fromDefs.definitions.containsKey('theme'), isFalse);
+      expect(fromDefs.definitions.containsKey('ColorToken'), isTrue);
+      expect(
+        (fromDefs.toJson()[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+      expect(
+        (fromDefs.validationSchema[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+
+      final Catalog<ComponentApi, FunctionApi> codeBuilt = Catalog(
+        id: 'https://example.com/v10-code-theme',
+        protocolVersion: A2uiProtocolVersion.v1_0,
+        components: const [],
+        themeSchema: Schema.object(
+          properties: {'primaryColor': Schema.string()},
+        ),
+      );
+      expect(
+        (codeBuilt.toJson()[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+      expect(
+        (codeBuilt.validationSchema[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+
+      final Catalog<ComponentApi, FunctionApi> upgraded = Catalog.fromJson(
+        _themedDocument(),
+      ).copyWith(protocolVersion: A2uiProtocolVersion.v1_0);
+      expect(upgraded.toJson().containsKey('theme'), isFalse);
+      expect(
+        (upgraded.toJson()[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+      expect(
+        (upgraded.validationSchema[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+    });
+  });
 }
 
 /// A v0.9 document with instructions, a top-level theme and a local mixin.

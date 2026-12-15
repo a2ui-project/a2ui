@@ -219,6 +219,67 @@
       }
     },
     {
+      "description": "length: Valid literal array",
+      "valid": true,
+      "data": {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "test",
+          "components": [
+            {
+              "id": "tf1",
+              "component": "TextField",
+              "label": "L",
+              "value": "",
+              "@checks": [
+                {
+                  "condition": {
+                    "@call": "length",
+                    "args": {
+                      "value": ["a", "b"],
+                      "min": 1,
+                      "max": 3
+                    }
+                  },
+                  "message": "Msg"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "description": "length: Invalid value type (number)",
+      "valid": false,
+      "data": {
+        "version": "1.0",
+        "updateComponents": {
+          "surfaceId": "test",
+          "components": [
+            {
+              "id": "tf1",
+              "component": "TextField",
+              "label": "L",
+              "value": "",
+              "@checks": [
+                {
+                  "condition": {
+                    "@call": "length",
+                    "args": {
+                      "value": 42,
+                      "min": 1
+                    }
+                  },
+                  "message": "Msg"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
       "description": "length: Invalid constraint (empty object)",
       "valid": false,
       "data": {
