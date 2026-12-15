@@ -311,9 +311,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   /**
    * Adds a catalog to the ones this processor holds.
    *
-   * `createSurface` messages, renderer function calls and
-   * `getRendererCapabilities` see the catalog from this call on. Surfaces
-   * created before the call keep the catalogs they were created with.
+   * Existing active surfaces whose protocol version is compatible with the
+   * added catalog, future `createSurface` messages, renderer function calls,
+   * and `getRendererCapabilities` see the catalog from this call on.
    *
    * @param catalog The catalog to add.
    * @throws {A2uiCatalogError} If the processor already holds a catalog with
@@ -323,8 +323,23 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     if (this.registeredCatalogs.some(c => c.id === catalog.id)) {
       throw new A2uiCatalogError(`Catalog already registered: ${catalog.id}`);
     }
+    const compatibleSurfaces: Array<SurfaceModel<any>> = [];
+    for (const surface of this.model.surfacesMap.values()) {
+      if (isCatalogVersionCompatible(catalog.protocolVersion, surface.protocolVersion)) {
+        const existing = surface.availableCatalogs.get(catalog.id);
+        if (existing !== undefined && existing !== catalog) {
+          throw new A2uiCatalogError(
+            `Surface '${surface.id}' already has a different catalog with id '${catalog.id}'.`,
+          );
+        }
+        compatibleSurfaces.push(surface);
+      }
+    }
     // The RPC handler holds this same array, so it is updated in place.
     this.registeredCatalogs.push(catalog);
+    for (const surface of compatibleSurfaces) {
+      surface.addCatalog(catalog);
+    }
   }
 
   /**

@@ -470,6 +470,60 @@ struct MessageProcessorTests {
     }
   }
 
+  @Test func addCatalogPropagatesToEarlierCompatibleSurfacesAndSkipsIncompatibleVersions() throws {
+    let textSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let cat1 = AnyCatalog(
+      id: "cat1",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: textSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [cat1])
+
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat1"
+          }
+        }
+        """))
+
+    let late = AnyCatalog(
+      id: "late",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Gauge", schema: textSchema)]
+    )
+    let oldV09 = AnyCatalog(
+      id: "old_v09",
+      protocolVersion: .v09,
+      components: [AnyComponentAPI(name: "Legacy", schema: textSchema)]
+    )
+    try processor.addCatalog(late)
+    try processor.addCatalog(oldV09)
+
+    let surface = try #require(processor.surfaceGroupModel.surfacesMap["s1"])
+    #expect(surface.catalogs["late"] != nil)
+    #expect(surface.catalogs["old_v09"] == nil)
+
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "updateComponents": {
+            "surfaceId": "s1",
+            "components": [
+              { "id": "root", "component": "Gauge", "@catalogId": "late" }
+            ]
+          }
+        }
+        """))
+    #expect(surface.componentsModel.get("root") != nil)
+  }
+
   // MARK: - getRendererCapabilities
 
   @Test func getRendererCapabilitiesReturnsSupportedCatalogIDs() throws {

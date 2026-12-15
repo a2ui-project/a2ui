@@ -602,6 +602,37 @@ def test_surface_model_resolve_catalog_without_default():
         surface.resolve_catalog(None, subject="Function call 'f'")
 
 
+def test_surface_model_add_catalog_validation():
+    from a2ui.core.catalog import Catalog
+
+    cat1 = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    surface = SurfaceModel("s1", default_catalog=cat1, protocol_version="1.0")
+
+    late = Catalog(catalog_id="late", protocol_version="1.0", components=[])
+    surface.add_catalog(late)
+    assert surface.available_catalogs["late"] is late
+
+    # Re-adding the identical instance is a no-op.
+    surface.add_catalog(late)
+    surface.add_catalog(cat1)
+
+    # A different instance with an existing ID is rejected.
+    with pytest.raises(A2uiCatalogError, match="already has a different catalog"):
+        surface.add_catalog(
+            Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+        )
+    with pytest.raises(A2uiCatalogError, match="already has a different catalog"):
+        surface.add_catalog(
+            Catalog(catalog_id="late", protocol_version="1.0", components=[])
+        )
+
+    # An incompatible protocol version is rejected.
+    with pytest.raises(A2uiCatalogError, match="Protocol version mismatch"):
+        surface.add_catalog(
+            Catalog(catalog_id="old_v09", protocol_version="0.9", components=[])
+        )
+
+
 def test_surface_model_dispatch_warning_and_error():
     cat = BasicCatalog("0.9")
     surface = SurfaceModel("s1", default_catalog=cat)
@@ -1633,3 +1664,19 @@ def test_detect_cycles_and_validate_topology_default_to_root_when_config_root_id
     assert scm.detect_cycles(ValidationConfig()) == {"root"}
     scm.validate_topology(ValidationConfig())
     assert scm.validate_references(ValidationConfig()) == []
+
+
+def test_surface_model_add_catalog() -> None:
+    from a2ui.core import Catalog
+
+    default_cat = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    extra_cat = Catalog(catalog_id="extra", protocol_version="1.0", components=[])
+    surface = SurfaceModel("s1", default_cat)
+
+    with pytest.raises(A2uiCatalogError, match="Catalog not found: extra"):
+        surface.resolve_catalog("extra")
+
+    surface.add_catalog(extra_cat)
+
+    assert surface.available_catalogs["extra"] is extra_cat
+    assert surface.resolve_catalog("extra") is extra_cat
