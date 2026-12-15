@@ -151,6 +151,14 @@ handler. Pass that catalog to both `MessageProcessor` and `Surface`, since
 `Catalog<ComponentImplementation>` conforms to `CatalogProtocol`. If you use separate catalogs, give
 `openURLHandler` to the `MessageProcessor` catalog, because that is where functions run.
 
+### Markdown links
+
+`A2UIText` renders Markdown link syntax as plain text unless you opt in with
+`.environment(\.a2uiMarkdownURLOptions, .links)`. Then a link whose target the surface's policy
+allows as navigation becomes tappable, and a blocked one stays plain text. Tapped links open
+through SwiftUI's `openURL` environment action, not the `OpenURLHandler`, so set
+`.environment(\.openURL, OpenURLAction { ... })` on the `Surface` to confirm or route them.
+
 ## Styling Basic Catalog components
 
 `BasicCatalogSwiftUI` has style protocols for some Basic Catalog components, in the spirit of

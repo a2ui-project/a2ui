@@ -33,6 +33,7 @@ extension BasicCatalogImplementation {
 /// SwiftUI component view for the A2UI Basic Catalog `Video` component.
 public struct A2UIVideo: View {
   public let node: Node
+  @Environment(\.a2uiURLSanitizer) private var urlSanitizer
   @State private var model: A2UIVideoPlayerModel
   @State private var isShowingPoster: Bool = true
 
@@ -49,7 +50,7 @@ public struct A2UIVideo: View {
   }
 
   private var resolvedURL: URL? {
-    BasicCatalog.sanitizeMediaURL(urlString)
+    MediaURL.url(from: urlString, allowedMediaDataTypes: urlSanitizer.allowedMediaDataTypes)
   }
 
   /// The optional poster image URL string resolved from the `posterUrl` property.
@@ -90,7 +91,8 @@ public struct A2UIVideo: View {
           }
 
           if isShowingPoster,
-            let posterURL = BasicCatalog.sanitizeMediaURL(posterURLString)
+            let posterURL = MediaURL.url(
+              from: posterURLString, allowedMediaDataTypes: urlSanitizer.allowedMediaDataTypes)
           {
             Button {
               isShowingPoster = false
