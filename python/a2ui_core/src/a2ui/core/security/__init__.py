@@ -18,9 +18,7 @@ The contract hosts implement or configure, the built-in policies, and the
 schema helper that marks catalog properties as URLs.
 """
 
-from ._basic_catalog_url_properties import (
-    BASIC_CATALOG_URL_PROPERTIES as BASIC_CATALOG_URL_PROPERTIES,
-)
+from ._open_url import resolve_open_url as resolve_open_url
 from .allowlist_url_security_policy import (
     AllowlistUrlSecurityPolicy as AllowlistUrlSecurityPolicy,
     UrlRewriteHook as UrlRewriteHook,
@@ -44,7 +42,6 @@ from .url_security_policy import (
 
 __all__ = [
     "AllowlistUrlSecurityPolicy",
-    "BASIC_CATALOG_URL_PROPERTIES",
     "PermissiveUrlSecurityPolicy",
     "URL_CONTEXTS",
     "URL_CONTEXT_KEYWORD",
@@ -56,6 +53,7 @@ __all__ = [
     "UrlSecurityPolicy",
     "apply_url_security_policy",
     "redact_url",
+    "resolve_open_url",
     "url_context_of",
     "url_property",
 ]

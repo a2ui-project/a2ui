@@ -21,13 +21,14 @@ these tests cover the Python API around them.
 import asyncio
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 import pytest
 
 from a2ui.core import (
     A2uiCatalogError,
+    A2uiExpressionError,
+    A2uiUrlBlockedError,
     AllowlistUrlSecurityPolicy,
-    BASIC_CATALOG_URL_PROPERTIES,
     Catalog,
     DataContext,
     MessageProcessor,
@@ -40,11 +41,17 @@ from a2ui.core import (
     UrlContext,
     apply_url_security_policy,
     redact_url,
+    resolve_open_url,
     url_context_of,
     url_property,
 )
-from a2ui.core.basic_catalog import v0_9, v1_0
+from a2ui.core.basic_catalog import (
+    resolve_open_url as basic_resolve_open_url,
+    v0_9,
+    v1_0,
+)
 from a2ui.core.catalog import ComponentApi, ModelComponentApi
+from a2ui.core.catalog.functions import FunctionImplementation
 from a2ui.core.resolution import ComponentContext, GenericBinder
 from a2ui.core.schema.v1_0.common_types import ComponentCommon, DynamicString
 
@@ -439,7 +446,14 @@ def test_non_ascii_hosts_are_blocked(url: str) -> None:
         "%2a.example.com",
         "ex%61mple.com",
         "*.127.0.0.1",
+        "*.10.0.0.1:8080",
         "*.[::1]",
+        "*.com",
+        "*.*.example.com",
+        "example.com.",
+        "example.com:",
+        "example.com:0080",
+        "::1",
         "[v1.x]",
     ],
 )
@@ -499,18 +513,46 @@ def test_redact_url_forms() -> None:
     assert redact_url("https://CDN.example.com:443/a?q=1") == "https://cdn.example.com"
     assert redact_url("http://[::1]:8080/a") == "http://[::1]:8080"
     assert redact_url("data:IMAGE/PNG;base64,AAAA") == "data:image/png"
+    assert redact_url("data:secret/token") == "data:"
     assert redact_url("data:,hello") == "data:"
+    assert redact_url("https://[::ffff:127.0.0.1]/a?x=1") == "https://[::ffff:7f00:1]"
     assert redact_url("https:evil.example/a") == "https:"
     assert redact_url("/a/b?secret=1") == "relative"
     assert redact_url("javascript:alert(1)") == "javascript:"
 
 
-def test_basic_catalog_url_properties_cover_both_basic_catalogs() -> None:
-    for catalog_id in (V09_BASIC_ID, V10_BASIC_ID):
-        assert BASIC_CATALOG_URL_PROPERTIES[catalog_id]["Video"] == {
-            "url": "media",
-            "posterUrl": "media",
-        }
+def _component_props(catalog_json: dict[str, Any], name: str) -> dict[str, Any]:
+    comp = catalog_json["components"][name]
+    if "properties" in comp:
+        return dict(comp["properties"])
+    props: dict[str, Any] = {}
+    for branch in comp.get("allOf", ()):
+        props.update(branch.get("properties", {}))
+    return props
+
+
+def test_basic_catalog_schemas_declare_url_context_annotations() -> None:
+    v09_schema = v0_9.BasicCatalog().to_json()
+    v10_schema = v1_0.BasicCatalog().to_json()
+    assert _component_props(v09_schema, "Image")["url"]["x-a2ui-url-context"] == "media"
+    assert _component_props(v09_schema, "Video")["url"]["x-a2ui-url-context"] == "media"
+    assert (
+        _component_props(v09_schema, "AudioPlayer")["url"]["x-a2ui-url-context"]
+        == "media"
+    )
+    v09_theme = v0_9.BasicCatalog().theme_schema
+    assert v09_theme is not None
+    assert v09_theme["properties"]["iconUrl"]["x-a2ui-url-context"] == "media"
+    assert _component_props(v10_schema, "Image")["url"]["x-a2ui-url-context"] == "media"
+    assert _component_props(v10_schema, "Video")["url"]["x-a2ui-url-context"] == "media"
+    assert (
+        _component_props(v10_schema, "Video")["posterUrl"]["x-a2ui-url-context"]
+        == "media"
+    )
+    assert (
+        _component_props(v10_schema, "AudioPlayer")["url"]["x-a2ui-url-context"]
+        == "media"
+    )
 
 
 @pytest.mark.parametrize(
@@ -734,7 +776,7 @@ def test_url_marks_survive_unions_and_intersections(
 @pytest.mark.parametrize("keyword", ["patternProperties", "unevaluatedProperties"])
 def test_catalog_documents_marking_map_values_fail_to_load(keyword: str) -> None:
     values = {"^img": _MARKED} if keyword == "patternProperties" else _MARKED
-    with pytest.raises(A2uiCatalogError, match="marks map values"):
+    with pytest.raises(A2uiCatalogError, match="unsupported schema keyword"):
         Catalog.from_json({
             "catalogId": "https://example.com/shapes.json",
             "protocolVersion": "1.0",
@@ -847,7 +889,7 @@ def test_a_mark_on_a_list_applies_to_its_items() -> None:
             },
         ],
     )
-    assert _props(surface, "list")["srcs"] == [None, "https://cdn.example.com/b.png"]
+    assert _props(surface, "list")["srcs"] == ["https://cdn.example.com/b.png"]
     assert _props(surface, "single")["srcs"] is None
 
 
@@ -881,7 +923,7 @@ def test_a_data_bound_list_of_urls_is_filtered_item_by_item() -> None:
     )
     warnings = _record_warnings(surface)
     binder = GenericBinder(ComponentContext.from_surface(surface, "list"))
-    assert binder.snapshot["srcs"] == [None]
+    assert binder.snapshot["srcs"] == []
     processor.process_messages([{
         "version": "1.0",
         "updateDataModel": {
@@ -890,7 +932,7 @@ def test_a_data_bound_list_of_urls_is_filtered_item_by_item() -> None:
             "value": ["https://cdn.example.com/b.png", "https://evil.example/c.png"],
         },
     }])
-    assert binder.snapshot["srcs"] == ["https://cdn.example.com/b.png", None]
+    assert binder.snapshot["srcs"] == ["https://cdn.example.com/b.png"]
     assert [w["propertyName"] for w in warnings] == ["srcs[]", "srcs[]"]
 
 
@@ -1019,7 +1061,7 @@ def test_host_url_properties_mark_array_properties_and_catalog_allows_none_in_ma
             "srcs": ["https://evil.example/a.png", "https://cdn.example.com/b.png"],
         }],
     )
-    assert _props(surface, "root")["srcs"] == [None, "https://cdn.example.com/b.png"]
+    assert _props(surface, "root")["srcs"] == ["https://cdn.example.com/b.png"]
 
 
 def test_rpc_fallback_and_added_catalog_surfaces_apply_the_policy() -> None:
@@ -1102,3 +1144,196 @@ def test_blocked_url_reports_are_keyed_by_context_and_location() -> None:
         url, "media", UrlCheckInfo(component_id="a", property_name="u")
     )
     assert len(warnings) == 5
+
+
+def test_resolve_open_url_is_publicly_exported() -> None:
+    assert resolve_open_url is basic_resolve_open_url
+
+
+def test_open_url_rejects_empty_and_non_string_arguments() -> None:
+    for bad_args in ({}, {"url": None}, {"url": 123}, {"url": ["https://a.example"]}):
+        with pytest.raises(A2uiExpressionError):
+            resolve_open_url(bad_args)
+    with pytest.raises(A2uiUrlBlockedError, match="relative"):
+        resolve_open_url({"url": ""})
+
+
+def test_data_bound_open_url_in_component_prop_does_not_run_without_user_activation() -> (
+    None
+):
+    opened: list[str] = []
+    catalog = v1_0.BasicCatalog()
+    base_fn = catalog.functions["openUrl"]
+
+    def _custom_open_url(
+        args: dict[str, Any], context: Any = None, *_rest: Any
+    ) -> None:
+        opened.append(resolve_open_url(args, context))
+
+    catalog.functions["openUrl"] = FunctionImplementation(
+        name=base_fn.name,
+        return_type=base_fn.return_type,
+        schema=base_fn.schema,
+        execute=_custom_open_url,
+        allowed_callers=base_fn.allowed_callers,
+        requires_user_activation=base_fn.requires_user_activation,
+        description=base_fn.description,
+        is_definition=base_fn.is_definition,
+        from_document=base_fn.from_document,
+    )
+    processor = _processor([catalog], PermissiveUrlSecurityPolicy())
+    surface = _create_surface(
+        processor,
+        V10_BASIC_ID,
+        [{
+            "id": "root",
+            "component": "Text",
+            "text": {"@call": "openUrl", "args": {"url": "https://a.example/"}},
+        }],
+    )
+    _props(surface, "root")
+    assert opened == []
+
+
+def test_nested_pydantic_defs_model_filters_urls() -> None:
+    class GalleryItem(BaseModel):
+        src: DynamicString = Field(..., json_schema_extra=url_property("media"))
+        caption: str = ""
+
+    class GalleryCard(ComponentCommon):
+        component: Literal["GalleryCard"] = "GalleryCard"
+        items: list[GalleryItem]
+
+    catalog = Catalog(
+        catalog_id="https://example.com/pydantic_gallery.json",
+        protocol_version="1.0",
+        components=[ModelComponentApi(GalleryCard)],
+    )
+    processor = _processor(
+        [catalog], AllowlistUrlSecurityPolicy(media=["cdn.example.com"])
+    )
+    surface = _create_surface(
+        processor,
+        catalog.catalog_id,
+        [{
+            "id": "root",
+            "component": "GalleryCard",
+            "items": [
+                {"src": "https://cdn.example.com/ok.png", "caption": "ok"},
+                {"src": "https://evil.example/bad.png", "caption": "bad"},
+            ],
+        }],
+    )
+    items = _props(surface, "root")["items"]
+    assert [{"src": i["src"], "caption": i["caption"]} for i in items] == [
+        {"src": "https://cdn.example.com/ok.png", "caption": "ok"},
+        {"src": None, "caption": "bad"},
+    ]
+
+
+def test_nullable_and_mixed_arrays_filter_strings_and_omit_blocked() -> None:
+    catalog = Catalog.from_json({
+        "catalogId": "https://example.com/nullable_array.json",
+        "protocolVersion": "1.0",
+        "components": {
+            "Carousel": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Carousel"},
+                    "slides": {
+                        "oneOf": [
+                            {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "common_types.json#/$defs/DynamicString",
+                                    "x-a2ui-url-context": "media",
+                                },
+                            },
+                            {"type": "null"},
+                        ]
+                    },
+                    "boundSlides": {
+                        "$ref": "common_types.json#/$defs/DynamicStringList",
+                        "x-a2ui-url-context": "media",
+                    },
+                },
+                "required": ["component"],
+            }
+        },
+    })
+    processor = _processor(
+        [catalog], AllowlistUrlSecurityPolicy(media=["cdn.example.com"])
+    )
+    surface = _create_surface(
+        processor,
+        catalog.catalog_id,
+        [{
+            "id": "root",
+            "component": "Carousel",
+            "slides": [
+                "https://cdn.example.com/1.png",
+                "https://evil.example/2.png",
+            ],
+            "boundSlides": {"@path": "/mixed"},
+        }],
+        dataModel={
+            "mixed": [
+                None,
+                "https://evil.example/bad.png",
+                "https://cdn.example.com/ok.png",
+            ]
+        },
+    )
+    props = _props(surface, "root")
+    assert props["slides"] == ["https://cdn.example.com/1.png"]
+    assert props["boundSlides"] == [None, "https://cdn.example.com/ok.png"]
+
+
+def test_catalog_rejects_url_context_under_prefix_items() -> None:
+    with pytest.raises(A2uiCatalogError):
+        Catalog.from_json({
+            "catalogId": "https://example.com/prefix_items.json",
+            "protocolVersion": "1.0",
+            "components": {
+                "TupleCard": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "TupleCard"},
+                        "pair": {
+                            "type": "array",
+                            "prefixItems": [
+                                {"type": "string", "x-a2ui-url-context": "media"}
+                            ],
+                        },
+                    },
+                    "required": ["component"],
+                }
+            },
+        })
+
+
+def test_relative_navigation_blocked_by_default_and_allowed_via_allow_relative() -> (
+    None
+):
+    assert (
+        apply_url_security_policy(PermissiveUrlSecurityPolicy(), "/help", "navigation")
+        is None
+    )
+    assert (
+        apply_url_security_policy(
+            AllowlistUrlSecurityPolicy(navigation=["example.com"]),
+            "/help",
+            "navigation",
+        )
+        is None
+    )
+    assert (
+        apply_url_security_policy(
+            AllowlistUrlSecurityPolicy(
+                navigation=["example.com"], allow_relative=["navigation"]
+            ),
+            "/help",
+            "navigation",
+        )
+        == "/help"
+    )

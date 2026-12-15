@@ -36,12 +36,11 @@ from a2ui.core import (
     UrlSecurityPolicy,
     apply_url_security_policy,
     redact_url,
+    resolve_open_url,
 )
 from a2ui.core.basic_catalog import v0_9, v1_0
-from a2ui.core.basic_catalog._open_url import resolve_open_url
 from a2ui.core.catalog.functions import FunctionImplementation
 from a2ui.core.resolution import ComponentContext, GenericBinder
-from a2ui.core.security.url_security_policy import check_url_baseline
 
 _CHECK_KEYS = frozenset(
     {"name", "description", "features", "action", "policy", "steps"}
@@ -331,6 +330,7 @@ class _ResolutionRun:
         assert surface is not None, f"{where}: no surface '{dispatch['surfaceId']}'"
         context = ComponentContext.from_surface(surface, dispatch["componentId"])
         action = context.component_model.properties.get("action")
+        assert isinstance(action, dict), f"{where}: component has no action dict"
         resolved = context.data_context.resolve_action(
             action, is_user_activated=dispatch.get("userActivation", True)
         )

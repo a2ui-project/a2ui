@@ -100,7 +100,6 @@ from .operations import (
 
 from ..rpc import CallOptions, OutboundListener, RpcHandler
 from ..resolution.data_context import DataContext
-from ..security._basic_catalog_url_properties import BASIC_CATALOG_IDS
 from ..security.url_security_policy import (
     DEFAULT_URL_SECURITY_POLICY,
     UrlCheckInfo,
@@ -1419,9 +1418,7 @@ class MessageProcessor:
         )
         icon_url_context: Any = None
         if isinstance(icon_prop, dict):
-            icon_url_context = icon_prop.get("x-a2ui-url-context") or "media"
-        elif catalog_id in BASIC_CATALOG_IDS:
-            icon_url_context = "media"
+            icon_url_context = icon_prop.get("x-a2ui-url-context")
         if not icon_url_context or icon_url_context == "none":
             return theme, None
         icon_url = theme.get("iconUrl")

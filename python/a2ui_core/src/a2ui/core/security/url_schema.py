@@ -24,7 +24,7 @@ URL_CONTEXT_KEYWORD: Final[str] = "x-a2ui-url-context"
 """The catalog JSON Schema keyword that marks a property as a URL."""
 
 
-def url_property(context: UrlContextAnnotation) -> dict[str, str]:
+def url_property(context: UrlContextAnnotation) -> dict[str, Any]:
     """Returns the schema keywords that mark a catalog property as a URL.
 
     The resolver passes every resolved value of a marked property through the

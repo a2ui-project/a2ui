@@ -19,10 +19,11 @@ from __future__ import annotations
 from typing import Any
 
 from ..exceptions import A2uiExpressionError, A2uiUrlBlockedError
-from ..security.url_security_policy import (
+from .url_security_policy import (
     UrlCheckInfo,
     apply_url_security_policy,
     check_url_baseline,
+    redact_url,
 )
 
 
@@ -60,7 +61,8 @@ def resolve_open_url(args: dict[str, Any], context: Any = None) -> str:
     )
     if allowed is None:
         raise A2uiUrlBlockedError(
-            "The URL security policy blocked the URL passed to openUrl.",
+            "The URL security policy blocked the URL passed to openUrl"
+            f" ({redact_url(url)}).",
             expression="openUrl",
             surface_id=surface_id,
         )

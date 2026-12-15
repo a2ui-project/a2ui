@@ -16,11 +16,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 import ipaddress
 import re
 from typing import Final, Literal, Protocol, runtime_checkable
+import unicodedata
 from urllib.parse import unquote, urlsplit
 
 UrlContext = Literal["media", "navigation", "embed"]
@@ -133,10 +134,10 @@ class UrlSecurityPolicy(Protocol):
         ...
 
 
-# Control characters, spaces, DEL, and backslashes. URL parsers strip or ignore
-# some of them and browsers treat backslashes as path separators, either of
-# which can hide a different host from a check.
-_UNSAFE_CHARACTERS: Final = re.compile(r"[\x00-\x20\x7f\\\s]")
+# ASCII control characters, space, DEL, and backslashes. URL parsers strip or
+# ignore controls/whitespace and browsers treat backslashes as path separators,
+# either of which can hide a different host from a check.
+_ASCII_UNSAFE_CHARACTERS: Final = re.compile(r"[\x00-\x20\x7f\\]")
 _PORT_DIGITS: Final = re.compile(r"^(?:0|[1-9][0-9]*)$")
 _SCHEME: Final = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
 # `https://` followed by a host, not by another slash (which a URL parser
@@ -145,9 +146,6 @@ _HTTP_WITH_AUTHORITY: Final = re.compile(r"^https?://[^/?#]", re.IGNORECASE)
 _DATA_MEDIA_TYPE_WITH_SEP: Final = re.compile(
     r"^data:([a-z0-9!#$&^_.+\-]+/[a-z0-9!#$&^_.+\-]+)[;,]", re.IGNORECASE
 )
-_DATA_MEDIA_TYPE: Final = re.compile(
-    r"^data:([a-z0-9!#$&^_.+\-]+/[a-z0-9!#$&^_.+\-]+)", re.IGNORECASE
-)
 # Code points a host may not contain once percent-decoded, besides controls.
 _FORBIDDEN_HOST_CHARACTERS: Final = re.compile(r"[\x00-\x20\x7f #%/<>?@\[\\\]^|]")
 _DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
@@ -155,6 +153,19 @@ _DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
 _NUMERIC_LABEL: Final = re.compile(r"^(?:[0-9]+|0[xX][0-9a-fA-F]*)$")
 # One part of a dotted-decimal IPv4 address: 0 to 255 without leading zeros.
 _IPV4_PART: Final = re.compile(r"^(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$")
+
+
+def _has_unsafe_character(url: str) -> bool:
+    """Whether `url` contains a control, whitespace, format (Cf), or backslash."""
+    if _ASCII_UNSAFE_CHARACTERS.search(url):
+        return True
+    if url.isascii():
+        return False
+    return any(
+        ch.isspace() or "\x80" <= ch <= "\x9f" or unicodedata.category(ch) == "Cf"
+        for ch in url
+    )
+
 
 BaselineUrlKind = Literal["http", "relative", "data", "mailto", "tel"]
 """The scheme-level kind of a URL that passed the baseline checks."""
@@ -183,6 +194,20 @@ def is_url_context_annotation(value: object) -> bool:
     return isinstance(value, str) and value in _URL_CONTEXT_ANNOTATIONS
 
 
+def _validate_component_url_properties(
+    catalog_id: str,
+    component_name: str,
+    props: Mapping[str, UrlContextAnnotation],
+) -> None:
+    for prop_name, url_context in props.items():
+        if not is_url_context_annotation(url_context):
+            raise ValueError(
+                f"Invalid URL context {url_context!r} for"
+                f" {catalog_id}/{component_name}.{prop_name}: use"
+                " 'media', 'navigation', 'embed', or 'none'."
+            )
+
+
 def validate_url_properties(url_properties: UrlPropertyMap | None) -> None:
     """Validates every URL context annotation in a `url_properties` map.
 
@@ -194,15 +219,37 @@ def validate_url_properties(url_properties: UrlPropertyMap | None) -> None:
         if not isinstance(components, Mapping):
             continue
         for component_name, props in components.items():
-            if not isinstance(props, Mapping):
-                continue
-            for prop_name, url_context in props.items():
-                if not is_url_context_annotation(url_context):
-                    raise ValueError(
-                        f"Invalid URL context {url_context!r} for"
-                        f" {catalog_id}/{component_name}.{prop_name}: use"
-                        " 'media', 'navigation', 'embed', or 'none'."
-                    )
+            if isinstance(props, Mapping):
+                _validate_component_url_properties(catalog_id, component_name, props)
+
+
+def _normalize_ipv6_host(host: str) -> str | None:
+    try:
+        address = ipaddress.IPv6Address(host)
+    except ValueError:
+        return None
+    mapped = address.ipv4_mapped
+    if mapped is not None:
+        # Written in hex, as browsers do; newer Pythons use dotted decimal.
+        n = int(mapped)
+        return f"[::ffff:{n >> 16:x}:{n & 0xFFFF:x}]"
+    return f"[{address.compressed}]"
+
+
+def _normalize_ascii_host(host: str) -> str | None:
+    host = host.lower()
+    if host.endswith("."):
+        host = host[:-1]
+    if not host:
+        return None
+    labels = host.split(".")
+    if any(not label for label in labels):
+        return None
+    if _NUMERIC_LABEL.match(labels[-1]) and not (
+        len(labels) == 4 and all(_IPV4_PART.match(label) for label in labels)
+    ):
+        return None
+    return host
 
 
 def normalize_hostname(hostname: str, *, bracketed: bool = False) -> str | None:
@@ -239,30 +286,7 @@ def normalize_hostname(hostname: str, *, bracketed: bool = False) -> str | None:
         return None
     if bracketed != (":" in host):
         return None
-    if bracketed:
-        try:
-            address = ipaddress.IPv6Address(host)
-        except ValueError:
-            return None
-        mapped = address.ipv4_mapped
-        if mapped is not None:
-            # Written in hex, as browsers do; newer Pythons use dotted decimal.
-            n = int(mapped)
-            return f"[::ffff:{n >> 16:x}:{n & 0xFFFF:x}]"
-        return f"[{address.compressed}]"
-    host = host.lower()
-    if host.endswith("."):
-        host = host[:-1]
-    if not host:
-        return None
-    labels = host.split(".")
-    if any(not label for label in labels):
-        return None
-    if _NUMERIC_LABEL.match(labels[-1]) and not (
-        len(labels) == 4 and all(_IPV4_PART.match(label) for label in labels)
-    ):
-        return None
-    return host
+    return _normalize_ipv6_host(host) if bracketed else _normalize_ascii_host(host)
 
 
 def is_bracketed_host(netloc: str) -> bool:
@@ -321,53 +345,18 @@ def _is_allowed_data_media_url(
     )
 
 
-def classify_baseline_url(
-    url: object,
+def _classify_schemed_url(
+    url: str,
+    scheme: str,
     context: UrlContext,
-    allowed_media_data_types: Sequence[str] | None = None,
+    allowed_media_data_types: Sequence[str] | None,
 ) -> BaselineUrlKind | None:
-    """Runs the built-in baseline checks every URL passes, whatever the policy.
-
-    - Control characters, spaces, and backslashes are rejected anywhere in the
-      URL, including at its ends.
-    - `http:` and `https:` URLs need `//`, a host, and no userinfo (`@` in the
-      authority is rejected, as are `https:evil.example` and protocol-relative
-      `//evil.example`). The host, once percent-decoded, must be ASCII, and a
-      host whose last label is a number must be a dotted-decimal IPv4 address
-      (`127.1` is rejected).
-    - `data:` URLs are allowed only as `"media"`, only with an `image/*`,
-      `audio/*`, or `video/*` type (excluding `image/svg+xml` unless opted in
-      via `allowed_media_data_types`), or another type listed in
-      `allowed_media_data_types`.
-    - `mailto:` and `tel:` are allowed only as `"navigation"`.
-    - Relative URLs are allowed as `"media"` and `"navigation"`, not as
-      `"embed"`.
-    - Every other scheme (`javascript:`, `file:`, `blob:`, and so on) is
-      rejected.
-
-    Package-internal.
-
-    Args:
-        url: The URL to check.
-        context: How the renderer uses the URL.
-        allowed_media_data_types: Extra `data:` media types allowed as media.
-
-    Returns:
-        The kind of URL, or None when the baseline rejects it.
-    """
-    if not isinstance(url, str) or not url or _UNSAFE_CHARACTERS.search(url):
-        return None
-
-    match = _SCHEME.match(url)
-    if match is None:
-        if url.startswith("//"):
-            return None
-        return None if context == "embed" else "relative"
-    scheme = match.group(1).lower()
     if scheme in ("http", "https"):
-        if _HTTP_WITH_AUTHORITY.match(url) and parse_http_authority(url):
-            return "http"
-        return None
+        return (
+            "http"
+            if _HTTP_WITH_AUTHORITY.match(url) and parse_http_authority(url)
+            else None
+        )
     if scheme == "data":
         if context != "media":
             return None
@@ -383,16 +372,83 @@ def classify_baseline_url(
     return None
 
 
+def classify_baseline_url(
+    url: object,
+    context: UrlContext,
+    allowed_media_data_types: Sequence[str] | None = None,
+    allow_relative: Collection[str] | None = None,
+) -> BaselineUrlKind | None:
+    """Runs the built-in baseline checks every URL passes, whatever the policy.
+
+    - Control characters (C0, DEL, C1), Unicode whitespace, Unicode format
+      characters (`Cf`, including BOM), and backslashes are rejected anywhere
+      in the URL, including at its ends.
+    - `http:` and `https:` URLs need `//`, a host, and no userinfo (`@` in the
+      authority is rejected, as are `https:evil.example` and protocol-relative
+      `//evil.example`). The host, once percent-decoded, must be ASCII, and a
+      host whose last label is a number must be a dotted-decimal IPv4 address
+      (`127.1` is rejected).
+    - `data:` URLs are allowed only as `"media"`, only with an `image/*`,
+      `audio/*`, or `video/*` type (excluding `image/svg+xml` unless opted in
+      via `allowed_media_data_types`), or another type listed in
+      `allowed_media_data_types`.
+    - `mailto:` and `tel:` are allowed only as `"navigation"`.
+    - Relative URLs are allowed as `"media"`, allowed as `"navigation"` only
+      when `allow_relative` includes `"navigation"`, and never as `"embed"`.
+    - Every other scheme (`javascript:`, `file:`, `blob:`, and so on) is
+      rejected.
+
+    Package-internal.
+
+    Args:
+        url: The URL to check.
+        context: How the renderer uses the URL.
+        allowed_media_data_types: Extra `data:` media types allowed as media.
+        allow_relative: Contexts that opt into relative URLs.
+
+    Returns:
+        The kind of URL, or None when the baseline rejects it.
+    """
+    if not isinstance(url, str) or not url or _has_unsafe_character(url):
+        return None
+
+    match = _SCHEME.match(url)
+    if match is None:
+        if url.startswith("//"):
+            return None
+        if context == "media":
+            return "relative"
+        if (
+            context == "navigation"
+            and allow_relative
+            and "navigation" in allow_relative
+        ):
+            return "relative"
+        return None
+    return _classify_schemed_url(
+        url, match.group(1).lower(), context, allowed_media_data_types
+    )
+
+
 def check_url_baseline(
     url: object,
     context: UrlContext,
     allowed_media_data_types: Sequence[str] | None = None,
+    allow_relative: Collection[str] | None = None,
 ) -> str | None:
     """Returns the URL if it passes `classify_baseline_url`, or None.
 
     Package-internal.
     """
-    if classify_baseline_url(url, context, allowed_media_data_types) is None:
+    if (
+        classify_baseline_url(
+            url,
+            context,
+            allowed_media_data_types,
+            allow_relative=allow_relative,
+        )
+        is None
+    ):
         return None
     return url  # type: ignore[return-value]
 
@@ -474,7 +530,11 @@ def apply_url_security_policy(
     """
     check_url_context(context)
     allowed_types = getattr(policy, "allowed_media_data_types", None)
-    if check_url_baseline(url, context, allowed_types) is None:
+    allow_relative = getattr(policy, "allow_relative", None)
+    if (
+        check_url_baseline(url, context, allowed_types, allow_relative=allow_relative)
+        is None
+    ):
         return None
     try:
         result = policy.sanitize_url(url, context, info)  # type: ignore[arg-type]
@@ -484,7 +544,11 @@ def apply_url_security_policy(
     if not isinstance(result, str):
         return None
     return (
-        result if result == url else check_url_baseline(result, context, allowed_types)
+        result
+        if result == url
+        else check_url_baseline(
+            result, context, allowed_types, allow_relative=allow_relative
+        )
     )
 
 
@@ -503,7 +567,7 @@ def redact_url(url: str) -> str:
         return "relative"
     scheme = match.group(1).lower()
     if scheme == "data":
-        if "," not in url or _UNSAFE_CHARACTERS.search(url):
+        if "," not in url or _has_unsafe_character(url):
             return "data:"
         media_type = _DATA_MEDIA_TYPE_WITH_SEP.match(url)
         return f"data:{media_type.group(1).lower()}" if media_type else "data:"
@@ -514,7 +578,7 @@ def redact_url(url: str) -> str:
     if (
         scheme in ("http", "https")
         and _HTTP_WITH_AUTHORITY.match(url)
-        and not _UNSAFE_CHARACTERS.search(url)
+        and not _has_unsafe_character(url)
     ):
         authority = parse_http_authority(url)
         if authority is not None:

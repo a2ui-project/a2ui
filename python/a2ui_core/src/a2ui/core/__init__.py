@@ -78,7 +78,6 @@ from a2ui.core.schema import (
 )
 from a2ui.core.security import (
     AllowlistUrlSecurityPolicy as AllowlistUrlSecurityPolicy,
-    BASIC_CATALOG_URL_PROPERTIES as BASIC_CATALOG_URL_PROPERTIES,
     PermissiveUrlSecurityPolicy as PermissiveUrlSecurityPolicy,
     URL_CONTEXT_KEYWORD as URL_CONTEXT_KEYWORD,
     URL_CONTEXTS as URL_CONTEXTS,
@@ -90,6 +89,7 @@ from a2ui.core.security import (
     UrlSecurityPolicy as UrlSecurityPolicy,
     apply_url_security_policy as apply_url_security_policy,
     redact_url as redact_url,
+    resolve_open_url as resolve_open_url,
     url_context_of as url_context_of,
     url_property as url_property,
 )
@@ -129,7 +129,6 @@ __all__ = [
     "AgentFunctionContext",
     "AgentFunctionHandler",
     "AllowlistUrlSecurityPolicy",
-    "BASIC_CATALOG_URL_PROPERTIES",
     "CallOptions",
     "CapabilitiesOptions",
     "Catalog",
@@ -182,6 +181,7 @@ __all__ = [
     "parse_regex_subset",
     "redact_url",
     "regex_test",
+    "resolve_open_url",
     "to_protocol_version",
     "translate_to_python",
     "url_context_of",

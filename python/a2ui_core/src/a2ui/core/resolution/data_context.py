@@ -1390,7 +1390,7 @@ class DataContext:
         is_agent_caller: bool,
         is_user_activated: bool,
     ) -> None:
-        if (not is_action and not is_agent_caller) or is_user_activated:
+        if is_user_activated:
             return
         if getattr(fn, "requires_user_activation", False) or name == "openUrl":
             raise A2uiExpressionError(

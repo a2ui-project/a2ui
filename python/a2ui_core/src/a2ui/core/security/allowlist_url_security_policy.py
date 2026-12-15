@@ -138,10 +138,10 @@ class AllowlistUrlSecurityPolicy:
         )
         validate_url_properties(url_properties)
         self.url_properties = url_properties
-        self._allow_relative: frozenset[str] = frozenset(
+        self.allow_relative: frozenset[UrlContext] = frozenset(
             check_url_context(context) for context in allow_relative
         )
-        self._allow_http: frozenset[str] = frozenset(
+        self._allow_http: frozenset[UrlContext] = frozenset(
             check_url_context(context) for context in allow_http
         )
         self._rewrite: dict[str, UrlRewriteHook] = {
@@ -158,11 +158,16 @@ class AllowlistUrlSecurityPolicy:
         self, url: str, context: UrlContext, info: UrlCheckInfo | None = None
     ) -> str | None:
         """See `UrlSecurityPolicy.sanitize_url`."""
-        kind = classify_baseline_url(url, context, self.allowed_media_data_types)
+        kind = classify_baseline_url(
+            url,
+            context,
+            self.allowed_media_data_types,
+            allow_relative=self.allow_relative,
+        )
         if kind is None:
             return None
         matcher = self._matchers[context]
-        if kind == "relative" and context not in self._allow_relative:
+        if kind == "relative" and context not in self.allow_relative:
             return None
         if kind == "http":
             if url[:5].lower() == "http:" and context not in self._allow_http:
@@ -175,7 +180,33 @@ class AllowlistUrlSecurityPolicy:
         rewritten = hook(url, context, info)
         # Checked here too, for hosts that call the policy directly instead of
         # through `apply_url_security_policy`.
-        return check_url_baseline(rewritten, context, self.allowed_media_data_types)
+        return check_url_baseline(
+            rewritten,
+            context,
+            self.allowed_media_data_types,
+            allow_relative=self.allow_relative,
+        )
+
+
+def _parse_host_entry(entry: object, context: str) -> tuple[str, bool, bool]:
+    """Parses one allowlist host entry into `(host, has_port, is_wildcard)`."""
+    is_wildcard = isinstance(entry, str) and entry.startswith("*.")
+    raw_entry = entry[2:] if isinstance(entry, str) and is_wildcard else entry
+    normalized = _normalize_host_entry(raw_entry)
+    if normalized is not None and is_wildcard:
+        host_only = normalized[0].rsplit(":", 1)[0] if normalized[1] else normalized[0]
+        if _is_ip_address(host_only) or "." not in host_only:
+            # No subdomain of an IP address or a single-label TLD.
+            normalized = None
+    if normalized is None:
+        raise ValueError(
+            f"Invalid {context} host entry {entry!r}: use a host such as"
+            " 'cdn.example.com' (punycode for internationalized names), a"
+            " host with a port, or a subdomain wildcard such as"
+            " '*.example.com'."
+        )
+    host, has_port = normalized
+    return host, has_port, is_wildcard
 
 
 def _compile_hosts(hosts: Sequence[str], context: str) -> _HostMatcher:
@@ -188,23 +219,7 @@ def _compile_hosts(hosts: Sequence[str], context: str) -> _HostMatcher:
     suffixes: list[str] = []
     with_port = False
     for entry in hosts:
-        is_wildcard = isinstance(entry, str) and entry.startswith("*.")
-        normalized = _normalize_host_entry(entry[2:] if is_wildcard else entry)
-        if normalized is not None and is_wildcard:
-            host_only = (
-                normalized[0].rsplit(":", 1)[0] if normalized[1] else normalized[0]
-            )
-            if _is_ip_address(host_only) or "." not in host_only:
-                # No subdomain of an IP address or a single-label TLD.
-                normalized = None
-        if normalized is None:
-            raise ValueError(
-                f"Invalid {context} host entry {entry!r}: use a host such as"
-                " 'cdn.example.com' (punycode for internationalized names), a"
-                " host with a port, or a subdomain wildcard such as"
-                " '*.example.com'."
-            )
-        host, has_port = normalized
+        host, has_port, is_wildcard = _parse_host_entry(entry, context)
         with_port = with_port or has_port
         if is_wildcard:
             suffixes.append(f".{host}")

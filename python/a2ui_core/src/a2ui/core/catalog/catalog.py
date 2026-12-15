@@ -661,21 +661,26 @@ def _reachable_defs(roots: Sequence[Any], defs: Mapping[str, Any]) -> set[str]:
     return reachable
 
 
-# Keywords whose subschemas describe map values, which can't carry a URL mark.
-_MAP_VALUE_KEYWORDS: Final = frozenset({
+# Unsupported schema keywords where a URL mark (other than `none`) would be
+# silently ignored at runtime and is therefore rejected at catalog load time.
+_UNSUPPORTED_URL_MARK_KEYWORDS: Final = frozenset({
     "patternProperties",
+    "prefixItems",
     "unevaluatedProperties",
 })
 # JSON Schema keywords that hold literal data, not subschemas.
 _DATA_SCHEMA_KEYWORDS: Final = frozenset({"const", "enum", "default", "examples"})
 
 
-def _check_url_context_marks(node: Any, path: str, in_map_value: bool = False) -> None:
+def _check_url_context_marks(
+    node: Any, path: str, in_unsupported_keyword: bool = False
+) -> None:
     """Rejects `x-a2ui-url-context` keywords that would leave a URL unchecked.
 
-    That is an unknown value (such as `"Media"`), and a mark on map values
-    (under `additionalProperties`, `patternProperties`, or
-    `unevaluatedProperties`), which the renderer doesn't filter.
+    That is an unknown value (such as `"Media"`), and a mark other than
+    `"none"` under unsupported schema keywords (`patternProperties`,
+    `prefixItems`, or `unevaluatedProperties`), which the renderer doesn't
+    filter.
 
     Raises:
         A2uiCatalogError: Naming the keyword's location.
@@ -693,20 +698,22 @@ def _check_url_context_marks(node: Any, path: str, in_map_value: bool = False) -
                         f" '{child_path}': use 'media', 'navigation', 'embed',"
                         " or 'none'."
                     )
-                if in_map_value and value != "none":
+                if in_unsupported_keyword and value != "none":
                     raise A2uiCatalogError(
-                        f"{URL_CONTEXT_KEYWORD} at '{child_path}' marks map"
-                        " values, which can't be checked: declare each URL"
-                        " property under `properties`."
+                        f"{URL_CONTEXT_KEYWORD} at '{child_path}' is under an"
+                        " unsupported schema keyword and can't be checked:"
+                        " declare URL properties under `properties`, `items`,"
+                        " or `additionalProperties`."
                     )
             _check_url_context_marks(
                 value,
                 child_path,
-                in_map_value or (is_schema_map and key in _MAP_VALUE_KEYWORDS),
+                in_unsupported_keyword
+                or (is_schema_map and key in _UNSUPPORTED_URL_MARK_KEYWORDS),
             )
     elif isinstance(node, list):
         for index, item in enumerate(node):
-            _check_url_context_marks(item, f"{path}/{index}", in_map_value)
+            _check_url_context_marks(item, f"{path}/{index}", in_unsupported_keyword)
 
 
 def _agent_function_name_taken(catalog_id: str, name: str) -> A2uiCatalogError:
