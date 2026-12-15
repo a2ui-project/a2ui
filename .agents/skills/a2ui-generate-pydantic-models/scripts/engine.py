@@ -168,6 +168,9 @@ class PydanticCodegen:
         # `format` is published, extra `allOf` members are kept (`SpecAllOf`)
         # and descriptions keep their line breaks.
         self.spec_fidelity = False
+        # When set, extra `allOf` members beyond the first are preserved via
+        # `SpecAllOf` even when `spec_fidelity` is False.
+        self.preserve_allof = False
         # The `a2ui.core.schema._json_schema` helpers the generated code uses.
         self.used_helpers: set[str] = set()
         # When set, the models keep what a catalog document without common
@@ -331,7 +334,7 @@ class PydanticCodegen:
                 raise self._unsupported(prop_name, prop)
             if allOf_items:
                 first = self.map_json_type_to_python(prop_name, allOf_items[0])
-                if self.spec_fidelity and len(allOf_items) > 1:
+                if (self.spec_fidelity or self.preserve_allof) and len(allOf_items) > 1:
                     extra = allOf_items[1:]
                     if "$ref" in json.dumps(extra):
                         # A `$ref` in the extra members would not resolve

@@ -69,7 +69,7 @@
           ]
         },
         "message": {
-          "description": "Optional fallback error message.",
+          "description": "Optional error message. Overrides the default message returned by a condition function call; used as a fallback when a @path-bound ValidationResult omits message.",
           "type": "string"
         }
       },
@@ -240,17 +240,34 @@
         {
           "oneOf": [
             {
-              "$ref": "#/$defs/anyFunction"
+              "$ref": "#/$defs/IndexSystemFunction"
             },
             {
-              "$ref": "#/$defs/IndexSystemFunction"
+              "additionalProperties": false,
+              "properties": {
+                "@call": {
+                  "pattern": "^[^@]",
+                  "type": "string"
+                },
+                "args": {
+                  "additionalProperties": true,
+                  "description": "Arguments passed to the function, validated against the resolved catalog's function schema when declared.",
+                  "type": "object"
+                },
+                "catalogId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "@call"
+              ],
+              "type": "object"
             }
           ]
         }
       ],
-      "description": "Invokes a named function, combining common function properties with the catalog function definition.",
-      "type": "object",
-      "unevaluatedProperties": false
+      "description": "Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog.",
+      "type": "object"
     },
     "FunctionCommon": {
       "description": "Baseline envelope properties common to all function calls. Function-specific argument schemas ('args') are defined individually by each function in the active catalog.",
@@ -1533,7 +1550,7 @@
                 },
                 {
                   "$ref": "#/$defs/FunctionCall",
-                  "description": "Invokes a named function, combining common function properties with the catalog function definition."
+                  "description": "Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog."
                 }
               ]
             }
@@ -1646,7 +1663,7 @@
                 },
                 {
                   "$ref": "#/$defs/FunctionCall",
-                  "description": "Invokes a named function, combining common function properties with the catalog function definition."
+                  "description": "Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog."
                 }
               ]
             }
@@ -1699,7 +1716,7 @@
       "type": "object"
     },
     "pluralize": {
-      "description": "Returns a localized string based on the Common Locale Data Repository (CLDR) plural category of the count (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.",
+      "description": "Returns a localized string based on the count. Explicit 'zero' (when value is 0), 'one' (when value is 1), and 'two' (when value is 2) arguments take precedence when provided; otherwise resolves the Common Locale Data Repository (CLDR) plural category (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.",
       "properties": {
         "@call": {
           "const": "pluralize"

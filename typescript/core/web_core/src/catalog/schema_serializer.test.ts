@@ -1048,7 +1048,10 @@ describe('Catalog.fromJson', () => {
         'common_types.json': commonTypes,
         'catalog.json': catalogDoc,
       };
-      const componentWireSchema = agentToRenderer.$defs.Component;
+      const componentWireSchema = {
+        allOf: [agentToRenderer.$defs.Component, {$ref: 'catalog.json#/$defs/anyComponent'}],
+        unevaluatedProperties: false,
+      };
       for (const closedType of ['Banner', 'StrictBanner', 'CatchallBanner'] as const) {
         assert.strictEqual(
           evaluateJsonSchema(

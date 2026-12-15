@@ -281,6 +281,31 @@ class SchemaSet:
         resources: list[tuple[str, referencing.Resource[Any]]] = []
         for schema_path in sorted(files.json_dir.glob("*.json")):
             schema = _load(schema_path)
+            if version == V1_0:
+                if schema_path.name == "agent_to_renderer.json":
+                    defs = schema.get("$defs", {})
+                    if "Component" in defs:
+                        defs["Component"] = {
+                            "allOf": [
+                                defs["Component"],
+                                {"$ref": "catalog.json#/$defs/anyComponent"},
+                            ],
+                            "unevaluatedProperties": False,
+                        }
+                elif schema_path.name == "common_types.json":
+                    defs = schema.get("$defs", {})
+                    if "FunctionCall" in defs:
+                        defs["FunctionCall"] = {
+                            "allOf": [
+                                defs["FunctionCall"],
+                                {
+                                    "oneOf": [
+                                        {"$ref": "#/$defs/IndexSystemFunction"},
+                                        {"$ref": "catalog.json#/$defs/anyFunction"},
+                                    ]
+                                },
+                            ]
+                        }
             uri = schema.get("$id") or f"{base}/{schema_path.name}"
             resources.append(
                 (uri, referencing.jsonschema.DRAFT202012.create_resource(schema))
