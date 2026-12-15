@@ -1,6 +1,16 @@
-## Unreleased
+## 0.18.0
 
+<!-- release-notes: angular 0.18.0 range npm/angular/v0.17.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
+
+- **BREAKING CHANGE**: `A2uiRendererService` now defaults `useUniversalComponents` to `true` instead of `false`, rendering catalog entries backed by universal Web Components as W3C Custom Elements by default (callers using v1.0 `provideA2UI(...)` are unaffected because it already defaulted `useUniversalComponents` to `true`). Migration: pass `useUniversalComponents: false` in `A2UI_RENDERER_CONFIG` or `provideA2Ui(...)` to keep using the native Angular v0.9 basic catalog ([#4695](https://github.com/a2ui-project/a2ui/pull/4695)).
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.18.0` and `@a2ui/markdown-it: ^0.2.6` (see `@a2ui/web_core` 0.18.0 release notes for upstream breaking changes including `<a2ui-choicepicker>` width).
+
+## 0.17.0
+
+- **BREAKING CHANGE**: With `useUniversalComponents: true`, `ComponentHostComponent` mounts Angular-backed catalog entries directly via `NgComponentOutlet` instead of wrapping them in `<a2ui-ng-<name>>`, and `AngularWcHost` (`<a2ui-ng-<name>>`) appends the Angular component's own selector element as a child when hosted inside a universal Web Component container instead of replacing it with `<a2ui-ng-<name>>`. Recommended migration: query custom Angular components by their `@Component` selector rather than `a2ui-ng-<name>` unless targeting the universal container wrapper. [#4396](https://github.com/a2ui-project/a2ui/pull/4396)
+- Prevent `AngularWcHost` (`<a2ui-ng-<name>>`) from throwing on re-entrant `disconnectedCallback` calls during DOM moves, and remove its child selector element on disconnect. [#4396](https://github.com/a2ui-project/a2ui/pull/4396)
 - (v0_8) Fix `Text` `additionalStyles` detection so complete 7-key and partial hinted style maps apply without requiring `h6`. A partial map that omits the active `usageHint` applies no inline styles ([#602](https://github.com/a2ui-project/a2ui/issues/602), [#4355](https://github.com/a2ui-project/a2ui/pull/4355)).
+- (v0_9) `Modal` shows its overlay in a native `<dialog>` opened with `showModal()`, so it renders in the browser's top layer: it is no longer covered by host UI when an ancestor of the surface creates a stacking context, and it closes on Escape and keeps focus inside the modal. The overlay's classes and `--a2ui-modal-*` variables are unchanged; the content element no longer carries `role="dialog"`/`aria-modal`, which the `<dialog>` now provides. [#3807](https://github.com/a2ui-project/a2ui/issues/3807)
 
 ## 0.16.0
 

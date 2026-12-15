@@ -38,7 +38,7 @@ const VALIDATION_SEVERITIES: ReadonlySet<unknown> = new Set(['error', 'warning',
  * `'any'` and custom catalog extension return types accept any resolved value.
  *
  * @param returnType Declared catalog return type identifier.
- * @returns Whether resolved results must be checked against `returnType`.
+ * @return Whether resolved results must be checked against `returnType`.
  */
 export function needsReturnTypeValidation(returnType: A2uiReturnType): boolean {
   return VALIDATED_RETURN_TYPES.has(returnType);
@@ -50,7 +50,7 @@ export function needsReturnTypeValidation(returnType: A2uiReturnType): boolean {
  *
  * @param returnType Declared catalog return type identifier.
  * @param value Resolved runtime value to inspect.
- * @returns Whether `value` satisfies `returnType`.
+ * @return Whether `value` satisfies `returnType`.
  */
 export function isValidReturnTypeValue(returnType: A2uiReturnType, value: unknown): boolean {
   switch (returnType) {
@@ -151,7 +151,7 @@ export function assertFunctionReturnType(
  * @param returnType Declared catalog return type identifier.
  * @param result Raw return value from function execution or agent routing.
  * @param abortSignal Optional abort signal for asynchronous evaluations.
- * @returns The validated value, validated Promise, or validated Signal.
+ * @return The validated value, validated Promise, or validated Signal.
  */
 export function validateFunctionResult(
   name: string,

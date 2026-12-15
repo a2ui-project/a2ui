@@ -17,8 +17,8 @@
 import json
 from unittest.mock import patch
 
-from a2a import types as a2a_types
 from google.genai import types as genai_types
+import pytest
 
 from a2ui.a2a import create_a2ui_part
 from a2ui.adk import SendA2uiToClientToolset
@@ -29,6 +29,13 @@ from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.direct_json import DirectJsonFormatFactory
 from a2ui.processor import A2uiRequestProcessor
+
+from ..a2a_test_helpers import (
+    is_text_part,
+    make_data_part,
+    part_metadata,
+    part_text,
+)
 from a2ui.utils import RendererState
 
 
@@ -42,6 +49,7 @@ def _converter(
     *,
     state: RendererState | None = None,
     fallback_text: str | None = None,
+    assume_unknown_surfaces: bool = False,
 ) -> A2uiPartConverter:
     """A converter for one catalog, reading the Direct JSON these tests write."""
     processor = A2uiRequestProcessor(
@@ -49,7 +57,11 @@ def _converter(
         format_factory=DirectJsonFormatFactory(),
         state=state,
     )
-    return A2uiPartConverter(processor, fallback_text=fallback_text)
+    return A2uiPartConverter(
+        processor,
+        fallback_text=fallback_text,
+        assume_unknown_surfaces=assume_unknown_surfaces,
+    )
 
 
 def test_converter_class_convert_valid_tool_response():
@@ -68,7 +80,8 @@ def test_converter_class_convert_valid_tool_response():
 
     a2a_parts = converter.convert(part)
     assert len(a2a_parts) == 1
-    assert a2a_parts[0] == create_a2ui_part(valid_a2ui, version=ProtocolVersion.V0_9)
+    # The converter passes the validated message through as it is.
+    assert a2a_parts[0] == create_a2ui_part(valid_a2ui)
 
 
 def test_converter_class_convert_valid_tool_response_v0_9_1():
@@ -165,7 +178,7 @@ def test_converter_class_convert_text_with_a2ui():
 
     # Expect a TextPart and one A2UI DataPart per message
     assert len(a2a_parts) == 3
-    assert a2a_parts[0].root.text == "Here is the UI:"
+    assert part_text(a2a_parts[0]) == "Here is the UI:"
     assert a2a_parts[1] == create_a2ui_part(valid_a2ui[0], version=ProtocolVersion.V0_8)
     assert a2a_parts[-1] == create_a2ui_part(_BEGIN_MAIN, version=ProtocolVersion.V0_8)
 
@@ -197,7 +210,7 @@ def test_converter_class_convert_text_with_a2ui_v0_9_1():
 
     # Expect a TextPart and one A2UI DataPart per message
     assert len(a2a_parts) == 3
-    assert a2a_parts[0].root.text == "Here is the UI:"
+    assert part_text(a2a_parts[0]) == "Here is the UI:"
     assert a2a_parts[1:] == [
         create_a2ui_part(message, version=ProtocolVersion.V0_9_1)
         for message in valid_a2ui
@@ -248,7 +261,7 @@ def test_converter_class_convert_text_markdown_wrapped():
     a2a_parts = converter.convert(part)
 
     assert len(a2a_parts) == 3
-    assert a2a_parts[0].root.text == "Behold:"
+    assert part_text(a2a_parts[0]) == "Behold:"
     assert a2a_parts[1] == create_a2ui_part(ui[0], version=ProtocolVersion.V0_8)
     assert a2a_parts[-1] == create_a2ui_part(_BEGIN_MAIN, version=ProtocolVersion.V0_8)
 
@@ -279,7 +292,7 @@ def test_converter_class_convert_text_with_a2ui_that_fails_validation():
     a2a_parts = converter.convert(genai_types.Part(text=text))
 
     assert len(a2a_parts) == 1
-    assert a2a_parts[0].root.text == custom_fallback
+    assert part_text(a2a_parts[0]) == custom_fallback
 
 
 def test_converter_class_convert_other_part():
@@ -292,7 +305,7 @@ def test_converter_class_convert_other_part():
     with patch(
         "google.adk.a2a.converters.part_converter.convert_genai_part_to_a2a_part"
     ) as mock_convert:
-        mock_a2a_part = a2a_types.Part(root=a2a_types.DataPart(kind="data", data={}))
+        mock_a2a_part = make_data_part({})
         mock_convert.return_value = mock_a2a_part
 
         a2a_parts = converter.convert(part)
@@ -328,7 +341,7 @@ def test_converter_class_convert_tool_response_with_result_containing_a2ui():
 
     # Expect a TextPart and one A2UI DataPart per message
     assert len(a2a_parts) == 3
-    assert a2a_parts[0].root.text == "Here is the result:"
+    assert part_text(a2a_parts[0]) == "Here is the result:"
     assert a2a_parts[1] == create_a2ui_part(valid_a2ui[0], version=ProtocolVersion.V0_8)
     assert a2a_parts[-1] == create_a2ui_part(_BEGIN_MAIN, version=ProtocolVersion.V0_8)
 
@@ -342,7 +355,7 @@ def test_converter_class_convert_text_with_invalid_a2ui_and_custom_fallback():
 
     a2a_parts = converter.convert(part)
     assert len(a2a_parts) == 1
-    assert a2a_parts[0].root.text == custom_fallback
+    assert part_text(a2a_parts[0]) == custom_fallback
 
 
 def test_converter_class_convert_tool_response_with_result_containing_invalid_a2ui_and_default_fallback():
@@ -376,7 +389,7 @@ def test_converter_class_convert_tool_response_with_result_containing_invalid_a2
 
     a2a_parts = converter.convert(part)
     assert len(a2a_parts) == 1
-    assert a2a_parts[0].root.text == custom_fallback
+    assert part_text(a2a_parts[0]) == custom_fallback
 
 
 def test_converter_reads_text_in_the_processors_format():
@@ -486,5 +499,145 @@ def test_converter_leaves_thought_parts_to_adk():
     a2a_parts = converter.convert(part)
 
     assert len(a2a_parts) == 1
-    assert isinstance(a2a_parts[0].root, a2a_types.TextPart)
-    assert a2a_parts[0].root.metadata == {"adk_thought": True}
+    assert is_text_part(a2a_parts[0])
+    assert part_metadata(a2a_parts[0]) == {"adk_thought": True}
+
+
+def test_converter_assume_unknown_surfaces_accepts_incremental_updates():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    incremental = [
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "existing",
+                "components": [
+                    {"id": "banner", "component": "Text", "text": "Updated"}
+                ],
+            },
+        },
+        {
+            "version": "v0.9",
+            "updateDataModel": {
+                "surfaceId": "existing",
+                "path": "/status",
+                "value": "sent",
+            },
+        },
+    ]
+    content = f"{A2UI_OPEN_TAG}\n{json.dumps(incremental)}\n{A2UI_CLOSE_TAG}\nDone."
+
+    # Without assume_unknown_surfaces, updates to an unseen surface are dropped.
+    strict_converter = _converter(catalog)
+    assert strict_converter.convert(genai_types.Part(text=content)) == []
+
+    stateless_converter = _converter(catalog, assume_unknown_surfaces=True)
+    text_parts = stateless_converter.convert(genai_types.Part(text=content))
+    expected = [
+        create_a2ui_part(incremental[0], version=ProtocolVersion.V0_9),
+        create_a2ui_part(incremental[1], version=ProtocolVersion.V0_9),
+    ]
+    assert len(text_parts) == 3
+    assert text_parts[:2] == expected
+    assert part_text(text_parts[2]) == "Done."
+
+    tool_part = genai_types.Part(
+        function_response=genai_types.FunctionResponse(
+            name="render_confirmation",
+            response={"result": content},
+        )
+    )
+    tool_parts = stateless_converter.convert(tool_part)
+    assert len(tool_parts) == 3
+    assert tool_parts[:2] == expected
+    assert part_text(tool_parts[2]) == "Done."
+
+
+def test_converter_assume_unknown_surfaces_validates_components_and_new_surfaces():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    converter = _converter(catalog, assume_unknown_surfaces=True)
+
+    unknown_component = [{
+        "version": "v0.9",
+        "updateComponents": {
+            "surfaceId": "existing",
+            "components": [{"id": "bad", "component": "NonExistent"}],
+        },
+    }]
+    assert (
+        converter.convert(
+            genai_types.Part(
+                text=(
+                    f"{A2UI_OPEN_TAG}\n{json.dumps(unknown_component)}\n"
+                    f"{A2UI_CLOSE_TAG}"
+                )
+            )
+        )
+        == []
+    )
+
+    missing_root = [
+        {
+            "version": "v0.9",
+            "createSurface": {
+                "surfaceId": "new-surface",
+                "catalogId": catalog.catalog_id,
+            },
+        },
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "new-surface",
+                "components": [
+                    {"id": "orphan", "component": "Text", "text": "No root"}
+                ],
+            },
+        },
+    ]
+    assert (
+        converter.convert(
+            genai_types.Part(
+                text=f"{A2UI_OPEN_TAG}\n{json.dumps(missing_root)}\n{A2UI_CLOSE_TAG}"
+            )
+        )
+        == []
+    )
+
+
+def test_converter_assume_unknown_surfaces_does_not_retain_state_across_calls():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    converter = _converter(catalog, assume_unknown_surfaces=True)
+    create_turn = [
+        {
+            "version": "v0.9",
+            "createSurface": {
+                "surfaceId": "main",
+                "catalogId": catalog.catalog_id,
+            },
+        },
+        {
+            "version": "v0.9",
+            "updateComponents": {
+                "surfaceId": "main",
+                "components": [{"id": "root", "component": "Text", "text": "Hello"}],
+            },
+        },
+    ]
+    part = genai_types.Part(
+        text=f"{A2UI_OPEN_TAG}\n{json.dumps(create_turn)}\n{A2UI_CLOSE_TAG}"
+    )
+
+    first = converter.convert(part)
+    second = converter.convert(part)
+
+    assert len(first) == 2
+    assert second == first
+
+
+def test_converter_rejects_assume_unknown_surfaces_with_bound_state():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    with pytest.raises(ValueError, match="assume_unknown_surfaces"):
+        _converter(
+            catalog,
+            state=RendererState([catalog]),
+            assume_unknown_surfaces=True,
+        )

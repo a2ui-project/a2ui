@@ -12,5 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+export 'src/a2a/a2a_connector.dart' show A2uiAgentConnector;
 export 'src/main.dart';
 export 'src/session.dart';

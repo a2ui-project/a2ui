@@ -5,7 +5,7 @@
   "description": "Lit chat host for the A2UI Kanban showcase: A2A to the agent, McpApp for the board",
   "type": "module",
   "scripts": {
-    "copy-sandbox": "rm -rf public/a2ui-sandbox && mkdir -p public && cp -R ../../../../../typescript/catalogs/mcp/dist/sandbox public/a2ui-sandbox",
+    "copy-sandbox": "rm -rf public/a2ui-sandbox && mkdir -p public && cp -R ../../../../../typescript/utilities/sandbox/dist/sandbox public/a2ui-sandbox",
     "dev": "yarn copy-sandbox && vite",
     "build": "yarn copy-sandbox && tsc && vite build",
     "preview": "vite preview",

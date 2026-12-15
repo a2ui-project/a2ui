@@ -302,6 +302,10 @@ class A2uiDemoAgent:
             `full_content_list` are passed in; streamed text is accumulated into
             `full_content_list` so the caller can validate/parse the full response.
             """
+            # In SSE mode, ADK sends a response's text in partial events, and
+            # then the whole text again in a final event. The final event is
+            # skipped, so each character is read once.
+            saw_partial = False
             async for event in runner.run_async(
                 user_id=self._user_id,
                 session_id=session.id,
@@ -314,6 +318,11 @@ class A2uiDemoAgent:
                 ),
                 new_message=current_message,
             ):
+                if event.partial:
+                    saw_partial = True
+                elif saw_partial:
+                    saw_partial = False
+                    continue
                 if event.content and event.content.parts:
                     for p in event.content.parts:
                         # Skip the model's "thought"/reasoning parts. Thinking

@@ -15,10 +15,9 @@ Inspect the Dart and Flutter files in `git diff main --stat` and apply the rules
   - Any `*.dart` file is added or modified under `dart/` or `samples/client/flutter/`.
   - Public package barrels (`lib/*.dart`) are modified (expose public API through package-level `lib/<package>.dart` facades and prohibit deep `src/` imports by consumers).
 
-### 2. Dart Package Versioning, Changelogs & `pub.dev` Releases
+### 2. Documenting Dart Package API & Breaking Changes
 
-- **Document**: [`versioning-and-releases.md`](versioning-and-releases.md)
+- **Document**: [`documenting-changes.md`](documenting-changes.md)
 - **Activate if**:
-  - Any `CHANGELOG.md` or `pubspec.yaml` under `dart/` is modified.
-  - A Dart package (`a2ui_core`, `a2ui_agent`, `a2ui_flutter`, `a2ui_cli`) has public API or behavioral changes that require recording under `## Unreleased`.
-  - Preparing a `pub.dev` release pull request.
+  - Adding, modifying, or removing public APIs or consumer-observable behavior under `dart/`.
+  - Any `CHANGELOG.md` or `pubspec.yaml` under `dart/` is modified (feature PRs must not edit `CHANGELOG.md` or `version:` in `pubspec.yaml`).

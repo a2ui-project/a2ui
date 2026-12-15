@@ -26,7 +26,7 @@
 import type React from 'react';
 import type {ZodTypeAny} from 'zod';
 import type {A2uiMetadata, ComponentApi, ComponentContext, ComponentNode} from '@a2ui/web_core';
-import type {WebComponentImplementation} from '@a2ui/web_core/universal';
+import type {WebComponentImplementation} from '@a2ui/web_core/universal/host';
 
 /** Renders a resolved child node, or falls back for an unresolved id. */
 export type NodeBuildChild = (

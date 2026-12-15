@@ -213,6 +213,9 @@ struct ValidatorConformanceTests {
           error: error,
           capturedRendererError: handler.capturedErrors.last,
           expected: expectedError,
+          version: processor.validationConfig.targetVersion.flatMap {
+            A2UIProtocolVersion(lenientRawValue: $0)
+          } ?? .v10,
           testName: testCase.name
         )
       } else {
@@ -570,6 +573,7 @@ struct ValidatorConformanceTests {
     error: Error,
     capturedRendererError: RendererError?,
     expected: ConformanceExpectError,
+    version: A2UIProtocolVersion,
     testName: String
   ) throws {
     if let category = expected.category {
@@ -580,6 +584,7 @@ struct ValidatorConformanceTests {
         error: error,
         capturedRendererError: capturedRendererError,
         expectedCode: expectedCode,
+        version: version,
         testName: testName
       )
     }
@@ -651,31 +656,25 @@ struct ValidatorConformanceTests {
     }
   }
 
+  /// Checks a top-level `expectError.code` against the error-level code (the
+  /// emitted renderer error's code, or the code the error maps to) and the
+  /// codes of the error's details.
   private func assertErrorCode(
     error: Error,
     capturedRendererError: RendererError?,
     expectedCode: String,
+    version: A2UIProtocolVersion,
     testName: String
   ) {
-    if let valError = error as? A2UIValidationError {
-      #expect(
-        valError.details.contains(where: { $0.code == expectedCode }),
-        "[\(testName)] Expected error code '\(expectedCode)', got \(valError.details)"
-      )
-    } else if let capturedRendererError {
-      let fallback = ConformanceExpectRendererError(
-        code: expectedCode,
-        surfaceID: nil,
-        functionCallID: nil,
-        path: nil,
-        message: nil
-      )
-      ConformanceTestHelper.assertRendererErrorMatches(
-        capturedRendererError,
-        expected: fallback,
-        context: testName
-      )
-    }
+    let codes = ConformanceTestHelper.errorCodes(
+      of: error,
+      emitted: capturedRendererError,
+      version: version
+    )
+    #expect(
+      codes.contains(expectedCode),
+      "[\(testName)] Expected error code '\(expectedCode)', got \(codes): \(error)"
+    )
   }
 
   private func assertErrorPath(

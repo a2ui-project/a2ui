@@ -34,10 +34,18 @@ package final class NodeBox: Observable {
   nonisolated let state: NodeState
   nonisolated let scopeKey: String?
   nonisolated let dataContextPath: String
+  nonisolated let protocolVersion: A2UIProtocolVersion?
   private var _properties: [String: any Resolved]
   private var _metadata: [String: JSONValue]?
   package private(set) var revision: UInt64 = 0
   package private(set) var propsRevision: UInt64 = 0
+  package private(set) var metadataRevision: UInt64 = 0
+  package private(set) var disposeCount: Int = 0
+
+  /// Marks this node box as disposed when retired or replaced in the active tree.
+  package func markDisposed() {
+    disposeCount += 1
+  }
 
   var properties: [String: any Resolved] {
     registrar.access(self, keyPath: \.properties)
@@ -57,7 +65,8 @@ package final class NodeBox: Observable {
     scopeKey: String? = nil,
     dataContextPath: String = "/",
     properties: [String: any Resolved],
-    metadata: [String: JSONValue]? = nil
+    metadata: [String: JSONValue]? = nil,
+    protocolVersion: A2UIProtocolVersion? = nil
   ) {
     self.id = id
     self.type = type
@@ -65,6 +74,7 @@ package final class NodeBox: Observable {
     self.state = state
     self.scopeKey = scopeKey
     self.dataContextPath = dataContextPath
+    self.protocolVersion = protocolVersion
     self._properties = properties
     self._metadata = metadata
   }
@@ -89,6 +99,7 @@ package final class NodeBox: Observable {
       registrar.withMutation(of: self, keyPath: \.metadata) {
         _metadata = newMetadata
       }
+      metadataRevision &+= 1
     } else {
       _metadata = newMetadata
     }
@@ -121,6 +132,7 @@ package final class NodeBox: Observable {
     registrar.withMutation(of: self, keyPath: \.metadata) {
       _metadata = newMetadata
     }
+    metadataRevision &+= 1
     revision &+= 1
   }
 
@@ -347,6 +359,34 @@ public struct Node: Identifiable, @preconcurrency Equatable, Sendable {
     )
   }
 
+  /// Creates a resolved component node carrying the resolver's protocol version.
+  ///
+  /// `protocolVersion` is required here so callers that omit it resolve unambiguously to the
+  /// public initializer.
+  package init(
+    id: String,
+    type: String,
+    catalogID: String? = nil,
+    state: NodeState = .resolved,
+    scopeKey: String? = nil,
+    dataContextPath: String = "/",
+    properties: [String: any Resolved],
+    metadata: [String: JSONValue]? = nil,
+    protocolVersion: A2UIProtocolVersion?
+  ) {
+    self.box = NodeBox(
+      id: id,
+      type: type,
+      catalogID: catalogID,
+      state: state,
+      scopeKey: scopeKey,
+      dataContextPath: dataContextPath,
+      properties: properties,
+      metadata: metadata,
+      protocolVersion: protocolVersion
+    )
+  }
+
   /// Creates a placeholder node for a referenced component ID that has not arrived yet.
   public static func pending(
     id: String,
@@ -399,7 +439,10 @@ public struct Node: Identifiable, @preconcurrency Equatable, Sendable {
     if lhs.box === rhs.box {
       return true
     }
+    // `protocolVersion` takes part in equality because `explicitAccessibilityAttributes` depends
+    // on it: the same properties give different attributes on a v1.0 node and a pre-1.0 one.
     guard
+      lhs.box.protocolVersion == rhs.box.protocolVersion,
       lhs.id == rhs.id,
       lhs.type == rhs.type,
       lhs.catalogID == rhs.catalogID,
@@ -465,30 +508,33 @@ extension Node {
   /// Returns the resolved string value for the given property key.
   ///
   /// Unwraps literal `String`, `DataBinding<String>.value`, `JSONValue.stringValue`,
-  /// or `DataBinding<JSONValue>.value.stringValue`.
+  /// or `DataBinding<JSONValue>.value.stringValue`. Numbers, booleans and their JSON forms are
+  /// written as text, numbers the way JavaScript's `String(number)` writes them.
   public func string(for key: String) -> String? {
     if let stringValue = properties[key] as? String { return stringValue }
     if let binding = properties[key] as? DataBinding<String> { return binding.value }
     if let jsonValue = properties[key] as? JSONValue {
-      if let str = jsonValue.stringValue { return str }
-      if let num = jsonValue.intValue { return String(num) }
-      if let dbl = jsonValue.doubleValue { return String(dbl) }
-      if let b = jsonValue.boolValue { return String(b) }
-      return nil
+      return Self.string(from: jsonValue)
     }
     if let jsonBinding = properties[key] as? DataBinding<JSONValue> {
-      if let val = jsonBinding.value {
-        if let str = val.stringValue { return str }
-        if let num = val.intValue { return String(num) }
-        if let dbl = val.doubleValue { return String(dbl) }
-        if let b = val.boolValue { return String(b) }
-      }
-      return nil
+      return jsonBinding.value.flatMap(Self.string(from:))
     }
     if let intValue = properties[key] as? Int { return String(intValue) }
-    if let dblValue = properties[key] as? Double { return String(dblValue) }
+    if let doubleValue = properties[key] as? Double { return doubleValue.ecmaScriptString }
     if let boolValue = properties[key] as? Bool { return String(boolValue) }
     return nil
+  }
+
+  /// Writes a scalar JSON value as text, with numbers written the way JavaScript's
+  /// `String(number)` writes them. Arrays, objects and null have no string form here.
+  private static func string(from jsonValue: JSONValue) -> String? {
+    switch jsonValue {
+    case .string(let string): return string
+    case .integer(let integer): return String(integer)
+    case .number(let number): return number.ecmaScriptString
+    case .boolean(let boolean): return String(boolean)
+    default: return nil
+    }
   }
 
   /// Returns the resolved double value for the given property key.
@@ -585,13 +631,18 @@ extension Node {
   /// Returns only the accessibility attributes the agent set on the component, without inferring
   /// a label from visible text.
   ///
-  /// A v1.0 component carries them in its `@accessibility` mixin, an earlier one in its
-  /// `accessibility` property.
+  /// On v1.0 and later nodes, reads only `@accessibility` so a catalog component that declares its
+  /// own object-valued `accessibility` property does not have it treated as protocol accessibility
+  /// attributes. On pre-1.0 nodes (and standalone nodes built without a protocol version), falls
+  /// back to `accessibility`.
   ///
   /// Renderers apply these on top of the label their platform already infers from visible
   /// content, so that an explicit value overrides the inferred one.
   public var explicitAccessibilityAttributes: AccessibilityAttributes? {
-    let rawAccessibility = properties["@accessibility"] ?? properties["accessibility"]
+    let allowsBareFallback = box.protocolVersion.map { !$0.isAtLeastV10 } ?? true
+    let rawAccessibility =
+      properties["@accessibility"]
+      ?? (allowsBareFallback ? properties["accessibility"] : nil)
     let accessibilityDictionary = rawAccessibility as? ResolvedDictionary
     let accessibilityJSON = rawAccessibility as? JSONValue
 

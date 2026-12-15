@@ -293,7 +293,9 @@ else:
 
 To wrap single messages yourself, use the `create_a2ui_part` helper. It takes a
 message dictionary, so convert the models in `A2uiPart.a2ui` with
-`to_message_dicts` from `a2ui.inference_formats` first.
+`to_message_dicts` from `a2ui.inference_formats` first. When you pass `version`
+for v0.9 or later, a message without a `version` field gets the one that
+version requires, so you give the version once.
 
 ##### Option B: Incremental Streaming Parsing (Advanced)
 
@@ -309,6 +311,8 @@ A string still being written is emitted only for the format's progressive keys, 
 >     streaming_mode=run_config.StreamingMode.SSE
 > )
 > ```
+>
+> In this mode, ADK sends a response's text in partial events (`event.partial` is `True`), and then the whole text again in a final event. Skip the text of a final event that follows partial events, or the stream reads the response twice. A response that arrives in one event, with no partial events before it, is fed to the stream as usual.
 
 ```python
 from a2ui.a2a import to_a2a_parts
@@ -434,6 +438,13 @@ state = states.get(session_id)
 if state is None or not processor.accepts_state(state):
     state = states[session_id] = processor.create_state()
 ```
+
+A sub-agent that updates a surface another agent created can make its state
+with `RendererState(catalogs, assume_unknown_surfaces=True)`. That state
+accepts updates to surfaces it never saw created, and still checks their
+components. If several catalogs are active, pass the catalog of each of those
+surfaces in `surface_catalog_ids`. Otherwise the state picks the first catalog
+that fits and keeps it.
 
 ## Use Cases
 
