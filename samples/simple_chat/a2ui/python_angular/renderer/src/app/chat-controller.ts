@@ -146,7 +146,7 @@ export class ChatController {
     return this.messages().at(-1)!;
   }
 
-  private async startAnswer() {
+  private startAnswer() {
     // An answer paused before any text has nothing to keep once the user adds
     // context after it; the new answer takes its place.
     const paused = this.currentAnswer();
@@ -168,6 +168,13 @@ export class ChatController {
     this.thinking.isPaused.set(false);
     this.thinking.isVisible.set(true);
 
+    const control = new AbortController();
+    this.answer = control;
+    void this.stream(answer, history, control);
+  }
+
+  /** Reads the answer to `history` into `answer`, until it ends or `control` stops it. */
+  private async stream(answer: ChatMessage, history: ChatMessage[], control: AbortController) {
     // Set when this stream continues a paused answer, until its first text.
     const isContinuation = answer.text() !== '';
     let joinNext = isContinuation;
@@ -176,8 +183,6 @@ export class ChatController {
     // fails, or is paused before the agent answers, does not clear them.
     let resetUi = isContinuation;
 
-    const control = new AbortController();
-    this.answer = control;
     try {
       for await (const event of this.assistant.answer(history, control.signal)) {
         if (control.signal.aborted) return;

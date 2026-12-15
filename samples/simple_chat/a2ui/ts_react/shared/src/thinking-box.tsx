@@ -132,16 +132,29 @@ export function ThinkingBox({controller}: ThinkingBoxProps) {
   const followTail = useRef(true);
 
   const thought = controller.text;
+  const shown = controller.isVisible && thought.length > 0;
+  // The Markdown renders asynchronously, after this effect, so the end is
+  // reached only once the content has grown: an observer on the content
+  // catches that.
   useEffect(() => {
-    if (thought.length === 0) {
+    if (!shown) {
       // Nothing left to read back through, so the next thought to arrive
       // should pull the view along again.
       followTail.current = true;
       return;
     }
     const element = scroller.current;
-    if (followTail.current && element) element.scrollTop = element.scrollHeight;
-  }, [thought]);
+    const content = element?.firstElementChild;
+    if (!element || !content) return;
+    const scrollToEnd = () => {
+      if (followTail.current) element.scrollTop = element.scrollHeight;
+    };
+    scrollToEnd();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(scrollToEnd);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [shown]);
 
   if (!controller.isVisible) return null;
 

@@ -67,6 +67,26 @@ describe('ThinkingBoxComponent', () => {
     expect(dots()).toBeNull();
   });
 
+  it('follows the newest thought as it grows past the box', async () => {
+    // The Markdown renders asynchronously, and the observer reports a new
+    // size before the next frame.
+    const rendered = async () => {
+      await fixture.whenStable();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    };
+    controller.isVisible.set(true);
+    controller.addChunk('Let me see.');
+    await rendered();
+
+    for (let i = 0; i < 20; i++) controller.addChunk(`\n\nThought ${i}.`);
+    await rendered();
+
+    const scroll: HTMLElement = fixture.nativeElement.querySelector('.scroll');
+    expect(scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight);
+    expect(scroll.scrollTop + scroll.clientHeight).toBeGreaterThanOrEqual(scroll.scrollHeight - 8);
+  });
+
   it('clearing keeps the box, with the dots alone', async () => {
     controller.isVisible.set(true);
     controller.addChunk('Let me see');

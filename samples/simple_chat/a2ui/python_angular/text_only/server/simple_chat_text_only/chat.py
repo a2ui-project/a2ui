@@ -33,7 +33,9 @@ class ChatMessage:
     interrupted: bool = False
 
     @classmethod
-    def from_json(cls, data: dict[str, Any]) -> ChatMessage:
+    def from_json(cls, data: Any) -> ChatMessage:
+        if not isinstance(data, dict):
+            raise ValueError("Each message of the history must be an object.")
         return cls(
             role="model" if data.get("role") == "model" else "user",
             text=str(data.get("text", "")),

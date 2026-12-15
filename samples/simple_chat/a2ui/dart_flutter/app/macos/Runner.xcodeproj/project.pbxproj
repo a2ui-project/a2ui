@@ -65,7 +65,7 @@
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
 		335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneratedPluginRegistrant.swift; sourceTree = "<group>"; };
-		33CC10ED2044A3C60003C045 /* text_only.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "text_only.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		33CC10ED2044A3C60003C045 /* a2ui_chat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "a2ui_chat.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		33CC10F02044A3C60003C045 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		33CC10F22044A3C60003C045 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Runner/Assets.xcassets; sourceTree = "<group>"; };
 		33CC10F52044A3C60003C045 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
@@ -134,7 +134,7 @@
 		33CC10EE2044A3C60003C045 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				33CC10ED2044A3C60003C045 /* text_only.app */,
+				33CC10ED2044A3C60003C045 /* a2ui_chat.app */,
 				331C80D5294CF71000263BE5 /* RunnerTests.xctest */,
 			);
 			name = Products;
@@ -224,7 +224,7 @@
 				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
 			);
 			productName = Runner;
-			productReference = 33CC10ED2044A3C60003C045 /* text_only.app */;
+			productReference = 33CC10ED2044A3C60003C045 /* a2ui_chat.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -395,10 +395,10 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.a2ui.textOnly.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.a2ui.a2uiChat.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/text_only.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/text_only";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/a2ui_chat.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/a2ui_chat";
 			};
 			name = Debug;
 		};
@@ -409,10 +409,10 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.a2ui.textOnly.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.a2ui.a2uiChat.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/text_only.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/text_only";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/a2ui_chat.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/a2ui_chat";
 			};
 			name = Release;
 		};
@@ -423,10 +423,10 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.a2ui.textOnly.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.a2ui.a2uiChat.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/text_only.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/text_only";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/a2ui_chat.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/a2ui_chat";
 			};
 			name = Profile;
 		};

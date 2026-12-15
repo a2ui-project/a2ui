@@ -122,6 +122,26 @@ void main() {
       ]);
     });
 
+    test('a pause inside a block shows the surface once the resumed answer '
+        'closes it', () async {
+      chat.send('hi');
+      final int cut = question.indexOf('Button(Text("I rent")');
+      assistant.write(question.substring(0, cut));
+      await pumpEventQueue();
+      chat.pause();
+
+      chat.resume();
+      expect(assistant.requests.last.last.text, question.substring(0, cut));
+      assistant.write(question.substring(cut));
+      await assistant.finish();
+      await pumpEventQueue();
+
+      expect(chat.messages.last.text, question);
+      final AnswerUi ui = chat.messages.last.ui!;
+      expect(ui.parts, [isA<AnswerTextPart>(), isA<AnswerSurfacePart>()]);
+      expect((ui.parts.last as AnswerSurfacePart).surface.id, 'q1');
+    });
+
     test('reads the answer again when the text does not extend it', () {
       final AnswerUi ui = a2ui.newAnswer(onAction: (_) {});
       addTearDown(ui.dispose);
@@ -170,6 +190,30 @@ void main() {
       expect(assistant.requests.last.last.role, Role.user);
       expect(assistant.requests.last.last.text, 'I rent');
       expect(find.byTooltip('Pause'), findsOneWidget);
+    });
+
+    testWidgets('an action without a message sends its name and context', (
+      tester,
+    ) async {
+      await pumpAnswer(tester, '''
+Which one?
+<a2ui>
+surface("q2")
+root = Row([
+  Button(Text("Rent"), action=Event("answer", {choice: "rent"})),
+  Button(Text("Skip"), action=Event("skip")),
+])
+</a2ui>''');
+
+      await tester.tap(find.text('Rent'));
+      await tester.pump();
+      expect(assistant.requests.last.last.text, 'answer: {"choice":"rent"}');
+
+      await assistant.finish();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Skip'));
+      await tester.pump();
+      expect(assistant.requests.last.last.text, 'skip');
     });
 
     testWidgets('selecting a card sends the product name', (tester) async {

@@ -29,14 +29,14 @@ both sides.
 
 |                 | text-only pair        | A2UI pair                  |
 | --------------- | --------------------- | -------------------------- |
-| Python          | `server` 247          | `server` 247 + `agent` 202 |
-| Angular         | `client` 392          | `renderer` 599             |
-| Lines of source | 639                   | 1048                       |
-| Tests           | 16 Python, 15 Angular | 10 Python, 22 Angular      |
+| Python          | `server` 269          | `server` 269 + `agent` 202 |
+| Angular         | `client` 395          | `renderer` 614             |
+| Lines of source | 664                   | 1085                       |
+| Tests           | 19 Python, 19 Angular | 10 Python, 27 Angular      |
 
-The 409 added lines are [a2ui.py](agent/simple_chat_a2ui_agent/a2ui.py) (162
+The 421 added lines are [a2ui.py](agent/simple_chat_a2ui_agent/a2ui.py) (162
 lines: catalog, instructions, the agent's processor) and
-[a2ui.ts](renderer/src/app/a2ui.ts) (89 lines: catalog, component, the
+[a2ui.ts](renderer/src/app/a2ui.ts) (101 lines: catalog, component, the
 renderer's processor), with the wiring in the agent's server module and the
 renderer's chat controller and page. The `shared` Angular library serves both
 pairs and is not counted.

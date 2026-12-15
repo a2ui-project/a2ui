@@ -117,15 +117,32 @@ export class AnswerUi {
             : [...parts, {kind: 'text', text: event.text}];
         });
         break;
-      case 'a2ui': {
+      case 'a2ui':
         this.messages.update(messages => [...messages, event.messages]);
-        const surfaceId = surfaceIdOf(event.messages);
-        // A block that updates a surface of an earlier block shows nothing new.
-        if (!this.parts().some(part => part.kind === 'surface' && part.surfaceId === surfaceId)) {
-          this.parts.update(parts => [...parts, {kind: 'surface', surfaceId}]);
-        }
+        // As the agent SDK's StreamedAnswer does: a surface shows where it is
+        // created and goes when it is deleted, so a block that only updates a
+        // surface of an earlier block shows nothing new.
+        this.parts.update(parts => {
+          const next = [...parts];
+          for (const message of event.messages) {
+            const created = surfaceIdOf(message, 'createSurface');
+            if (
+              created !== undefined &&
+              !next.some(part => part.kind === 'surface' && part.surfaceId === created)
+            ) {
+              next.push({kind: 'surface', surfaceId: created});
+            }
+            const deleted = surfaceIdOf(message, 'deleteSurface');
+            if (deleted !== undefined) {
+              const index = next.findIndex(
+                part => part.kind === 'surface' && part.surfaceId === deleted,
+              );
+              if (index >= 0) next.splice(index, 1);
+            }
+          }
+          return next;
+        });
         break;
-      }
       case 'a2ui_error':
         this.parts.update(parts => [...parts, {kind: 'error', message: event.message}]);
         break;
@@ -133,13 +150,10 @@ export class AnswerUi {
   }
 }
 
-/** The surface the messages of a block target. */
-function surfaceIdOf(messages: readonly unknown[]): string {
-  for (const message of messages) {
-    for (const operation of Object.values(message as Record<string, unknown>)) {
-      const surfaceId = (operation as {surfaceId?: unknown})?.surfaceId;
-      if (typeof surfaceId === 'string') return surfaceId;
-    }
-  }
-  return 'main';
+/** The surface that a message's action names, if the message holds that action. */
+function surfaceIdOf(message: unknown, action: string): string | undefined {
+  const body = (message as Record<string, unknown> | null)?.[action];
+  if (!body || typeof body !== 'object') return undefined;
+  const surfaceId = (body as Record<string, unknown>)['surfaceId'];
+  return typeof surfaceId === 'string' ? surfaceId : undefined;
 }

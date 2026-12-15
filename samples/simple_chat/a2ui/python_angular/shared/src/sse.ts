@@ -36,16 +36,19 @@ export async function* readSse(response: Response): AsyncGenerator<unknown> {
       // unfinished, unless the response has ended.
       const events = buffer.split(/\r?\n\r?\n/);
       buffer = done ? '' : (events.pop() ?? '');
-      for (const event of events) {
-        for (const line of event.split(/\r?\n/)) {
-          const payload = line.startsWith('data:') ? line.slice(5).trim() : '';
-          if (payload) yield JSON.parse(payload);
-        }
-      }
+      for (const event of events) yield* payloadsOf(event);
     }
   } finally {
     // Not awaited: the cancel takes effect at once, and the lock can go.
     if (!done) reader.cancel().catch(() => {});
     reader.releaseLock();
+  }
+}
+
+/** The parsed JSON `data` payloads of one event. */
+function* payloadsOf(event: string): Generator<unknown> {
+  for (const line of event.split(/\r?\n/)) {
+    const payload = line.startsWith('data:') ? line.slice(5).trim() : '';
+    if (payload) yield JSON.parse(payload);
   }
 }

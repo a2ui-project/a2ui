@@ -32,11 +32,14 @@ export class FakeAssistant implements Assistant {
   answer(history: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<AnswerChunk> {
     this.requests.push(history);
     this.cancelled = false;
-    this.queue = [];
+    const queue: Event[] = (this.queue = []);
     signal.addEventListener('abort', () => {
       this.cancelled = true;
+      // As a fetch does: the read that waits for the answer fails.
+      queue.push({error: new DOMException('The answer was paused.', 'AbortError')});
+      this.wake?.();
     });
-    return this.read(this.queue);
+    return this.read(queue);
   }
 
   think(text: string): void {
@@ -64,7 +67,8 @@ export class FakeAssistant implements Assistant {
 
   private async *read(queue: Event[]): AsyncIterable<AnswerChunk> {
     for (;;) {
-      if (queue.length === 0) {
+      // A wake can be meant for another answer's queue.
+      while (queue.length === 0) {
         await new Promise<void>(resolve => {
           this.wake = resolve;
         });

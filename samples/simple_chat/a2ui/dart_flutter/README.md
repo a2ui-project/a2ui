@@ -51,8 +51,8 @@ complexity.
 |                 | Prototype `text_only` | `app` |
 | --------------- | --------------------- | ----- |
 | Lines in `lib`  | 410                   | 633   |
-| Lines in `test` | 497                   | 646   |
-| Tests           | 38                    | 42    |
+| Lines in `test` | 497                   | 684   |
+| Tests           | 38                    | 44    |
 
 The 223 added lines are [a2ui.dart](app/lib/a2ui.dart) (131 lines: catalog,
 component, instructions, `AnswerUi`) and the wiring in `chat_controller.dart`,

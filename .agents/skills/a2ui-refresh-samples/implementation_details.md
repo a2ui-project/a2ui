@@ -77,7 +77,9 @@ again:
    `"clean": "if-file-deleted"`, as `typescript/agents/a2ui_agent` does;
    otherwise wireit deletes `dist` and tsc re-emits only changed files.
 6. Testing Library does not clean up between vitest tests unless
-   `globals: true` is set, as in the React renderer's own config.
+   `globals: true` is set, as in the React renderer's own config. The
+   examples keep globals off and call `afterEach(cleanup)` in
+   `tests/setup.ts` instead.
 
 ## A2UI with a Python agent and an Angular renderer
 
@@ -130,9 +132,11 @@ name is the only expected difference) and port the other changes by hand,
 to the TypeScript and Angular ports too. A behavior change in the prototype,
 such as a guard against a late tap, belongs in all three examples.
 
-Wireit caches `build`, `lint` and `test` per package. After editing files it
-does not list, or to be sure a check ran, set `WIREIT_CACHE=none` or call the
-underlying command, such as `ng test --watch=false --browsers=ChromeHeadless`.
+Wireit caches `build` in every package and `test` in the React ones. The
+Angular `test:*` scripts declare no `output`, so they always run, and `lint`
+does not go through wireit. After editing files it does not list, or to be
+sure a check ran, set `WIREIT_CACHE=none` or call the underlying command,
+such as `ng test --watch=false --browsers=ChromeHeadless`.
 
 ## Videos
 

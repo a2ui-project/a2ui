@@ -175,6 +175,26 @@ describe('ChatPage', () => {
     expect(screen.getByRole('button', {name: 'Pause'})).toBeInTheDocument();
   });
 
+  test('an action without a message sends its name and context', async () => {
+    await renderAnswer(`Which one?
+<a2ui>
+surface("q2")
+root = Row([
+  Button(Text("Rent"), action=Event("answer", {choice: "rent"})),
+  Button(Text("Skip"), action=Event("skip")),
+])
+</a2ui>`);
+
+    fireEvent.click(await screen.findByRole('button', {name: 'Rent'}));
+    await waitFor(() => expect(assistant.requests).toHaveLength(2));
+    expect(assistant.requests.at(-1)!.at(-1)!.text).toBe('answer: {"choice":"rent"}');
+
+    await act(() => assistant.finish());
+    fireEvent.click(await screen.findByRole('button', {name: 'Skip'}));
+    await waitFor(() => expect(assistant.requests).toHaveLength(3));
+    expect(assistant.requests.at(-1)!.at(-1)!.text).toBe('skip');
+  });
+
   test('selecting a card sends the product name', async () => {
     await renderAnswer(recommendation);
 

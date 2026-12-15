@@ -54,7 +54,7 @@ complexity.
 |                | `text_only` | `app` |
 | -------------- | ----------- | ----- |
 | Lines in `src` | 387         | 585   |
-| Tests          | 37          | 47    |
+| Tests          | 37          | 48    |
 
 The 198 added lines are [a2ui.tsx](app/src/a2ui.tsx) (125 lines: catalog,
 component, instructions, `AnswerUi`) and 73 net lines of wiring in

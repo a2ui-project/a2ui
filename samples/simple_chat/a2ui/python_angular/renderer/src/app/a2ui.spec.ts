@@ -143,6 +143,40 @@ describe('AnswerUi', () => {
     ]);
     expect(ui.messages().length).toBe(1);
   });
+
+  it('shows each surface a block creates and drops a deleted one', () => {
+    const ui = new AnswerUi();
+    const surface = (surfaceId: string) => ({
+      version: '1.0',
+      createSurface: {
+        surfaceId,
+        catalogId: chatCatalogId,
+        components: [{id: 'root', component: 'Text', text: surfaceId}],
+      },
+    });
+
+    ui.add({type: 'a2ui', messages: [surface('a'), surface('b')]});
+    ui.add({
+      type: 'a2ui',
+      messages: [
+        {
+          version: '1.0',
+          updateComponents: {
+            surfaceId: 'a',
+            components: [{id: 'root', component: 'Text', text: 'A'}],
+          },
+        },
+      ],
+    });
+    expect(ui.parts()).toEqual([
+      {kind: 'surface', surfaceId: 'a'},
+      {kind: 'surface', surfaceId: 'b'},
+    ]);
+
+    ui.add({type: 'a2ui', messages: [{version: '1.0', deleteSurface: {surfaceId: 'a'}}]});
+    expect(ui.parts()).toEqual([{kind: 'surface', surfaceId: 'b'}]);
+    expect(ui.messages().length).toBe(3);
+  });
 });
 
 describe('ChatPageComponent', () => {

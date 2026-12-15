@@ -15,7 +15,7 @@
  */
 
 import {act, render, screen, waitFor} from '@testing-library/react';
-import {beforeEach, expect, test} from 'vitest';
+import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 
 import {ThinkingBox, ThinkingBoxController} from '../src/index.js';
 
@@ -127,4 +127,38 @@ test('pausing keeps the box and its thought, without dots', async () => {
     controller.isPaused = false;
   });
   expect(ellipsis()).not.toBeNull();
+});
+
+test('follows the newest thought once its Markdown has rendered', () => {
+  // jsdom has no layout and no ResizeObserver, so the test stands in for
+  // both.
+  const observed: {element: Element; report: () => void}[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly report: () => void) {}
+      observe(element: Element) {
+        observed.push({element, report: this.report});
+      }
+      disconnect() {}
+    },
+  );
+  render(<ThinkingBox controller={controller} />);
+
+  act(() => {
+    controller.isVisible = true;
+    controller.addChunk('Let me see');
+  });
+  const scroller = document.querySelector<HTMLElement>('.thinking-text')!;
+  expect(observed.map(({element}) => element)).toEqual([scroller.firstElementChild]);
+
+  // The rendered Markdown grows the content.
+  Object.defineProperty(scroller, 'scrollHeight', {value: 500, configurable: true});
+  observed[0].report();
+
+  expect(scroller.scrollTop).toBe(500);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

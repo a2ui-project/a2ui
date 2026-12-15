@@ -57,5 +57,5 @@ yarn workspace @a2ui/simple-chat-react-app build
 The tests are those of the text-only chat, plus [a2ui.test.tsx](tests/a2ui.test.tsx):
 the prompt describes the pruned catalog in Express, an answer splits into text
 and surfaces as it streams, a rejected or unfinished block becomes an error
-part, a button sends its `userMessage`, and selecting a card sends the
-product name.
+part, a button sends its `userMessage`, or its name and context when it has none,
+and selecting a card sends the product name.

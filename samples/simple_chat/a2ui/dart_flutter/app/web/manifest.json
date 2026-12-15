@@ -1,11 +1,11 @@
 {
-  "name": "text_only",
-  "short_name": "text_only",
+  "name": "A2UI chat",
+  "short_name": "A2UI chat",
   "start_url": ".",
   "display": "standalone",
   "background_color": "#0175C2",
   "theme_color": "#0175C2",
-  "description": "Text-only chat that guides users to a product.",
+  "description": "Chat that guides users to a product, with UI the model generates through A2UI.",
   "orientation": "portrait-primary",
   "prefer_related_applications": false,
   "icons": [

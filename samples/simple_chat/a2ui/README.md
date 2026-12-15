@@ -17,7 +17,7 @@ compare with.
 | -------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------- | ----------------------- | -------- | ----- |
 | [dart_flutter](dart_flutter)     | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569883704) | [README](dart_flutter/README.md)   | 410 → 633 lines (+223)  | none     |       |
 | [ts_react](ts_react)             | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569883971) | [README](ts_react/README.md)       | 387 → 585 lines (+198)  | none     |       |
-| [python_angular](python_angular) | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569884251) | [README](python_angular/README.md) | 639 → 1048 lines (+409) | none     |       |
+| [python_angular](python_angular) | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569884251) | [README](python_angular/README.md) | 664 → 1085 lines (+421) | none     |       |
 
 ## TODO
 

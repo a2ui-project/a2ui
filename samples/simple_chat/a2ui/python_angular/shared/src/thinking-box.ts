@@ -156,8 +156,12 @@ export class ThinkingBoxComponent {
         this.followTail = true;
         return;
       }
+      // The block inside `app-markdown`: an observer reports nothing for
+      // `app-markdown` itself, which is inline.
+      const content = element.querySelector('.markdown');
+      if (!content) return;
       const observer = new ResizeObserver(() => this.scrollToEnd(element));
-      observer.observe(element.firstElementChild!);
+      observer.observe(content);
       onCleanup(() => observer.disconnect());
     });
   }
