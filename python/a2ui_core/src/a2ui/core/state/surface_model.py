@@ -350,7 +350,7 @@ class SurfaceModel:
                 catalog.protocol_version, self.protocol_version
             ):
                 raise A2uiCatalogError(
-                    f"Protocol version mismatch: cannot add catalog "
+                    "Protocol version mismatch: cannot add catalog "
                     f"'{catalog.catalog_id}' ({catalog.protocol_version}) to "
                     f"surface '{self.id}' ({self.protocol_version})."
                 )
