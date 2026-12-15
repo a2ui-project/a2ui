@@ -17,11 +17,12 @@
 import {setupTestDom, teardownTestDom, asyncUpdate} from '../tests/dom-setup.js';
 import assert from 'node:assert';
 import {describe, it, after, before, afterEach} from 'node:test';
-import type {AnyComponentNode, Theme} from '@a2ui/web_core/types/types';
+import type {AnyComponentNode, Surface as SurfaceModel, Theme} from '@a2ui/web_core/types/types';
 import * as v0_8 from './core.js';
 import type {Image} from './ui/image.js';
 import type {Video} from './ui/video.js';
 import type {Audio} from './ui/audio.js';
+import type {Surface} from './ui/surface.js';
 
 const mockTheme = {
   components: {
@@ -47,6 +48,7 @@ describe('0.8 Media Components URL Scheme Validation', () => {
     await import('./ui/image.js');
     await import('./ui/video.js');
     await import('./ui/audio.js');
+    await import('./ui/surface.js');
   });
 
   afterEach(() => {
@@ -234,5 +236,50 @@ describe('0.8 Media Components URL Scheme Validation', () => {
     assert.ok(renderedAudio);
     assert.strictEqual(renderedAudio.getAttribute('src'), 'https://example.com/bound-audio.mp3');
     assert.ok(renderedAudio.hasAttribute('controls'));
+  });
+
+  it('filters Surface styles.logoUrl through media URL validation', async () => {
+    const surfaceEl = document.createElement('a2ui-surface') as Surface;
+    surfaceEl.theme = mockTheme;
+    mountedElements.push(surfaceEl);
+    document.body.appendChild(surfaceEl);
+
+    const makeSurface = (logoUrl: string): SurfaceModel => ({
+      rootComponentId: null,
+      componentTree: null,
+      dataModel: new Map(),
+      components: new Map(),
+      styles: {logoUrl},
+    });
+
+    await asyncUpdate(surfaceEl, (e: Surface) => {
+      e.surface = makeSurface('https://example.com/logo.png');
+    });
+    assert.strictEqual(
+      surfaceEl.shadowRoot?.querySelector('#surface-logo img')?.getAttribute('src'),
+      'https://example.com/logo.png',
+    );
+
+    const dataLogoUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await asyncUpdate(surfaceEl, (e: Surface) => {
+      e.surface = makeSurface(dataLogoUrl);
+    });
+    assert.strictEqual(
+      surfaceEl.shadowRoot?.querySelector('#surface-logo img')?.getAttribute('src'),
+      dataLogoUrl,
+    );
+
+    for (const badUrl of [
+      'javascript:alert(1)',
+      'data:image/svg+xml,<svg/>',
+      ' https://example.com/logo.png ',
+      '//evil.example.com/logo.png',
+    ]) {
+      await asyncUpdate(surfaceEl, (e: Surface) => {
+        e.surface = makeSurface(badUrl);
+      });
+      assert.strictEqual(surfaceEl.shadowRoot?.querySelector('#surface-logo'), null);
+    }
   });
 });

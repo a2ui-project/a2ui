@@ -15,7 +15,7 @@
  */
 
 import {A2uiMetadata, ComponentApi} from '@a2ui/web_core';
-import {Directive, computed, input} from '@angular/core';
+import {Directive, InputSignal, computed, input} from '@angular/core';
 import {ComponentApiToProps} from './types';
 import {CatalogComponentInstance} from './catalog_component_instance';
 
@@ -33,7 +33,9 @@ export abstract class CatalogComponent<
   /**
    * Reactive properties resolved from the A2UI ComponentModel.
    */
-  readonly props = input<ComponentApiToProps<Api>>({} as ComponentApiToProps<Api>);
+  readonly props: InputSignal<ComponentApiToProps<Api>> = input<ComponentApiToProps<Api>>(
+    {} as ComponentApiToProps<Api>,
+  );
   readonly metadata = input<A2uiMetadata | undefined>(undefined);
   readonly extensions = computed(() => this.metadata()?.extensions);
   readonly surfaceId = input.required<string>();

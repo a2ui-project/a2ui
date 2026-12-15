@@ -18,7 +18,7 @@ import {Component, computed, ChangeDetectionStrategy} from '@angular/core';
 import {BasicCatalogComponent} from './basic-catalog-component';
 import {VideoApi} from '@a2ui/web_core/v0_9/basic_catalog';
 import {AccessibilityTargetDirective, BoundProperty} from '@a2ui/angular';
-import {BASIC_CATALOG_URL_PROPERTIES, scrapeComponentBehavior} from '@a2ui/web_core';
+import {scrapeComponentBehavior, type UrlPropertyMap} from '@a2ui/web_core';
 
 /**
  * Angular implementation of the A2UI Video component (v0.9).
@@ -95,17 +95,14 @@ export class VideoComponent extends BasicCatalogComponent<typeof VideoApi> {
     const model = componentId ? surface?.componentsModel.get(componentId) : undefined;
     const catalog = model?.catalog;
     if (!surface || !model || !catalog) return false;
-    const hasMapEntry = (map: typeof BASIC_CATALOG_URL_PROPERTIES | undefined) =>
+    const hasMapEntry = (map: UrlPropertyMap | undefined) =>
       Boolean(
         map &&
         Object.hasOwn(map, catalog.id) &&
         Object.hasOwn(map[catalog.id], model.type) &&
         Object.hasOwn(map[catalog.id][model.type], propertyName),
       );
-    if (
-      hasMapEntry(surface.urlSecurityPolicy?.urlProperties) ||
-      hasMapEntry(BASIC_CATALOG_URL_PROPERTIES)
-    ) {
+    if (hasMapEntry(surface.urlSecurityPolicy?.urlProperties)) {
       return true;
     }
     const schema = catalog.components.get(model.type)?.schema;

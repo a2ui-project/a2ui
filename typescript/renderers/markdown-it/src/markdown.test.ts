@@ -201,10 +201,11 @@ describe('createMarkdownRenderer', () => {
   it('applies the baseline checks without a sanitizer', async () => {
     const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
     const html = await render(
-      '[rel](/page) [mail](mailto:a@example.com) ![png](data:image/png;base64,iVBORw0KGgo=)',
+      '[web](https://example.com/page) [mail](mailto:a@example.com) ![rel](/img.png) ![png](data:image/png;base64,iVBORw0KGgo=)',
     );
-    assert.match(html, /<a href="\/page">rel<\/a>/);
+    assert.match(html, /<a href="https:\/\/example\.com\/page">web<\/a>/);
     assert.match(html, /<a href="mailto:a@example\.com">mail<\/a>/);
+    assert.match(html, /<img src="\/img\.png" alt="rel">/);
     assert.match(html, /<img src="data:image\/png;base64,iVBORw0KGgo=" alt="png">/);
   });
 
@@ -212,10 +213,11 @@ describe('createMarkdownRenderer', () => {
     const render = createMarkdownRenderer({allowLinks: true, allowImages: true});
     const html = await render(
       '[a](https:evil.example) ![b](ftp://example.com/b.png) [c](javascript:alert(1)) ' +
-        '![d](data:image/svg+xml;base64,PHN2Zz4=) [e](vbscript:x) [f](file:///etc/passwd)',
+        '![d](data:image/svg+xml;base64,PHN2Zz4=) [e](vbscript:x) [f](file:///etc/passwd) ' +
+        '[g](/relative-nav)',
     );
-    assert.doesNotMatch(html, /<a\b|<img\b|javascript|svg|vbscript|file:/);
-    assert.match(html, /<p>a b c d e f<\/p>/);
+    assert.doesNotMatch(html, /<a\b|<img\b|javascript|svg|vbscript|file:|relative-nav/);
+    assert.match(html, /<p>a b c d e f g<\/p>/);
   });
 
   it('passes javascript: and SVG data URLs to the sanitizer', async () => {

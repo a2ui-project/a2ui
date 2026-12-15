@@ -17,7 +17,6 @@
 import {Injectable, inject, Signal as AngularSignal, EnvironmentInjector} from '@angular/core';
 import type {z} from 'zod';
 import {
-  BASIC_CATALOG_URL_PROPERTIES,
   scrapeComponentBehavior,
   type BehaviorNode,
   type UrlContext,
@@ -285,11 +284,21 @@ export class ComponentBinder {
     const filter = (value: unknown, propertyName: string): unknown => {
       if (value === undefined || value === null) return value;
       if (Array.isArray(value)) {
-        return value.map(item => filter(item, `${propertyName}[]`));
+        const filtered: unknown[] = [];
+        for (const item of value) {
+          if (typeof item === 'string') {
+            const allowed = context.sanitizeUrl(item, urlContext, {
+              propertyName: `${propertyName}[]`,
+            });
+            if (allowed !== undefined) filtered.push(allowed);
+          } else {
+            filtered.push(filter(item, `${propertyName}[]`));
+          }
+        }
+        return filtered;
       }
-      return typeof value === 'string'
-        ? context.sanitizeUrl(value, urlContext, {propertyName})
-        : undefined;
+      if (typeof value !== 'string') return value;
+      return context.sanitizeUrl(value, urlContext, {propertyName});
     };
     return computed(() => filter(valueSignal(), key));
   }
@@ -500,8 +509,7 @@ function hasUrlContextInBehavior(node: BehaviorNode | undefined): boolean {
 
 /**
  * Returns the URL context of a top-level property, with the precedence `GenericBinder` uses: the
- * host's `UrlSecurityPolicy.urlProperties`, then the schema's mark (see `mediaUrl()`), then the
- * built-in list for the basic catalogs.
+ * host's `UrlSecurityPolicy.urlProperties`, then the schema's mark (see `mediaUrl()`).
  */
 function urlContextOfProperty(
   context: ComponentContext,
@@ -519,12 +527,15 @@ function urlContextOfProperty(
     ? propertyBehaviorOf(scrapeComponentBehavior(rootSchema), key)
     : undefined;
   const schemaContext =
-    node && (node.type === 'DYNAMIC' || node.type === 'STATIC') ? node.urlContext : undefined;
-  const annotation =
-    lookup(context.dataContext.surface?.urlSecurityPolicy?.urlProperties) ??
-    schemaContext ??
-    lookup(BASIC_CATALOG_URL_PROPERTIES);
-  return annotation;
+    node && (node.type === 'DYNAMIC' || node.type === 'STATIC' || node.type === 'ARRAY')
+      ? node.urlContext
+      : undefined;
+  const hostAnnotation = lookup(context.dataContext.surface?.urlSecurityPolicy?.urlProperties);
+  // Host urlProperties can add or tighten checks, but never downgrade a schema's URL mark to 'none'.
+  if (hostAnnotation === 'none' && schemaContext && schemaContext !== 'none') {
+    return schemaContext;
+  }
+  return hostAnnotation ?? schemaContext;
 }
 
 function toChild(node: ComponentNode): Child {

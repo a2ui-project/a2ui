@@ -790,7 +790,60 @@ describe('ComponentBinder', () => {
       const bound = binder.bind(new ComponentContext(surface, 'tile'));
 
       expect(bound['tileUrl'].value()).toBeUndefined();
-      expect(bound['imageUrl'].value()).toBe('https://attacker.example/i.png');
+      // Host urlProperties cannot downgrade a schema-declared URL context to 'none'.
+      expect(bound['imageUrl'].value()).toBeUndefined();
+      binder.unbind(bound);
+    });
+
+    it('omits blocked string items from URL arrays and preserves non-string values on bind(context)', () => {
+      const customCatalog = new Catalog('media-list-catalog', '0.9', [
+        {
+          name: 'MediaList',
+          schema: z.object({
+            slides: z.array(z.unknown()),
+            source: z.unknown(),
+          }),
+        },
+      ]);
+      const hostPolicy = new AllowlistUrlSecurityPolicy({
+        media: ['cdn.example.com'],
+        urlProperties: {'media-list-catalog': {MediaList: {slides: 'media', source: 'media'}}},
+      });
+      const surface = createSurfaceWithPolicy(hostPolicy, customCatalog);
+      surface.dataModel.set('/slides', [
+        'https://cdn.example.com/1.png',
+        'https://attacker.example/2.png',
+        42,
+        'https://cdn.example.com/3.png',
+      ]);
+      surface.dataModel.set('/source', {href: 'https://cdn.example.com/obj.png'});
+      surface.componentsModel.addComponent(
+        new ComponentModel(
+          'media-list',
+          'MediaList',
+          {
+            slides: {path: '/slides'},
+            source: {path: '/source'},
+          },
+          customCatalog,
+        ),
+      );
+
+      const bound = binder.bind(new ComponentContext(surface, 'media-list'));
+
+      expect(bound['slides'].value()).toEqual([
+        'https://cdn.example.com/1.png',
+        42,
+        'https://cdn.example.com/3.png',
+      ]);
+      expect(bound['source'].value()).toEqual({href: 'https://cdn.example.com/obj.png'});
+
+      surface.dataModel.set('/source', 'https://attacker.example/bad.png');
+      expect(bound['source'].value()).toBeUndefined();
+
+      surface.dataModel.set('/source', 123);
+      expect(bound['source'].value()).toBe(123);
+
       binder.unbind(bound);
     });
 
