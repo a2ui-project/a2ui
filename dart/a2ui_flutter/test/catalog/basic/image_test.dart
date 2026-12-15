@@ -269,8 +269,6 @@ void main() {
     });
 
     for (final (String description, String url) in [
-      ('a non-image MIME type', 'data:text/plain;base64,aGVsbG8='),
-      ('no MIME type', 'data:;base64,$_pixelPng'),
       ('malformed base64', 'data:image/png;base64,%%%'),
     ]) {
       _testImages('shows a placeholder for $description', (
@@ -308,7 +306,26 @@ void main() {
     });
   });
 
-  for (final url in ['assets/photo.png', 'file:///tmp/photo.png']) {
+  for (final url in [
+    'file:///tmp/photo.png',
+    'data:text/plain;base64,aGVsbG8=',
+    'data:;base64,$_pixelPng',
+  ]) {
+    _testImages('renders nothing for $url, which the policy blocks', (
+      tester,
+      server,
+    ) async {
+      await _pumpImages(tester, [
+        _image({'url': url}),
+      ]);
+
+      expect(find.byType(Image), findsNothing);
+      expect(find.byIcon(Icons.broken_image), findsNothing);
+      expect(server.requested, isEmpty);
+    });
+  }
+
+  for (final url in ['assets/photo.png']) {
     _testImages('shows a placeholder for $url', (tester, server) async {
       await _pumpImages(tester, [
         _image({'url': url}),

@@ -32,7 +32,7 @@ export 'src/core/messages.dart';
 export 'src/core/metadata.dart' hide mergeActionMetadata, sameJsonValue;
 export 'src/core/renderer_capabilities.dart';
 export 'src/core/surface_group_model.dart';
-export 'src/core/surface_model.dart';
+export 'src/core/surface_model.dart' hide reportBlockedUrl;
 export 'src/core/validation_result.dart';
 export 'src/expressions/expression_parser.dart';
 export 'src/primitives/cancellation.dart';
@@ -82,6 +82,7 @@ export 'src/resolution/component_node.dart'
     hide MutableComponentNode, sameValue;
 export 'src/resolution/data_context.dart'
     hide
+        checkUrlWithoutReport,
         createSurfaceDataContext,
         dataContextForAgentCall,
         dataContextWithCallCatalog,
@@ -94,6 +95,20 @@ export 'src/resolution/generic_binder.dart';
 export 'src/resolution/node_resolver.dart';
 export 'src/resolution/resolved_binding.dart';
 export 'src/rpc/rpc_handler.dart';
+export 'src/security/allowlist_url_security_policy.dart';
+export 'src/security/url_schema.dart'
+    show UrlSchema, basicCatalogUrlProperties, urlContextKeyword;
+export 'src/security/url_security_policy.dart'
+    show
+        OpenUrlCallback,
+        PermissiveUrlSecurityPolicy,
+        UrlCheckInfo,
+        UrlContext,
+        UrlPropertyMap,
+        UrlSanitizer,
+        UrlSecurityPolicy,
+        applyUrlSecurityPolicy,
+        redactUrl;
 // Payload validation.
 export 'src/validation/component_graph.dart'
     show checkDuplicateComponentIds, checkPathsAndRecursion;
