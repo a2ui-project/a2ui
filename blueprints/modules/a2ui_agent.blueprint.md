@@ -570,6 +570,16 @@ class RendererState:
         """The ids of the surfaces the renderer holds."""
         pass
 
+    @property
+    def surface_catalogs(self) -> dict[str, Optional[str]]:
+        """A snapshot mapping each surface id to its default catalog id.
+
+        The value is None for a v1.0 surface created without a default catalog. Creating
+        a surface adds its entry and deleting one removes it. A rolled-back turn leaves the
+        snapshot unchanged. TypeScript and Dart name it `surfaceCatalogs`.
+        """
+        pass
+
     def get_surface(self, surface_id: str) -> Optional[SurfaceModel]:
         """Returns the surface with the id, or None. Callers must not modify it."""
         pass
@@ -587,6 +597,24 @@ class RendererState:
         Returns:
             The ids of the surfaces the messages create, update or delete, in the order the
             messages first name them.
+        """
+        pass
+
+    def commit(self, payload: AgentToRendererMessagePayload) -> list[str]:
+        """Applies the messages and checks the topology of what they touch, atomically.
+
+        Equivalent to running `apply(payload)` and then `check_topology` on the ids it
+        returns, inside one transaction. An empty payload returns an empty list and changes
+        nothing.
+
+        Returns:
+            The ids of the surfaces the messages create, update or delete, in the order the
+            messages first name them.
+
+        Raises:
+            A2uiValidationError: If a message or a resulting surface tree is invalid. The
+                whole turn is rolled back, including created surfaces, component and data
+                model edits, and `surface_catalogs`.
         """
         pass
 
@@ -633,7 +661,14 @@ class RendererState:
         pass
 
     def drop_provisional_component(self, surface_id: str, component_id: str) -> None:
-        """Removes a provisional component emitted before its block finished, if invalid."""
+        """Reverts a component that a stream applied under a provisional id.
+
+        An Express stream applies a statement under its variable name when it emits the
+        statement before its `id=` argument arrives, and emits it again under the explicit
+        id. This call puts `component_id` back to what it was before the current unchecked
+        turn: removed if the turn created it, or the earlier component if the surface
+        already had one. The change is recorded in the undo log like any other.
+        """
         pass
 ```
 
@@ -688,7 +723,7 @@ A whole response is applied inside a transaction. A streamed response applies ea
 
 #### Cost of a response
 
-Parsing a response whole, and streaming it in chunks of a few tokens, take time in proportion to the response, in a chat turn on a new state and in a canvas turn alike. Streaming costs at most a fixed multiple of parsing the same response whole. The timing suites `conformance/agent/direct_json/scaling.yaml`, `conformance/agent/express/scaling.yaml` and `conformance/core/message_processor_scaling.yaml` check this.
+Parsing a response whole, and streaming it in chunks of a few tokens, take time in proportion to the response, in a chat turn on a new state and in a canvas turn alike. Streaming costs at most a fixed multiple of parsing the same response whole. The timing suites `conformance/agent/direct_json/scaling.yaml`, `conformance/agent/express/scaling.yaml` and `conformance/core/message_processor_scaling.yaml` check this, with one gap: `express/scaling.yaml` times only `compile`, which gets an Express block whole, so streaming Express is not timed yet.
 
 Every SDK must meet three requirements for this to hold. Any one of them left out makes a response of n messages to one surface take time that grows with the square of n:
 
@@ -697,11 +732,6 @@ Every SDK must meet three requirements for this to hold. Any one of them left ou
 3. `ResponseStream`: a stream reads each chunk once. The scan for the close tag and the read of the open block resume where the previous chunk left them, and the block text is not copied whole for each chunk. While a block is open, a message or statement that has closed is not read or checked again. A message that grows in place is checked for what it gains: an `updateComponents` for the components it adds, and an `updateDataModel` for the lists and maps its value gains.
 
 Apart from the fallback in requirement 1, only `check_topology` walks a whole surface: once for a response parsed whole, and once for each block of a stream that touches the surface.
-
-`RendererState` exposes two convenience APIs on top of `transaction`, `apply`, and `check_topology`:
-
-- **`RendererState.commit(payload)`**: Runs `apply(payload)` and `check_topology(touched)` atomically inside a `transaction`, returning the touched surface IDs in first-seen order. An empty payload (`[]`) returns `[]` without mutating state. If any message or resulting topology check fails, the entire turn is rolled back (including newly created surfaces, component edits, data model edits, and `surface_catalogs` tracking) and the validation error propagates.
-- **`RendererState.surface_catalogs` (TypeScript/Dart `surfaceCatalogs`)**: Read-only snapshot mapping each currently tracked surface ID to its default catalog ID, or `None`/`null` for a v1.0 surface created without a default catalog. Creating a surface adds its entry, deleting a surface removes it, and a rolled-back turn leaves the snapshot unchanged.
 
 #### Agent-callable functions
 
