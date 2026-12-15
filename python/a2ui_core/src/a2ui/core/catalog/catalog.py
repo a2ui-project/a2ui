@@ -41,6 +41,8 @@ from ..common.uax31 import (
 from ..exceptions import A2uiCatalogError, A2uiValidationError
 from ..schema import ProtocolVersion
 from ..schema._dynamic_types import clean_schema_node
+from ..security.url_schema import URL_CONTEXT_KEYWORD
+from ..security.url_security_policy import is_url_context_annotation
 from ..schema._json_schema import (
     CATALOG_DEF_MARKER,
     INLINE_DEF_MARKER,
@@ -657,6 +659,61 @@ def _reachable_defs(roots: Sequence[Any], defs: Mapping[str, Any]) -> set[str]:
             reachable.add(name)
             queue.extend(_local_def_refs(defs[name]))
     return reachable
+
+
+# Unsupported schema keywords where a URL mark (other than `none`) would be
+# silently ignored at runtime and is therefore rejected at catalog load time.
+_UNSUPPORTED_URL_MARK_KEYWORDS: Final = frozenset({
+    "patternProperties",
+    "prefixItems",
+    "unevaluatedProperties",
+})
+# JSON Schema keywords that hold literal data, not subschemas.
+_DATA_SCHEMA_KEYWORDS: Final = frozenset({"const", "enum", "default", "examples"})
+
+
+def _check_url_context_marks(
+    node: Any, path: str, in_unsupported_keyword: bool = False
+) -> None:
+    """Rejects `x-a2ui-url-context` keywords that would leave a URL unchecked.
+
+    That is an unknown value (such as `"Media"`), and a mark other than
+    `"none"` under unsupported schema keywords (`patternProperties`,
+    `prefixItems`, or `unevaluatedProperties`), which the renderer doesn't
+    filter.
+
+    Raises:
+        A2uiCatalogError: Naming the keyword's location.
+    """
+    if isinstance(node, Mapping):
+        is_schema_map = not path.endswith(("/properties", "/patternProperties"))
+        for key, value in node.items():
+            if is_schema_map and key in _DATA_SCHEMA_KEYWORDS:
+                continue
+            child_path = f"{path}/{key}"
+            if key == URL_CONTEXT_KEYWORD and is_schema_map:
+                if not is_url_context_annotation(value):
+                    raise A2uiCatalogError(
+                        f"Invalid {URL_CONTEXT_KEYWORD} value {value!r} at"
+                        f" '{child_path}': use 'media', 'navigation', 'embed',"
+                        " or 'none'."
+                    )
+                if in_unsupported_keyword and value != "none":
+                    raise A2uiCatalogError(
+                        f"{URL_CONTEXT_KEYWORD} at '{child_path}' is under an"
+                        " unsupported schema keyword and can't be checked:"
+                        " declare URL properties under `properties`, `items`,"
+                        " or `additionalProperties`."
+                    )
+            _check_url_context_marks(
+                value,
+                child_path,
+                in_unsupported_keyword
+                or (is_schema_map and key in _UNSUPPORTED_URL_MARK_KEYWORDS),
+            )
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            _check_url_context_marks(item, f"{path}/{index}", in_unsupported_keyword)
 
 
 def _agent_function_name_taken(catalog_id: str, name: str) -> A2uiCatalogError:
@@ -3275,14 +3332,16 @@ class Catalog(Generic[TComponent, TFunction]):
 
         Raises:
             A2uiCatalogError: If the document has no catalog id or is
-                malformed, or if a v1.0 document has a `$ref` to a document
-                other than itself or `common_types.json`.
+                malformed, if a v1.0 document has a `$ref` to a document
+                other than itself or `common_types.json`, or if an
+                `x-a2ui-url-context` keyword has an unknown value.
         """
         catalog_id = catalog_id or catalog_schema.get("catalogId")
         if not catalog_id:
             raise A2uiCatalogError(
                 "catalog_id must be provided or exist in catalog schema."
             )
+        _check_url_context_marks(catalog_schema, "")
 
         document: dict[str, Any] = copy.deepcopy(dict(catalog_schema))
         raw_version = document.get("protocolVersion")

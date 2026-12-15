@@ -16,6 +16,7 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 import copy
+import dataclasses
 from dataclasses import dataclass, field
 import inspect
 import json
@@ -41,10 +42,21 @@ from ..exceptions import (
     RpcErrorCode,
 )
 from ..schema import ProtocolVersion
+from ..security.url_security_policy import (
+    DEFAULT_URL_SECURITY_POLICY,
+    UrlCheckInfo,
+    UrlContext,
+    UrlSecurityPolicy,
+    apply_url_security_policy,
+    redact_url,
+)
 from .data_model import DataModel
 from .surface_components_model import SurfaceComponentsModel
 
 _MAX_AGENT_CALL_CACHE_ENTRIES = 256
+# The most blocked URLs a surface remembers, to report each only once.
+_REPORTED_URL_KEY_CHARS = 2048
+_MAX_REPORTED_BLOCKED_URLS = 256
 
 
 def _check_max_agent_call_cache_entries(value: Any) -> int:
@@ -179,12 +191,17 @@ class SurfaceModel:
         metadata: A2uiMetadata | None = None,
         *,
         max_agent_call_cache_entries: int = _MAX_AGENT_CALL_CACHE_ENTRIES,
+        url_security_policy: UrlSecurityPolicy | None = None,
     ) -> None:
         """Initializes the surface.
 
         Args:
             max_agent_call_cache_entries: The most settled agent function call
                 answers the surface keeps; the oldest is evicted first.
+            url_security_policy: Decides which URLs components and functions
+                on the surface may load, open, or embed. Defaults to
+                `PermissiveUrlSecurityPolicy`, which applies only the built-in
+                baseline checks.
 
         Raises:
             ValueError: If `max_agent_call_cache_entries` isn't a positive
@@ -193,6 +210,13 @@ class SurfaceModel:
         self._max_agent_call_cache_entries = _check_max_agent_call_cache_entries(
             max_agent_call_cache_entries
         )
+        self._url_security_policy: UrlSecurityPolicy = (
+            url_security_policy
+            if url_security_policy is not None
+            else DEFAULT_URL_SECURITY_POLICY
+        )
+        # Keys of blocked URLs already reported, oldest first.
+        self._reported_blocked_urls: OrderedDict[tuple[Any, ...], None] = OrderedDict()
         self.id = surface_id
         # From v1.0 a surface may name no default catalog, so that each
         # component and function call names its own.
@@ -243,6 +267,114 @@ class SurfaceModel:
     def disposed(self) -> bool:
         """Whether this surface has been disposed."""
         return self._disposed
+
+    @property
+    def url_security_policy(self) -> UrlSecurityPolicy:
+        """Decides which URLs components and functions on this surface may use.
+
+        Set once at construction: `MessageProcessor` passes
+        `MessageProcessorOptions.url_security_policy`, and a surface created
+        without one uses `PermissiveUrlSecurityPolicy`. Components and
+        functions don't read it directly: they call `sanitize_url` on the
+        context they receive, and the resolver filters properties marked as
+        URLs.
+        """
+        return self._url_security_policy
+
+    def sanitize_url(
+        self, url: str, context: UrlContext, info: UrlCheckInfo | None = None
+    ) -> str | None:
+        """Checks a URL against the baseline and this surface's policy.
+
+        A blocked string URL is reported once as a `URL_BLOCKED` warning on
+        `on_warning`, carrying a redacted form of the URL (`redactedUrl`: scheme
+        and host, the media type of a `data:` URL, or only the scheme), its
+        `context`, and the fields of `info` (`componentId`, `propertyName`,
+        and so on). The full URL is never reported, since its path or query
+        may hold the data being exfiltrated.
+
+        Components and functions usually call `sanitize_url` on their
+        `ComponentContext` or `DataContext`, which fill in `info`.
+
+        Args:
+            url: The URL to check.
+            context: How the URL is used: `"media"`, `"navigation"`, or
+                `"embed"`.
+            info: Where the URL comes from. The surface ID is filled in.
+
+        Returns:
+            The URL to use, possibly rewritten, or None when it is blocked.
+
+        Raises:
+            ValueError: If `context` is not a URL context.
+        """
+        full_info = dataclasses.replace(info or UrlCheckInfo(), surface_id=self.id)
+        result = apply_url_security_policy(
+            self._url_security_policy, url, context, full_info
+        )
+        # A missing or non-string URL, such as an unset optional property,
+        # resolves to None without a warning.
+        if result is None and isinstance(url, str):
+            self._report_blocked_url(url, context, full_info)
+        return result
+
+    def _report_blocked_url(
+        self, url: str, context: UrlContext, info: UrlCheckInfo
+    ) -> None:
+        """Reports a URL the policy already blocked, without checking it again.
+
+        Package-internal: for callers that ran `apply_url_security_policy`
+        themselves, so a policy (and its rewrite hooks) runs once per URL.
+        """
+        if self._disposed:
+            return
+        # Keyed by the URL's length and first characters, so the memory of
+        # reported URLs stays small however long the URLs are.
+        key = (
+            (len(url), url[:_REPORTED_URL_KEY_CHARS]),
+            context,
+            info.component_id,
+            info.property_name,
+            info.function_name,
+        )
+        if key in self._reported_blocked_urls:
+            return
+        while len(self._reported_blocked_urls) >= _MAX_REPORTED_BLOCKED_URLS:
+            self._reported_blocked_urls.popitem(last=False)
+        self._reported_blocked_urls[key] = None
+        if info.property_name:
+            source = f"property '{info.property_name}'" + (
+                f" of '{info.component_id}'" if info.component_id else ""
+            )
+        elif info.function_name:
+            source = f"function '{info.function_name}'"
+        else:
+            source = "a component"
+        # The full URL may carry the data being exfiltrated in its path or
+        # query, so only a redacted form leaves the surface.
+        redacted = redact_url(url)
+        warning: dict[str, Any] = {
+            key_name: value
+            for key_name, value in (
+                ("catalogId", info.catalog_id),
+                ("componentType", info.component_type),
+                ("componentId", info.component_id),
+                ("propertyName", info.property_name),
+                ("functionName", info.function_name),
+            )
+            if value is not None
+        }
+        article = "an" if context == "embed" else "a"
+        warning.update({
+            "code": "URL_BLOCKED",
+            "message": (
+                f"The URL security policy blocked {article} {context} URL"
+                f" ({redacted}) in {source}."
+            ),
+            "redactedUrl": redacted,
+            "context": context,
+        })
+        self.dispatch_warning(warning)
 
     @property
     def agent_function_caller(self) -> AgentFunctionCaller | None:
@@ -659,6 +791,7 @@ class SurfaceModel:
         self._agent_function_caller = None
         self._in_flight_agent_calls.clear()
         self._settled_agent_calls.clear()
+        self._reported_blocked_urls.clear()
         if hasattr(self.data_model, "dispose") and callable(self.data_model.dispose):
             try:
                 self.data_model.dispose()

@@ -21,6 +21,8 @@ from a2ui.core.common import to_protocol_version
 from a2ui.core.exceptions import A2uiError
 from a2ui.core.schema import ProtocolVersion
 
+from a2ui.core.security import resolve_open_url as resolve_open_url
+
 from . import v0_8, v0_9, v1_0
 
 
@@ -61,6 +63,7 @@ def BasicCatalog(
 
 __all__ = [
     "BasicCatalog",
+    "resolve_open_url",
     "v0_8",
     "v0_9",
     "v1_0",
