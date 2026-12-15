@@ -175,11 +175,15 @@ describe('BASIC_FUNCTIONS', () => {
       assert.strictEqual(invoke('email', {value: 'test.name@example.com'}, context), true);
       assert.strictEqual(invoke('email', {value: 'test+label@example.com'}, context), true);
       assert.strictEqual(invoke('email', {value: 'test@example-domain.com'}, context), true);
+      assert.strictEqual(invoke('email', {value: "o'brien@example.com"}, context), true);
+      assert.strictEqual(invoke('email', {value: 'test@test.c'}, context), true);
 
       assert.strictEqual(invoke('email', {value: 'invalid'}, context), false);
       assert.strictEqual(invoke('email', {value: 'test@test'}, context), false);
-      assert.strictEqual(invoke('email', {value: 'test@test.c'}, context), false);
       assert.strictEqual(invoke('email', {value: 'test@.com'}, context), false);
+      assert.strictEqual(invoke('email', {value: 'a..b@example.com'}, context), false);
+      assert.strictEqual(invoke('email', {value: 'user@-example.com'}, context), false);
+      assert.strictEqual(invoke('email', {value: 'user@example-.com'}, context), false);
 
       assert.throws(() => invoke('email', {}, context), A2uiExpressionError);
     });

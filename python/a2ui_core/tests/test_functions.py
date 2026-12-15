@@ -138,14 +138,65 @@ def test_validation_email():
     assert invoke("email", {"value": "test.name@example.com"}) is True
     assert invoke("email", {"value": "test+label@example.com"}) is True
     assert invoke("email", {"value": "test@example-domain.com"}) is True
+    assert invoke("email", {"value": "o'brien@example.com"}) is True
+    assert invoke("email", {"value": "user!#$%&'*+/=?^_`{|}~-@example.com"}) is True
+    assert invoke("email", {"value": "test@test.c"}) is True
 
     assert invoke("email", {"value": "invalid"}) is False
     assert invoke("email", {"value": "test@test"}) is False
-    assert invoke("email", {"value": "test@test.c"}) is False
     assert invoke("email", {"value": "test@.com"}) is False
+    assert invoke("email", {"value": "a..b@example.com"}) is False
+    assert invoke("email", {"value": ".user@example.com"}) is False
+    assert invoke("email", {"value": "user.@example.com"}) is False
+    assert invoke("email", {"value": "user@-example.com"}) is False
+    assert invoke("email", {"value": "user@example-.com"}) is False
+    assert invoke("email", {"value": "user@example.com\n"}) is False
+    assert invoke("email", {"value": "café@example.com"}) is False
 
     with pytest.raises(ValidationError):
         invoke("email", {})
+
+
+def test_validation_email_direct_execute_v09_and_v10():
+    from a2ui.core.basic_catalog import v0_9, v1_0
+
+    v09_email = v0_9.BasicCatalog().functions["email"]
+    v10_email = v1_0.BasicCatalog().functions["email"]
+    invalid_result = {
+        "valid": False,
+        "code": "INVALID_EMAIL",
+        "message": "Please enter a valid email address (e.g. user@example.com).",
+        "severity": "error",
+    }
+
+    valid_cases = [
+        "user@example.com",
+        "o'brien@example.com",
+        "user!#$%&'*+/=?^_`{|}~-@example.com",
+        "user@example.x",
+    ]
+    invalid_cases: list[Any] = [
+        None,
+        42,
+        True,
+        "invalid",
+        "user@localhost",
+        "a..b@example.com",
+        ".user@example.com",
+        "user.@example.com",
+        "user@-example.com",
+        "user@example-.com",
+        "user@example.com\n",
+        "café@example.com",
+    ]
+
+    for candidate in valid_cases:
+        assert v09_email.execute({"value": candidate}) is True
+        assert v10_email.execute({"value": candidate}) == {"valid": True}
+
+    for candidate in invalid_cases:
+        assert v09_email.execute({"value": candidate}) is False
+        assert v10_email.execute({"value": candidate}) == invalid_result
 
 
 def test_validation_regex():

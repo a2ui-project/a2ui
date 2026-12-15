@@ -190,13 +190,12 @@ void main() {
 
 Object? _comparable(Object? value, Object? expected) {
   if (value is ValidationResult) {
-    return <String, Object?>{
-      'valid': value.valid,
-      if (value.message != null &&
-          expected is Map<String, Object?> &&
-          expected.containsKey('message'))
-        'message': value.message,
-    };
+    if (expected is Map<String, Object?> &&
+        expected.length == 1 &&
+        expected['valid'] == false) {
+      return <String, Object?>{'valid': value.valid};
+    }
+    return value.toJson();
   }
   return value;
 }

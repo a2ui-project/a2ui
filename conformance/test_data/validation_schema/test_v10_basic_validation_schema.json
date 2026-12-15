@@ -1329,7 +1329,7 @@
       "type": "object"
     },
     "email": {
-      "description": "Checks that the value is a valid email address.",
+      "description": "Checks that the value is a valid email address (RFC 5321 mailbox without quoted local parts or IP literals).",
       "properties": {
         "@call": {
           "const": "email"

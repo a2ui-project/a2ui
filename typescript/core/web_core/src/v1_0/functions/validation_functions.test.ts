@@ -96,6 +96,14 @@ describe('v1.0 Validation Functions (returnType: validationResult)', () => {
   it('EmailV1Point0 returns valid ValidationResult object', () => {
     const validRes = EmailV1Point0Implementation.execute({value: 'user@example.com'}, dummyContext);
     assert.deepStrictEqual(validRes, {valid: true});
+    assert.deepStrictEqual(
+      EmailV1Point0Implementation.execute({value: "o'brien@example.com"}, dummyContext),
+      {valid: true},
+    );
+    assert.deepStrictEqual(
+      EmailV1Point0Implementation.execute({value: 'user@example.x'}, dummyContext),
+      {valid: true},
+    );
 
     const invalidRes = EmailV1Point0Implementation.execute({value: 'invalid-email'}, dummyContext);
     assert.deepStrictEqual(invalidRes, {
