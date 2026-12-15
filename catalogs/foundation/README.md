@@ -1,19 +1,20 @@
 # A2UI Foundation Catalog
 
-An early `v0.1` schema for the A2UI Foundation Catalog targeting protocol v1.0,
-serving as a starting point for prototype implementations and follow-up
-iteration before `v1` freezes.
+Schemas for the A2UI Foundation Catalog targeting protocol v1.0. `v1/` holds
+the `1.0.0-alpha.X` pre-releases of catalog major version 1, matching the
+version used internally at Google.
 
 ## Schemas
 
-| Directory | Protocol | Catalog ID                                                                  |
-| --------- | -------- | --------------------------------------------------------------------------- |
-| `v0_1/`   | v1.0     | `https://a2ui.org/specification/v1_0/catalogs/foundation/v0_1/catalog.json` |
+| Directory | Protocol | Catalog ID                                                                     |
+| --------- | -------- | ------------------------------------------------------------------------------ |
+| `v1/`     | v1.0     | `https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json` |
 
 ## Contents
 
-[`v0_1/catalog.json`](v0_1/catalog.json) declares **26 components**, **31
-functions**, and shared semantic token and layout definitions:
+[`v1/catalog.json`](v1/catalog.json) (`1.0.0-alpha.9`) declares **26
+components**, **31 functions**, and shared semantic token and layout
+definitions:
 
 - **Layout (3):** `Column`, `Row`, `Divider`
 - **Content & feedback (5):** `Text`, `Icon`, `Image`, `Badge` (including the
@@ -26,6 +27,7 @@ functions**, and shared semantic token and layout definitions:
   (light/dark and contrast-mode hex overrides), `ColorValue`, `TypographyToken`
   (5 `sys-typescale-*` roles), `ShapeToken` (5 `sys-shape-*` steps), `Spacing`
   (8 semantic stops), `ContainerPadding` (`none`, `compact`, `roomy`),
+  `IconToken` (`sys-icon-*` names) and `CustomIcon` (`custom:<name>`),
   `SelectOption`, `Weight`, and `Visible`
 - **Functions (31):** validation (`required`, `regex`, `length`, `numeric`,
   `email`, `areComponentsValid`), formatting (`formatString`, `formatNumber`,

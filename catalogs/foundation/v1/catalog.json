@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://a2ui.org/specification/v1_0/catalogs/foundation/v0_1/catalog.json",
+  "$id": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json",
   "protocolVersion": "1.0",
-  "title": "A2UI Foundation Catalog (v0.1)",
+  "title": "A2UI Foundation Catalog (v1.0.0-alpha.9)",
   "description": "A foundation A2UI component catalog.",
-  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/foundation/v0_1/catalog.json",
+  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json",
   "components": {
     "Column": {
       "description": "A container component for laying out child components vertically.",
@@ -85,13 +85,13 @@
       "required": ["component", "children"]
     },
     "Icon": {
-      "description": "A component used for rendering a standalone Material Symbol icon.",
+      "description": "A component used for rendering a standalone icon.",
       "type": "object",
       "properties": {
         "component": {"const": "Icon"},
         "icon": {
-          "description": "The Material Symbol name of the icon to display, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'flight', 'star', 'home'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "The name of the icon to display, e.g. 'sys-icon-plane', 'sys-icon-star', 'sys-icon-home', or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "size": {
           "description": "The size preset for the icon, in logical pixels: extra-small (16), small (18), medium (24), large (36), extra-large (48). Defaults to medium (24) when omitted.",
@@ -170,8 +170,8 @@
           "$ref": "common_types.json#/$defs/DynamicString"
         },
         "icon": {
-          "description": "Optional leading icon of a 'label' badge, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'check_circle', 'schedule'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Optional leading icon of a 'label' badge, e.g. 'sys-icon-check-circle', 'sys-icon-clock', or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "containerColor": {
           "description": "The color of the badge container. Content uses the matching foreground role, e.g. sys-color-warning-foreground on sys-color-warning.",
@@ -187,24 +187,12 @@
       "required": ["component"]
     },
     "Banner": {
-      "description": "Banners show actionable information at the top of a screen.\n\nUsage: Use for temporary alerts or non-blocking messages. Don't interrupt the user journey.\nUse one banner at a time.\n\nPlacement: Place full width at the top of the screen, below the app bar and above the navigation rail.\n\nSimilar components: Dialog: Use for high-importance messages requiring\naction. Blocks progress until resolved.",
+      "description": "Banners display prominent, non-blocking status messages or actionable notices.\n\nUsage: Use for status updates, temporary alerts, or non-blocking messages that do not interrupt the user journey.\nUse one banner at a time.\nExpress semantics (such as info, success, warning, or danger) by pairing a semantic containerColor (for example, sys-color-info, sys-color-success, sys-color-warning, or sys-color-danger) with an appropriate icon or image and optional contentColor.\n\nPlacement: Place prominently at the top of a page, section, or container, above the content it describes.\n\nSimilar components: Dialog: Use for high-importance messages requiring\naction. Blocks progress until resolved.",
       "type": "object",
       "properties": {
         "component": {"const": "Banner"},
-        "variant": {
-          "description": "The banner variant: 'basic' or 'rich'.",
-          "type": "string",
-          "enum": ["basic", "rich"],
-          "default": "basic"
-        },
-        "configuration": {
-          "description": "The color style configuration: 'standard' or 'vibrant'.",
-          "type": "string",
-          "enum": ["standard", "vibrant"],
-          "default": "standard"
-        },
         "title": {
-          "description": "Optional header title displayed in rich banners.",
+          "description": "Optional heading displayed above the main message text.",
           "$ref": "common_types.json#/$defs/DynamicString"
         },
         "text": {
@@ -212,7 +200,11 @@
           "$ref": "common_types.json#/$defs/DynamicString"
         },
         "icon": {
-          "description": "Optional leading icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'warning', 'info'.",
+          "description": "Optional leading icon name, e.g. 'sys-icon-warning', 'sys-icon-info', or 'custom:<name>'. Ignored when image is set.",
+          "$ref": "#/$defs/DynamicIconValue"
+        },
+        "image": {
+          "description": "Optional URL of a leading image or thumbnail displayed in the banner. Takes precedence over icon when both are set.",
           "$ref": "common_types.json#/$defs/DynamicString"
         },
         "actions": {
@@ -223,7 +215,7 @@
             "properties": {
               "label": {
                 "description": "Action label text.",
-                "type": "string"
+                "$ref": "common_types.json#/$defs/DynamicString"
               },
               "action": {
                 "description": "Action dispatched when clicked.",
@@ -240,7 +232,11 @@
           "default": false
         },
         "containerColor": {
-          "description": "The color of the banner container.",
+          "description": "The background color of the banner container. Express semantics with semantic color roles such as sys-color-info, sys-color-success, sys-color-warning, or sys-color-danger. When contentColor is omitted, content uses the matching foreground role, e.g. sys-color-warning-foreground on sys-color-warning.",
+          "$ref": "#/$defs/ColorValue"
+        },
+        "contentColor": {
+          "description": "Optional color for banner foreground content (title, text, icon, close button, and action labels). Overrides the default foreground color derived from containerColor.",
           "$ref": "#/$defs/ColorValue"
         },
         "containerShape": {
@@ -258,13 +254,7 @@
       "properties": {
         "component": {"const": "Button"},
         "variant": {
-          "description": "The behavioral variant of the button.",
-          "type": "string",
-          "enum": ["default", "toggle"],
-          "default": "default"
-        },
-        "configuration": {
-          "description": "The configuration or style of the button.",
+          "description": "The visual style variant of the button.",
           "type": "string",
           "enum": ["elevated", "filled", "tonal", "outlined", "text"],
           "default": "filled"
@@ -280,13 +270,12 @@
           "$ref": "common_types.json#/$defs/DynamicString"
         },
         "selected": {
-          "description": "Whether the button is in the selected state (applicable when variant is 'toggle').",
-          "$ref": "common_types.json#/$defs/DynamicBoolean",
-          "default": false
+          "description": "Whether the button is in the selected state. Providing `selected` enables toggle behavior; omit it for a button that does not toggle.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean"
         },
         "leadingIcon": {
-          "description": "The name of an optional Material Icon to display before the button label, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'search', 'add'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "The name of an optional icon to display before the button label, e.g. 'sys-icon-search', 'sys-icon-plus', or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "disabled": {
           "description": "Whether the button is disabled and cannot be clicked or focused by the user.",
@@ -346,17 +335,11 @@
       "properties": {
         "component": {"const": "IconButton"},
         "icon": {
-          "description": "The name of the Material Icon to display inside the button, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'favorite', 'settings', 'close'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "The name of the icon to display inside the button, e.g. 'sys-icon-heart', 'sys-icon-settings', 'sys-icon-close', or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "variant": {
-          "description": "The behavioral variant of the icon button.",
-          "type": "string",
-          "enum": ["default", "toggle"],
-          "default": "default"
-        },
-        "configuration": {
-          "description": "The visual style configuration.",
+          "description": "The visual style variant of the icon button.",
           "type": "string",
           "enum": ["standard", "filled", "tonal", "outlined"],
           "default": "standard"
@@ -374,9 +357,8 @@
           "default": "default"
         },
         "selected": {
-          "description": "Whether the icon button is in the selected state (applicable when variant is 'toggle').",
-          "$ref": "common_types.json#/$defs/DynamicBoolean",
-          "default": false
+          "description": "Whether the icon button is in the selected state. Providing `selected` enables toggle behavior; omit it for a button that does not toggle.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean"
         },
         "disabled": {
           "description": "Whether the icon button is disabled.",
@@ -426,8 +408,8 @@
                     "$ref": "common_types.json#/$defs/DynamicString"
                   },
                   "icon": {
-                    "description": "The name of an optional Material Icon to display before the segment label, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'search', 'add'.",
-                    "$ref": "common_types.json#/$defs/DynamicString"
+                    "description": "The name of an optional icon to display before the segment label, e.g. 'sys-icon-search', 'sys-icon-plus', or 'custom:<name>'.",
+                    "$ref": "#/$defs/DynamicIconValue"
                   },
                   "tooltip": {
                     "description": "Tooltip text displayed when the user hovers over or focuses the segment.",
@@ -564,12 +546,6 @@
           "enum": ["filter-single", "filter-multiple", "input", "assist", "suggestion"],
           "default": "filter-single"
         },
-        "configuration": {
-          "description": "Visual container style configuration.",
-          "type": "string",
-          "enum": ["flat", "elevated"],
-          "default": "flat"
-        },
         "value": {
           "description": "The value of the currently selected chip. Supports two-way data binding.",
           "$ref": "common_types.json#/$defs/DynamicString"
@@ -589,12 +565,12 @@
                 "type": "string"
               },
               "icon": {
-                "description": "Optional leading chip icon, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-                "$ref": "common_types.json#/$defs/DynamicString"
+                "description": "Optional leading chip icon, e.g. 'sys-icon-check-circle' or 'custom:<name>'.",
+                "$ref": "#/$defs/DynamicIconValue"
               },
               "trailingIcon": {
-                "description": "Optional trailing chip icon, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'close', 'arrow_drop_down'.",
-                "$ref": "common_types.json#/$defs/DynamicString"
+                "description": "Optional trailing chip icon, e.g. 'sys-icon-close', 'sys-icon-chevron-down', or 'custom:<name>'.",
+                "$ref": "#/$defs/DynamicIconValue"
               },
               "selected": {
                 "description": "Whether chip is selected. Supports two-way data binding when bound to a data path.",
@@ -747,8 +723,8 @@
           "$ref": "common_types.json#/$defs/DynamicString"
         },
         "icon": {
-          "description": "Optional Material Icon displayed at the top of the dialog, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Optional icon displayed at the top of the dialog, e.g. 'sys-icon-check-circle' or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "open": {
           "description": "Whether the dialog is currently open and visible.",
@@ -844,12 +820,12 @@
                 "$ref": "common_types.json#/$defs/DynamicString"
               },
               "leadingIcon": {
-                "description": "Icon displayed at start of item, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-                "$ref": "common_types.json#/$defs/DynamicString"
+                "description": "Icon displayed at start of item, e.g. 'sys-icon-check-circle' or 'custom:<name>'.",
+                "$ref": "#/$defs/DynamicIconValue"
               },
               "trailingIcon": {
-                "description": "Icon displayed at end of item, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-                "$ref": "common_types.json#/$defs/DynamicString"
+                "description": "Icon displayed at end of item, e.g. 'sys-icon-chevron-right' or 'custom:<name>'.",
+                "$ref": "#/$defs/DynamicIconValue"
               },
               "leadingAvatar": {
                 "description": "Avatar image URL or icon displayed at start of item.",
@@ -1036,12 +1012,12 @@
           "$ref": "common_types.json#/$defs/DynamicString"
         },
         "leadingIcon": {
-          "description": "Optional leading icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'search'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Optional leading icon name, e.g. 'sys-icon-search' or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "trailingIcon": {
-          "description": "Optional trailing icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'close', 'mic'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Optional trailing icon name, e.g. 'sys-icon-close', 'sys-icon-mic', or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "action": {
           "description": "Action dispatched on search submit or input change.",
@@ -1090,12 +1066,12 @@
           "default": false
         },
         "leadingIcon": {
-          "description": "Optional leading icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Optional leading icon name, e.g. 'sys-icon-minus' or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "trailingIcon": {
-          "description": "Optional trailing icon name, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Optional trailing icon name, e.g. 'sys-icon-volume' or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "leadingText": {
           "description": "Optional short text to display before the slider.",
@@ -1154,8 +1130,8 @@
           "default": false
         },
         "icon": {
-          "description": "Optional Material Icon to display inside the switch handle/thumb, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Optional icon to display inside the switch handle/thumb, e.g. 'sys-icon-check' or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "disabled": {
           "description": "Whether the switch is disabled and non-interactive.",
@@ -1220,12 +1196,12 @@
           "$ref": "common_types.json#/$defs/DynamicNumber"
         },
         "leadingIcon": {
-          "description": "Icon displayed at the start of the text field, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Icon displayed at the start of the text field, e.g. 'sys-icon-mail' or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "trailingIcon": {
-          "description": "Icon displayed at the end of the text field, specified as a canonical name of an icon from https://fonts.google.com/icons, e.g. 'circle_check'.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "description": "Icon displayed at the end of the text field, e.g. 'sys-icon-eye' or 'custom:<name>'.",
+          "$ref": "#/$defs/DynamicIconValue"
         },
         "prefixText": {
           "description": "Prefix text displayed before the input field content.",
@@ -1427,7 +1403,7 @@
     },
     "length": {
       "type": "object",
-      "description": "Checks string or array length constraints.",
+      "description": "Checks string length constraints.",
       "properties": {
         "@call": {
           "const": "length"
@@ -1436,21 +1412,7 @@
           "type": "object",
           "properties": {
             "value": {
-              "description": "The string or array whose length to check.",
-              "oneOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "array"
-                },
-                {
-                  "$ref": "common_types.json#/$defs/DataBinding"
-                },
-                {
-                  "$ref": "common_types.json#/$defs/FunctionCall"
-                }
-              ]
+              "$ref": "common_types.json#/$defs/DynamicString"
             },
             "min": {
               "type": "integer",
@@ -2375,6 +2337,111 @@
         "sys-shape-medium",
         "sys-shape-large",
         "sys-shape-full"
+      ]
+    },
+    "IconToken": {
+      "description": "A curated semantic icon name.",
+      "type": "string",
+      "enum": [
+        "sys-icon-activity",
+        "sys-icon-arrow-left",
+        "sys-icon-arrow-right",
+        "sys-icon-bell",
+        "sys-icon-book",
+        "sys-icon-bookmark",
+        "sys-icon-calendar",
+        "sys-icon-car",
+        "sys-icon-check",
+        "sys-icon-check-circle",
+        "sys-icon-chevron-down",
+        "sys-icon-chevron-left",
+        "sys-icon-chevron-right",
+        "sys-icon-chevron-up",
+        "sys-icon-clock",
+        "sys-icon-close",
+        "sys-icon-compass",
+        "sys-icon-copy",
+        "sys-icon-credit-card",
+        "sys-icon-delete",
+        "sys-icon-download",
+        "sys-icon-droplet",
+        "sys-icon-edit",
+        "sys-icon-error",
+        "sys-icon-external-link",
+        "sys-icon-eye",
+        "sys-icon-eye-off",
+        "sys-icon-file",
+        "sys-icon-filter",
+        "sys-icon-folder",
+        "sys-icon-globe",
+        "sys-icon-grid",
+        "sys-icon-headphones",
+        "sys-icon-heart",
+        "sys-icon-heart-pulse",
+        "sys-icon-help",
+        "sys-icon-home",
+        "sys-icon-info",
+        "sys-icon-link",
+        "sys-icon-list",
+        "sys-icon-lock",
+        "sys-icon-mail",
+        "sys-icon-map-pin",
+        "sys-icon-menu",
+        "sys-icon-mic",
+        "sys-icon-minus",
+        "sys-icon-moon",
+        "sys-icon-more",
+        "sys-icon-music",
+        "sys-icon-paperclip",
+        "sys-icon-pause",
+        "sys-icon-phone",
+        "sys-icon-pill",
+        "sys-icon-plane",
+        "sys-icon-play",
+        "sys-icon-plus",
+        "sys-icon-rain",
+        "sys-icon-refresh",
+        "sys-icon-search",
+        "sys-icon-send",
+        "sys-icon-server",
+        "sys-icon-settings",
+        "sys-icon-share",
+        "sys-icon-shield",
+        "sys-icon-shopping-bag",
+        "sys-icon-shuffle",
+        "sys-icon-skip-back",
+        "sys-icon-skip-forward",
+        "sys-icon-sliders",
+        "sys-icon-sparkles",
+        "sys-icon-star",
+        "sys-icon-sun",
+        "sys-icon-trending-up",
+        "sys-icon-upload",
+        "sys-icon-user",
+        "sys-icon-user-check",
+        "sys-icon-users",
+        "sys-icon-utensils",
+        "sys-icon-volume",
+        "sys-icon-wallet",
+        "sys-icon-warning",
+        "sys-icon-wind"
+      ]
+    },
+    "CustomIcon": {
+      "description": "An app-defined custom icon name matching `^custom:[a-z0-9-]+$`.",
+      "type": "string",
+      "pattern": "^custom:[a-z0-9-]+$"
+    },
+    "IconValue": {
+      "description": "A curated semantic icon name. Either the name of a token, or a CustomIcon string matching 'custom:<name>'.",
+      "oneOf": [{"$ref": "#/$defs/IconToken"}, {"$ref": "#/$defs/CustomIcon"}]
+    },
+    "DynamicIconValue": {
+      "description": "A literal IconValue, a data binding, or a function call returning one.",
+      "oneOf": [
+        {"$ref": "#/$defs/IconValue"},
+        {"$ref": "common_types.json#/$defs/DataBinding"},
+        {"$ref": "common_types.json#/$defs/FunctionCall"}
       ]
     }
   }
