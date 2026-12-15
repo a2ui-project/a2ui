@@ -37,15 +37,11 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "name"
-              ],
+              "required": ["name"],
               "type": "object"
             }
           },
-          "required": [
-            "event"
-          ],
+          "required": ["event"],
           "type": "object"
         },
         {
@@ -56,9 +52,7 @@
               "$ref": "#/$defs/FunctionCall"
             }
           },
-          "required": [
-            "functionCall"
-          ],
+          "required": ["functionCall"],
           "type": "object"
         }
       ]
@@ -75,10 +69,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "condition",
-        "message"
-      ],
+      "required": ["condition", "message"],
       "type": "object"
     },
     "ChildList": {
@@ -102,10 +93,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "componentId",
-            "path"
-          ],
+          "required": ["componentId", "path"],
           "type": "object"
         }
       ]
@@ -122,9 +110,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "path"
-      ],
+      "required": ["path"],
       "type": "object"
     },
     "DynamicBoolean": {
@@ -283,21 +269,11 @@
         "returnType": {
           "default": "boolean",
           "description": "The expected return type of the function call.",
-          "enum": [
-            "string",
-            "number",
-            "boolean",
-            "array",
-            "object",
-            "any",
-            "void"
-          ],
+          "enum": ["string", "number", "boolean", "array", "object", "any", "void"],
           "type": "string"
         }
       },
-      "required": [
-        "call"
-      ],
+      "required": ["call"],
       "type": "object"
     },
     "anyComponent": {
@@ -417,7 +393,8 @@
         "iconUrl": {
           "description": "A URL for an image that identifies the agent or tool associated with the surface.",
           "format": "uri",
-          "type": "string"
+          "type": "string",
+          "x-a2ui-url-context": "media"
         },
         "primaryColor": {
           "description": "The primary brand color used for highlights (e.g., primary buttons, active borders). Renderers may generate variants of this color for different contexts. Format: Hexadecimal code (e.g., '#00BFFF').",
@@ -450,18 +427,15 @@
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the audio to be played."
+          "description": "The URL of the audio to be played.",
+          "x-a2ui-url-context": "media"
         },
         "weight": {
           "description": "The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.",
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "url",
-        "component"
-      ],
+      "required": ["id", "url", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -497,11 +471,7 @@
         "variant": {
           "default": "default",
           "description": "A hint for the button style. If omitted, a default button style is used. 'primary' indicates this is the main call-to-action button. 'borderless' means the button has no visual border or background, making its child content appear like a clickable link.",
-          "enum": [
-            "default",
-            "primary",
-            "borderless"
-          ],
+          "enum": ["default", "primary", "borderless"],
           "type": "string"
         },
         "weight": {
@@ -509,12 +479,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "action",
-        "child",
-        "component"
-      ],
+      "required": ["id", "action", "child", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -540,11 +505,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "child",
-        "component"
-      ],
+      "required": ["id", "child", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -582,12 +543,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "label",
-        "value",
-        "component"
-      ],
+      "required": ["id", "label", "value", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -612,10 +568,7 @@
         "displayStyle": {
           "default": "checkbox",
           "description": "The display style of the component.",
-          "enum": [
-            "checkbox",
-            "chips"
-          ],
+          "enum": ["checkbox", "chips"],
           "type": "string"
         },
         "filterable": {
@@ -645,10 +598,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "label",
-              "value"
-            ],
+            "required": ["label", "value"],
             "type": "object"
           },
           "type": "array"
@@ -660,10 +610,7 @@
         "variant": {
           "default": "mutuallyExclusive",
           "description": "A hint for how the choice picker should be displayed and behave.",
-          "enum": [
-            "multipleSelection",
-            "mutuallyExclusive"
-          ],
+          "enum": ["multipleSelection", "mutuallyExclusive"],
           "type": "string"
         },
         "weight": {
@@ -671,12 +618,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "options",
-        "value",
-        "component"
-      ],
+      "required": ["id", "options", "value", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -690,12 +632,7 @@
         "align": {
           "default": "stretch",
           "description": "Defines the alignment of children along the cross axis (horizontally). This is similar to the CSS 'align-items' property.",
-          "enum": [
-            "center",
-            "end",
-            "start",
-            "stretch"
-          ],
+          "enum": ["center", "end", "start", "stretch"],
           "type": "string"
         },
         "children": {
@@ -728,11 +665,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "children",
-        "component"
-      ],
+      "required": ["id", "children", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -834,11 +767,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "value",
-        "component"
-      ],
+      "required": ["id", "value", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -851,10 +780,7 @@
         "axis": {
           "default": "horizontal",
           "description": "The orientation of the divider.",
-          "enum": [
-            "horizontal",
-            "vertical"
-          ],
+          "enum": ["horizontal", "vertical"],
           "type": "string"
         },
         "component": {
@@ -869,10 +795,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "component"
-      ],
+      "required": ["id", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -963,9 +886,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "svgPath"
-              ],
+              "required": ["svgPath"],
               "type": "object"
             },
             {
@@ -978,11 +899,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "name",
-        "component"
-      ],
+      "required": ["id", "name", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1002,13 +919,7 @@
         "fit": {
           "default": "fill",
           "description": "Specifies how the image should be resized to fit its container. This corresponds to the CSS 'object-fit' property.",
-          "enum": [
-            "contain",
-            "cover",
-            "fill",
-            "none",
-            "scaleDown"
-          ],
+          "enum": ["contain", "cover", "fill", "none", "scaleDown"],
           "type": "string"
         },
         "id": {
@@ -1017,19 +928,13 @@
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the image to display."
+          "description": "The URL of the image to display.",
+          "x-a2ui-url-context": "media"
         },
         "variant": {
           "default": "mediumFeature",
           "description": "A hint for the image size and style.",
-          "enum": [
-            "icon",
-            "avatar",
-            "smallFeature",
-            "mediumFeature",
-            "largeFeature",
-            "header"
-          ],
+          "enum": ["icon", "avatar", "smallFeature", "mediumFeature", "largeFeature", "header"],
           "type": "string"
         },
         "weight": {
@@ -1037,11 +942,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "url",
-        "component"
-      ],
+      "required": ["id", "url", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1054,12 +955,7 @@
         "align": {
           "default": "stretch",
           "description": "Defines the alignment of children along the cross axis.",
-          "enum": [
-            "start",
-            "center",
-            "end",
-            "stretch"
-          ],
+          "enum": ["start", "center", "end", "stretch"],
           "type": "string"
         },
         "children": {
@@ -1072,10 +968,7 @@
         "direction": {
           "default": "vertical",
           "description": "The direction in which the list items are laid out.",
-          "enum": [
-            "vertical",
-            "horizontal"
-          ],
+          "enum": ["vertical", "horizontal"],
           "type": "string"
         },
         "id": {
@@ -1084,11 +977,7 @@
         },
         "listStyle": {
           "description": "The style of the list (ordered, unordered, or none).",
-          "enum": [
-            "none",
-            "ordered",
-            "unordered"
-          ],
+          "enum": ["none", "ordered", "unordered"],
           "type": "string"
         },
         "weight": {
@@ -1096,11 +985,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "children",
-        "component"
-      ],
+      "required": ["id", "children", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1130,12 +1015,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "content",
-        "trigger",
-        "component"
-      ],
+      "required": ["id", "content", "trigger", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1149,12 +1029,7 @@
         "align": {
           "default": "stretch",
           "description": "Defines the alignment of children along the cross axis (vertically). This is similar to the CSS 'align-items' property, but uses camelCase values (e.g., 'start').",
-          "enum": [
-            "start",
-            "center",
-            "end",
-            "stretch"
-          ],
+          "enum": ["start", "center", "end", "stretch"],
           "type": "string"
         },
         "children": {
@@ -1187,11 +1062,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "children",
-        "component"
-      ],
+      "required": ["id", "children", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1238,12 +1109,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "max",
-        "value",
-        "component"
-      ],
+      "required": ["id", "max", "value", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1274,10 +1140,7 @@
                 "description": "The tab title."
               }
             },
-            "required": [
-              "title",
-              "child"
-            ],
+            "required": ["title", "child"],
             "type": "object"
           },
           "minItems": 1,
@@ -1288,11 +1151,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "tabs",
-        "component"
-      ],
+      "required": ["id", "tabs", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1316,15 +1175,7 @@
         "variant": {
           "default": "body",
           "description": "A hint for the base text style.",
-          "enum": [
-            "h1",
-            "h2",
-            "h3",
-            "h4",
-            "h5",
-            "caption",
-            "body"
-          ],
+          "enum": ["h1", "h2", "h3", "h4", "h5", "caption", "body"],
           "type": "string"
         },
         "weight": {
@@ -1332,11 +1183,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "text",
-        "component"
-      ],
+      "required": ["id", "text", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1376,12 +1223,7 @@
         "variant": {
           "default": "shortText",
           "description": "The type of input field to display.",
-          "enum": [
-            "longText",
-            "number",
-            "shortText",
-            "obscured"
-          ],
+          "enum": ["longText", "number", "shortText", "obscured"],
           "type": "string"
         },
         "weight": {
@@ -1389,11 +1231,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "label",
-        "component"
-      ],
+      "required": ["id", "label", "component"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1412,18 +1250,15 @@
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the video to display."
+          "description": "The URL of the video to display.",
+          "x-a2ui-url-context": "media"
         },
         "weight": {
           "description": "The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.",
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "url",
-        "component"
-      ],
+      "required": ["id", "url", "component"],
       "type": "object",
       "unevaluatedProperties": false
     }
@@ -1444,9 +1279,7 @@
               "type": "array"
             }
           },
-          "required": [
-            "values"
-          ],
+          "required": ["values"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1457,10 +1290,7 @@
           "const": "boolean"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1474,9 +1304,7 @@
               "description": "Represents a string"
             }
           },
-          "required": [
-            "value"
-          ],
+          "required": ["value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1487,10 +1315,7 @@
           "const": "boolean"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1516,10 +1341,7 @@
               "description": "The monetary amount."
             }
           },
-          "required": [
-            "currency",
-            "value"
-          ],
+          "required": ["currency", "value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1530,10 +1352,7 @@
           "const": "string"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1551,10 +1370,7 @@
               "description": "The date to format."
             }
           },
-          "required": [
-            "format",
-            "value"
-          ],
+          "required": ["format", "value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1565,10 +1381,7 @@
           "const": "string"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1590,9 +1403,7 @@
               "description": "The number to format."
             }
           },
-          "required": [
-            "value"
-          ],
+          "required": ["value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1603,10 +1414,7 @@
           "const": "string"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1620,9 +1428,7 @@
               "description": "Represents a string"
             }
           },
-          "required": [
-            "value"
-          ],
+          "required": ["value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1633,10 +1439,7 @@
           "const": "string"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1646,14 +1449,10 @@
         "args": {
           "anyOf": [
             {
-              "required": [
-                "min"
-              ]
+              "required": ["min"]
             },
             {
-              "required": [
-                "max"
-              ]
+              "required": ["max"]
             }
           ],
           "properties": {
@@ -1672,9 +1471,7 @@
               "description": "Represents a string"
             }
           },
-          "required": [
-            "value"
-          ],
+          "required": ["value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1685,10 +1482,7 @@
           "const": "boolean"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1702,9 +1496,7 @@
               "description": "The boolean value to negate."
             }
           },
-          "required": [
-            "value"
-          ],
+          "required": ["value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1715,10 +1507,7 @@
           "const": "boolean"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1728,14 +1517,10 @@
         "args": {
           "anyOf": [
             {
-              "required": [
-                "min"
-              ]
+              "required": ["min"]
             },
             {
-              "required": [
-                "max"
-              ]
+              "required": ["max"]
             }
           ],
           "properties": {
@@ -1752,9 +1537,7 @@
               "description": "Represents a value that can be either a literal number, a path to a number in the data model, or a function call returning a number."
             }
           },
-          "required": [
-            "value"
-          ],
+          "required": ["value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1765,10 +1548,7 @@
           "const": "boolean"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1783,9 +1563,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "url"
-          ],
+          "required": ["url"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1796,10 +1574,7 @@
           "const": "void"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1818,9 +1593,7 @@
               "type": "array"
             }
           },
-          "required": [
-            "values"
-          ],
+          "required": ["values"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1831,10 +1604,7 @@
           "const": "boolean"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1872,10 +1642,7 @@
               "description": "String for the 'zero' category (e.g., 0 items)."
             }
           },
-          "required": [
-            "value",
-            "other"
-          ],
+          "required": ["value", "other"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1886,10 +1653,7 @@
           "const": "string"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1907,10 +1671,7 @@
               "description": "Represents a string"
             }
           },
-          "required": [
-            "value",
-            "pattern"
-          ],
+          "required": ["value", "pattern"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1921,10 +1682,7 @@
           "const": "boolean"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     },
@@ -1937,9 +1695,7 @@
               "description": "The value to check."
             }
           },
-          "required": [
-            "value"
-          ],
+          "required": ["value"],
           "type": "object",
           "unevaluatedProperties": false
         },
@@ -1950,10 +1706,7 @@
           "const": "boolean"
         }
       },
-      "required": [
-        "call",
-        "args"
-      ],
+      "required": ["call", "args"],
       "type": "object",
       "unevaluatedProperties": false
     }

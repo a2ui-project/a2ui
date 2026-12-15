@@ -31,6 +31,7 @@ import {
   deepFreeze,
   THEME_DOCUMENT_KEYS,
 } from './schema_serializer.js';
+import {spec} from './spec_annotations.js';
 import type {CatalogDocumentOptions, ComponentApi, FunctionApi} from './types.js';
 
 /**
@@ -188,6 +189,9 @@ function finalizePropertyZod(
   if (typeof propSchema.description === 'string') {
     result = result.describe(propSchema.description);
   }
+  if (typeof propSchema['x-a2ui-url-context'] === 'string') {
+    result = spec(result, {keywords: {'x-a2ui-url-context': propSchema['x-a2ui-url-context']}});
+  }
   return result;
 }
 
@@ -219,7 +223,10 @@ function convertRefToZod(
       typeof propSchema.description === 'string'
         ? `REF:common_types.json#/$defs/${defName}|${propSchema.description}`
         : resolvedProtocol.description;
-    return desc ? resolvedProtocol.describe(desc) : resolvedProtocol;
+    const base = desc ? resolvedProtocol.describe(desc) : resolvedProtocol;
+    return typeof propSchema['x-a2ui-url-context'] === 'string'
+      ? spec(base, {keywords: {'x-a2ui-url-context': propSchema['x-a2ui-url-context']}})
+      : base;
   }
 
   if (rootDoc && ref.startsWith('#/')) {
