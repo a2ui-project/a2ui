@@ -242,6 +242,23 @@ describe('ChatController', () => {
     });
   });
 
+  it('an action without a message sends its name and context', async () => {
+    const action = (name: string, context: Record<string, unknown>) => ({
+      name,
+      context,
+      surfaceId: 'q1',
+      sourceComponentId: 'button',
+      timestamp: '2026-01-01T00:00:00Z',
+    });
+
+    chat.onAction(action('answer', {choice: 'rent'}));
+    expect(lastRequest().at(-1)!.text()).toBe('answer: {"choice":"rent"}');
+    await assistant.finish();
+
+    chat.onAction(action('skip', {}));
+    expect(lastRequest().at(-1)!.text()).toBe('skip');
+  });
+
   it('ignores a late or repeated click', async () => {
     chat.pause();
     chat.resume();

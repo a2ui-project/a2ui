@@ -32,7 +32,7 @@ both sides.
 | Python          | `server` 269          | `server` 269 + `agent` 202 |
 | Angular         | `client` 395          | `renderer` 614             |
 | Lines of source | 664                   | 1085                       |
-| Tests           | 19 Python, 19 Angular | 10 Python, 27 Angular      |
+| Tests           | 19 Python, 19 Angular | 10 Python, 28 Angular      |
 
 The 421 added lines are [a2ui.py](agent/simple_chat_a2ui_agent/a2ui.py) (162
 lines: catalog, instructions, the agent's processor) and
