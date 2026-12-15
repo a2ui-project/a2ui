@@ -34,7 +34,7 @@ import {
 import type {ReactHostElement} from '../../src/catalog/react_host_element';
 import {toWebComponent} from '../../src/catalog/to_web_component';
 import {A2uiSurface} from '../../src/A2uiSurface';
-import {HostRegistry} from '../../src/host_registry';
+import {HostOwner, HostRegistry} from '../../src/host_registry';
 import {basicCatalog as webCoreBasicCatalog} from '@a2ui/web_core/v0_9/basic_catalog';
 
 /** View render counts, keyed per component instance. */
@@ -1023,6 +1023,21 @@ describe('host elements', () => {
 
     expect(registry.listeners.size).toBe(0);
     expect(registry.snapshots.size).toBe(0);
+  });
+
+  it('keeps a resubscribed owner when an old unsubscribe runs again', () => {
+    const surface = setupWithLitList();
+    const registry = HostRegistry.forSurface(surface);
+    const owner = new HostOwner(surface);
+
+    const unsubscribeFirst = registry.subscribe(owner, () => {});
+    unsubscribeFirst();
+    registry.subscribe(owner, () => {});
+    const snapshot = registry.getSnapshot(owner);
+
+    unsubscribeFirst();
+
+    expect(registry.getSnapshot(owner)).toBe(snapshot);
   });
 });
 

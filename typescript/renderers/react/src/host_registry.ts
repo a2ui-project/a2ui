@@ -129,7 +129,7 @@ export class HostRegistry {
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
-      if (listeners.size === 0) {
+      if (listeners.size === 0 && this.listeners.get(owner) === listeners) {
         this.listeners.delete(owner);
         this.snapshots.delete(owner);
       }
