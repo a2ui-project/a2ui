@@ -113,8 +113,17 @@ class CodegenCommand extends Command<int> {
       return 1;
     }
 
-    final CatalogApi catalog = Catalog.fromJson(catalogJson);
-    final AnalysedCatalog analysed = CatalogAnalyzer.analyze(catalog);
+    final AnalysedCatalog analysed;
+    try {
+      final CatalogApi catalog = Catalog.fromJson(catalogJson);
+      analysed = CatalogAnalyzer.analyze(catalog);
+    } catch (e) {
+      if (e is TypeError) {
+        errSink.writeln('Error: Invalid catalog schema: $e');
+        return 1;
+      }
+      rethrow;
+    }
 
     final String outPath = p.canonicalize(outArg);
     final baseImport = argResults?['base-import'] as String?;

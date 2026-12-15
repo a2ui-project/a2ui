@@ -427,6 +427,40 @@ void main() {
         tmpDir.deleteSync(recursive: true);
       }
     });
+
+    test('prints only the message when a catalog property has the wrong value '
+        'type', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'cli-test-bad-type-catalog-',
+      );
+      try {
+        final catalog = jsonDecode(
+          File(minimalCatalogPath).readAsStringSync(),
+        ) as Map<String, Object?>;
+        final components = catalog['components']! as Map<String, Object?>;
+        final firstComponent = components.values.first! as Map<String, Object?>;
+        final properties =
+            firstComponent['properties']! as Map<String, Object?>;
+        final firstProp = properties.values.first! as Map<String, Object?>;
+        firstProp['description'] = 5;
+        final catalogFile = File(p.join(tmpDir.path, 'bad_type.json'))
+          ..writeAsStringSync(jsonEncode(catalog));
+        final ({int exitCode, String stderr, String stdout}) result =
+            await _captureCli([
+              'codegen',
+              '-c',
+              catalogFile.path,
+              '-o',
+              tmpDir.path,
+            ]);
+        expect(result.exitCode, equals(1));
+        expect(result.stderr, startsWith('Error: Invalid catalog schema:'));
+        expect(result.stderr, isNot(contains('This is a bug')));
+        expect(result.stderr.trimRight().split('\n'), hasLength(1));
+      } finally {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
   });
 
   group('Compile Tool (tool/compile.dart)', () {
