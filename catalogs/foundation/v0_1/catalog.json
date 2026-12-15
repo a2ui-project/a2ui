@@ -115,7 +115,8 @@
         "component": {"const": "Image"},
         "url": {
           "description": "The URL of the image to display.",
-          "$ref": "common_types.json#/$defs/DynamicString"
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "x-a2ui-url-context": "media"
         },
         "containerShape": {
           "description": "The corner shape of the image.",

@@ -31,6 +31,8 @@ from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 
+from url_annotations import find_url_annotation_problems
+
 try:
     import jsonschema
 except ImportError:
@@ -462,6 +464,14 @@ class CatalogAssembler:
                             combined_catalog["instructions"] += f"\n\n{content}"
                 else:
                     logger.warning(f"Instructions file not found: {instr_path}")
+
+        for problem in find_url_annotation_problems(combined_catalog):
+            logger.warning(
+                f"URL annotation: {problem}. Renderers check a URL"
+                " property against the URL security policy only when it is marked with"
+                ' x-a2ui-url-context (media, navigation, or embed); mark it "none" if'
+                " it does not hold a URL."
+            )
 
         return combined_catalog
 
