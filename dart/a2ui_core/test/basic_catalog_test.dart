@@ -1038,23 +1038,71 @@ void main() {
       expect(opened, [Uri.parse('https://example.com/a')]);
     });
 
-    test('rejects disallowed and relative URLs', () {
+    test('rejects URLs the baseline blocks with URL_BLOCKED', () {
       final opened = <Uri>[];
       final _RendererCatalog catalog = BasicCatalog.v0_9(openUrl: opened.add);
-      for (final url in ['javascript:alert(1)', 'file:///etc/passwd', 'a/b']) {
+      for (final url in [
+        'javascript:alert(1)',
+        'file:///etc/passwd',
+        'https:evil.example',
+        ' https://example.com',
+        '//evil.example/page',
+      ]) {
         expect(
           () => _call(catalog, 'openUrl', {'url': url}),
-          throwsA(isA<A2uiExpressionError>()),
+          throwsA(
+            isA<A2uiUrlBlockedError>()
+                .having((e) => e.code, 'code', 'URL_BLOCKED')
+                .having((e) => e.message, 'message', isNot(contains(url))),
+          ),
           reason: url,
         );
       }
       expect(opened, isEmpty);
     });
 
-    test('ignores an empty URL', () {
+    test('blocks a relative URL by default unless allowRelative opts in', () {
       final opened = <Uri>[];
       final _RendererCatalog catalog = BasicCatalog.v1_0(openUrl: opened.add);
-      expect(_call(catalog, 'openUrl', {'url': ''}), isNull);
+      expect(
+        () => _call(catalog, 'openUrl', {'url': '/help'}),
+        throwsA(
+          isA<A2uiUrlBlockedError>().having(
+            (e) => e.code,
+            'code',
+            'URL_BLOCKED',
+          ),
+        ),
+      );
+      expect(opened, isEmpty);
+
+      const policy = PermissiveUrlSecurityPolicy(
+        allowRelative: {UrlContext.navigation},
+      );
+      final DataContext ctx = DataContext(
+        DataModel(),
+        catalog.invoke,
+        '/',
+        urlSanitizer: (url, context, {info}) =>
+            applyUrlSecurityPolicy(policy, url, context, info: info),
+      ).withUserActivation();
+      _call(catalog, 'openUrl', {'url': '/help'}, context: ctx);
+      expect(opened, [Uri.parse('/help')]);
+    });
+
+    test('rejects an empty URL with URL_BLOCKED', () {
+      final opened = <Uri>[];
+      final _RendererCatalog catalog = BasicCatalog.v1_0(openUrl: opened.add);
+      expect(
+        () => _call(catalog, 'openUrl', {'url': ''}),
+        throwsA(
+          isA<A2uiUrlBlockedError>().having(
+            (e) => e.code,
+            'code',
+            'URL_BLOCKED',
+          ),
+        ),
+      );
       expect(opened, isEmpty);
     });
 
