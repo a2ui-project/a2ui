@@ -47,12 +47,12 @@ Our goal is for your agent to know when and how to use each component.
 3. [Inference formats](../concepts/inference-formats/), such as Express and Direct JSON, compile model output into standard A2UI messages without client changes.
 4. The Agent SDKs [validate output against live surface state](../concepts/overview/#compile-and-validate-the-output), so errors go back to the model before anything reaches the client.
 5. Integrations exist for Google ADK and the A2A protocol, and [How to Integrate A2UI into an Agent](../guides/agent-integration/) covers other agent servers.
+6. Experimental: the Python package `a2ui-agent-experimental` hands the layout decisions an LLM makes while writing a screen to a decision model, such as `gemini-decision-1` from Google or [Jev](https://docs.typesafe.ai/) from TypeSafe, one decision at a time or all together through the `DecisionFormat` inference format. See [How to Use Decision Models with A2UI](../guides/decision-models/). [Fast, reliable A2UI](https://developers.googleblog.com/fast-reliable-a2ui/) describes the approach, and [jev2ui](https://github.com/dglazkov/jev2ui) is an open-source example (hosted as [Apparite](https://apparite.cnfg.ai/)).
 
 **On the roadmap**
 
-1. Official Agent SDK support for decision models, such as [Jev](https://docs.typesafe.ai/) from TypeSafe, as an inference format. A decision model answers typed questions about layouts you define in advance instead of generating the component tree token by token, which makes layout decisions up to 80x faster. [Fast, reliable A2UI](https://developers.googleblog.com/fast-reliable-a2ui/) describes the approach, and [jev2ui](https://github.com/dglazkov/jev2ui) is an open-source example that builds A2UI screens from Jev decisions (try it hosted as [Apparite](https://apparite.cnfg.ai/)).
-2. Clearer error handling and diagnostics in the skill generator when a catalog or inference format cannot be compiled.
-3. Integrations with more agent frameworks.
+1. Clearer error handling and diagnostics in the skill generator when a catalog or inference format cannot be compiled.
+2. Integrations with more agent frameworks.
 
 ## Evaluate gen-UI quality
 

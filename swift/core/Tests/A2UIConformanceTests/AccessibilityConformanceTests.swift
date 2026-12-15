@@ -88,7 +88,11 @@ struct AccessibilityConformanceTests {
       "[\(testCase.name)] The case has no accessibilityTree assertions"
     )
 
-    let surface = try makeSurface(testCase: testCase, surfaceDefinition: surfaceDefinition)
+    let surface = try makeSurface(
+      testCase: testCase,
+      surfaceDefinition: surfaceDefinition,
+      rawDict: conformanceCase.rawDictionary
+    )
     let references = dataModelReferences(in: expectedTree, testCase: testCase)
     if references.isEmpty {
       let checkedFields = try check(expectedTree, on: surface, testCase: testCase)
@@ -158,25 +162,45 @@ struct AccessibilityConformanceTests {
 
   /// Creates a surface with the case's catalogs and adds the case's components to it.
   ///
-  /// The components go straight into the surface's components model rather than through an
-  /// `updateComponents` message, because the suite's surfaces are not valid v1.0 payloads: they
-  /// use `Container`, which the basic catalog has no component for, and properties such as
-  /// `Button.title` and `CheckBox.checked` that the catalog does not define, and they leave out
-  /// required ones such as `Button.child`, so `MessageProcessor` rejects them.
+  /// Most cases go straight into the surface's components model rather than through an
+  /// `updateComponents` message, because the suite's `surface:` fixtures include synthetic
+  /// properties such as `Button.title` for core-only label inference. For v1.0+ cases whose
+  /// `surface:` uses a legacy bare `accessibility` key and that provide `messages:`, the messages
+  /// run through `MessageProcessor` so v1.0 envelope normalization moves the legacy mixin to
+  /// `@accessibility`.
   private func makeSurface(
     testCase: ConformanceTestCase,
-    surfaceDefinition: [String: JSONValue]
+    surfaceDefinition: [String: JSONValue],
+    rawDict: [String: Any]
   ) throws -> SurfaceViewModel {
     let catalogs = try ConformanceTestHelper.buildCatalogs(for: testCase)
     let defaultCatalog = try #require(
       catalogs.first,
       "[\(testCase.name)] The case has no catalog"
     )
+    let protocolVersion = testCase.protocolVersion.flatMap(
+      A2UIProtocolVersion.init(lenientRawValue:)
+    )
+    let hasLegacyBareAccessibility =
+      (protocolVersion?.isAtLeastV10 ?? false)
+      && (surfaceDefinition["accessibility"] != nil
+        || (surfaceDefinition["components"]?.objectValue?.values.contains {
+          $0.dictionaryValue?["accessibility"] != nil
+        } ?? false))
+    if hasLegacyBareAccessibility, let rawMessages = rawDict["messages"] {
+      let processor = MessageProcessor(catalogs: catalogs)
+      try processor.processMessages(ConformanceTestHelper.toJSONValue(rawMessages))
+      return try #require(
+        processor.surfaceGroupModel.surfacesMap.values.first,
+        "[\(testCase.name)] MessageProcessor created no surface"
+      )
+    }
+
     let surface = SurfaceViewModel(
       surfaceID: "accessibility-surface",
       catalogs: catalogs,
       defaultCatalogID: defaultCatalog.id,
-      protocolVersion: testCase.protocolVersion.flatMap(A2UIProtocolVersion.init(lenientRawValue:))
+      protocolVersion: protocolVersion
     )
 
     var definitions = [("root", surfaceDefinition)]

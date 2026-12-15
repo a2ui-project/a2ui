@@ -477,8 +477,9 @@ class SpecAllOf:
     """Annotation that adds `allOf` members a type cannot express.
 
     The type's schema becomes the first member of an `allOf` followed by
-    `schemas`, for example an `if`/`then` format rule or additional `required`
-    properties. Enforces any `"required"` constraints during validation.
+    `schemas`, for example an `if`/`then` format rule, additional `required`
+    properties, or property `pattern` constraints. Enforces `"required"` and
+    property `"pattern"` constraints during validation.
     """
 
     def __init__(self, *schemas: dict[str, Any]) -> None:
@@ -489,16 +490,21 @@ class SpecAllOf:
             for prop in s.get("required", ())
             if isinstance(prop, str)
         )
+        self._patterns: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+            (prop, re.compile(prop_schema["pattern"]))
+            for s in schemas
+            for prop, prop_schema in s.get("properties", {}).items()
+            if isinstance(prop_schema, dict)
+            and isinstance(prop_schema.get("pattern"), str)
+        )
 
     def __get_pydantic_core_schema__(
         self, source: Any, handler: GetCoreSchemaHandler
     ) -> core_schema.CoreSchema:
         inner = handler(source)
-        if not self._required:
+        if not self._required and not self._patterns:
             return inner
-        return core_schema.no_info_after_validator_function(
-            self._validate_required, inner
-        )
+        return core_schema.no_info_after_validator_function(self._validate, inner)
 
     def __get_pydantic_json_schema__(
         self, schema: core_schema.CoreSchema, handler: GetJsonSchemaHandler
@@ -506,15 +512,30 @@ class SpecAllOf:
         json_schema = handler(schema)
         return {"allOf": [json_schema, *copy.deepcopy(list(self.schemas))]}
 
-    def _validate_required(self, value: Any) -> Any:
+    def _validate(self, value: Any) -> Any:
         model_fields = getattr(type(value), "model_fields", {})
         alias_to_field = {
             (info.alias or name): name for name, info in model_fields.items()
         }
+        is_mapping = isinstance(value, dict)
         for prop in self._required:
-            field_name = alias_to_field.get(prop, prop)
-            if getattr(value, field_name, None) is None:
+            field_val = (
+                value.get(prop)
+                if is_mapping
+                else getattr(value, alias_to_field.get(prop, prop), None)
+            )
+            if field_val is None:
                 raise ValueError(f"Field '{prop}' is required")
+        for prop, pattern in self._patterns:
+            field_val = (
+                value.get(prop)
+                if is_mapping
+                else getattr(value, alias_to_field.get(prop, prop), None)
+            )
+            if isinstance(field_val, str) and pattern.search(field_val) is None:
+                raise ValueError(
+                    f"Field '{prop}' must match pattern {pattern.pattern!r}"
+                )
         return value
 
 

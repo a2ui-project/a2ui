@@ -13,6 +13,9 @@
 // limitations under the License.
 
 import 'dart:async';
+import 'dart:collection';
+
+import 'package:meta/meta.dart';
 
 import '../primitives/errors.dart';
 import '../primitives/event_notifier.dart';
@@ -71,9 +74,22 @@ class SurfaceModel<T extends ComponentApi> {
   /// item must name its catalog (see [resolveCatalog]).
   final Catalog<T, FunctionImplementation>? defaultCatalog;
 
+  final Map<String, Catalog<T, FunctionImplementation>> _availableCatalogs;
+
   /// Every catalog an item on this surface may name by `catalogId`, keyed by
   /// id, including [defaultCatalog].
-  final Map<String, Catalog<T, FunctionImplementation>> availableCatalogs;
+  Map<String, Catalog<T, FunctionImplementation>> get availableCatalogs =>
+      UnmodifiableMapView(_availableCatalogs);
+
+  /// Adds a version-compatible [catalog] to [availableCatalogs].
+  ///
+  /// Throws [A2uiCatalogError] when [availableCatalogs] already contains a
+  /// different catalog with the same id, or when [catalog]'s
+  /// [Catalog.protocolVersion] is incompatible with [protocolVersion].
+  @internal
+  void addCatalog(Catalog<T, FunctionImplementation> catalog) {
+    _insertCatalog(_availableCatalogs, id, protocolVersion, catalog);
+  }
 
   /// Surface-level metadata from `createSurface`, holding at most an
   /// `extensions` object.
@@ -204,12 +220,10 @@ class SurfaceModel<T extends ComponentApi> {
     Map<String, Object?>? metadata,
     this._callAgentFunction,
     this.maxAgentCallCacheEntries = 256,
-  }) : availableCatalogs = Map.unmodifiable(
-         _indexCatalogs(id, protocolVersion, [
-           ?defaultCatalog,
-           ...availableCatalogs,
-         ]),
-       ),
+  }) : _availableCatalogs = _indexCatalogs(id, protocolVersion, [
+         ?defaultCatalog,
+         ...availableCatalogs,
+       ]),
        dataModel = DataModel(),
        componentsModel = SurfaceComponentsModel(catalog: defaultCatalog) {
     if (maxAgentCallCacheEntries < 1) {
@@ -281,30 +295,39 @@ class SurfaceModel<T extends ComponentApi> {
   ) {
     final byId = <String, Catalog<T, FunctionImplementation>>{};
     for (final catalog in catalogs) {
-      final Catalog<T, FunctionImplementation>? existing = byId[catalog.id];
-      if (existing != null) {
-        if (identical(existing, catalog)) continue;
-        throw A2uiCatalogError(
-          "Surface '$surfaceId' was given two catalogs with id "
-          "'${catalog.id}'.",
-          catalogId: catalog.id,
-        );
-      }
-      final String? catalogVersion = catalog.protocolVersion?.jsonValue;
-      if (protocolVersion != null &&
-          !isCatalogVersionCompatible(catalogVersion, protocolVersion)) {
-        final described = catalogVersion == null
-            ? "unversioned catalog '${catalog.id}'"
-            : "catalog '${catalog.id}' ($catalogVersion)";
-        throw A2uiCatalogError(
-          'Protocol version mismatch: cannot mix $described with surface '
-          'version $protocolVersion.',
-          catalogId: catalog.id,
-        );
-      }
-      byId[catalog.id] = catalog;
+      _insertCatalog(byId, surfaceId, protocolVersion, catalog);
     }
     return byId;
+  }
+
+  static void _insertCatalog<T extends ComponentApi>(
+    Map<String, Catalog<T, FunctionImplementation>> byId,
+    String surfaceId,
+    String? protocolVersion,
+    Catalog<T, FunctionImplementation> catalog,
+  ) {
+    final Catalog<T, FunctionImplementation>? existing = byId[catalog.id];
+    if (existing != null) {
+      if (identical(existing, catalog)) return;
+      throw A2uiCatalogError(
+        "Surface '$surfaceId' was given two catalogs with id "
+        "'${catalog.id}'.",
+        catalogId: catalog.id,
+      );
+    }
+    final String? catalogVersion = catalog.protocolVersion?.jsonValue;
+    if (protocolVersion != null &&
+        !isCatalogVersionCompatible(catalogVersion, protocolVersion)) {
+      final described = catalogVersion == null
+          ? "unversioned catalog '${catalog.id}'"
+          : "catalog '${catalog.id}' ($catalogVersion)";
+      throw A2uiCatalogError(
+        'Protocol version mismatch: cannot mix $described with surface '
+        'version $protocolVersion.',
+        catalogId: catalog.id,
+      );
+    }
+    byId[catalog.id] = catalog;
   }
 
   /// The catalog a component or function call resolves against.

@@ -7,8 +7,7 @@
         {
           "component": "Text",
           "id": "btn_1__text_1",
-          "text": "Save Changes",
-          "variant": "body"
+          "text": "Save Changes"
         },
         {
           "component": "Button",
