@@ -19,13 +19,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../component_implementation.dart';
 import '../../component_props.dart';
+import '../../surface_scope.dart';
 import 'markdown.dart';
 import 'simple_markdown.dart';
 
 /// Builds the basic `Text` component: `text` in the inherited text style,
 /// with the font size and weight of the style its `variant` names from the
 /// ambient [TextTheme], or, for the `body` variant, through the enclosing
-/// [A2uiMarkdown] when there is one.
+/// [A2uiMarkdown] when there is one, which receives a sanitizer for the URLs
+/// of links and images.
 ///
 /// A Text the [A2uiMarkdown] does not build renders its simple Markdown:
 /// emphasis, strong text, strikethrough and code spans are styled, link and
@@ -57,7 +59,12 @@ Widget buildText(
   final TextStyle? style = styleOf(props.string('variant'));
   if (style == null) {
     if (A2uiMarkdown.maybeOf(context) case final A2uiMarkdownBuilder markdown) {
-      return markdown(context, text, DefaultTextStyle.of(context).style);
+      return markdown(
+        context,
+        text,
+        DefaultTextStyle.of(context).style,
+        _markdownUrlSanitizer(context, node),
+      );
     }
   }
   final TextSpan span = simpleMarkdown(
@@ -68,4 +75,30 @@ Widget buildText(
   return span.children == null
       ? Text(span.text!, style: fontOf(style))
       : Text.rich(span, style: fontOf(style));
+}
+
+/// Checks the URLs in [node]'s markdown against the surface's URL security
+/// policy, naming the Text and its `text` property as their source.
+A2uiMarkdownUrlSanitizer _markdownUrlSanitizer(
+  BuildContext context,
+  ComponentNode<ComponentImplementation> node,
+) {
+  const info = UrlCheckInfo(propertyName: 'text');
+  final ComponentContext? componentContext = node.context;
+  if (componentContext != null) {
+    return (url, urlContext) =>
+        componentContext.sanitizeUrl(url, urlContext, info: info);
+  }
+  final SurfaceModel<ComponentImplementation> surface = SurfaceScope.of(
+    context,
+  );
+  return (url, urlContext) => surface.sanitizeUrl(
+    url,
+    urlContext,
+    info: UrlCheckInfo(
+      componentType: node.type,
+      componentId: node.componentId,
+      propertyName: 'text',
+    ),
+  );
 }
