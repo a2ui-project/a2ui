@@ -14,8 +14,7 @@
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "Open Docs",
-          "variant": "body"
+          "text": "Open Docs"
         },
         {
           "component": "Button",
