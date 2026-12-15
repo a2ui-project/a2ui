@@ -1927,7 +1927,8 @@ public final class NodeResolver: Sendable {
       let refItems = extractItemsSchema(
         from: def, defs: defs, visitedRefs: visitedRefs.union([ref]), depth: depth + 1)
     {
-      found = found.map { URLSchema.mergingAnnotation(of: $0, into: refItems, defs: defs) }
+      found =
+        found.map { URLSchema.mergingAnnotation(of: $0, into: refItems, defs: defs) }
         ?? refItems
     }
     for keyword in ["allOf", "oneOf", "anyOf"] {
@@ -1935,7 +1936,8 @@ public final class NodeResolver: Sendable {
         if let branchItems = extractItemsSchema(
           from: subSchema, defs: defs, visitedRefs: visitedRefs, depth: depth + 1)
         {
-          found = found.map { URLSchema.mergingAnnotation(of: $0, into: branchItems, defs: defs) }
+          found =
+            found.map { URLSchema.mergingAnnotation(of: $0, into: branchItems, defs: defs) }
             ?? branchItems
         }
       }
@@ -1959,7 +1961,8 @@ public final class NodeResolver: Sendable {
       let refAddl = extractAdditionalPropertiesSchema(
         from: def, defs: defs, visitedRefs: visitedRefs.union([ref]), depth: depth + 1)
     {
-      found = found.map { URLSchema.mergingAnnotation(of: $0, into: refAddl, defs: defs) }
+      found =
+        found.map { URLSchema.mergingAnnotation(of: $0, into: refAddl, defs: defs) }
         ?? refAddl
     }
     for keyword in ["allOf", "oneOf", "anyOf"] {
@@ -1967,7 +1970,8 @@ public final class NodeResolver: Sendable {
         if let branchAddl = extractAdditionalPropertiesSchema(
           from: subSchema, defs: defs, visitedRefs: visitedRefs, depth: depth + 1)
         {
-          found = found.map { URLSchema.mergingAnnotation(of: $0, into: branchAddl, defs: defs) }
+          found =
+            found.map { URLSchema.mergingAnnotation(of: $0, into: branchAddl, defs: defs) }
             ?? branchAddl
         }
       }
