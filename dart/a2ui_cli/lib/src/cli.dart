@@ -96,11 +96,30 @@ class A2uiCommandRunner extends CommandRunner<int> {
     _lastLintFatalWarnings = null;
     _skipCommandFinishedEvent = false;
 
-    // The preference is changed and nothing else runs. `--disable-analytics`
-    // wins when both flags are given.
-    final disableAnalytics = topLevelResults['disable-analytics'] == true;
-    if (disableAnalytics || topLevelResults['enable-analytics'] == true) {
+    if (topLevelResults['help'] == true) {
       _skipCommandFinishedEvent = true;
+      return super.runCommand(topLevelResults);
+    }
+
+    // Toggle flags change the preference on their own and cannot be combined
+    // with a command or other arguments. `--disable-analytics` wins when both
+    // flags are given.
+    final disableAnalytics = topLevelResults['disable-analytics'] == true;
+    final enableAnalytics = topLevelResults['enable-analytics'] == true;
+    if (disableAnalytics || enableAnalytics) {
+      _skipCommandFinishedEvent = true;
+      if (topLevelResults.command != null ||
+          topLevelResults.rest.isNotEmpty ||
+          topLevelResults['version'] == true) {
+        final flag = disableAnalytics
+            ? '--disable-analytics'
+            : '--enable-analytics';
+        usageException(
+          '$flag cannot be used with a command or other arguments. '
+          'Run "a2ui $flag" on its own, or pass --suppress-analytics to '
+          'suppress analytics for a single run.',
+        );
+      }
       return _setAnalyticsEnabled(!disableAnalytics);
     }
 
@@ -108,11 +127,6 @@ class A2uiCommandRunner extends CommandRunner<int> {
       _skipCommandFinishedEvent = true;
       outSink.writeln(packageVersion);
       return 0;
-    }
-
-    if (topLevelResults['help'] == true) {
-      _skipCommandFinishedEvent = true;
-      return super.runCommand(topLevelResults);
     }
 
     final ArgResults? cmdResults = topLevelResults.command;

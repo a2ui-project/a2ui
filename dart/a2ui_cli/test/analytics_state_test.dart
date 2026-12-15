@@ -578,15 +578,53 @@ void main() {
       expect(store.readSession()?.clientId, isNotNull);
     });
 
-    test('a toggle flag after a command changes the preference and does not '
-        'run the command', () async {
-      // `lint` without `--catalog` exits 64 when it runs.
-      final ({int exitCode, String stderr, String stdout}) res =
-          await runAnalyticsCmd(const <String>['lint', '--disable-analytics']);
-      expect(res.exitCode, equals(0));
-      expect(res.stdout.trim(), equals('A2UI CLI usage analytics disabled.'));
-      expect(res.stderr, isEmpty);
+    test('rejects a toggle flag combined with a command or other arguments '
+        'without changing state', () async {
+      await runAnalyticsCmd(const <String>['--help']);
+      expect(store.read()!.enabled, isTrue);
+
+      for (final args in const <List<String>>[
+        <String>['lint', '--disable-analytics'],
+        <String>['--disable-analytics', 'lint'],
+        <String>['--disable-analytics', 'extra'],
+        <String>['--disable-analytics', '--version'],
+      ]) {
+        final ({int exitCode, String stderr, String stdout}) res =
+            await runAnalyticsCmd(args);
+        expect(res.exitCode, equals(64), reason: args.join(' '));
+        expect(res.stdout, isEmpty, reason: args.join(' '));
+        expect(
+          res.stderr,
+          contains('--suppress-analytics'),
+          reason: args.join(' '),
+        );
+        expect(store.read()!.enabled, isTrue, reason: args.join(' '));
+      }
+
+      await runAnalyticsCmd(const <String>['--disable-analytics']);
       expect(store.read()!.enabled, isFalse);
+
+      final ({int exitCode, String stderr, String stdout}) enableRes =
+          await runAnalyticsCmd(const <String>['lint', '--enable-analytics']);
+      expect(enableRes.exitCode, equals(64));
+      expect(enableRes.stdout, isEmpty);
+      expect(enableRes.stderr, contains('--suppress-analytics'));
+      expect(store.read()!.enabled, isFalse);
+    });
+
+    test('--help takes precedence over toggle flags without changing '
+        'state', () async {
+      await runAnalyticsCmd(const <String>['--help']);
+      expect(store.read()!.enabled, isTrue);
+
+      final ({int exitCode, String stderr, String stdout}) res =
+          await runAnalyticsCmd(const <String>[
+            '--disable-analytics',
+            '--help',
+          ]);
+      expect(res.exitCode, equals(0));
+      expect(res.stdout, contains('Usage: a2ui'));
+      expect(store.read()!.enabled, isTrue);
     });
 
     test('--disable-analytics wins over --enable-analytics', () async {
