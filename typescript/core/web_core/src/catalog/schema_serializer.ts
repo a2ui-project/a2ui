@@ -257,6 +257,7 @@ function rewriteRefMarkers(
     const ref = pipeIndex === -1 ? content : content.substring(0, pipeIndex);
     const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
     const savedDefault = node.default;
+    const savedUrlContext = node['x-a2ui-url-context'];
     for (const key of Object.keys(node)) delete node[key];
     // The first segment names the definition; a deeper pointer into it, such as
     // `/oneOf/0`, is kept whole.
@@ -269,6 +270,7 @@ function rewriteRefMarkers(
           ? ref
           : `${commonTypesUri}#/$defs/${pointer}`;
     if (savedDefault !== undefined) node.default = savedDefault;
+    if (savedUrlContext !== undefined) node['x-a2ui-url-context'] = savedUrlContext;
     if (desc) node.description = desc;
     return;
   }
@@ -296,6 +298,15 @@ function zodToUnbundledJson(
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
     override: exclusiveUnionOverride,
+    postProcess: (jsonSchema, def) => {
+      if (jsonSchema && def) {
+        const kw = getSpecAnnotation(def)?.keywords;
+        if (kw && typeof kw['x-a2ui-url-context'] === 'string') {
+          (jsonSchema as JsonObject)['x-a2ui-url-context'] = kw['x-a2ui-url-context'];
+        }
+      }
+      return jsonSchema;
+    },
   }) as JsonObject;
   delete json.definitions;
   delete json.$defs;
