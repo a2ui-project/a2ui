@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:a2ui_cli/a2ui_cli.dart';
+import 'package:a2ui_core/a2ui_core.dart' show A2uiReturnType;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -94,7 +95,7 @@ void main() {
         final String generated = emitter.generate();
 
         expect(generated, contains('class LinkButton(ComponentBuilderNode):'));
-        expect(generated, contains('class OpenUrl(FunctionCall):'));
+        expect(generated, contains('class OpenUrl(AnyFunctionCall):'));
         expect(
           generated,
           contains(
@@ -232,7 +233,14 @@ void main() {
           ),
         );
         expect(generated, contains('alias="validationRegexp"'));
-        expect(generated, contains('class OpenUrl(FunctionCall):'));
+        expect(generated, contains('class OpenUrl(VoidFunctionCall):'));
+        expect(generated, contains('class FormatString(StringFunctionCall):'));
+        expect(generated, contains('class Required(BooleanFunctionCall):'));
+        expect(
+          generated,
+          contains('def __init__(self, *, value: Any, **kwargs: Any):'),
+        );
+        expect(generated, contains('class And(BooleanFunctionCall):'));
         expect(generated, isNot(contains('def to_dict(')));
         expect(generated, isNot(contains('_serialize_prop')));
         expect(generated, isNot(contains('call_id')));
@@ -301,6 +309,20 @@ void main() {
       );
       expect(generated, contains('class Video(ComponentBuilderNode):'));
       expect(generated, contains('alias="posterUrl"'));
+      expect(generated, contains('class OpenUrl(VoidFunctionCall):'));
+      expect(generated, contains('class FormatString(StringFunctionCall):'));
+      expect(
+        generated,
+        contains('class Required(ValidationResultFunctionCall):'),
+      );
+      expect(
+        generated,
+        contains(
+          'def __init__(self, *, value: DynamicValue | None, **kwargs: Any):',
+        ),
+      );
+      expect(generated, contains('value: DynamicString | DynamicArray,'));
+      expect(generated, contains('class And(BooleanFunctionCall):'));
 
       final String checkedInPath = p.join(
         repoRoot,
@@ -746,5 +768,135 @@ void main() {
         ),
       );
     });
+
+    test('maps all 8 A2uiReturnType variants to return-typed FunctionCall bases', () {
+      Map<String, dynamic> fnSchema(String name, String? ret) => {
+        'type': 'object',
+        'returnType': ?ret,
+        'properties': {
+          '@call': {'const': name},
+          'args': {'type': 'object', 'properties': <String, dynamic>{}},
+        },
+      };
+      final v10Catalog = CodegenCatalog.fromJson({
+        'catalogId': 'https://a2ui.org/catalogs/test/all_returns',
+        'protocolVersion': '1.0',
+        'components': <String, dynamic>{},
+        'functions': {
+          'getStr': fnSchema('getStr', 'string'),
+          'getNum': fnSchema('getNum', 'number'),
+          'getBool': fnSchema('getBool', 'boolean'),
+          'getArr': fnSchema('getArr', 'array'),
+          'getObj': fnSchema('getObj', 'object'),
+          'getVal': fnSchema('getVal', 'validationResult'),
+          'doVoid': fnSchema('doVoid', 'void'),
+          'getAny': fnSchema('getAny', 'any'),
+        },
+      });
+      final String v10Code = PythonEmitter(
+        CatalogAnalyzer.analyzeCodegen(v10Catalog),
+      ).generate();
+      expect(v10Code, contains('class GetStr(StringFunctionCall):'));
+      expect(v10Code, contains('class GetNum(NumberFunctionCall):'));
+      expect(v10Code, contains('class GetBool(BooleanFunctionCall):'));
+      expect(v10Code, contains('class GetArr(ArrayFunctionCall):'));
+      expect(v10Code, contains('class GetObj(ObjectFunctionCall):'));
+      expect(v10Code, contains('class GetVal(ValidationResultFunctionCall):'));
+      expect(v10Code, contains('class DoVoid(VoidFunctionCall):'));
+      expect(v10Code, contains('class GetAny(AnyFunctionCall):'));
+
+      // v0.9 must not import or export v1.0-only ValidationResultFunctionCall,
+      // and maps any validationResult returnKind to BooleanFunctionCall.
+      final v09Catalog = CodegenCatalog.fromJson({
+        'catalogId': 'https://a2ui.org/catalogs/test/v09_returns',
+        'protocolVersion': '0.9',
+        'components': <String, dynamic>{},
+        'functions': {'getObj': fnSchema('getObj', 'object')},
+      });
+      final AnalysedCatalog analysedV09 = CatalogAnalyzer.analyzeCodegen(
+        v09Catalog,
+      );
+      final String v09Code = PythonEmitter(
+        AnalysedCatalog(
+          catalogId: analysedV09.catalogId,
+          specVersion: analysedV09.specVersion,
+          components: analysedV09.components,
+          functions: {
+            ...analysedV09.functions,
+            'getVal': const AnalysedFunctionApi(
+              name: 'getVal',
+              parameters: {},
+              requiredParameters: [],
+              returnKind: A2uiReturnType.validationResult,
+            ),
+          },
+          enums: analysedV09.enums,
+          objectModels: analysedV09.objectModels,
+        ),
+      ).generate();
+      expect(v09Code, contains('class GetObj(ObjectFunctionCall):'));
+      expect(v09Code, contains('class GetVal(BooleanFunctionCall):'));
+      expect(v09Code, isNot(contains('ValidationResultFunctionCall')));
+    });
+
+    test(
+      'maps non-primitive DynamicType unions and v1.0 unconstrained function '
+      'params without untyped FunctionCall holes',
+      () {
+        final v10Catalog = CodegenCatalog.fromJson({
+          'catalogId': 'https://a2ui.org/catalogs/test/dynamic_unions',
+          'protocolVersion': '1.0',
+          'components': <String, dynamic>{},
+          'functions': {
+            'checkLen': {
+              'type': 'object',
+              'returnType': 'validationResult',
+              'properties': {
+                '@call': {'const': 'checkLen'},
+                'args': {
+                  'type': 'object',
+                  'properties': {
+                    'strOrArr': {
+                      'oneOf': [
+                        {'type': 'string'},
+                        {'type': 'array'},
+                        {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                        {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                      ],
+                    },
+                    'typedNums': {
+                      'oneOf': [
+                        {
+                          'type': 'array',
+                          'items': {'type': 'integer'},
+                        },
+                        {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                        {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                      ],
+                    },
+                    'anything': {'description': 'Unconstrained required.'},
+                    'optAny': {'description': 'Unconstrained optional.'},
+                  },
+                  'required': ['strOrArr', 'typedNums', 'anything'],
+                },
+              },
+            },
+          },
+        });
+        final String v10Code = PythonEmitter(
+          CatalogAnalyzer.analyzeCodegen(v10Catalog),
+        ).generate();
+        expect(v10Code, contains('str_or_arr: DynamicString | DynamicArray,'));
+        expect(
+          v10Code,
+          contains(
+            'typed_nums: Sequence[int] | DataBinding | NonVoidFunctionCall,',
+          ),
+        );
+        expect(v10Code, contains('anything: DynamicValue | None,'));
+        expect(v10Code, contains('opt_any: Optional[DynamicValue] = None,'));
+        expect(v10Code, isNot(contains('| FunctionCall')));
+      },
+    );
   });
 }
