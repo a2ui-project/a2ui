@@ -51,14 +51,39 @@ Future<void> _reply(
 void main() {
   group('detectInstallMethod', () {
     test('a binary compiled with a version define is a release binary', () {
-      expect(
-        detectInstallMethod(
-          hasVersionDefine: true,
-          script: Uri.file('/home/me/.local/bin/a2ui'),
-          resolvedExecutable: '/home/me/.local/bin/a2ui',
-        ),
-        InstallMethod.releaseBinary,
-      );
+      for (final executable in [
+        '/home/me/.local/bin/a2ui',
+        r'C:\Users\me\AppData\Local\Programs\a2ui\bin\a2ui.exe',
+      ]) {
+        expect(
+          detectInstallMethod(
+            hasVersionDefine: true,
+            script: Uri.file('/home/me/.local/bin/a2ui'),
+            resolvedExecutable: executable,
+          ),
+          InstallMethod.releaseBinary,
+          reason: executable,
+        );
+      }
+    });
+
+    test('a binary not named a2ui is unknown even with a version define', () {
+      for (final String? executable in [
+        '/home/me/Downloads/a2ui-linux-x64',
+        '/src/dist/a2ui-darwin-arm64',
+        r'C:\Users\me\Downloads\a2ui-windows-x64.exe',
+        null,
+      ]) {
+        expect(
+          detectInstallMethod(
+            hasVersionDefine: true,
+            script: Uri.file('/home/me/Downloads/a2ui-linux-x64'),
+            resolvedExecutable: executable,
+          ),
+          InstallMethod.unknown,
+          reason: executable ?? 'null',
+        );
+      }
     });
 
     group('for a snapshot under global_packages', () {

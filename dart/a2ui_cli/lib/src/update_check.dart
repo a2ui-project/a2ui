@@ -51,7 +51,7 @@ InstallMethod detectInstallMethod({
 }) {
   final List<String> executable =
       resolvedExecutable?.split(RegExp(r'[/\\]')) ?? const [];
-  if (hasVersionDefine && !_isDartVm(executable)) {
+  if (hasVersionDefine && _isReleaseBinaryExecutable(executable)) {
     return InstallMethod.releaseBinary;
   }
   if (script != null && _isHostedGlobalActivation(script)) {
@@ -66,14 +66,14 @@ InstallMethod detectInstallMethod({
   return InstallMethod.unknown;
 }
 
-/// Whether the last of [executableSegments] names the Dart VM, which runs
-/// the program from source and not as a compiled binary.
-bool _isDartVm(List<String> executableSegments) {
+/// Whether the last of [executableSegments] matches the binary name written by
+/// the install script (`a2ui` or `a2ui.exe`).
+bool _isReleaseBinaryExecutable(List<String> executableSegments) {
   if (executableSegments.isEmpty) {
     return false;
   }
   final String name = executableSegments.last.toLowerCase();
-  return name == 'dart' || name == 'dart.exe';
+  return name == 'a2ui' || name == 'a2ui.exe';
 }
 
 /// Whether [script] is the snapshot of a package that
