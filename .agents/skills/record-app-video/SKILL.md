@@ -24,9 +24,10 @@ It does not cover native apps, such as the Swift iOS sample. For a Flutter
 app, the recorder turns on the semantics tree, so its widgets can be found by
 role and name, the same way as HTML elements.
 
-Videos are never stored in the repository. The recording is written to a
-temporary folder outside the checkout, such as the session's scratchpad, and
-`record.mjs` refuses a path inside a git checkout.
+Videos and screenshots are never stored in the repository. They are written
+to a temporary folder outside the checkout, such as the session's scratchpad,
+and `record.mjs` refuses an output path or a `--shots` folder inside a git
+checkout.
 
 ## Scenarios
 
@@ -107,6 +108,7 @@ needs no imports from this skill: everything it uses comes in the context.
      "${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}" \
      "$HOME/Library/Caches/ms-playwright" \
      -path '*/ffmpeg-*/ffmpeg*' -type f 2>/dev/null | head -n 1)
+   [ -n "$FFMPEG" ] || { echo "ffmpeg not found on PATH or in the Playwright cache" >&2; exit 1; }
    "$FFMPEG" -ss <seconds> -i <video> -frames:v 1 <frame>.png
    ```
 

@@ -1,39 +1,18 @@
 # [a2ui_agent](https://pub.dev/packages/a2ui_agent) Changelog
 
-## Unreleased
+## 0.7.0
 
-- **Breaking:** (v1_0) `RendererState.checkTopology` and `validatePayload` on
-  created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`)
-  reject v1.0 `{"@call": "@index"}` function calls on components reachable from
-  the surface root without crossing a list template, throwing
-  `A2uiValidationError`; string arguments evaluated at render time by catalog
-  functions such as `formatString` are not parsed. Recommended migration: call
-  `@index` only on components rendered inside a `{componentId, path}` list
-  template ([#4357](https://github.com/a2ui-project/a2ui/issues/4357),
-  [#4358](https://github.com/a2ui-project/a2ui/pull/4358)).
-- (v1_0) `DirectJsonPromptGenerator.generateBaseRules` adds a workflow rule
-  telling the model that component IDs must be UAX 31 identifiers (letters,
-  digits and underscores, not starting with a digit), which v1.0 validators
-  require but the `ComponentId` schema does not state. Prompts for earlier
-  protocol versions are unchanged
-  ([#4609](https://github.com/a2ui-project/a2ui/issues/4609), [#4615](https://github.com/a2ui-project/a2ui/pull/4615)).
-- The Express decompiler writes every multi-line string as a raw
-  triple-quoted string (`r"""..."""`), falling back to an escaped triple-quoted
-  string when a value contains `"""` or ends in `"`, and the Express prompt
-  tells the model to write code and long multi-line text the same way.
-  `ExpressResponseStream` now keeps the `r`/`R` raw prefix on unclosed raw
-  strings across chunk boundaries so a trailing `\` does not swallow the
-  closing `</a2ui>` tag ([#4480](https://github.com/a2ui-project/a2ui/pull/4480)).
-- The Direct JSON prompt takes the message schema from `a2ui_core`'s
-  `AgentToRendererMessage.schemaFor`, so this package needs the next
-  `a2ui_core` release. The prompt text is unchanged
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- `RendererState(catalogs, assumeUnknownSurfaces: true)` accepts an update to a
-  surface it never saw created, such as one a sub-agent sends to a surface
-  another agent created. `surfaceCatalogIds` gives the catalog of each of those
-  surfaces
-  ([#3318](https://github.com/a2ui-project/a2ui/issues/3318),
-  [#4331](https://github.com/a2ui-project/a2ui/pull/4331)).
+<!-- release-notes: dart-a2ui_agent 0.7.0 range dart/a2ui_agent/v0.6.0..f247affbfb1aaa5e2adb3f57c8fa5102fbfa8701 -->
+
+- Breaking: Requires `a2ui_core` `^0.11.0` (`a2ui_agent` exposes `a2ui_core` types in its public API). Migration: update `a2ui_core: ^0.10.0` -> `a2ui_core: ^0.11.0` in `pubspec.yaml` and apply the `a2ui_core` `0.11.0` breaking changes.
+- Breaking: (v1_0) `RendererState.checkTopology` and `validatePayload` on created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`) now reject v1.0 `{"@call": "@index"}` calls on components reachable from the surface root without crossing a `{componentId, path}` list template, throwing `A2uiValidationError`. Migration: move `{"@call": "@index"}` calls onto components rendered inside a `{componentId, path}` list template (`root -> Component(@index)` -> `root -> List(template: {componentId, path}) -> Component(@index)`). ([#4358](https://github.com/a2ui-project/a2ui/pull/4358))
+- Add `assumeUnknownSurfaces` and `surfaceCatalogIds` parameters to `RendererState` so an agent can validate updates targeting surfaces created by another agent. ([#4331](https://github.com/a2ui-project/a2ui/pull/4331))
+- Add `RendererState.commit`, `RendererState.surfaceCatalogs`, optional `{String? surfaceId}` on `ExpressCompiler.compile`, and `package:a2ui_agent/experimental.dart` exporting `CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`, `PropertyValueType`, and `resolveDefaultCatalogId`. ([#4679](https://github.com/a2ui-project/a2ui/pull/4679))
+- Write multi-line strings as raw triple-quoted strings (`r"""..."""`) in the Express decompiler (falling back to escaped `"""..."""` when a value contains `"""` or ends with `"`), update Express prompt guidance to match, and preserve `r`/`R` raw-string prefixes across chunk boundaries in `ExpressResponseStream` so trailing backslashes do not swallow closing `</a2ui>` tags. ([#4480](https://github.com/a2ui-project/a2ui/pull/4480))
+- Deduplicate component property details shared by a strict majority of components into a `Common Component Properties` section in `ExpressPromptGenerator` prompts for catalogs with two or more components. ([#4421](https://github.com/a2ui-project/a2ui/pull/4421))
+- Update `DirectJsonPromptGenerator.generateBaseRules` for v1.0+ catalogs to state the UAX #31 component-ID rule. ([#4615](https://github.com/a2ui-project/a2ui/pull/4615))
+- Clarify A2UI Express prompt rules for plain-text responses without `<a2ui>` blocks, `_` placeholders instead of `null` for optional positional arguments, and `surface(surfaceId, update=true)` for updating existing surfaces. ([#4692](https://github.com/a2ui-project/a2ui/pull/4692))
+- Fix `RendererState.of` held function call delivery to use `MessageProcessor.processMessagesWithErrors` under the processor's own config so a call whose target surface is deleted in the same frame does not throw after commit or drop subsequent held calls. ([#4689](https://github.com/a2ui-project/a2ui/pull/4689))
 
 ## 0.6.0
 

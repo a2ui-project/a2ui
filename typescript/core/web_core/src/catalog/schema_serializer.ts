@@ -199,6 +199,7 @@ export function retainedDefs(
   before: ReadonlyArray<ComponentApi | FunctionApi>,
   after: ReadonlyArray<ComponentApi | FunctionApi>,
   extensionFields?: Readonly<JsonObject>,
+  beforeExtraRoots?: ReadonlyArray<unknown>,
 ): Readonly<JsonObject> | undefined {
   if (!defs) return defs;
   const definitions = (entries: ReadonlyArray<ComponentApi | FunctionApi>) =>
@@ -208,7 +209,10 @@ export function retainedDefs(
           entryDefinition(entry, defs) ?? (isAgentFunction(entry) ? entry.jsonSchema : undefined),
       )
       .filter(d => d !== undefined);
-  const reachedBefore = reachableDefs(definitions(before), defs);
+  const reachedBefore = reachableDefs(
+    [...definitions(before), ...(beforeExtraRoots ?? [extensionFields])],
+    defs,
+  );
   const unconditional = Object.keys(defs).filter(name => !reachedBefore.has(name));
   const reachedAfter = reachableDefs(
     [...definitions(after), extensionFields, ...unconditional.map(name => defs[name])],
@@ -223,7 +227,8 @@ export function retainedDefs(
       dropped = true;
     }
   }
-  return dropped ? kept : defs;
+  if (!dropped) return defs;
+  return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
 /**
@@ -545,8 +550,14 @@ function buildDocumentModel(catalog: SerializableCatalog): CatalogDocumentModel 
       defs[defName] = shaper.defSchema(defModel, computedDefs);
     }
   }
+  const isAtLeastV10 = isAtLeastVersion(catalog.protocolVersion, '1.0');
   const extensionFields: JsonObject = {...catalog.extensionFields};
-  if (catalog.themeLocation === 'styles' && catalog.themeSchema && !hasAuthoredTheme(catalog)) {
+  if (
+    !isAtLeastV10 &&
+    catalog.themeLocation === 'styles' &&
+    catalog.themeSchema &&
+    !hasAuthoredTheme(catalog)
+  ) {
     const theme = shaper.defSchema(catalog.themeSchema);
     extensionFields['styles'] = isObject(theme['properties']) ? theme['properties'] : {};
   }
@@ -665,8 +676,9 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
     doc.functions = functions;
   }
 
-  // Any other top-level keys of the document, such as a v0.8 `styles` theme.
+  // Any other top-level keys of the document, such as a v0.8 `styles` theme or v1.0 `metadata`.
   for (const [key, value] of Object.entries(model.extensionFields)) {
+    if (isAtLeastV10 && (THEME_DOCUMENT_KEYS as readonly string[]).includes(key)) continue;
     if (!(key in doc)) doc[key] = deepCopyJson(value);
   }
 
@@ -674,7 +686,8 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
   // theme generated from Zod for a catalog defined in code, and the computed
   // unions.
   const defs: JsonObject = deepCopyJson({...model.defs});
-  const themeLocation = catalog.themeLocation ?? (isAtLeastV10 ? undefined : 'defs');
+  if (isAtLeastV10) delete defs.theme;
+  const themeLocation = isAtLeastV10 ? undefined : (catalog.themeLocation ?? 'defs');
   if (themeLocation === 'defs' && catalog.themeSchema && !hasAuthoredTheme(model)) {
     defs.theme = getSpecAnnotation(catalog.themeSchema)
       ? new SpecShaper(catalog.protocolVersion, catalog.commonTypesUri).defSchema(

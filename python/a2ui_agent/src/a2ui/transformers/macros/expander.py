@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set as AbstractSet
 from contextlib import contextmanager
 import copy
 import logging
@@ -996,6 +996,7 @@ class MacroExpander:
         protocol_version: str | None,
         is_v1_0: bool,
         active_macros: frozenset[str],
+        reserved_ids: AbstractSet[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Expands one resolved macro component and stamps top-level primitives."""
         params = self._extract_macro_params(comp, meta, is_v1_0=is_v1_0)
@@ -1005,6 +1006,7 @@ class MacroExpander:
                 params,
                 instance_id=c_id,
                 protocol_version=protocol_version,
+                reserved_ids=reserved_ids,
             )
             _apply_envelope_fields(
                 comp,
@@ -1024,6 +1026,7 @@ class MacroExpander:
                 protocol_version=protocol_version,
                 active_macros=active_macros | {c_name},
                 enclosing_catalog_id=effective_catalog_id or self.catalog_id,
+                reserved_ids=reserved_ids,
             )
         except (A2uiRecursionError, RecursionError):
             raise A2uiRecursionError(
@@ -1064,12 +1067,18 @@ class MacroExpander:
         protocol_version: str | None = None,
         active_macros: frozenset[str] = frozenset(),
         enclosing_catalog_id: str | None = None,
+        reserved_ids: AbstractSet[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Expands macro components in a flat component list."""
         if depth > max_depth:
             raise A2uiRecursionError(
                 f"Macro expansion exceeded maximum recursion depth of {max_depth}."
             )
+
+        known_ids: set[str] = set(reserved_ids) if reserved_ids else set()
+        for item in components:
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                known_ids.add(item["id"])
 
         is_v1_0 = protocol_version == to_version_number(ProtocolVersion.V1_0)
         expanded: list[dict[str, Any]] = []
@@ -1096,24 +1105,30 @@ class MacroExpander:
                 expanded.append(comp)
                 continue
 
-            expanded.extend(
-                self._expand_single_macro(
-                    comp,
-                    meta,
-                    c_name=c_name,
-                    c_id=c_id,
-                    effective_catalog_id=effective_catalog_id,
-                    depth=depth,
-                    max_depth=max_depth,
-                    surface_id=surface_id,
-                    surface_catalog_id=surface_catalog_id,
-                    transport_surface_catalog_id=transport_surface_catalog_id,
-                    surface_known=surface_known,
-                    protocol_version=protocol_version,
-                    is_v1_0=is_v1_0,
-                    active_macros=active_macros,
-                )
+            sibling_ids = (
+                known_ids - {c_id} if isinstance(c_id, str) else set(known_ids)
             )
+            expanded_sub = self._expand_single_macro(
+                comp,
+                meta,
+                c_name=c_name,
+                c_id=c_id,
+                effective_catalog_id=effective_catalog_id,
+                depth=depth,
+                max_depth=max_depth,
+                surface_id=surface_id,
+                surface_catalog_id=surface_catalog_id,
+                transport_surface_catalog_id=transport_surface_catalog_id,
+                surface_known=surface_known,
+                protocol_version=protocol_version,
+                is_v1_0=is_v1_0,
+                active_macros=active_macros,
+                reserved_ids=sibling_ids,
+            )
+            for emitted in expanded_sub:
+                if isinstance(emitted, dict) and isinstance(emitted.get("id"), str):
+                    known_ids.add(emitted["id"])
+            expanded.extend(expanded_sub)
 
         return expanded
 

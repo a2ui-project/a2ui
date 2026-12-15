@@ -189,6 +189,33 @@ void main() {
     expect(find.text('Stopped'), findsNothing);
   });
 
+  testWidgets('a failed answer shows the error, and resume tries again', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+
+    assistant.fail('Gemini returned 503.');
+    await tester.pump();
+
+    expect(
+      find.text(
+        'Could not get an answer: Gemini returned 503.\n'
+        'Resume to try again, or cancel.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Resume'), findsOneWidget);
+    expect(find.byTooltip('Cancel'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Resume'));
+    await tester.pump();
+
+    expect(find.textContaining('Could not get an answer'), findsNothing);
+    expect(assistant.requests, hasLength(2));
+  });
+
   testWidgets('cancel stops the answer for good', (tester) async {
     await pumpAnswerAndPause(tester);
 

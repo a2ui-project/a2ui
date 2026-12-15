@@ -61,19 +61,23 @@ const option = name => {
   return value;
 };
 
+// The URL and the output come first, so an option in their place is a mistake.
 const [url, out] = own;
-if (!url || !out || out.startsWith('--')) throw new Error(USAGE);
+if (!url || !out || url.startsWith('--') || out.startsWith('--')) throw new Error(USAGE);
 
-// Videos are attached to issues and pull requests, never committed, so the
-// output must be outside any git checkout.
-for (let dir = path.dirname(path.resolve(out)); ; dir = path.dirname(dir)) {
-  if (fs.existsSync(path.join(dir, '.git'))) {
-    throw new Error(
-      `${out} is inside the git checkout ${dir}: record outside it, such as in a scratchpad.`,
-    );
+// Videos and screenshots are attached to issues and pull requests, never
+// committed, so they must be written outside any git checkout.
+const refuseInsideCheckout = target => {
+  for (let dir = path.resolve(target); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      throw new Error(
+        `${target} is inside the git checkout ${dir}: record outside it, such as in a scratchpad.`,
+      );
+    }
+    if (dir === path.dirname(dir)) break;
   }
-  if (dir === path.dirname(dir)) break;
-}
+};
+refuseInsideCheckout(path.dirname(out));
 
 const sizeName = option('--size') ?? 'phone';
 const custom = sizeName.match(/^(\d+)x(\d+)$/);
@@ -86,7 +90,10 @@ const scenarioPath = path.resolve(option('--scenario') ?? path.join(here, 'scena
 const {default: scenario} = await import(pathToFileURL(scenarioPath).href);
 
 const shotsDir = option('--shots');
-if (shotsDir) fs.mkdirSync(shotsDir, {recursive: true});
+if (shotsDir) {
+  refuseInsideCheckout(shotsDir);
+  fs.mkdirSync(shotsDir, {recursive: true});
+}
 
 // Playwright names the file itself, so it records into a directory of its own.
 const recordDir = path.join(path.dirname(out), `.recording-${path.basename(out, '.webm')}`);

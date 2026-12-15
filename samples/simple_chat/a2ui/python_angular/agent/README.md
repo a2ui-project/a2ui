@@ -38,7 +38,7 @@ imported from the text-only server package.
 The agent speaks plain Server-Sent Events, like the text-only server, to keep
 the example small and the two servers easy to compare. A2A is the standard
 transport for A2UI agents; see the
-[restaurant finder](../../../../../agent/adk/restaurant_finder/README.md) for
+[restaurant finder](../../../../agent/adk/restaurant_finder/README.md) for
 an agent that uses it.
 
 ## Run it

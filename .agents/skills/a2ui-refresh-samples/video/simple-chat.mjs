@@ -165,7 +165,7 @@ async function send({type, press}, text) {
  *     that matched.
  * @param {{pressed: boolean, typed: boolean}} shown Set to true for what
  *     this answer shows: a pressed option, or typing next to the options.
- * @returns the persona rule that matched, if any.
+ * @return the persona rule that matched, if any.
  */
 async function answerWithOptions(ctx, offered, used, shown) {
   const {rule, index} = choose(offered, used);
@@ -193,7 +193,7 @@ async function answerWithOptions(ctx, offered, used, shown) {
  * @param {import('../../record-app-video/tools/record.mjs').Context} ctx
  * @param {Set<object>} used The persona rules already used; gets the one
  *     typed.
- * @returns the persona rule used, or undefined when none is left.
+ * @return the persona rule used, or undefined when none is left.
  */
 async function answerByTyping(ctx, used) {
   const rule = PERSONA.find(r => !used.has(r) && r.reply);

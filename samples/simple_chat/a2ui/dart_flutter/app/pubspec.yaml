@@ -14,7 +14,7 @@
 
 name: a2ui_chat
 description: "Chat that guides users to a product, with UI the model generates through A2UI."
-publish_to: 'none'
+publish_to: "none"
 version: 0.1.0+1
 
 environment:

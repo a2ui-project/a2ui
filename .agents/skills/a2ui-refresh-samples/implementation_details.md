@@ -90,7 +90,12 @@ again:
    Dart setup.
 3. The three Angular packages share one `angular.json` at
    `python_angular/`, and `tsconfig.json` maps `@a2ui/angular` to
-   `typescript/renderers/angular/dist`, which must be built first.
+   `typescript/renderers/angular/dist`, which must be built first. The
+   `build` script of each app's workspace therefore calls the `build` of
+   `python_angular/`, a wireit script that builds `@a2ui/angular` before the
+   apps. A script that runs `ng build` itself fails in CI, where
+   `yarn build:all` builds the workspaces in parallel before the library
+   exists.
 4. `provideA2UI` with `processorOptions: {version: '1.0'}`; a renderer
    service per answer keeps surface ids from clashing. An action prop's
    `value()` is a closure to call.

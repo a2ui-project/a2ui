@@ -12,7 +12,8 @@ metadata:
 
 # Refresh the generated samples
 
-This skill creates the 'Refresh samples' pull request described in
+This skill creates the refresh pull request, titled
+`feat(samples): refresh simple_chat examples`, that is described in
 [generation.blueprint.md](../../../samples/simple_chat/generation.blueprint.md).
 The blueprint is the requirement: what to generate, in which technologies, the
 quality criteria, and what the PR and the central README must contain. Read it
@@ -35,15 +36,31 @@ link to that file on GitHub, so the reader can open it with one click. Keep
 the path as the link text:
 
 ```markdown
-[dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart](https://github.com/a2ui-project/a2ui/blob/main/dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart)
+[dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart](https://github.com/a2ui-project/a2ui/blob/35351bb756ca4fc4184d3f7a92cf6fc7263e794e/dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart)
 ```
 
-Link SDK and documentation files on `main`. Link the generated examples and
-other files that only exist on the PR's branch on that branch, so that the
-link works before the PR is merged:
-`https://github.com/a2ui-project/a2ui/blob/refresh-samples/<path>`. Add
-`#L<n>` or `#L<n>-L<m>` when a line matters. A bare path in backticks is only
-for a file that does not exist yet.
+Link every file by commit, as
+`https://github.com/a2ui-project/a2ui/blob/<commit>/<path>`. The issues
+outlive the run: a link to the `refresh-samples` branch breaks when the
+branch is deleted after the merge, and a line on `main` moves with the next
+edit. For SDK and documentation files, use the commit of `main` that the run
+works from, printed by `git rev-parse origin/main`. For the generated
+examples and other files that only exist on the PR's branch, use the newest
+pushed commit of the branch that has the file, so that the link works before
+the PR is merged. Add `#L<n>` or `#L<n>-L<m>` when a line matters. A bare
+path in backticks is only for a file that does not exist yet.
+
+Write each issue and the PR description to a file first, and before posting
+it search the file for a backticked path:
+
+```bash
+grep -nE '`[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`' <file>
+```
+
+Turn every match into a link, and check that each link resolves, for example
+with `curl -s -o /dev/null -w '%{http_code}' <url>`. Then post the file with
+`gh issue create --body-file`, `gh pr edit --body-file` or
+`gh api ... -F body=@<file>`.
 
 ## Videos
 
