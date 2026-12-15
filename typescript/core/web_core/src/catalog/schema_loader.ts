@@ -264,7 +264,11 @@ function convertRefToZod(
       defCache.set(ref, zodType);
     }
     if (typeof propSchema.description === 'string') {
+      const prevAnnotation = getSpecAnnotation(zodType);
       zodType = zodType.describe(propSchema.description);
+      if (prevAnnotation) {
+        zodType = spec(zodType, prevAnnotation);
+      }
     }
     return attachUrlContext(zodType, propSchema);
   }

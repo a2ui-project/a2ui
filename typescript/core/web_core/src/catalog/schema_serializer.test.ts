@@ -2071,26 +2071,22 @@ describe('v1.0 catalog metadata and theme omission', () => {
 });
 
 describe('x-a2ui-url-context annotation preservation', () => {
-  it('deep-merges keywords in spec(), preserves them across describe(), and indexes _def', () => {
+  it('deep-merges keywords in spec(), indexes _def, and preserves keywords across specDef().describe()', () => {
     const base = spec(z.string(), {keywords: {format: 'uri'}});
     const layered = spec(base, {keywords: {'x-a2ui-url-context': 'media'}});
-    const described = layered.describe('Media URL');
 
     assert.deepStrictEqual(getSpecAnnotation(layered)?.keywords, {
       format: 'uri',
       'x-a2ui-url-context': 'media',
     });
-    assert.deepStrictEqual(getSpecAnnotation(described)?.keywords, {
-      format: 'uri',
-      'x-a2ui-url-context': 'media',
-    });
-    assert.deepStrictEqual(getSpecAnnotation(described._def)?.keywords, {
+    assert.deepStrictEqual(getSpecAnnotation(layered._def)?.keywords, {
       format: 'uri',
       'x-a2ui-url-context': 'media',
     });
 
     const defSchema = specDef('MediaDef', base, {keywords: {'x-a2ui-url-context': 'media'}});
-    assert.deepStrictEqual(getSpecAnnotation(defSchema._def)?.keywords, {
+    const describedDef = defSchema.describe('Media URL');
+    assert.deepStrictEqual(getSpecAnnotation(describedDef._def)?.keywords, {
       format: 'uri',
       'x-a2ui-url-context': 'media',
     });

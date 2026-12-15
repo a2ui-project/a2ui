@@ -112,6 +112,7 @@ function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
  */
 export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotation): T {
   const prev = annotations.get(schema);
+  const copy = cloneSchema(schema, schema.description);
   const merged: SpecAnnotation = {
     ...prev,
     ...annotation,
@@ -119,7 +120,11 @@ export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotati
       ? {keywords: {...prev?.keywords, ...annotation.keywords}}
       : {}),
   };
-  return cloneWithDefAnnotation(schema, merged, schema.description);
+  annotations.set(copy, merged);
+  if (copy._def && typeof copy._def === 'object') {
+    annotations.set(copy._def, merged);
+  }
+  return copy;
 }
 
 /**
