@@ -210,12 +210,7 @@ describe('Image Component', () => {
       });
 
       const img = el.querySelector('img');
-      assert.notStrictEqual(img, null);
-      assert.strictEqual(
-        img?.getAttribute('src'),
-        null,
-        `Expected src to be omitted for ${badUrl}`,
-      );
+      assert.strictEqual(img, null, `Expected img not to render for ${badUrl}`);
     }
   });
 

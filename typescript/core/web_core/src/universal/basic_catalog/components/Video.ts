@@ -47,13 +47,15 @@ export class A2uiVideoElement extends BasicCatalogA2uiLitElement<VideoSupportedA
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const safeUrl = this.checkedMediaUrl(props.url);
-    const safePosterUrl = 'posterUrl' in props ? this.checkedMediaUrl(props.posterUrl) : undefined;
+    const safeUrl = this.checkedMediaUrl(props.url, 'url');
+    if (!safeUrl) return nothing;
+    const safePosterUrl =
+      'posterUrl' in props ? this.checkedMediaUrl(props.posterUrl, 'posterUrl') : undefined;
 
     return html`
       <div class="a2ui-video-container">
         <video
-          src=${safeUrl ?? nothing}
+          src=${safeUrl}
           poster=${safePosterUrl ?? nothing}
           controls
           class="a2ui-video"

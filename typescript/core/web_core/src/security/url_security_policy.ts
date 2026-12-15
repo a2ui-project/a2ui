@@ -34,6 +34,9 @@ export type UrlContextAnnotation = UrlContext | 'none';
 /** Every URL context, in a stable order. */
 export const URL_CONTEXTS: readonly UrlContext[] = ['media', 'navigation', 'embed'];
 
+/** The catalog JSON Schema keyword that marks a property as a URL. */
+export const URL_CONTEXT_KEYWORD = 'x-a2ui-url-context';
+
 /**
  * Details about where a URL comes from, for logging and per-component rules.
  *
@@ -61,12 +64,16 @@ export interface UrlCheckInfo {
 
 /**
  * URL properties of catalogs that a host can't annotate itself, keyed by
- * catalog ID, then component type, then property name.
+ * catalog ID, then component type, then top-level property name.
+ *
+ * Only top-level value properties (`DYNAMIC`, `STATIC`, or `ARRAY`) can be
+ * marked here; nested paths such as `'items[].imageUrl'` are not supported
+ * and emit a surface warning if configured.
  *
  * @example
  * ```ts
  * const urlProperties: UrlPropertyMap = {
- *   'https://maps.example.com/catalog.json': {MapTile: {tileUrl: 'media'}},
+ *   'https://maps.example.com/catalog.json': {'MapTile': {'tileUrl': 'media'}},
  * };
  * ```
  */
@@ -94,19 +101,30 @@ export interface UrlSecurityPolicy {
    */
   sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | null | undefined;
   /**
+   * Contexts that allow relative URLs. By default, the baseline allows
+   * relative URLs only for `media` and blocks them for `navigation` and
+   * `embed`. Listing `'navigation'` here opts into relative `navigation` URLs.
+   */
+  readonly allowRelative?: readonly UrlContext[];
+  /**
    * Extra `data:` media types (such as `'image/svg+xml'`) allowed as `media`,
    * matched case-insensitively without parameters.
    */
   readonly allowedMediaDataTypes?: readonly string[];
   /**
-   * URL properties of catalogs the host can't annotate. An entry here wins
-   * over a catalog's own `x-a2ui-url-context` annotation.
+   * URL properties of catalogs the host can't annotate. Entries here can add
+   * or tighten checks on top-level properties, but never downgrade a schema's
+   * URL mark to `'none'`.
    */
   readonly urlProperties?: UrlPropertyMap;
 }
 
 /** Options shared by the built-in policies. */
 export interface UrlSecurityPolicyOptions {
+  /**
+   * Contexts that allow relative URLs.
+   */
+  readonly allowRelative?: readonly UrlContext[];
   /**
    * Extra `data:` media types (such as `'image/svg+xml'`) allowed as `media`,
    * matched case-insensitively without parameters.
@@ -116,11 +134,12 @@ export interface UrlSecurityPolicyOptions {
   readonly urlProperties?: UrlPropertyMap;
 }
 
-// Control characters, spaces, DEL, and backslashes. Browsers strip or ignore
-// some of them and treat backslashes as path separators, either of which can
-// hide a different host from a check.
+// Control characters (C0, DEL, C1), spaces, Unicode whitespace, Unicode format
+// characters (Cf, including BOM U+FEFF), and backslashes. Browsers and parsers
+// strip or ignore some of them and treat backslashes as path separators,
+// either of which can hide a different host or scheme from a check.
 // eslint-disable-next-line no-control-regex -- matching control characters is the point.
-const UNSAFE_CHARACTERS = /[\u0000-\u0020\u007f\\\s\p{White_Space}]/u;
+const UNSAFE_CHARACTERS = /[\u0000-\u0020\u007f-\u009f\\\s\p{White_Space}\p{Cf}]/u;
 const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 // `https://` followed by a host, not by another slash (which the URL parser
 // would otherwise skip, turning `https:///evil.example` into a host).
@@ -161,25 +180,30 @@ export type BaselineUrlKind = 'http' | 'relative' | 'data' | 'mailto' | 'tel';
  *   via `allowedMediaDataTypes`), or another type listed in
  *   `allowedMediaDataTypes`.
  * - `mailto:` and `tel:` are allowed only as `navigation`.
- * - Relative URLs are allowed as `media` and `navigation`, not as `embed`.
+ * - Relative URLs are allowed as `media`, blocked as `navigation` unless
+ *   `allowRelative` includes `'navigation'`, and always blocked as `embed`.
  * - Every other scheme (`javascript:`, `file:`, `blob:`, and so on) is rejected.
  *
  * @param url The URL to check.
  * @param context How the renderer uses the URL.
  * @param allowedMediaDataTypes Extra `data:` media types allowed as `media`.
+ * @param allowRelative Contexts that opt into relative URLs.
  * @return The kind of URL, or `undefined` when the baseline rejects it.
  */
 export function classifyBaselineUrl(
   url: unknown,
   context: UrlContext,
   allowedMediaDataTypes?: readonly string[],
+  allowRelative?: readonly UrlContext[],
 ): BaselineUrlKind | undefined {
   if (typeof url !== 'string' || !url || UNSAFE_CHARACTERS.test(url)) return undefined;
 
   const scheme = SCHEME.exec(url)?.[1]?.toLowerCase();
   if (scheme === undefined) {
     if (url.startsWith('//')) return undefined;
-    return context === 'embed' ? undefined : 'relative';
+    if (context === 'media') return 'relative';
+    if (context === 'navigation' && allowRelative?.includes('navigation')) return 'relative';
+    return undefined;
   }
   switch (scheme) {
     case 'http':
@@ -208,8 +232,9 @@ export function checkUrlBaseline(
   url: unknown,
   context: UrlContext,
   allowedMediaDataTypes?: readonly string[],
+  allowRelative?: readonly UrlContext[],
 ): string | undefined {
-  return classifyBaselineUrl(url, context, allowedMediaDataTypes) === undefined
+  return classifyBaselineUrl(url, context, allowedMediaDataTypes, allowRelative) === undefined
     ? undefined
     : (url as string);
 }
@@ -245,7 +270,12 @@ function rawHttpHost(url: string): string | undefined {
     if (!/^(?:0|[1-9]\d{0,4})$/.test(port) || Number(port) > 65535) return undefined;
   }
   try {
-    return decodeURIComponent(host);
+    const decoded = decodeURIComponent(host);
+    // Reject percent-encoded IPv6 brackets (e.g. `https://%5B::1%5D/`).
+    if (!authority.startsWith('[') && (decoded.includes('[') || decoded.includes(']'))) {
+      return undefined;
+    }
+    return decoded;
   } catch {
     return undefined;
   }
@@ -304,22 +334,24 @@ function hasUnambiguousHost(url: string): boolean {
  * ```
  */
 export class PermissiveUrlSecurityPolicy implements UrlSecurityPolicy {
+  readonly allowRelative: readonly UrlContext[];
   readonly allowedMediaDataTypes: readonly string[];
   readonly urlProperties?: UrlPropertyMap;
 
   /**
    * Creates a permissive policy.
    *
-   * @param options Optional extra `data:` media types and URL property map.
+   * @param options Optional relative URL opt-ins, extra `data:` media types, and URL property map.
    */
   constructor(options: UrlSecurityPolicyOptions = {}) {
+    this.allowRelative = [...(options.allowRelative ?? [])];
     this.allowedMediaDataTypes = [...(options.allowedMediaDataTypes ?? [])];
     this.urlProperties = options.urlProperties;
   }
 
   /** {@inheritDoc UrlSecurityPolicy.sanitizeUrl} */
   sanitizeUrl(url: string, context: UrlContext, _info?: UrlCheckInfo): string | undefined {
-    return checkUrlBaseline(url, context, this.allowedMediaDataTypes);
+    return checkUrlBaseline(url, context, this.allowedMediaDataTypes, this.allowRelative);
   }
 }
 
@@ -347,7 +379,10 @@ export function applyUrlSecurityPolicy(
   info?: UrlCheckInfo,
 ): string | undefined {
   const allowedMediaDataTypes = policy.allowedMediaDataTypes;
-  if (checkUrlBaseline(url, context, allowedMediaDataTypes) === undefined) return undefined;
+  const allowRelative = policy.allowRelative;
+  if (checkUrlBaseline(url, context, allowedMediaDataTypes, allowRelative) === undefined) {
+    return undefined;
+  }
   let result: unknown;
   try {
     result = policy.sanitizeUrl(url as string, context, info);
@@ -355,7 +390,9 @@ export function applyUrlSecurityPolicy(
     return undefined;
   }
   if (typeof result !== 'string') return undefined;
-  return result === url ? result : checkUrlBaseline(result, context, allowedMediaDataTypes);
+  return result === url
+    ? result
+    : checkUrlBaseline(result, context, allowedMediaDataTypes, allowRelative);
 }
 
 /**

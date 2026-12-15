@@ -15,7 +15,7 @@
  */
 
 import * as assert from 'node:assert';
-import {afterEach, describe, it} from 'node:test';
+import {describe, it} from 'node:test';
 
 import {z} from 'zod';
 
@@ -30,10 +30,13 @@ import {
   DataContext,
   DataModel,
   GenericBinder,
+  getValue,
   embedUrl,
   mediaUrl,
   MessageProcessor,
+  NodeResolver,
   PermissiveUrlSecurityPolicy,
+  ResolvedBinding,
   SurfaceModel,
   type A2uiErrorPayload,
   type A2uiWarningPayload,
@@ -48,7 +51,11 @@ import {ImageApi as v1ImageApi} from '../catalogs/basic/v1/components/basic_comp
 import {ImageApi as v09ImageApi} from '../v0_9/basic_catalog/components/basic_components.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {executeOpenUrl} from '../common/basic_functions.js';
-import {DynamicStringListSchema, DynamicStringSchema} from '../v1_0/schema/common-types.js';
+import {
+  DataBindingSchema,
+  DynamicStringListSchema,
+  DynamicStringSchema,
+} from '../v1_0/schema/common-types.js';
 
 const BASIC_ID = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 const CUSTOM_ID = 'https://example.com/custom/catalog.json';
@@ -447,8 +454,8 @@ describe('URL property resolution', () => {
     );
     const props = bind(surface, 'root').snapshot;
     assert.strictEqual(props.tileUrl, undefined);
-    // The host's `none` wins over the catalog's annotation.
-    assert.strictEqual(props.imageUrl, 'https://evil.example/a.png');
+    // A host override cannot downgrade a schema-declared URL context to `none`.
+    assert.strictEqual(props.imageUrl, undefined);
   });
 
   it('checks each resolved value once, so a rewritten URL is not checked again', () => {
@@ -521,7 +528,7 @@ describe('URL property resolution', () => {
 describe('URL marks in composite schemas', () => {
   const BAD = 'https://evil.example/x.png?d=secret';
   const GOOD = 'https://cdn.example.com/a.png';
-  const staticUrl = () => mediaUrl('', z.string());
+  const staticUrl = () => mediaUrl({base: z.string()});
 
   function resolveWith(schema: z.ZodTypeAny, props: Record<string, unknown>) {
     const catalog = new Catalog(CUSTOM_ID, '1.0', [{name: 'Probe', schema}]);
@@ -582,9 +589,21 @@ describe('URL marks in composite schemas', () => {
     ['a catchall of URLs', z.object({}).catchall(mediaUrl()), url => ({foo: url}), 'foo'],
     [
       'a marked list',
-      z.object({imgs: mediaUrl('', z.array(z.string()))}),
+      z.object({imgs: mediaUrl({base: z.array(z.string())})}),
       url => ({imgs: [url]}),
       'imgs.0',
+    ],
+    [
+      'an intersection of a marked static prop with a dynamic catchall',
+      z.object({src: staticUrl()}).and(z.object({}).catchall(DynamicStringSchema)),
+      url => ({src: url}),
+      'src',
+    ],
+    [
+      'a union of a marked string with an object holding a marked URL',
+      z.object({src: z.union([staticUrl(), z.object({url: staticUrl()})])}),
+      url => ({src: {url}}),
+      'src.url',
     ],
   ];
   for (const [name, schema, props, path] of shapes) {
@@ -642,6 +661,21 @@ describe('URL marks in composite schemas', () => {
         JSON.stringify(src),
       );
     }
+    // Top-level component additionalProperties uses passthrough(), so marks there are rejected.
+    assert.throws(
+      () =>
+        Catalog.fromJson({
+          catalogId: CUSTOM_ID,
+          components: {
+            Probe: {
+              type: 'object',
+              properties: {},
+              additionalProperties: {type: 'string', 'x-a2ui-url-context': 'media'},
+            },
+          },
+        }),
+      /x-a2ui-url-context/,
+    );
   });
 
   it('applies a host urlProperties entry to a catchall prop without losing its binding', () => {
@@ -651,7 +685,7 @@ describe('URL marks in composite schemas', () => {
     const processor = new MessageProcessor<ComponentApi>([catalog], undefined, {
       urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
         media: ['cdn.example.com'],
-        urlProperties: {[CUSTOM_ID]: {Open: {src: 'media'}}},
+        urlProperties: {[CUSTOM_ID]: {'Open': {'src': 'media'}}},
       }),
     });
     const {surface} = createSurface(
@@ -659,9 +693,12 @@ describe('URL marks in composite schemas', () => {
       [{id: 'root', component: 'Open', src: {'@path': '/img'}, other: {'@path': '/img'}}],
       {catalogId: CUSTOM_ID, dataModel: {img: GOOD}},
     );
-    const snapshot = bind(surface, 'root').snapshot;
-    assert.strictEqual(snapshot.src, GOOD);
-    assert.strictEqual(snapshot.other, GOOD);
+    const bound = bind(surface, 'root');
+    assert.strictEqual(bound.snapshot.src, GOOD);
+    assert.strictEqual(bound.snapshot.other, GOOD);
+    surface.dataModel.set('/img', BAD);
+    assert.strictEqual(bound.snapshot.src, undefined);
+    assert.strictEqual(bound.snapshot.other, BAD);
   });
 });
 
@@ -860,36 +897,29 @@ describe('URL security follow-ups', () => {
     assert.ok(!JSON.stringify(warnings).includes('SECRET'), JSON.stringify(warnings));
   });
 
-  describe('with a stubbed globalThis.location', () => {
-    const g = globalThis as {location?: unknown};
-    const original = g.location;
-
-    afterEach(() => {
-      g.location = original;
-    });
-
-    it('resolves a relative URL against window.location before window.open', () => {
-      const originalWindow = (globalThis as {window?: unknown}).window;
-      const opened: string[] = [];
+  it('resolves a relative URL against window.location before window.open when opted in', () => {
+    const hadWindow = 'window' in globalThis;
+    const originalWindow = (globalThis as {window?: unknown}).window;
+    const opened: string[] = [];
+    try {
       (globalThis as {window?: unknown}).window = {
         location: {href: 'https://host.example/app/page'},
         open: (url: string) => {
           opened.push(url);
         },
       };
-      try {
-        const surface = surfaceWithPolicy(basicCatalog, new PermissiveUrlSecurityPolicy());
-        const ctx = new DataContext(surface, '/');
-        executeOpenUrl('../help?x=1', ctx);
-        executeOpenUrl('mailto:help@example.com', ctx);
-        assert.deepStrictEqual(opened, [
-          'https://host.example/help?x=1',
-          'mailto:help@example.com',
-        ]);
-      } finally {
-        (globalThis as {window?: unknown}).window = originalWindow;
-      }
-    });
+      const surface = surfaceWithPolicy(
+        basicCatalog,
+        new PermissiveUrlSecurityPolicy({allowRelative: ['navigation']}),
+      );
+      const ctx = new DataContext(surface, '/');
+      executeOpenUrl('../help?x=1', ctx);
+      executeOpenUrl('mailto:help@example.com', ctx);
+      assert.deepStrictEqual(opened, ['https://host.example/help?x=1', 'mailto:help@example.com']);
+    } finally {
+      if (hadWindow) (globalThis as {window?: unknown}).window = originalWindow;
+      else delete (globalThis as {window?: unknown}).window;
+    }
   });
 
   it('forgets the oldest reported URL first once the report memory is full', async () => {
@@ -929,25 +959,49 @@ describe('URL security follow-ups', () => {
     assert.deepStrictEqual(warnings, []);
   });
 
-  it('types URL props as string | undefined and other props as before', () => {
+  it('types URL props as string | undefined and preserves setters, chaining, lists, and unions', () => {
     type Equal<A, B> =
       (<V>() => V extends A ? 1 : 2) extends <V>() => V extends B ? 1 : 2 ? true : false;
     const expectType = <T extends true>(): T => true as T;
     type Props = ResolveA2uiProps<z.infer<typeof ProductCardApi.schema>>;
     expectType<Equal<Props['imageUrl'], string | undefined>>();
     expectType<Equal<ResolveA2uiProp<z.infer<ReturnType<typeof mediaUrl>>>, string | undefined>>();
+    // Two-way binding setters are preserved on v1.0 URL props.
+    const setImageUrl: Props['setImageUrl'] = (_v: string) => {};
+    type ImageProps = ResolveA2uiProps<z.infer<typeof v1ImageApi.schema>>;
+    expectType<Equal<ImageProps['url'], string | undefined>>();
+    const setUrl: ImageProps['setUrl'] = (_v: string) => {};
+    type V09ImageProps = ResolveA2uiProps<z.infer<typeof v09ImageApi.schema>>;
+    expectType<Equal<V09ImageProps['url'], string | undefined>>();
+    // Subtype methods like .min(1) remain available on marked ZodString schemas.
+    const minStr = mediaUrl({base: z.string()}).min(1);
+    // List URL schemas resolve to string[] (blocked items are omitted).
+    const listSchema = z.object({srcs: mediaUrl({base: DynamicStringListSchema})});
+    type ListProps = ResolveA2uiProps<z.infer<typeof listSchema>>;
+    expectType<Equal<ListProps['srcs'], string[]>>();
+    // Non-null union branches such as number are preserved.
+    const unionSchema = z.object({val: mediaUrl({base: z.string()}).or(z.number())});
+    type UnionProps = ResolveA2uiProps<z.infer<typeof unionSchema>>;
+    expectType<Equal<UnionProps['val'], string | number | undefined>>();
     const url: Props['imageUrl'] = undefined;
     const title: Props['title'] = 'x';
     // @ts-expect-error A required prop that is not a URL still resolves to a string.
     const required: ResolveA2uiProps<{label: string}>['label'] = undefined;
-    type ImageProps = ResolveA2uiProps<z.infer<typeof v1ImageApi.schema>>;
-    expectType<Equal<ImageProps['url'], string | undefined>>();
-    type V09ImageProps = ResolveA2uiProps<z.infer<typeof v09ImageApi.schema>>;
-    expectType<Equal<V09ImageProps['url'], string | undefined>>();
     const imageUrl: ImageProps['url'] = undefined;
     // Payloads still take plain strings.
     const payload: z.input<typeof ProductCardApi.schema> = {imageUrl: 'https://cdn.example.com/a'};
-    assert.ok([url, title, required, imageUrl, payload]);
+    assert.ok([
+      url,
+      title,
+      required,
+      imageUrl,
+      payload,
+      setImageUrl,
+      setUrl,
+      minStr,
+      listSchema,
+      unionSchema,
+    ]);
   });
 });
 
@@ -973,19 +1027,79 @@ describe('URL security edge cases', () => {
     return {...created, snapshot: bind(created.surface, 'root').snapshot};
   }
 
-  it('checks each item of a bound list for a marked list prop', async () => {
+  it('checks each item of a bound list for a marked list prop and omits blocked items', async () => {
     const {snapshot, warnings} = resolveCustom(
-      z.object({srcs: mediaUrl('', DynamicStringListSchema)}),
+      z.object({srcs: mediaUrl({base: DynamicStringListSchema})}),
       {srcs: {'@path': '/srcs'}},
       allowlist(),
       {srcs: [GOOD, BAD]},
     );
-    assert.deepStrictEqual(snapshot.srcs, [GOOD, undefined]);
+    assert.deepStrictEqual(snapshot.srcs, [GOOD]);
     await flush();
     assert.deepStrictEqual(
       warnings.map(w => [w.code, w['propertyName']]),
       [['URL_BLOCKED', 'srcs[]']],
     );
+  });
+
+  it('enforces URL policies through NodeResolver end-to-end', () => {
+    const catalog = new Catalog(CUSTOM_ID, '1.0', [
+      {
+        name: 'Gallery',
+        schema: z.object({
+          hero: mediaUrl(),
+          slides: mediaUrl({base: DynamicStringListSchema}),
+          boundEmbeds: z.union([z.array(embedUrl()), DataBindingSchema]),
+        }),
+      },
+    ]);
+    const processor = new MessageProcessor<ComponentApi>([catalog], undefined, {
+      urlSecurityPolicy: new AllowlistUrlSecurityPolicy({
+        media: ['cdn.example.com'],
+        embed: ['apps.example.com'],
+      }),
+    });
+    const {surface} = createSurface(
+      processor,
+      [
+        {
+          id: 'root',
+          component: 'Gallery',
+          hero: {'@path': '/hero'},
+          slides: {'@path': '/slides'},
+          boundEmbeds: {'@path': '/embeds'},
+        },
+      ],
+      {
+        catalogId: CUSTOM_ID,
+        dataModel: {
+          hero: BAD,
+          slides: [GOOD, BAD],
+          embeds: ['https://apps.example.com/ok', BAD],
+        },
+      },
+    );
+    const resolver = new NodeResolver(surface);
+    try {
+      const root = getValue(resolver.rootNode);
+      assert.ok(root);
+      const props = getValue(root.props);
+      const hero = props['hero'];
+      assert.ok(hero instanceof ResolvedBinding);
+      assert.strictEqual(hero.value, undefined);
+      const slides = props['slides'];
+      assert.ok(slides instanceof ResolvedBinding);
+      assert.deepStrictEqual(slides.value, [GOOD]);
+      const embeds = props['boundEmbeds'];
+      assert.ok(embeds instanceof ResolvedBinding);
+      assert.deepStrictEqual(embeds.value, ['https://apps.example.com/ok']);
+      surface.dataModel.set('/hero', GOOD);
+      const updatedHero = getValue(root.props)['hero'];
+      assert.ok(updatedHero instanceof ResolvedBinding);
+      assert.strictEqual(updatedHero.value, GOOD);
+    } finally {
+      resolver.dispose();
+    }
   });
 
   it('preserves a bound value that is not a string', () => {
@@ -1000,7 +1114,9 @@ describe('URL security edge cases', () => {
 
   it('uses the strictest context of union branches', () => {
     const permissive = new PermissiveUrlSecurityPolicy();
-    const either = z.object({src: mediaUrl('', z.string()).or(embedUrl('', z.string()))});
+    const either = z.object({
+      src: mediaUrl({base: z.string()}).or(embedUrl({base: z.string()})),
+    });
     // Both are fine as media, but an embed takes neither.
     for (const url of ['data:image/png;base64,AA', '/a.png']) {
       assert.strictEqual(

@@ -1821,6 +1821,8 @@ export class DataContext {
         code: 'URL_BLOCKED',
         message: e.message,
         expression: e.expression ?? name,
+        ...(e.redactedUrl !== undefined ? {redactedUrl: e.redactedUrl} : {}),
+        ...(e.urlContext !== undefined ? {context: e.urlContext} : {}),
       });
       return;
     }

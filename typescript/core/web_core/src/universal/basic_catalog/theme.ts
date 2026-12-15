@@ -69,7 +69,6 @@ export const BasicCatalogThemeSchema = z
           'A URL for an image that identifies the agent or tool associated with the surface.',
         ),
       'media',
-      {inDocument: false},
     ),
     agentDisplayName: z
       .string()

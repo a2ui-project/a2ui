@@ -69,7 +69,8 @@ export class A2uiAudioPlayerElement extends BasicCatalogA2uiLitElement<AudioPlay
     const props = this.controller.props;
     if (!props) return nothing;
 
-    const safeUrl = this.checkedMediaUrl(props.url);
+    const safeUrl = this.checkedMediaUrl(props.url, 'url');
+    if (!safeUrl) return nothing;
     const descId = `${this.domId}-desc`;
     const hasVisibleDescription = hasAttributeValue(props.description);
     const a11yLabel = getAccessibilityLabel(props.accessibility);
@@ -81,7 +82,7 @@ export class A2uiAudioPlayerElement extends BasicCatalogA2uiLitElement<AudioPlay
           ? html`<div id=${descId} class="a2ui-audio-description">${props.description}</div>`
           : nothing}
         <audio
-          src=${safeUrl ?? nothing}
+          src=${safeUrl}
           controls
           class="a2ui-audio"
           aria-label=${a11yLabel}

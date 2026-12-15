@@ -36,6 +36,7 @@ import {activeCallCatalogId, withoutAgentRouting} from '../resolution/data-conte
 import {
   applyUrlSecurityPolicy,
   DEFAULT_URL_SECURITY_POLICY,
+  redactUrl,
 } from '../security/url_security_policy.js';
 import {isAtLeastVersion} from './semver.js';
 import {MAX_REGEX_VALUE_CODE_POINTS, analyzeRegex, countCodePoints} from './regex_subset.js';
@@ -755,10 +756,12 @@ export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
     info,
   );
   if (allowed === undefined) {
+    const redacted = redactUrl(target);
     throw new A2uiUrlBlockedError(
-      'The URL security policy blocked the URL passed to openUrl.',
+      `The URL security policy blocked the URL passed to openUrl (${redacted}).`,
       'openUrl',
       {surfaceId},
+      {redactedUrl: redacted, urlContext: 'navigation'},
     );
   }
 
@@ -773,10 +776,12 @@ export function executeOpenUrl(urlInput: unknown, context?: DataContext): void {
     try {
       url = new URL(allowed, baseHref);
     } catch {
+      const redacted = redactUrl(target);
       throw new A2uiUrlBlockedError(
-        'The URL security policy blocked the URL passed to openUrl.',
+        `The URL security policy blocked the URL passed to openUrl (${redacted}).`,
         'openUrl',
         {surfaceId},
+        {redactedUrl: redacted, urlContext: 'navigation'},
       );
     }
     if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {

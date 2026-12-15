@@ -17,7 +17,6 @@
 import {
   checkUrlBaseline,
   classifyBaselineUrl,
-  URL_CONTEXTS,
   type UrlCheckInfo,
   type UrlContext,
   type UrlPropertyMap,
@@ -100,12 +99,17 @@ interface HostMatcher {
  * ```
  */
 export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
+  readonly allowRelative: readonly UrlContext[];
   readonly allowedMediaDataTypes: readonly string[];
   readonly urlProperties?: UrlPropertyMap;
-  private readonly matchers: Record<UrlContext, HostMatcher>;
-  private readonly allowRelative: ReadonlySet<UrlContext>;
+  private readonly mediaMatcher: HostMatcher;
+  private readonly navigationMatcher: HostMatcher;
+  private readonly embedMatcher: HostMatcher;
+  private readonly allowRelativeSet: ReadonlySet<UrlContext>;
   private readonly allowHttp: ReadonlySet<UrlContext>;
-  private readonly rewrite: Partial<Readonly<Record<UrlContext, UrlRewriteHook>>>;
+  private readonly mediaRewrite?: UrlRewriteHook;
+  private readonly navigationRewrite?: UrlRewriteHook;
+  private readonly embedRewrite?: UrlRewriteHook;
 
   /**
    * Creates an allowlist policy.
@@ -115,35 +119,58 @@ export class AllowlistUrlSecurityPolicy implements UrlSecurityPolicy {
    * @throws {TypeError} If a host entry is not an ASCII host or a `*.` wildcard.
    */
   constructor(options: AllowlistUrlSecurityPolicyOptions = {}) {
+    this.allowRelative = [...(options.allowRelative ?? [])];
     this.allowedMediaDataTypes = [...(options.allowedMediaDataTypes ?? [])];
     this.urlProperties = options.urlProperties;
-    this.allowRelative = new Set(options.allowRelative ?? []);
+    this.allowRelativeSet = new Set(this.allowRelative);
     this.allowHttp = new Set(options.allowHttp ?? []);
-    this.rewrite = {...options.rewrite};
-    const matchers = {} as Record<UrlContext, HostMatcher>;
-    for (const context of URL_CONTEXTS) {
-      matchers[context] = compileHosts(options[context] ?? [], context);
+    this.mediaRewrite = options.rewrite?.media;
+    this.navigationRewrite = options.rewrite?.navigation;
+    this.embedRewrite = options.rewrite?.embed;
+    this.mediaMatcher = compileHosts(options.media ?? [], 'media');
+    this.navigationMatcher = compileHosts(options.navigation ?? [], 'navigation');
+    this.embedMatcher = compileHosts(options.embed ?? [], 'embed');
+  }
+
+  private matcherFor(context: UrlContext): HostMatcher {
+    switch (context) {
+      case 'media':
+        return this.mediaMatcher;
+      case 'navigation':
+        return this.navigationMatcher;
+      case 'embed':
+        return this.embedMatcher;
     }
-    this.matchers = matchers;
+  }
+
+  private rewriteFor(context: UrlContext): UrlRewriteHook | undefined {
+    switch (context) {
+      case 'media':
+        return this.mediaRewrite;
+      case 'navigation':
+        return this.navigationRewrite;
+      case 'embed':
+        return this.embedRewrite;
+    }
   }
 
   /** {@inheritDoc UrlSecurityPolicy.sanitizeUrl} */
   sanitizeUrl(url: string, context: UrlContext, info?: UrlCheckInfo): string | undefined {
-    const kind = classifyBaselineUrl(url, context, this.allowedMediaDataTypes);
+    const kind = classifyBaselineUrl(url, context, this.allowedMediaDataTypes, this.allowRelative);
     if (kind === undefined) return undefined;
-    if (kind === 'relative' && !this.allowRelative.has(context)) return undefined;
+    if (kind === 'relative' && !this.allowRelativeSet.has(context)) return undefined;
     if (kind === 'http') {
       if (/^http:/i.test(url) && !this.allowHttp.has(context)) return undefined;
-      if (!matchesHost(this.matchers[context], url)) return undefined;
+      if (!matchesHost(this.matcherFor(context), url)) return undefined;
     }
-    const rewrite = this.rewrite[context];
+    const rewrite = this.rewriteFor(context);
     if (!rewrite) return url;
     // Check the rewritten URL here too, for hosts that call the policy
     // directly instead of through a surface.
     const rewritten: unknown = rewrite(url, context, info);
     return rewritten === url
       ? url
-      : checkUrlBaseline(rewritten, context, this.allowedMediaDataTypes);
+      : checkUrlBaseline(rewritten, context, this.allowedMediaDataTypes, this.allowRelative);
   }
 }
 

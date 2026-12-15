@@ -210,10 +210,6 @@ export {
   AllowlistUrlSecurityPolicy,
   type AllowlistUrlSecurityPolicyOptions,
   applyUrlSecurityPolicy,
-  BASIC_CATALOG_URL_PROPERTIES,
-  embedUrl,
-  mediaUrl,
-  navigationUrl,
   PermissiveUrlSecurityPolicy,
   redactUrl,
   URL_CONTEXT_KEYWORD,
@@ -221,15 +217,21 @@ export {
   type UrlCheckInfo,
   type UrlContext,
   type UrlContextAnnotation,
-  urlContextOf,
   type UrlPropertyMap,
   type UrlRewriteHook,
-  type UrlSchema,
   type UrlSecurityPolicy,
   type UrlSecurityPolicyOptions,
+} from './security/index.js';
+export {
+  embedUrl,
+  mediaUrl,
+  navigationUrl,
+  nonUrl,
+  type UrlSchema,
+  type UrlSchemaOptions,
   type UrlString,
   type UrlValue,
-} from './security/index.js';
+} from './security/url_schema.js';
 export {
   validateMetadata,
   cloneMetadata,

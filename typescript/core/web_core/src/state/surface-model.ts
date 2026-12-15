@@ -178,6 +178,11 @@ export interface AgentFunctionCallOptions {
  */
 export type AgentFunctionCaller = (call: AgentFunctionCall) => Promise<unknown>;
 
+const blockedUrlReporters = new WeakMap<
+  SurfaceModel<any, any>,
+  (url: string, context: UrlContext, info: UrlCheckInfo) => void
+>();
+
 /**
  * Reports a URL the surface's policy already blocked, once, as a
  * `URL_BLOCKED` warning, without asking the policy again. Package-internal:
@@ -189,12 +194,12 @@ export type AgentFunctionCaller = (call: AgentFunctionCall) => Promise<unknown>;
  * @param info Where the URL came from. The surface ID is filled in.
  */
 export function reportBlockedSurfaceUrl(
-  surface: SurfaceModel<any>,
+  surface: SurfaceModel<any, any>,
   url: string,
   context: UrlContext,
   info: UrlCheckInfo,
 ): void {
-  surface.reportBlockedUrl(url, context, {...info, surfaceId: surface.id});
+  blockedUrlReporters.get(surface)?.(url, context, {...info, surfaceId: surface.id});
 }
 
 /**
@@ -480,6 +485,9 @@ export class SurfaceModel<
     this.availableCatalogs = catalogs;
     this.dataModel = dataModel ?? new DataModel({});
     this.componentsModel = new SurfaceComponentsModel(defaultCatalog);
+    blockedUrlReporters.set(this, (url, context, info) => {
+      this.reportBlockedUrl(url, context, info);
+    });
   }
 
   /**
@@ -873,8 +881,9 @@ export class SurfaceModel<
    * `ComponentContext` or `DataContext`, which fill in `info`.
    *
    * A value that isn't a string, such as a missing optional prop or a number
-   * from the data model, resolves to `undefined` without a warning, as it
-   * does for a marked prop.
+   * from the data model, returns `undefined` without a warning. (For marked
+   * component props, `GenericBinder` leaves non-string values unchanged so
+   * union variants remain intact.)
    *
    * @param url The URL to check.
    * @param context How the URL is used.
@@ -889,8 +898,7 @@ export class SurfaceModel<
     return result;
   }
 
-  /** @internal */
-  reportBlockedUrl(url: string, context: UrlContext, info: UrlCheckInfo): void {
+  private reportBlockedUrl(url: string, context: UrlContext, info: UrlCheckInfo): void {
     if (this.isDisposed) return;
     // Keys keep the URL's length, an FNV-1a hash of the full URL, and at most
     // its first MAX_REPORTED_URL_KEY_LENGTH characters, so the report memory

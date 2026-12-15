@@ -61,6 +61,7 @@ interface ResolutionExpect {
   components?: Record<string, Json>;
   openedUrls?: string[];
   errors?: Array<{code?: string; surfaceId?: string; message?: string}>;
+  warnings?: Array<{code?: string; surfaceId?: string; message?: string}>;
 }
 
 interface EntriesCase {
@@ -120,8 +121,9 @@ const KNOWN_KEYS = {
   ]),
   resolutionStep: new Set(['messages', 'dispatchAction', 'expect']),
   dispatchAction: new Set(['surfaceId', 'componentId', 'userActivation']),
-  expect: new Set(['components', 'openedUrls', 'errors']),
+  expect: new Set(['components', 'openedUrls', 'errors', 'warnings']),
   error: new Set(['code', 'surfaceId', 'message']),
+  warning: new Set(['code', 'surfaceId', 'message']),
 };
 
 function assertKnownKeys(obj: unknown, allowed: Set<string>, where: string): void {
@@ -136,6 +138,7 @@ function buildPolicy(spec: PolicySpec, where: string): UrlSecurityPolicy {
   assertKnownKeys(spec, KNOWN_KEYS.policy, `${where}.policy`);
   if (spec.type === 'permissive') {
     return new PermissiveUrlSecurityPolicy({
+      allowRelative: spec.allowRelative,
       allowedMediaDataTypes: spec.allowedMediaDataTypes,
     });
   }
@@ -272,21 +275,19 @@ export async function runUrlPolicyResolutionCase(
   assertKnownKeys(testCase, KNOWN_KEYS.resolution, name);
   const openedUrls: string[] = [];
   const errors: A2uiErrorPayload[] = [];
+  const warnings: A2uiErrorPayload[] = [];
   const processor = new MessageProcessor(loadCatalogs(testCase, conformanceRoot), undefined, {
     urlSecurityPolicy: buildPolicy(testCase.policy, name),
     reportErrorsOnly: true,
   });
   const hadWindow = 'window' in globalThis;
   const previousWindow = (globalThis as {window?: unknown}).window;
-  (globalThis as {window?: unknown}).window = {
-    open: (url: string) => {
-      openedUrls.push(url);
-      return null;
-    },
-  };
   processor.model.onSurfaceCreated.subscribe(surface => {
     surface.onError.subscribe(error => {
       errors.push(error);
+    });
+    surface.onWarning.subscribe(warning => {
+      warnings.push(warning);
     });
   });
   const binders = new Map<string, GenericBinder<Json>>();
@@ -315,6 +316,23 @@ export async function runUrlPolicyResolutionCase(
     for (const [id, props] of Object.entries(expect.components ?? {})) {
       assertMatches(propsOf(id), props, `${where}.components.${id}`);
     }
+    if (expect.warnings !== undefined) {
+      assert.equal(
+        warnings.length,
+        expect.warnings.length,
+        `${where}.warnings: ${JSON.stringify(warnings.map(w => w.code))}`,
+      );
+      expect.warnings.forEach((expected, i) => {
+        assertKnownKeys(expected, KNOWN_KEYS.warning, `${where}.warnings[${i}]`);
+        if (expected.code !== undefined) assert.equal(warnings[i].code, expected.code);
+        if (expected.surfaceId !== undefined) {
+          assert.equal(warnings[i].surfaceId, expected.surfaceId);
+        }
+        if (expected.message !== undefined) {
+          assert.match(String(warnings[i].message), new RegExp(expected.message));
+        }
+      });
+    }
     if (!afterAction) {
       assert.ok(
         expect.openedUrls === undefined && expect.errors === undefined,
@@ -340,6 +358,12 @@ export async function runUrlPolicyResolutionCase(
   };
 
   try {
+    (globalThis as {window?: unknown}).window = {
+      open: (url: string) => {
+        openedUrls.push(url);
+        return null;
+      },
+    };
     processor.processMessages(testCase.messages as never);
     await flush();
     check(testCase.expect, `${name}.expect`, false);
@@ -353,6 +377,7 @@ export async function runUrlPolicyResolutionCase(
       );
       openedUrls.length = 0;
       errors.length = 0;
+      warnings.length = 0;
       if (step.messages) {
         processor.processMessages(step.messages as never);
         await flush();

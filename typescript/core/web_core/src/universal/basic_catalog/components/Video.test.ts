@@ -173,12 +173,7 @@ describe('Video Component', () => {
       });
 
       const video = el.querySelector('video');
-      assert.notStrictEqual(video, null);
-      assert.strictEqual(
-        video?.getAttribute('src'),
-        null,
-        `Expected src to be omitted for ${badUrl}`,
-      );
+      assert.strictEqual(video, null, `Expected video not to render for ${badUrl}`);
     }
   });
 

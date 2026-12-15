@@ -62,17 +62,6 @@ const HEADER = `/*
 `;
 
 /**
- * URL contexts of the basic catalog component properties, whose published
- * catalog documents carry no `x-a2ui-url-context` annotations yet. Keep in
- * sync with `src/security/basic_catalog_url_properties.ts`.
- */
-export const BASIC_CATALOG_URL_PROPERTIES = {
-  Image: {url: 'media'},
-  Video: {url: 'media', posterUrl: 'media'},
-  AudioPlayer: {url: 'media'},
-};
-
-/**
  * Escapes a string for single-quoted JS literals.
  */
 export function escapeStr(str) {
@@ -452,10 +441,18 @@ export function annotationFor(actual, prediction) {
  *     unannotated code and prediction, when the caller generated them.
  */
 function annotatedNode(schema, ctx, generated = generateNode(schema, ctx)) {
-  if (ctx.commonTypesUri === undefined) return {code: generated.code, prediction: schema};
-  const annotation = annotationFor(schema, generated.prediction);
-  if (!annotation) return {code: generated.code, prediction: schema};
-  return {code: `spec(${generated.code}, ${literal(annotation)})`, prediction: schema};
+  const urlContext =
+    schema && typeof schema === 'object' ? schema['x-a2ui-url-context'] : undefined;
+  let code = generated.code;
+  let prediction = generated.prediction;
+  if (typeof urlContext === 'string') {
+    code = `markUrlContext(${code}, '${escapeStr(urlContext)}')`;
+    prediction = {...prediction, 'x-a2ui-url-context': urlContext};
+  }
+  if (ctx.commonTypesUri === undefined) return {code, prediction: schema};
+  const annotation = annotationFor(schema, prediction);
+  if (!annotation) return {code, prediction: schema};
+  return {code: `spec(${code}, ${literal(annotation)})`, prediction: schema};
 }
 
 /**
@@ -708,8 +705,6 @@ export function generateComponentsFile(version, catalogJson, commonDefs, options
     /catalog\/types\.js$/,
     'security/url_schema.js',
   );
-  const urlProperties = options.urlProperties || {};
-  let usesUrlMarks = false;
   const commonTypesUri = options.reproduceDocument ? commonTypesUriOf(catalogJson) : undefined;
   const ctx = {commonDefs, catalogDefs, referencedCatalogDefs, usedImports, commonTypesUri};
   const reproduce = commonTypesUri !== undefined;
@@ -773,21 +768,7 @@ export function generateComponentsFile(version, catalogJson, commonDefs, options
         catalogDefs,
         referencedCatalogDefs,
       );
-      const urlContext = urlProperties[compName]?.[propName];
-      if (urlContext) {
-        // Mark the URL property on the Zod schema only, so the generated
-        // document still matches the published catalog.
-        usesUrlMarks = true;
-        const optional = zodCode.endsWith('.optional()');
-        const base = optional ? zodCode.slice(0, -'.optional()'.length) : zodCode;
-        const marked =
-          `markUrlContext(\n          ${base},\n          '${urlContext}',\n` +
-          `          // The published catalog document carries no annotation yet.\n` +
-          `          {inDocument: false},\n        )`;
-        bodyCode += `      '${propName}': ${optional ? `${marked}.optional()` : marked},\n`;
-      } else {
-        bodyCode += `      '${propName}': ${zodCode},\n`;
-      }
+      bodyCode += `      '${propName}': ${zodCode},\n`;
       if (ownKeys.has(propName) && required.includes(propName)) ownRequired.push(propName);
     }
 
@@ -848,6 +829,7 @@ export function generateComponentsFile(version, catalogJson, commonDefs, options
     }
   }
 
+  const usesUrlMarks = bodyCode.includes('markUrlContext(') || defsCode.includes('markUrlContext(');
   let out = HEADER;
   out += `import {z} from 'zod';
 
@@ -1030,9 +1012,6 @@ export function generateFunctionsFile(version, catalogJson, commonDefs, options 
  * @param {string} [options.typesImportPath] Relative import path for catalog types.
  * @param {string} [options.specImportPath] Relative import path for spec annotations,
  *     from the functions file.
- * @param {Record<string, Record<string, string>>} [options.urlProperties] URL contexts
- *     of component properties, by component and property name, that the catalog
- *     document doesn't annotate. They are marked on the Zod schemas only.
  */
 export function generateCatalogApi({
   version,
@@ -1043,7 +1022,6 @@ export function generateCatalogApi({
   commonTypesImportPath,
   typesImportPath,
   specImportPath,
-  urlProperties,
 }) {
   const commonJson = JSON.parse(readFileSync(commonTypesPath, 'utf8'));
   const catalogJson = JSON.parse(readFileSync(catalogPath, 'utf8'));
@@ -1054,7 +1032,6 @@ export function generateCatalogApi({
       commonTypesImportPath,
       typesImportPath,
       reproduceDocument: true,
-      urlProperties,
     });
     writeFileSync(componentsOutPath, componentsTs);
   }

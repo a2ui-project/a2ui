@@ -25,14 +25,15 @@ import {
   embedUrl,
   mediaUrl,
   navigationUrl,
+  nonUrl,
   scrapeSchemaBehavior,
   spec,
   URL_CONTEXT_KEYWORD,
   type ComponentApi,
 } from '../index.js';
+import {exclusiveUnion} from '../catalog/exclusive_union.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {DynamicStringSchema as V09DynamicStringSchema} from '../v0_9/schema/common-types.js';
-import {BASIC_CATALOG_URL_PROPERTIES} from './basic_catalog_url_properties.js';
 import {urlContextOf} from './url_schema.js';
 
 const CATALOG_ID = 'https://example.com/product/catalog.json';
@@ -57,7 +58,13 @@ describe('URL schema helpers', () => {
     assert.strictEqual(urlContextOf(mediaUrl()), 'media');
     assert.strictEqual(urlContextOf(navigationUrl().describe('x')), 'navigation');
     assert.strictEqual(urlContextOf(embedUrl().optional()), 'embed');
-    assert.strictEqual(urlContextOf(mediaUrl(undefined, V09DynamicStringSchema)), 'media');
+    assert.strictEqual(urlContextOf(mediaUrl({base: V09DynamicStringSchema})), 'media');
+    assert.strictEqual(urlContextOf(nonUrl('Not a URL')), 'none');
+    assert.strictEqual(urlContextOf(mediaUrl().or(z.null())), 'media');
+    assert.strictEqual(
+      urlContextOf(exclusiveUnion([mediaUrl({base: z.string()}), z.null()])),
+      'media',
+    );
   });
 
   it('keep the DynamicString reference when described with plain prose', () => {
@@ -85,24 +92,34 @@ describe('URL schema helpers', () => {
   });
 
   it('leave the shared base schema unmarked', () => {
-    mediaUrl(undefined, V09DynamicStringSchema);
+    mediaUrl({base: V09DynamicStringSchema});
     assert.strictEqual(urlContextOf(V09DynamicStringSchema), undefined);
   });
 
   it('record the URL context in the behavior tree, including nested props', () => {
     const tree = scrapeSchemaBehavior(ProductCardApi.schema);
     assert.ok(tree.type === 'OBJECT');
-    assert.deepStrictEqual(tree.shape['imageUrl'], {type: 'DYNAMIC', urlContext: 'media'});
+    assert.deepStrictEqual(tree.shape['imageUrl'], {
+      type: 'DYNAMIC',
+      isString: true,
+      urlContext: 'media',
+    });
     assert.deepStrictEqual(tree.shape['productPageUrl'], {
       type: 'DYNAMIC',
+      isString: true,
       urlContext: 'navigation',
     });
-    assert.deepStrictEqual(tree.shape['previewUrl'], {type: 'DYNAMIC', urlContext: 'embed'});
-    assert.deepStrictEqual(tree.shape['title'], {type: 'DYNAMIC'});
+    assert.deepStrictEqual(tree.shape['previewUrl'], {
+      type: 'DYNAMIC',
+      isString: true,
+      urlContext: 'embed',
+    });
+    assert.deepStrictEqual(tree.shape['title'], {type: 'DYNAMIC', isString: true});
     const gallery = tree.shape['gallery'];
     assert.ok(gallery.type === 'ARRAY' && gallery.element.type === 'OBJECT');
     assert.deepStrictEqual(gallery.element.shape['imageUrl'], {
       type: 'DYNAMIC',
+      isString: true,
       urlContext: 'media',
     });
   });
@@ -183,30 +200,94 @@ describe('x-a2ui-url-context in catalog documents', () => {
     assert.strictEqual((tree.shape['urlLabel'] as {urlContext?: string}).urlContext, 'none');
   });
 
-  it('is not written into the basic catalog documents', () => {
+  it('preserves $ref when .describe() is called after .optional()', () => {
+    const api = {
+      name: 'OptBanner',
+      schema: z.object({src: mediaUrl().optional().describe('Optional banner.')}),
+    } satisfies ComponentApi;
+    const doc = new Catalog(CATALOG_ID, '0.9', [api]).toJson();
+    assert.deepStrictEqual(properties(doc, 'OptBanner')['src'], {
+      $ref: 'common_types.json#/$defs/DynamicString',
+      [URL_CONTEXT_KEYWORD]: 'media',
+      description: 'Optional banner.',
+    });
+  });
+
+  it('preserves x-a2ui-url-context on exclusiveUnion and spec fallbackJson composites', () => {
+    const api = {
+      name: 'Composite',
+      schema: spec(
+        z
+          .object({
+            oneOfUrl: mediaUrl({base: exclusiveUnion([z.string(), z.array(z.string())])}),
+            inter: z.object({a: mediaUrl({base: z.string()})}).and(z.object({b: z.string()})),
+          })
+          .strict(),
+        {mixins: []},
+      ),
+    } satisfies ComponentApi;
+    const doc = new Catalog(CATALOG_ID, '1.0', [api]).toJson();
+    const props = properties(doc, 'Composite');
+    assert.strictEqual(props['oneOfUrl'][URL_CONTEXT_KEYWORD], 'media');
+    const serialized = JSON.stringify(props['inter']);
+    assert.ok(serialized.includes(`"${URL_CONTEXT_KEYWORD}":"media"`), serialized);
+  });
+
+  it('is written into the basic catalog documents', () => {
+    const componentProps = (doc: Record<string, any>, name: string): Record<string, any> => {
+      const comp = doc['components'][name];
+      if (comp['properties']) return comp['properties'];
+      const own = (comp['allOf'] as Array<Record<string, any>>).find(
+        branch => branch['properties'],
+      );
+      return own!['properties'];
+    };
     for (const catalog of [v09BasicCatalog, v10BasicCatalog]) {
-      assert.ok(!JSON.stringify(catalog.toJson()).includes(URL_CONTEXT_KEYWORD), catalog.id);
+      const doc = catalog.toJson() as Record<string, any>;
+      assert.strictEqual(
+        componentProps(doc, 'Image')['url'][URL_CONTEXT_KEYWORD],
+        'media',
+        catalog.id,
+      );
+      assert.strictEqual(
+        componentProps(doc, 'Video')['url'][URL_CONTEXT_KEYWORD],
+        'media',
+        catalog.id,
+      );
+      assert.strictEqual(
+        componentProps(doc, 'AudioPlayer')['url'][URL_CONTEXT_KEYWORD],
+        'media',
+        catalog.id,
+      );
     }
   });
 });
 
 describe('basic catalog URL marks', () => {
-  it('match BASIC_CATALOG_URL_PROPERTIES in the generated v0.9 and v1.0 schemas', () => {
-    for (const catalog of [v09BasicCatalog, v10BasicCatalog]) {
+  it('are present on generated v0.9 and v1.0 schemas', () => {
+    const expectedV09 = {
+      Image: {url: 'media'},
+      Video: {url: 'media'},
+      AudioPlayer: {url: 'media'},
+    };
+    const expectedV10 = {
+      Image: {url: 'media'},
+      Video: {url: 'media', posterUrl: 'media'},
+      AudioPlayer: {url: 'media'},
+    };
+    for (const [catalog, expected] of [
+      [v09BasicCatalog, expectedV09],
+      [v10BasicCatalog, expectedV10],
+    ] as const) {
       const marked: Record<string, Record<string, string>> = {};
-      const listed: Record<string, Record<string, string>> = {};
       for (const [type, api] of catalog.components) {
         const shape = (api.schema as z.AnyZodObject).shape as Record<string, z.ZodTypeAny>;
         for (const [property, schema] of Object.entries(shape ?? {})) {
           const context = urlContextOf(schema);
           if (context !== undefined) (marked[type] ??= {})[property] = context;
-          // The list is shared by the protocol versions, so it may name
-          // properties a version lacks, such as the v0.9 Video posterUrl.
-          const listedContext = BASIC_CATALOG_URL_PROPERTIES[catalog.id]?.[type]?.[property];
-          if (listedContext !== undefined) (listed[type] ??= {})[property] = listedContext;
         }
       }
-      assert.deepStrictEqual(marked, listed, catalog.id);
+      assert.deepStrictEqual(marked, expected, catalog.id);
     }
   });
 });

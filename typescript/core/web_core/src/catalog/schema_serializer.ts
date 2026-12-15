@@ -31,7 +31,8 @@ import {
   SpecShaper,
 } from './spec_shape.js';
 import type {CatalogUnions, ComponentApi, FunctionApi} from './types.js';
-import {URL_CONTEXT_KEYWORD} from '../security/url_schema.js';
+import {URL_CONTEXT_KEYWORD} from '../security/url_security_policy.js';
+import {urlContextOfDef} from '../security/url_schema.js';
 
 /** Names of the union definitions a catalog computes from its entries. */
 export const UNION_DEF_NAMES: ReadonlySet<string> = new Set(['anyComponent', 'anyFunction']);
@@ -286,31 +287,66 @@ function rewriteRefMarkers(
 
 /**
  * Writes the URL context of a schema marked with `mediaUrl()` and its kin as
- * `x-a2ui-url-context` beside the schema's other keywords.
+ * `x-a2ui-url-context` beside the schema's other keywords, and preserves an
+ * inner `REF:` pointer when a wrapper (such as `.optional()`) carries a plain
+ * prose `.describe(...)`.
+ *
+ * Package-internal; shared with `spec_shape.ts`.
  */
-const withUrlContextKeyword: PostProcessCallback = (jsonSchema, def) => {
-  const readContext = (d: unknown): unknown => {
-    if (!d || typeof d !== 'object') return undefined;
-    const u = d as {
-      a2uiUrlContext?: unknown;
-      a2uiUrlContextInDocument?: boolean;
-      typeName?: string;
-      innerType?: {_def?: unknown};
-    };
-    if (u.a2uiUrlContextInDocument === false) return undefined;
-    if (u.a2uiUrlContext !== undefined) return u.a2uiUrlContext;
-    const fromSpec = getSpecAnnotation(d)?.keywords?.[URL_CONTEXT_KEYWORD];
-    if (fromSpec !== undefined) return fromSpec;
-    if (u.typeName === 'ZodNullable' && u.innerType?._def) {
-      return readContext(u.innerType._def);
+export const withUrlContextKeyword: PostProcessCallback = (jsonSchema, def) => {
+  if (!jsonSchema) return jsonSchema;
+  let result: Record<string, unknown> = jsonSchema as Record<string, unknown>;
+  const urlContext =
+    urlContextOfDef(def) ??
+    (def ? getSpecAnnotation(def)?.keywords?.[URL_CONTEXT_KEYWORD] : undefined);
+  if (urlContext !== undefined) {
+    result = {...result, [URL_CONTEXT_KEYWORD]: urlContext};
+  }
+  // If a wrapper (e.g. `mediaUrl().optional().describe('...')`) has a plain
+  // description while its inner schema carries a `REF:` marker, restore the
+  // `REF:` prefix so `rewriteRefMarkers` emits a `$ref` instead of inlining.
+  const desc = result.description;
+  if (typeof desc === 'string' && !desc.startsWith('REF:')) {
+    const innerRef = findInnerRef(def);
+    if (innerRef !== undefined) {
+      result = {...result, description: `REF:${innerRef}|${desc}`};
     }
-    return undefined;
-  };
-  const urlContext = readContext(def);
-  return jsonSchema && urlContext !== undefined
-    ? {...jsonSchema, [URL_CONTEXT_KEYWORD]: urlContext}
-    : jsonSchema;
+  }
+  return result as typeof jsonSchema;
 };
+
+function findInnerRef(def: unknown): string | undefined {
+  const visited = new Set<object>();
+  let current: unknown = def;
+  while (current && typeof current === 'object') {
+    if (visited.has(current)) return undefined;
+    visited.add(current);
+    const d = current as {
+      typeName?: string;
+      description?: unknown;
+      innerType?: {_def?: unknown};
+      schema?: {_def?: unknown};
+    };
+    if (typeof d.description === 'string' && d.description.startsWith('REF:')) {
+      return /^REF:([^|]*)/.exec(d.description)?.[1];
+    }
+    switch (d.typeName) {
+      case 'ZodOptional':
+      case 'ZodNullable':
+      case 'ZodDefault':
+      case 'ZodReadonly':
+      case 'ZodCatch':
+        current = d.innerType?._def;
+        break;
+      case 'ZodEffects':
+        current = d.schema?._def;
+        break;
+      default:
+        return undefined;
+    }
+  }
+  return undefined;
+}
 
 /**
  * Converts a Zod schema into an unbundled JSON Schema object.

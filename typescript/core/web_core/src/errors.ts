@@ -162,6 +162,10 @@ export class A2uiExpressionError extends A2uiError {
 export class A2uiUrlBlockedError extends A2uiExpressionError {
   /** Always `'URL_BLOCKED'`. */
   public override readonly code: string = 'URL_BLOCKED';
+  /** Redacted form of the blocked URL, safe for diagnostics. */
+  public readonly redactedUrl?: string;
+  /** URL context in which the URL was blocked (e.g. `'navigation'`). */
+  public readonly urlContext?: string;
 
   /**
    * Initializes a new `A2uiUrlBlockedError` instance.
@@ -169,9 +173,17 @@ export class A2uiUrlBlockedError extends A2uiExpressionError {
    * @param message Error description.
    * @param functionName Name of the function whose URL was blocked.
    * @param context Optional error context metadata.
+   * @param details Optional redacted URL and URL context metadata.
    */
-  constructor(message: string, functionName?: string, context?: A2uiErrorContext) {
+  constructor(
+    message: string,
+    functionName?: string,
+    context?: A2uiErrorContext,
+    details?: {redactedUrl?: string; urlContext?: string},
+  ) {
     super(message, functionName, undefined, context);
+    this.redactedUrl = details?.redactedUrl;
+    this.urlContext = details?.urlContext;
   }
 }
 

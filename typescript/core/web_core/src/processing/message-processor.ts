@@ -23,7 +23,6 @@ import {
   type ActionPayload,
   type SurfaceModelOptions,
 } from '../state/surface-model.js';
-import {BASIC_CATALOG_IDS} from '../security/basic_catalog_url_properties.js';
 import {urlContextOf} from '../security/url_schema.js';
 import {
   applyUrlSecurityPolicy,
@@ -1218,9 +1217,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   }
 
   /**
-   * Passes marked URL properties on a surface theme (and `iconUrl` on basic
-   * catalogs) through the URL security policy. Blocked URLs are removed from
-   * the theme and returned for reporting; rewritten URLs replace the original.
+   * Passes marked URL properties on a surface theme through the URL security
+   * policy. Blocked URLs are removed from the theme and returned for
+   * reporting; rewritten URLs replace the original.
    *
    * @param theme The validated theme.
    * @param catalog The surface's default catalog.
@@ -1239,25 +1238,17 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     }>;
   } {
     if (!catalog || !isRecord(theme)) return {theme, blockedUrls: []};
-    const themeShape =
-      catalog.themeSchema instanceof z.ZodObject
-        ? (catalog.themeSchema.shape as Record<string, z.ZodTypeAny>)
-        : undefined;
-    const keys = new Set<string>(Object.keys(themeShape ?? {}));
-    if (BASIC_CATALOG_IDS.has(catalog.id)) keys.add('iconUrl');
+    const themeShape = extractThemeShape(catalog.themeSchema);
+    if (!themeShape) return {theme, blockedUrls: []};
     let nextTheme: Record<string, unknown> | undefined;
     const blockedUrls: Array<{
       url: string;
       context: 'media' | 'navigation' | 'embed';
       propertyName: string;
     }> = [];
-    for (const key of keys) {
-      const markedContext = themeShape?.[key] ? urlContextOf(themeShape[key]) : undefined;
-      const context =
-        markedContext === 'none'
-          ? undefined
-          : (markedContext ??
-            (key === 'iconUrl' && BASIC_CATALOG_IDS.has(catalog.id) ? 'media' : undefined));
+    for (const [key, propSchema] of Object.entries(themeShape)) {
+      const markedContext = urlContextOf(propSchema);
+      const context = markedContext === 'none' ? undefined : markedContext;
       if (!context) continue;
       const rawUrl = theme[key];
       if (typeof rawUrl !== 'string') continue;
@@ -2021,4 +2012,57 @@ function withStrictDefaults(config: ValidationConfig): ValidationConfig {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Extracts the property shape of a theme schema, unwrapping wrappers
+ * (`optional`, `nullable`, `default`, `effects`, `lazy`, `branded`, `readonly`,
+ * `catch`) and merging `ZodIntersection` branches.
+ */
+function extractThemeShape(
+  schema: z.ZodTypeAny | undefined,
+  visited = new Set<z.ZodTypeAny>(),
+): Record<string, z.ZodTypeAny> | undefined {
+  if (!schema || visited.has(schema)) return undefined;
+  const nextVisited = new Set(visited);
+  nextVisited.add(schema);
+  if (schema instanceof z.ZodObject) {
+    return schema.shape as Record<string, z.ZodTypeAny>;
+  }
+  const def = schema._def as
+    | {
+        typeName?: string;
+        innerType?: z.ZodTypeAny;
+        schema?: z.ZodTypeAny;
+        type?: z.ZodTypeAny;
+        getter?: () => z.ZodTypeAny;
+        left?: z.ZodTypeAny;
+        right?: z.ZodTypeAny;
+        shape?: () => Record<string, z.ZodTypeAny>;
+      }
+    | undefined;
+  switch (def?.typeName) {
+    case 'ZodObject':
+      return def.shape?.();
+    case 'ZodOptional':
+    case 'ZodNullable':
+    case 'ZodDefault':
+    case 'ZodReadonly':
+    case 'ZodCatch':
+      return extractThemeShape(def.innerType, nextVisited);
+    case 'ZodEffects':
+      return extractThemeShape(def.schema, nextVisited);
+    case 'ZodBranded':
+      return extractThemeShape(def.type, nextVisited);
+    case 'ZodLazy':
+      return extractThemeShape(def.getter?.(), nextVisited);
+    case 'ZodIntersection': {
+      const left = extractThemeShape(def.left, nextVisited);
+      const right = extractThemeShape(def.right, nextVisited);
+      if (!left && !right) return undefined;
+      return {...left, ...right};
+    }
+    default:
+      return undefined;
+  }
 }

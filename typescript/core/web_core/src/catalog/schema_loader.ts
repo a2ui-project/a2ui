@@ -20,11 +20,8 @@ import {validateMetadata} from '../common/metadata.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {assertUax31Identifier} from '../common/uax31.js';
 import {A2uiCatalogError} from '../errors.js';
-import {
-  isUrlContextAnnotation,
-  markUrlContext,
-  URL_CONTEXT_KEYWORD,
-} from '../security/url_schema.js';
+import {URL_CONTEXT_KEYWORD} from '../security/url_security_policy.js';
+import {isUrlContextAnnotation, markUrlContext} from '../security/url_schema.js';
 import {CommonSchemas, ComponentCommonSchema} from '../types/common-types.js';
 import {AT_COMPONENT_MIXIN_KEYS, markStandardMixinSchema} from './component_envelope.js';
 import {exclusiveUnion} from './exclusive_union.js';
@@ -477,9 +474,12 @@ function assertUrlMarksSupported(
   rootDoc?: Record<string, unknown>,
   unnamed = false,
   visitedRefs = new Set<string>(),
+  inRootOrAllOfObject = false,
 ): void {
   if (Array.isArray(node)) {
-    for (const item of node) assertUrlMarksSupported(item, where, rootDoc, unnamed, visitedRefs);
+    for (const item of node) {
+      assertUrlMarksSupported(item, where, rootDoc, unnamed, visitedRefs, inRootOrAllOfObject);
+    }
     return;
   }
   if (!node || typeof node !== 'object') return;
@@ -494,8 +494,9 @@ function assertUrlMarksSupported(
     }
     if (unnamed && value !== 'none') {
       throw new A2uiCatalogError(
-        `In ${where}, '${URL_CONTEXT_KEYWORD}' can't be used under unevaluatedProperties ` +
-          'or patternProperties. Declare the URL properties by name.',
+        `In ${where}, '${URL_CONTEXT_KEYWORD}' can't be used under unevaluatedProperties, ` +
+          'patternProperties, prefixItems, or top-level additionalProperties. Declare the URL ' +
+          'properties by name.',
       );
     }
   }
@@ -509,12 +510,17 @@ function assertUrlMarksSupported(
     if (target) {
       const nextVisited = new Set(visitedRefs);
       nextVisited.add(schema.$ref);
-      assertUrlMarksSupported(target, where, rootDoc, unnamed, nextVisited);
+      assertUrlMarksSupported(target, where, rootDoc, unnamed, nextVisited, inRootOrAllOfObject);
     }
   }
+  const hasAllOf = Array.isArray(schema.allOf);
   for (const [keyword, child] of Object.entries(schema)) {
     if (DATA_KEYWORDS.has(keyword)) continue;
-    const childUnnamed = unnamed || UNNAMED_PROPERTY_KEYWORDS.has(keyword);
+    const unsupportedAdditionalProps =
+      keyword === 'additionalProperties' && (inRootOrAllOfObject || hasAllOf);
+    const childUnnamed =
+      unnamed || UNNAMED_PROPERTY_KEYWORDS.has(keyword) || unsupportedAdditionalProps;
+    const childInRootOrAllOf = keyword === 'allOf' ? inRootOrAllOfObject || true : false;
     if (
       (SCHEMA_MAP_KEYWORDS.has(keyword) || keyword === 'patternProperties') &&
       child &&
@@ -522,10 +528,10 @@ function assertUrlMarksSupported(
       !Array.isArray(child)
     ) {
       for (const value of Object.values(child)) {
-        assertUrlMarksSupported(value, where, rootDoc, childUnnamed, visitedRefs);
+        assertUrlMarksSupported(value, where, rootDoc, childUnnamed, visitedRefs, false);
       }
     } else {
-      assertUrlMarksSupported(child, where, rootDoc, childUnnamed, visitedRefs);
+      assertUrlMarksSupported(child, where, rootDoc, childUnnamed, visitedRefs, childInRootOrAllOf);
     }
   }
 }
@@ -1645,7 +1651,7 @@ function parseCatalogComponents(
   assertUrlMarksSupported(catalogSchema['definitions'], 'catalog definitions', catalogSchema);
   for (const [name, rawCompSchema] of Object.entries(componentsMap)) {
     const rawComp = (rawCompSchema as Record<string, unknown>) || {};
-    assertUrlMarksSupported(rawComp, `component '${name}'`, catalogSchema);
+    assertUrlMarksSupported(rawComp, `component '${name}'`, catalogSchema, false, new Set(), true);
     if (atLeastV10) {
       assertUax31Identifier(name, `component identifier: '${name}'`);
       const props = rawComp.properties;
@@ -1712,6 +1718,14 @@ function parseThemeSchema(
       'properties' in rawThemeObj || 'allOf' in rawThemeObj || rawThemeObj.type === 'object'
         ? rawThemeObj
         : {type: 'object', properties: rawThemeObj};
+    assertUrlMarksSupported(
+      normalizedThemeSchema,
+      'catalog theme',
+      catalogSchema,
+      false,
+      new Set(),
+      true,
+    );
     const themeZod = convertComponentJsonSchemaToZod(normalizedThemeSchema, catalogSchema, false);
     // Unlike a component, a theme is open unless its author closes it, as JSON
     // Schema itself defaults.

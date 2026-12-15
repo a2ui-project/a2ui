@@ -15,15 +15,14 @@
  */
 
 /**
- * URL security policy: the contract hosts implement or configure, the
- * built-in policies, and the schema helpers that mark catalog properties as
- * URLs.
+ * Runtime URL security policy contract and built-in policies (Zod-free).
  */
 
 export {
   applyUrlSecurityPolicy,
   PermissiveUrlSecurityPolicy,
   redactUrl,
+  URL_CONTEXT_KEYWORD,
   URL_CONTEXTS,
   type UrlCheckInfo,
   type UrlContext,
@@ -37,14 +36,3 @@ export {
   type AllowlistUrlSecurityPolicyOptions,
   type UrlRewriteHook,
 } from './allowlist_url_security_policy.js';
-export {BASIC_CATALOG_URL_PROPERTIES} from './basic_catalog_url_properties.js';
-export {
-  URL_CONTEXT_KEYWORD,
-  embedUrl,
-  mediaUrl,
-  navigationUrl,
-  urlContextOf,
-  type UrlSchema,
-  type UrlString,
-  type UrlValue,
-} from './url_schema.js';
