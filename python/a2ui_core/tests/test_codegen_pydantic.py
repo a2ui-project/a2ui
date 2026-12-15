@@ -1601,3 +1601,70 @@ def test_committed_basic_catalogs_have_no_ast_drift():
         assert ast.dump(ast.parse(gen_root_init)) == ast.dump(
             ast.parse(com_root_init)
         ), "AST drift in schema/__init__.py"
+
+
+def test_codegen_preserves_x_a2ui_url_context_on_nested_shapes():
+    """Spec-faithful codegen preserves x-a2ui-url-context on items, maps, unions, and allOf."""
+    cg = engine.PydanticCodegen("v1.0")
+    cg.strict = True
+    cg.spec_fidelity = True
+
+    list_type = cg.map_json_type_to_python(
+        "urls",
+        {"type": "array", "items": {"type": "string", "x-a2ui-url-context": "media"}},
+    )
+    assert (
+        list_type
+        == 'list[Annotated[str, SchemaKeywords({"x-a2ui-url-context": "media"})]]'
+    )
+
+    tuple_type = cg.map_json_type_to_python(
+        "pair",
+        {
+            "type": "array",
+            "items": [
+                {"type": "string", "x-a2ui-url-context": "media"},
+                {"type": "string"},
+            ],
+        },
+    )
+    assert (
+        tuple_type
+        == 'tuple[Annotated[str, SchemaKeywords({"x-a2ui-url-context": "media"})], str]'
+    )
+
+    map_type = cg.map_json_type_to_python(
+        "links",
+        {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string",
+                "x-a2ui-url-context": "navigation",
+            },
+        },
+    )
+    assert (
+        map_type
+        == 'dict[str, Annotated[str, SchemaKeywords({"x-a2ui-url-context":'
+        ' "navigation"})]]'
+    )
+
+    allof_type = cg.map_json_type_to_python(
+        "wrapped",
+        {"allOf": [{"type": "string", "x-a2ui-url-context": "embed"}]},
+    )
+    assert (
+        allof_type == 'Annotated[str, SchemaKeywords({"x-a2ui-url-context": "embed"})]'
+    )
+    assert "SchemaKeywords" in cg.used_helpers
+
+
+def test_codegen_rejects_x_a2ui_url_context_in_strict_non_spec_fidelity():
+    """Strict mode without spec_fidelity rejects x-a2ui-url-context instead of dropping it."""
+    cg = engine.PydanticCodegen("v1.0")
+    cg.strict = True
+    cg.spec_fidelity = False
+    with pytest.raises(ValueError, match="Unsupported schema"):
+        cg.map_json_type_to_python(
+            "url", {"type": "string", "x-a2ui-url-context": "media"}
+        )

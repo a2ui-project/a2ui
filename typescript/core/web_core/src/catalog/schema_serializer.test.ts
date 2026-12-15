@@ -33,7 +33,7 @@ import {exclusiveUnion} from './exclusive_union.js';
 import {JsonComponentApi, JsonFunctionApi} from './json_entries.js';
 import {generateValidationSchema} from './schema_generator.js';
 import {DEFAULT_PROTOCOL_VERSION} from './schema_loader.js';
-import {spec, specDef} from './spec_annotations.js';
+import {getSpecAnnotation, spec, specDef} from './spec_annotations.js';
 import {
   Catalog,
   type CatalogInterface,
@@ -2067,5 +2067,81 @@ describe('v1.0 catalog metadata and theme omission', () => {
     const upgraded = v09.copyWith({protocolVersion: '1.0'});
     assert.strictEqual(upgraded.extensionFields, undefined);
     assert.strictEqual(upgraded.defs, undefined);
+  });
+});
+
+describe('x-a2ui-url-context annotation preservation', () => {
+  it('deep-merges keywords in spec(), preserves them across describe(), and indexes _def', () => {
+    const base = spec(z.string(), {keywords: {format: 'uri'}});
+    const layered = spec(base, {keywords: {'x-a2ui-url-context': 'media'}});
+    const described = layered.describe('Media URL');
+
+    assert.deepStrictEqual(getSpecAnnotation(layered)?.keywords, {
+      format: 'uri',
+      'x-a2ui-url-context': 'media',
+    });
+    assert.deepStrictEqual(getSpecAnnotation(described)?.keywords, {
+      format: 'uri',
+      'x-a2ui-url-context': 'media',
+    });
+    assert.deepStrictEqual(getSpecAnnotation(described._def)?.keywords, {
+      format: 'uri',
+      'x-a2ui-url-context': 'media',
+    });
+
+    const defSchema = specDef('MediaDef', base, {keywords: {'x-a2ui-url-context': 'media'}});
+    assert.deepStrictEqual(getSpecAnnotation(defSchema._def)?.keywords, {
+      format: 'uri',
+      'x-a2ui-url-context': 'media',
+    });
+  });
+
+  it('preserves x-a2ui-url-context on local $defs refs and unions loaded via Catalog.fromJson', () => {
+    const doc = {
+      catalogId: 'https://example.com/catalogs/url-ctx-loader-test/v1/catalog.json',
+      protocolVersion: '1.0',
+      $defs: {
+        UrlRef: {
+          type: 'string',
+          'x-a2ui-url-context': 'media',
+        },
+      },
+      components: {
+        Card: {
+          type: 'object',
+          properties: {
+            component: {const: 'Card'},
+            directRef: {
+              $ref: '#/$defs/UrlRef',
+              description: 'Described ref',
+            },
+            overriddenRef: {
+              $ref: '#/$defs/UrlRef',
+              'x-a2ui-url-context': 'embed',
+            },
+            unionUrl: {
+              oneOf: [{type: 'string'}, {type: 'null'}],
+              'x-a2ui-url-context': 'navigation',
+            },
+          },
+          required: ['component'],
+        },
+      },
+    };
+    const loaded = Catalog.fromJson(doc, '1.0');
+    const cardShape = (loaded.components.get('Card')!.schema as z.AnyZodObject).shape;
+
+    assert.strictEqual(
+      getSpecAnnotation(cardShape.directRef)?.keywords?.['x-a2ui-url-context'],
+      'media',
+    );
+    assert.strictEqual(
+      getSpecAnnotation(cardShape.overriddenRef)?.keywords?.['x-a2ui-url-context'],
+      'embed',
+    );
+    assert.strictEqual(
+      getSpecAnnotation(cardShape.unionUrl)?.keywords?.['x-a2ui-url-context'],
+      'navigation',
+    );
   });
 });
