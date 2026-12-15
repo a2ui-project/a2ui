@@ -71,6 +71,7 @@ from a2ui.builder.v1_0 import (
 )
 from a2ui.core.schema.v1_0 import (
     ComponentCommonMetadata,
+    CreateSurface,
     CreateSurfaceMessage,
     UpdateComponentsMessage,
 )
@@ -1144,3 +1145,72 @@ def test_local_typed_function_call_resolves_annotations_under_future_annotations
     assert DeferredFn(value="after").args == {"value": "after"}
     with pytest.raises(ValidationError, match="Invalid argument"):
         DeferredFn(value=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+
+
+def test_v10_generated_builders_omit_unauthored_defaults_and_preserve_schema_metadata():
+    """v1.0 builders omit unauthored defaults (including falsy/aliased ones), emit explicit values, and retain JSON Schema defaults."""
+    assert Text(text="Hi").variant is None
+    assert "variant" not in flatten_component_tree(Text(id="t", text="Hi"))[0]
+    assert (
+        flatten_component_tree(Text(id="t", text="Hi", variant="body"))[0]["variant"]
+        == "body"
+    )
+    assert Text.model_json_schema()["properties"]["variant"]["default"] == "body"
+    # Explicit falsy empty string is preserved on the wire.
+    assert flatten_component_tree(Text(id="empty", text=""))[0]["text"] == ""
+
+    slider = Slider(id="s", max=10, value=5)
+    assert slider.min is None
+    assert "min" not in flatten_component_tree(slider)[0]
+    assert flatten_component_tree(Slider(id="s", max=10, value=5, min=0))[0]["min"] == 0
+    assert Slider.model_json_schema()["properties"]["min"]["default"] == 0
+
+    picker = ChoicePicker(
+        id="p", options=[ChoicePickerOption(label="A", value="a")], value=["a"]
+    )
+    assert picker.filterable is None
+    assert picker.display_style is None
+    picker_flat = flatten_component_tree(picker)[0]
+    assert "filterable" not in picker_flat
+    assert "displayStyle" not in picker_flat
+    explicit_picker_flat = flatten_component_tree(
+        ChoicePicker(
+            id="p",
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=[],
+            filterable=False,
+            display_style="checkbox",
+        )
+    )[0]
+    assert explicit_picker_flat["value"] == []
+    assert explicit_picker_flat["filterable"] is False
+    assert explicit_picker_flat["displayStyle"] == "checkbox"
+    picker_props = ChoicePicker.model_json_schema()["properties"]
+    assert picker_props["filterable"]["default"] is False
+    assert picker_props["displayStyle"]["default"] == "checkbox"
+
+    dt = DateTimeInput(id="dt", value="2026-01-01")
+    assert dt.enable_date is None and dt.enable_time is None
+    dt_flat = flatten_component_tree(
+        DateTimeInput(id="dt", value="2026-01-01", enable_date=False)
+    )[0]
+    assert dt_flat["enableDate"] is False
+    assert "enableTime" not in dt_flat
+    dt_props = DateTimeInput.model_json_schema()["properties"]
+    assert dt_props["enableDate"]["default"] is False
+    assert dt_props["enableTime"]["default"] is False
+
+    # AccessibilityAttributes.live and CreateSurface.send_data_model omit unset values and emit explicit values.
+    a11y_unset = AccessibilityAttributes(label="Title")
+    assert a11y_unset.live is None
+    assert "live" not in a11y_unset.model_dump(by_alias=True, exclude_none=True)
+    a11y_off = AccessibilityAttributes(label="Title", live="off")
+    assert a11y_off.model_dump(by_alias=True, exclude_none=True)["live"] == "off"
+
+    cs_unset = CreateSurface(surface_id="s1")
+    assert cs_unset.send_data_model is None
+    assert "sendDataModel" not in cs_unset.model_dump(by_alias=True, exclude_none=True)
+    cs_false = CreateSurface(surface_id="s1", send_data_model=False)
+    assert cs_false.model_dump(by_alias=True, exclude_none=True)["sendDataModel"] is (
+        False
+    )
