@@ -7,45 +7,53 @@
         {
           "component": "Text",
           "id": "badge_1__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "ACTIVE",
           "variant": "caption"
         },
         {
           "component": "Text",
           "id": "badge_1__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "DB",
           "variant": "body"
         },
         {
           "component": "Row",
           "id": "badge_1__row_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["badge_1__text_1", "badge_1__text_2"]
         },
         {
           "component": "Card",
           "id": "badge_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "badge_1__row_1"
         },
         {
           "component": "Text",
           "id": "badge_2__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "IDLE",
           "variant": "caption"
         },
         {
           "component": "Text",
           "id": "badge_2__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Cache",
           "variant": "body"
         },
         {
           "component": "Row",
           "id": "badge_2__row_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["badge_2__text_1", "badge_2__text_2"]
         },
         {
           "component": "Card",
           "id": "badge_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "badge_2__row_1"
         }
       ]
