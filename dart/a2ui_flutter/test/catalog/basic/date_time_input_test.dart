@@ -13,10 +13,9 @@
 // limitations under the License.
 
 import 'package:a2ui_flutter/a2ui_flutter.dart';
-import 'package:a2ui_flutter/basic_catalog.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
+import 'package:a2ui_flutter/v0_9/basic_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../support/basic_test_catalog.dart';
 import '../../support/surface_harness.dart';
@@ -160,6 +159,27 @@ void main() {
       expect(dialog.lastDate, DateTime(2025, 7, 25));
     });
 
+    testWidgets('limits the picker to a literal min and max', (tester) async {
+      await _pumpInput(
+        tester,
+        {
+          'enableDate': true,
+          'value': {'path': '/due'},
+          'min': '2025-07-10',
+          'max': '2025-07-25T18:00:00',
+        },
+        data: {'due': '2025-07-15'},
+      );
+
+      await _open(tester);
+
+      final DatePickerDialog dialog = tester.widget(
+        find.byType(DatePickerDialog),
+      );
+      expect(dialog.firstDate, DateTime(2025, 7, 10));
+      expect(dialog.lastDate, DateTime(2025, 7, 25));
+    });
+
     testWidgets('opens on the nearest allowed date', (tester) async {
       final SurfaceHarness harness = await _pumpInput(
         tester,
@@ -292,6 +312,19 @@ void main() {
       expect(find.text('soon'), findsOneWidget);
     });
 
+    testWidgets('shows a number as written, not as a time', (tester) async {
+      await _pumpInput(
+        tester,
+        {
+          'enableDate': true,
+          'value': {'path': '/due'},
+        },
+        data: {'due': 42},
+      );
+
+      expect(find.text('42'), findsOneWidget);
+    });
+
     testWidgets('opens on today when the value is empty', (tester) async {
       await _pumpInput(
         tester,
@@ -370,6 +403,22 @@ void main() {
       await _open(tester);
       await _confirm(tester);
       expect(harness.data('/at'), '12:15:00');
+    });
+
+    testWidgets('ignores a min that is not a time', (tester) async {
+      final SurfaceHarness harness = await _pumpInput(
+        tester,
+        {
+          'enableTime': true,
+          'value': {'path': '/at'},
+          'min': {'path': '/min'},
+        },
+        data: {'at': '08:00', 'min': '42'},
+      );
+
+      await _open(tester);
+      await _confirm(tester);
+      expect(harness.data('/at'), '08:00:00');
     });
   });
 

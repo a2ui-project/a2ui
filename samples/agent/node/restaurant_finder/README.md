@@ -4,7 +4,7 @@ This is a restaurant-finder agent that serves the A2A protocol over HTTP on port
 
 The agent answers each request in the A2UI version the renderer asks for:
 
-- A request whose metadata carries `a2uiRendererCapabilities` with a `"v1.0"` entry gets v1.0 messages.
+- A request whose metadata carries `a2uiRendererCapabilities` with a `"1.0"` entry gets v1.0 messages.
 - A request whose metadata carries `a2uiClientCapabilities` with a `"v0.9"` entry gets v0.9 messages.
 - A request with no capabilities gets v0.9, which every sample client in this repository renders.
 
@@ -34,10 +34,13 @@ The stub writes the notice and example as the model would in the configured form
 
 ### With a real model
 
-Provide a `GEMINI_API_KEY`:
+Provide a `GEMINI_API_KEY` (via `.env` or environment variable):
 
 ```bash
 cp .env.example .env    # add your GEMINI_API_KEY
+yarn workspace @a2ui/agent-restaurant-node run start
+
+# Or pass GEMINI_API_KEY inline:
 GEMINI_API_KEY=... yarn workspace @a2ui/agent-restaurant-node run start
 ```
 
@@ -69,15 +72,15 @@ Endpoints provided by the server:
 
 `src/index.ts` builds the Express app: CORS, the static images, and the A2A agent card and JSON-RPC routes from `@a2a-js/sdk`. `createApp()` builds everything without listening, which is what the tests use, and `main()` listens. Configuration is read in `src/config.ts`.
 
-`@a2ui/agent` bundles no catalog, so `createApp()` first loads the basic catalog of each served version from this repository (`src/catalogs.ts`): `specification/v0_9/catalogs/basic/catalog.json` for v0.9 and `catalogs/basic/v1/catalog.json` for v1.0.
+`@a2ui/agent` bundles no catalog, so `createApp()` first loads the basic catalog of each served version from this repository (`src/catalogs.ts`): `catalogs/basic/v0_9/catalog.json` for v0.9 and `catalogs/basic/v1/catalog.json` for v1.0.
 
 `RestaurantExecutor` in `src/agent.ts` is the entry point: the A2A SDK calls its `execute` method for each message, and its `run` method answers the turn in these steps:
 
 1. Pick the A2UI version and catalogs from the renderer capabilities in the message metadata (`src/pick-a2ui.ts`). The versions the agent serves are listed in `src/versions.ts`, and nothing else in the sample depends on a version string.
 2. Read the message's text, UI action and streaming preference (`src/a2a.ts`), and turn the action or the text into a query for the model (`src/user-query.ts`).
-3. Stream the model's text for the turn from the backend (`src/model.ts`): `GeminiBackend` keeps one chat per conversation and answers `get_restaurants` tool calls (`src/tools.ts`); `StubBackend` returns the canned response. In Direct JSON, the text goes through the `@a2ui/agent` stream processor as it arrives.
+3. Stream the model's text for the turn from the backend (`src/model.ts`): `GeminiBackend` keeps one chat per conversation and answers `get_restaurants` tool calls (`src/tools.ts`); `StubBackend` returns the canned response. When the client streams a Direct JSON reply, the text goes through a `ResponseStream` that the `@a2ui/agent` processor opens, which checks each A2UI message before it is published.
 4. Publish the A2UI messages as `working` status updates. The A2A details live in `src/a2a.ts`: reading the inbound message, one `application/a2ui+json` data part per A2UI message, and the task's status events.
-5. Validate the full text with the `@a2ui/agent` processor for the picked version and catalogs. A reply that holds no A2UI fails too. If it fails, ask the model once more with the error, as the Python sample does.
+5. Validate the reply with the `@a2ui/agent` processor for the picked version and catalogs. Each reply shows new UI, so it is checked on its own, against a new renderer state: a streamed reply by its `ResponseStream`, as it arrives and when the stream closes, and any other reply by `parseResponse`. A reply that holds no A2UI fails too. If it fails, ask the model once more with the error, as the Python sample does.
 6. End the turn with a final `input-required` status, or `completed` after a booking is submitted.
 
 The system prompt (`src/prompt.ts`) is the agent's role and UI rules followed by the `@a2ui/agent` prompt snippet, which holds the format's rules, the catalog schemas and the examples (`examples/<version>/`, loaded by `src/examples.ts`). It is the same for both backends.
@@ -88,7 +91,7 @@ The system prompt (`src/prompt.ts`) is the agent's role and UI rules followed by
 
 Start the agent, in either format, and then start one of the sample clients. Build the shared packages first with `yarn install && yarn build:all` from the repository root, as each client's README describes.
 
-- Lit shell (`samples/client/lit/shell`): run `yarn dev`. The browser calls the agent directly, which is why the agent allows CORS from any `http://localhost:<port>` origin.
+- Lit shell (`samples/client/lit/shell`): run `yarn dev` (or from `samples/client/lit`, run `yarn demo:restaurant:node` or `yarn demo:restaurant:stub` to start both the shell and this agent together). The browser calls the agent directly, which is why the agent allows CORS from any `http://localhost:<port>` origin.
 - React shell (`samples/client/react/shell`): run `yarn dev`, then open port 5003.
 - Angular (`samples/client/angular`): run `yarn start restaurant`, then open port 4200.
 
@@ -117,7 +120,7 @@ curl -N -X POST http://localhost:10002/a2a/json-rpc \
         "parts": [{"kind": "text", "text": "top 5 chinese restaurants in New York"}],
         "metadata": {
           "a2uiRendererCapabilities": {
-            "v1.0": {
+            "1.0": {
               "supportedCatalogIds": ["https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"]
             }
           }
@@ -155,7 +158,7 @@ curl -N -X POST http://localhost:10002/a2a/json-rpc \
         "parts": [{
           "kind": "data",
           "data": {
-            "version": "v1.0",
+            "version": "1.0",
             "action": {
               "name": "book_restaurant",
               "surfaceId": "restaurants",
@@ -170,7 +173,7 @@ curl -N -X POST http://localhost:10002/a2a/json-rpc \
         }],
         "metadata": {
           "a2uiRendererCapabilities": {
-            "v1.0": {
+            "1.0": {
               "supportedCatalogIds": ["https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"]
             }
           }
@@ -198,7 +201,7 @@ curl -N -X POST http://localhost:10002/a2a/json-rpc \
         "parts": [{
           "kind": "data",
           "data": {
-            "version": "v1.0",
+            "version": "1.0",
             "action": {
               "name": "submit_booking",
               "surfaceId": "booking",
@@ -215,7 +218,7 @@ curl -N -X POST http://localhost:10002/a2a/json-rpc \
         }],
         "metadata": {
           "a2uiRendererCapabilities": {
-            "v1.0": {
+            "1.0": {
               "supportedCatalogIds": ["https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"]
             }
           }

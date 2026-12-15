@@ -14,21 +14,23 @@
 
 """Unit tests for run_ci_evals.py."""
 
+import argparse
 import os
+from pathlib import Path
 import sys
+from typing import Any
+
 import pytest
 
 # Add bin directory to path to import run_ci_evals
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../bin")))
-from run_ci_evals import check_threshold, build_main_command
 from report_evals import (
     extract_accuracy,
     extract_run_labels,
     generate_markdown_summary,
     print_results_summary,
 )
-from typing import Any
-import argparse
+from run_ci_evals import build_main_command, check_threshold
 
 
 def test_extract_accuracy_valid() -> None:
@@ -106,29 +108,14 @@ def test_build_main_command_no_limit() -> None:
     assert "--limit" not in cmd
 
 
-def test_build_main_command_with_sdks() -> None:
-    args = argparse.Namespace(
-        model="google/gemini-3.6-flash",
-        max_samples=10,
-        grading_model="google/gemini-3.6-flash",
-        sdks="python,ts,dart",
-    )
-    seed = "20260507"
-    cmd = build_main_command(args, seed)
-    assert "--sdks" in cmd
-    assert "python,ts,dart" in cmd
-
-
 def test_build_main_command_with_version() -> None:
     args = argparse.Namespace(
         model="google/gemini-3.6-flash",
         max_samples=10,
         grading_model="google/gemini-3.6-flash",
-        sdk="dart",
         version="0.9.1",
     )
     cmd = build_main_command(args, "20260507")
-    assert cmd[cmd.index("--sdk") + 1] == "dart"
     assert cmd[cmd.index("--version") + 1] == "0.9.1"
 
 
@@ -145,54 +132,47 @@ def test_build_main_command_omits_version_by_default() -> None:
 def test_extract_run_labels_prefers_task_metadata() -> None:
     log_data: dict[str, Any] = {
         "eval": {
-            "task_args": {"sdk": "ts", "strategy": "direct"},
-            "metadata": {"sdk": "ts", "version": "1.0", "strategy": "direct"},
+            "task_args": {"strategy": "direct"},
+            "metadata": {"version": "1.0", "strategy": "direct"},
         }
     }
     assert extract_run_labels(log_data) == {
-        "sdk": "ts",
         "version": "1.0",
         "strategy": "direct",
     }
 
 
-def test_extract_run_labels_defaults_to_python_for_old_logs() -> None:
+def test_extract_run_labels_falls_back_to_task_args() -> None:
     log_data: dict[str, Any] = {"eval": {"task_args": {"strategy": "express"}}}
     assert extract_run_labels(log_data) == {
-        "sdk": "python",
         "version": None,
         "strategy": "express",
     }
 
 
-def _log_for(sdk: str, version: str, strategy: str) -> dict[str, Any]:
+def _log_for(version: str, strategy: str) -> dict[str, Any]:
     return {
         "eval": {
             "task": "a2ui_eval",
             "model": "test_model",
-            "metadata": {"sdk": sdk, "version": version, "strategy": strategy},
+            "metadata": {"version": version, "strategy": strategy},
         },
         "samples": [],
     }
 
 
-def test_generate_markdown_summary_shows_sdk_version_and_strategy() -> None:
-    summary = generate_markdown_summary(
-        _log_for("dart", "0.9.1", "express"), 95.0, 90.0
-    )
+def test_generate_markdown_summary_shows_version_and_strategy() -> None:
+    summary = generate_markdown_summary(_log_for("0.9.1", "express"), 95.0, 90.0)
     assert (
-        "### Evaluation Summary: a2ui_eval (sdk=dart, version=0.9.1, strategy=express)"
-        in summary
+        "### Evaluation Summary: a2ui_eval (version=0.9.1, strategy=express)" in summary
     )
-    assert "- **SDK**: `dart`" in summary
     assert "- **Protocol Version**: `0.9.1`" in summary
     assert "- **Strategy**: `express`" in summary
 
 
 def test_generate_markdown_summary_headings_differ_per_run() -> None:
     runs = [
-        (sdk, version, strategy)
-        for sdk in ("python", "ts", "dart")
+        (version, strategy)
         for version in ("0.9.1", "1.0")
         for strategy in ("direct", "express")
     ]
@@ -206,16 +186,21 @@ def test_generate_markdown_summary_headings_differ_per_run() -> None:
 def test_print_results_summary_shows_run_labels(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    print_results_summary(_log_for("ts", "1.0", "direct"))
-    assert "Run: sdk=ts, version=1.0, strategy=direct" in capsys.readouterr().out
+    print_results_summary(_log_for("1.0", "direct"))
+    assert "Run: version=1.0, strategy=direct" in capsys.readouterr().out
 
 
-def test_print_results_summary_valid(capsys: pytest.CaptureFixture[str]) -> None:
+def test_print_results_summary_valid(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     log_data: dict[str, Any] = {
         "samples": [
             {
                 "id": 1,
-                "metadata": {"name": "test_task", "evaluation_duration_seconds": 5.0},
+                "metadata": {
+                    "name": "test_task",
+                    "inference_duration_seconds": 5.0,
+                },
                 "scores": {
                     "a2ui_scorer": {"value": 1.0, "explanation": "Perfect"},
                     "measured_model_graded_qa": {
@@ -229,7 +214,7 @@ def test_print_results_summary_valid(capsys: pytest.CaptureFixture[str]) -> None
                 "id": 2,
                 "metadata": {
                     "name": "test_task_2",
-                    "evaluation_duration_seconds": 10.0,
+                    "inference_duration_seconds": 10.0,
                 },
                 "scores": {
                     "a2ui_scorer": {"value": 1.0, "explanation": "Perfect"},
@@ -245,13 +230,13 @@ def test_print_results_summary_valid(capsys: pytest.CaptureFixture[str]) -> None
     print_results_summary(log_data)
     captured = capsys.readouterr()
     assert (
-        "test_task                 | Algorithmic: PASS | Judging: C  | Inference Time:"
-        " 5.00s"
+        "test_task                 | Algorithmic: PASS | Judging: C    | Inference"
+        " Time: 5.00s"
         in captured.out
     )
     assert (
-        "test_task_2               | Algorithmic: PASS | Judging: C  | Inference Time:"
-        " 10.00s"
+        "test_task_2               | Algorithmic: PASS | Judging: C    | Inference"
+        " Time: 10.00s"
         in captured.out
     )
     assert "Inference Time - Average: 7.50s | Median: 7.50s" in captured.out
@@ -264,7 +249,10 @@ def test_print_results_summary_fail(capsys: pytest.CaptureFixture[str]) -> None:
             "metadata": {"name": "fail_task"},
             "scores": {
                 "a2ui_scorer": {"value": 0.0, "explanation": "Missing component"},
-                "measured_model_graded_qa": {"value": "I", "explanation": "Incorrect"},
+                "measured_model_graded_qa": {
+                    "value": "I",
+                    "explanation": "Incorrect",
+                },
             },
             "events": [],
         }]
@@ -272,7 +260,7 @@ def test_print_results_summary_fail(capsys: pytest.CaptureFixture[str]) -> None:
     print_results_summary(log_data)
     captured = capsys.readouterr()
     assert (
-        "fail_task                 | Algorithmic: FAIL | Judging: I  | Inference"
+        "fail_task                 | Algorithmic: FAIL | Judging: I    | Inference"
         " Time: N/A"
         in captured.out
     )
@@ -287,10 +275,13 @@ def test_generate_markdown_summary_valid() -> None:
         "eval": {"task": "test_task", "model": "test_model"},
         "samples": [{
             "id": 1,
-            "metadata": {"name": "sample_1", "evaluation_duration_seconds": 5.0},
+            "metadata": {"name": "sample_1", "inference_duration_seconds": 5.0},
             "scores": {
                 "a2ui_scorer": {"value": 1.0, "explanation": "Perfect"},
-                "measured_model_graded_qa": {"value": "C", "explanation": "Correct"},
+                "measured_model_graded_qa": {
+                    "value": "C",
+                    "explanation": "Correct",
+                },
             },
         }],
     }
@@ -308,13 +299,16 @@ def test_generate_markdown_summary_fail() -> None:
         "eval": {"task": "test_task", "model": "test_model"},
         "samples": [{
             "id": 2,
-            "metadata": {"name": "sample_2", "evaluation_duration_seconds": 10.0},
+            "metadata": {"name": "sample_2", "inference_duration_seconds": 10.0},
             "scores": {
                 "a2ui_scorer": {
                     "value": 0.0,
                     "explanation": "Missing components\nSecond line error",
                 },
-                "measured_model_graded_qa": {"value": "I", "explanation": "Incomplete"},
+                "measured_model_graded_qa": {
+                    "value": "I",
+                    "explanation": "Incomplete",
+                },
             },
         }],
     }
@@ -329,3 +323,167 @@ def test_generate_markdown_summary_fail() -> None:
     assert "  > Second line error" in summary
     assert "- **Judging Failure Reason (Grade I)**:" in summary
     assert "  > Incomplete" in summary
+
+
+def test_build_main_command_forwards_tier_and_judge_flags() -> None:
+    args = argparse.Namespace(
+        model="google/gemini-3.6-flash",
+        max_samples=0,
+        grading_model="google/gemini-3.6-flash",
+        tier="smoke",
+        no_judge=True,
+        max_validation_retries=2,
+    )
+    cmd = build_main_command(args, "20260507")
+    assert cmd[cmd.index("--tier") + 1] == "smoke"
+    assert "--no-judge" in cmd
+    assert cmd[cmd.index("--max-validation-retries") + 1] == "2"
+    assert "--tags" not in cmd
+
+
+def test_build_main_command_forwards_tags() -> None:
+    args = argparse.Namespace(
+        model="google/gemini-3.6-flash",
+        max_samples=0,
+        grading_model="google/gemini-3.6-flash",
+        tags="smoke,stateful",
+        max_validation_retries=0,
+        no_judge=False,
+    )
+    cmd = build_main_command(args, "20260507")
+    assert cmd[cmd.index("--tags") + 1] == "smoke,stateful"
+    assert "--max-validation-retries" not in cmd
+    assert "--no-judge" not in cmd
+
+
+def test_build_main_command_omits_new_flags_by_default() -> None:
+    args = argparse.Namespace(
+        model="google/gemini-3.6-flash",
+        max_samples=0,
+        grading_model="google/gemini-3.6-flash",
+    )
+    cmd = build_main_command(args, "20260507")
+    for flag in (
+        "--tier",
+        "--tags",
+        "--no-judge",
+        "--max-validation-retries",
+        "--split",
+        "--track",
+        "--epochs",
+    ):
+        assert flag not in cmd
+
+
+def test_build_main_command_forwards_split_track_and_epochs() -> None:
+    args = argparse.Namespace(
+        model="google/gemini-3.6-flash",
+        max_samples=0,
+        grading_model="google/gemini-3.6-flash",
+        split="dev",
+        track="cuj",
+        epochs=3,
+    )
+    cmd = build_main_command(args, "20260507")
+    assert cmd[cmd.index("--split") + 1] == "dev"
+    assert cmd[cmd.index("--track") + 1] == "cuj"
+    assert cmd[cmd.index("--epochs") + 1] == "3"
+
+
+def test_generate_markdown_summary_fails_on_stage1_threshold(tmp_path: Any) -> None:
+    log_data: dict[str, Any] = {
+        "eval": {"task": "test_task", "model": "test_model"},
+        "samples": [{
+            "id": 1,
+            "metadata": {"name": "s1"},
+            "scores": {
+                "stage1_schema_scorer": {"value": 1.0},
+                "stage2_assertions_scorer": {"value": 1.0},
+                "stage3_rubric_judge": {"value": 1.0},
+            },
+        }],
+    }
+    summary = generate_markdown_summary(
+        log_data,
+        90.0,
+        85.0,
+        stage1_percentage=90.0,
+        stage1_threshold=95.0,
+    )
+    assert "- **Status**: FAIL" in summary
+    assert "- **Stage 1 Pass Percentage**: `90.00%` (Threshold: `95.00%`)" in summary
+
+    from unittest.mock import MagicMock, patch
+
+    import run_ci_evals
+
+    samples_payload = [
+        {
+            "id": f"s{i}",
+            "metadata": {"name": f"s{i}"},
+            "scores": {
+                "stage1_schema_scorer": {
+                    "value": 1.0 if i < 9 else 0.0,
+                    "explanation": "ok" if i < 9 else "SECRET_STAGE1_DETAIL",
+                    "metadata": {} if i < 9 else {"stage1_failure_category": "schema"},
+                },
+                "stage2_assertions_scorer": {
+                    "value": 1.0 if i < 9 else 0.0,
+                    "explanation": (
+                        "ok" if i < 9 else "Missing required data values: SECRET_VAL"
+                    ),
+                },
+                "stage3_rubric_judge": {
+                    "value": 1.0 if i < 9 else 0.0,
+                    "explanation": (
+                        "ok"
+                        if i < 9
+                        else "Skipped LLM judge because Stage 1/2 validation failed."
+                    ),
+                },
+            },
+        }
+        for i in range(10)
+    ]
+    fake_log_data = {"eval": {"task": "ci", "model": "m"}, "samples": samples_payload}
+
+    summary_file = tmp_path / "eval_summary.md"
+    fake_bin = tmp_path / "bin" / "run_ci_evals.py"
+    fake_bin.parent.mkdir(parents=True, exist_ok=True)
+    fake_bin.touch()
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> MagicMock:
+        log_dir = Path(cmd[cmd.index("--log-dir") + 1])
+        log_dir.mkdir(parents=True, exist_ok=True)
+        (log_dir / "run.eval").write_bytes(b"stub")
+        return MagicMock(returncode=0)
+
+    prev_cwd = os.getcwd()
+    try:
+        with (
+            patch.object(run_ci_evals, "__file__", str(fake_bin)),
+            patch.object(run_ci_evals, "load_log_data", return_value=fake_log_data),
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "run_ci_evals.py",
+                    "--threshold",
+                    "85",
+                    "--stage1-threshold",
+                    "95",
+                ],
+            ),
+            patch.object(run_ci_evals.subprocess, "run", side_effect=fake_run),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            run_ci_evals.main()
+    finally:
+        os.chdir(prev_cwd)
+    assert exc_info.value.code == 1
+    written = summary_file.read_text(encoding="utf-8")
+    assert "- **Status**: FAIL" in written
+    assert "- **Stage 1 Pass Percentage**: `90.00%` (Threshold: `95.00%`)" in written
+    assert "- `s9`: stage=1, bucket=schema" in written
+    assert "SECRET_STAGE1_DETAIL" not in written
+    assert "SECRET_VAL" not in written

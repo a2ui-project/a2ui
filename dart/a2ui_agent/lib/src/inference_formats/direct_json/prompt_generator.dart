@@ -19,24 +19,34 @@ import 'package:a2ui_core/a2ui_core.dart';
 
 import '../../prompt/generator.dart';
 import '../../utils/catalogs.dart';
-import 'server_to_client.g.dart';
 
 const String _defaultWorkflowRules = '''
 
 The generated response MUST follow these rules:
 - The response can contain one or more A2UI JSON blocks.
-- Each A2UI JSON block MUST be wrapped in `<a2ui-json>` and `</a2ui-json>` tags.
+- Each A2UI JSON block MUST be wrapped in literal `<a2ui-json>` and `</a2ui-json>` tags (always include both the opening and closing tags; do NOT wrap the tags in backticks or replace the opening tag with a markdown code fence such as ```json).
 - Between or around these blocks, you can provide conversational text.
-- The JSON part MUST be a single, raw JSON object (usually a list of A2UI messages) and MUST validate against the provided A2UI JSON SCHEMA.
+- The JSON part MUST be a JSON array of A2UI messages, each following the provided A2UI JSON SCHEMA.
 - Top-Down Component Ordering: Within the `components` list of a message:
     - The 'root' component MUST be the FIRST element.
     - Parent components MUST appear before their child components.
     This specific ordering allows the streaming parser to yield and render the UI incrementally as it arrives.
 ''';
 
+/// Workflow rule added for protocol v1.0 and later, whose validators require
+/// component IDs to be UAX #31 identifiers. Matches the other SDKs.
+const String _v1ComponentIdRule =
+    '- Component IDs MUST be identifiers made of letters, digits and '
+    'underscores, not starting with a digit (UAX #31): `price_label` or '
+    '`priceLabel` are valid, `price-label` and `1st_item` are NOT.';
+
 const String _schemaBlockStart = '---BEGIN A2UI JSON SCHEMA---';
 const String _schemaBlockEnd = '---END A2UI JSON SCHEMA---';
 const String _defsRefPrefix = r'#/$defs/';
+
+/// Wraps [sections] between the schema block start and end lines.
+String _schemaBlock(List<String> sections) =>
+    [_schemaBlockStart, ...sections, _schemaBlockEnd].join('\n\n');
 
 /// Renders the system prompt snippet teaching a model to write A2UI messages
 /// as JSON inside `<a2ui-json>` tags.
@@ -48,6 +58,7 @@ class DirectJsonPromptGenerator extends PromptGenerator {
   });
 
   /// The catalogs whose components and functions the snippet describes.
+  @override
   final List<CatalogApi> catalogs;
 
   /// Example turns the snippet shows the model, in order. Each is the list of
@@ -58,86 +69,66 @@ class DirectJsonPromptGenerator extends PromptGenerator {
   /// for all of them.
   final List<String>? allowedMessages;
 
-  /// Renders the output rules and the JSON schemas of the messages, the
-  /// common types, and the catalogs [catalogs] declare, pruned to
-  /// [allowedMessages], followed by [examples] as JSON payloads.
+  /// The output rules and the JSON schemas of the messages and the common
+  /// types, pruned to [allowedMessages] and to what the catalogs use.
   ///
   /// Throws [A2uiCatalogError] if [catalogs] is empty or mixes protocol
   /// versions, and [ArgumentError] if [allowedMessages] names an unknown
   /// message type.
   @override
-  String generate() {
-    if (this.catalogs.isEmpty) {
+  String generateBaseRules() {
+    if (catalogs.isEmpty) {
       throw A2uiCatalogError(
         'A direct JSON prompt needs at least one catalog.',
       );
     }
-    // Linked copies resolve cross-catalog references; [catalogs] stay as
-    // they are.
-    final List<CatalogApi> catalogs = linkCatalogs(this.catalogs);
     final A2uiProtocolVersion version = catalogsProtocolVersion(catalogs);
-    Map<String, Object?> a2rSchema = _loadAgentToRendererSchema(version);
+    Map<String, Object?> a2rSchema = AgentToRendererMessage.schemaFor(version);
     if (allowedMessages != null) {
       a2rSchema = _pruneMessagesSchema(a2rSchema, allowedMessages!);
     }
-
-    final List<Map<String, Object?>> catalogDocs = [
-      for (final CatalogApi c in catalogs) c.toJson(),
-    ];
-    final peerResolvedDocs = <Map<String, Object?>>[];
-    for (var i = 0; i < catalogs.length; i++) {
-      final CatalogApi c = catalogs[i];
-      if (c.peerCatalogs.isNotEmpty) {
-        final List<Map<String, Object?>> peerDocs = [
-          for (final Catalog<ComponentApi, FunctionApi> p in c.peerCatalogs)
-            p.toJson(),
-        ];
-        final Object? resolved = inlineLocalRefs(
-          catalogDocs[i],
-          catalogDocs[i],
-          null,
-          peerDocs,
-        );
-        if (resolved is Map<String, Object?>) {
-          peerResolvedDocs.add(resolved);
-        }
-      }
-    }
     final Map<String, Object?> commonTypesSchema = _pruneCommonTypesSchema(
       PayloadValidator.commonTypesFor(version),
-      [...catalogDocs, ...peerResolvedDocs, a2rSchema],
+      [for (final CatalogApi c in catalogs) c.toJson(), a2rSchema],
     );
 
-    final schemaSections = <String>[
-      _schemaBlockStart,
+    // The protocol schemas sit in one schema block after the rules, and each
+    // catalog schema in a block of its own, as the other SDKs render it.
+    final protocolSections = <String>[
       '### Agent to Renderer Schema:\n${jsonEncode(a2rSchema)}',
     ];
     final Object? commonDefs = commonTypesSchema[r'$defs'];
     if (commonDefs is Map && commonDefs.isNotEmpty) {
-      schemaSections.add(
+      protocolSections.add(
         '### Common Types Schema:\n${jsonEncode(commonTypesSchema)}',
       );
     }
-    for (final catalogDoc in catalogDocs) {
-      schemaSections.add('### Catalog Schema:\n${jsonEncode(catalogDoc)}');
-    }
-    schemaSections.add(_schemaBlockEnd);
+    final String rules = version.isAtLeast(A2uiProtocolVersion.v1_0)
+        ? '$_defaultWorkflowRules$_v1ComponentIdRule\n'
+        : _defaultWorkflowRules;
+    return '$rules\n\n${_schemaBlock(protocolSections)}';
+  }
 
-    final parts = <String>[
-      '## Workflow Description:\n$_defaultWorkflowRules',
-      schemaSections.join('\n\n'),
-    ];
-    if (examples.isNotEmpty) {
-      const encoder = JsonEncoder.withIndent('  ');
-      final List<String> blocks = [
-        for (final List<AgentToRendererMessage> turn in examples)
-          '<a2ui-json>\n'
-              '${encoder.convert(turn.map(_exampleMessageJson).toList())}\n'
-              '</a2ui-json>',
-      ];
-      parts.add('### Examples:\n${blocks.join('\n\n')}');
-    }
-    return parts.join('\n\n');
+  /// The schema block of [catalog], or of each of [catalogs].
+  @override
+  String generateCatalogInstructions({CatalogApi? catalog}) => [
+    for (final CatalogApi c in catalog == null ? catalogs : [catalog])
+      _schemaBlock(['### Catalog Schema:\n${jsonEncode(c.toJson())}']),
+  ].join('\n\n');
+
+  /// Each of [examples] as a JSON payload in `<a2ui-json>` tags.
+  ///
+  /// The examples are not kept per catalog, so [catalog] does not change
+  /// them.
+  @override
+  String generateExamples({CatalogApi? catalog}) {
+    const encoder = JsonEncoder.withIndent('  ');
+    return [
+      for (final List<AgentToRendererMessage> turn in examples)
+        '<a2ui-json>\n'
+            '${encoder.convert(turn.map(_exampleMessageJson).toList())}\n'
+            '</a2ui-json>',
+    ].join('\n\n');
   }
 }
 
@@ -157,31 +148,6 @@ Map<String, Object?> _exampleMessageJson(AgentToRendererMessage message) {
     }
   }
   return json;
-}
-
-Map<String, Object?> _loadAgentToRendererSchema(A2uiProtocolVersion version) {
-  switch (version) {
-    case A2uiProtocolVersion.v0_9:
-      return jsonDecode(serverToClientV0_9Json) as Map<String, Object?>;
-    case A2uiProtocolVersion.v0_9_1:
-      final schema = jsonDecode(serverToClientV0_9Json) as Map<String, Object?>;
-      final Object? defs = schema[r'$defs'];
-      if (defs is Map) {
-        for (final Object? defSchema in defs.values) {
-          if (defSchema is Map) {
-            final Object? props = defSchema['properties'];
-            if (props is Map && props.containsKey('version')) {
-              props['version'] = {
-                'enum': ['v0.9', 'v0.9.1'],
-              };
-            }
-          }
-        }
-      }
-      return schema;
-    case A2uiProtocolVersion.v1_0:
-      return jsonDecode(agentToRendererV1_0Json) as Map<String, Object?>;
-  }
 }
 
 Set<String> _collectRefs(Object? node) {
@@ -234,9 +200,8 @@ Map<String, Object?> _pruneMessagesSchema(
   final messageDefNames = <String>{
     if (a2rSchema['oneOf'] case final List<Object?> oneOf)
       for (final Object? item in oneOf)
-        if (item case {
-          r'$ref': final String ref,
-        } when ref.startsWith(_defsRefPrefix))
+        if (item case {r'$ref': final String ref}
+            when ref.startsWith(_defsRefPrefix))
           ref.substring(_defsRefPrefix.length),
   };
   final validMessageTypes = <String>{};

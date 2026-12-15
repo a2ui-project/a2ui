@@ -17,6 +17,7 @@ import re
 from typing import Any, Final
 import regex
 
+from a2ui.core.common.uax31 import is_valid_uax31_identifier
 from a2ui.core.exceptions import A2uiExpressionError
 
 MAX_EXPRESSION_TEMPLATE_LENGTH: Final[int] = 10_000
@@ -34,6 +35,11 @@ _NUMBER_LITERAL: Final[re.Pattern[str]] = re.compile(
 
 # Compiled pattern matching exactly one XID_Continue character
 XID_CONTINUE_PATTERN = regex.compile(r"^\p{XID_Continue}$")
+
+# The characters of an `@`-prefixed system function name (`@index`): ASCII
+# only, like `scanPathOrIdentifier` in TypeScript and Dart.
+_SYSTEM_FUNCTION_START: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_]$")
+_SYSTEM_FUNCTION_CONTINUE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_]$")
 
 
 def _is_id_continue(char: str) -> bool:
@@ -222,12 +228,27 @@ class ExpressionParser:
         if scanner.peek() == "(":
             return self.parse_function_call(token, scanner, depth)
         else:
+            if token.startswith("@"):
+                raise A2uiExpressionError(f"Expected '(' after function name '{token}'")
             if not token:
                 return ""
             return {"path": token}
 
     def scan_path_or_identifier(self, scanner: Scanner) -> str:
         start = scanner.pos
+        # A leading `@` starts a system function name such as `@index`, which
+        # every engine restricts to ASCII `[A-Za-z_][A-Za-z0-9_]*`.
+        if scanner.peek() == "@":
+            if not _SYSTEM_FUNCTION_START.match(scanner.peek(1)):
+                raise A2uiExpressionError(
+                    "Invalid identifier starting with '@' in expression"
+                )
+            scanner.advance()
+            while not scanner.is_at_end() and _SYSTEM_FUNCTION_CONTINUE.match(
+                scanner.peek()
+            ):
+                scanner.advance()
+            return scanner.input[start : scanner.pos]
         while not scanner.is_at_end():
             c = scanner.peek()
             if _is_id_continue(c) or c in ("/", ".", "-"):
@@ -239,18 +260,28 @@ class ExpressionParser:
     def parse_function_call(
         self, func_name: str, scanner: Scanner, depth: int
     ) -> dict[str, Any]:
+        if (
+            func_name
+            and not func_name.startswith("@")
+            and not is_valid_uax31_identifier(func_name)
+        ):
+            raise A2uiExpressionError(f"Invalid function name '{func_name}'")
         scanner.match("(")
         scanner.skip_whitespace()
 
         args = {}
 
         while not scanner.is_at_end() and scanner.peek() != ")":
-            arg_name = self.scan_identifier(scanner)
+            arg_name = self._scan_argument_name(scanner)
             scanner.skip_whitespace()
             if not scanner.match(":"):
                 raise A2uiExpressionError(
                     f"Expected ':' after argument name '{arg_name}' in function"
                     f" '{func_name}'"
+                )
+            if not arg_name:
+                raise A2uiExpressionError(
+                    f"Expected argument name before ':' in function '{func_name}'"
                 )
             scanner.skip_whitespace()
 
@@ -267,6 +298,15 @@ class ExpressionParser:
             )
 
         return {"call": func_name, "args": args, "returnType": "any"}
+
+    def _scan_argument_name(self, scanner: Scanner) -> str:
+        if scanner.is_at_end() or not is_valid_uax31_identifier(scanner.peek()):
+            return ""
+        start = scanner.pos
+        scanner.advance()
+        while not scanner.is_at_end() and _is_id_continue(scanner.peek()):
+            scanner.advance()
+        return scanner.input[start : scanner.pos]
 
     def scan_identifier(self, scanner: Scanner) -> str:
         start = scanner.pos

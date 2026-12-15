@@ -68,7 +68,7 @@ def test_extract_metrics_from_log_valid() -> None:
         "samples": [
             {
                 "id": 1,
-                "metadata": {"evaluation_duration_seconds": 1.5},
+                "metadata": {"inference_duration_seconds": 1.5},
                 "events": [{
                     "event": "model",
                     "usage": {"input_tokens": 100, "output_tokens": 50},
@@ -76,7 +76,7 @@ def test_extract_metrics_from_log_valid() -> None:
             },
             {
                 "id": 2,
-                "metadata": {"evaluation_duration_seconds": 2.5},
+                "metadata": {"inference_duration_seconds": 2.5},
                 "events": [{
                     "event": "model",
                     "usage": {"input_tokens": 200, "output_tokens": 150},
@@ -92,6 +92,40 @@ def test_extract_metrics_from_log_valid() -> None:
     assert metrics["avg_input_tokens"] == 150.0
     assert metrics["avg_output_tokens"] == 100.0
     assert metrics["total_samples"] == 2
+
+
+def test_run_evaluation_rejects_non_dev_split() -> None:
+    from utils.runner import run_evaluation
+
+    with pytest.raises(ValueError, match="split='dev'"):
+        run_evaluation(
+            "express", "google/gemini-3.6-flash", None, False, "/tmp", split="held_out"
+        )
+    with pytest.raises(ValueError, match="split='dev'"):
+        run_evaluation(
+            "express", "google/gemini-3.6-flash", None, False, "/tmp", split="all"
+        )
+
+
+def test_extract_metrics_supports_three_stage_scorers() -> None:
+    log_data: dict[str, Any] = {
+        "results": {
+            "scores": [
+                {
+                    "name": "stage1_schema_scorer",
+                    "metrics": {"accuracy": {"value": 0.9}},
+                },
+                {
+                    "name": "stage3_rubric_judge",
+                    "metrics": {"accuracy": {"value": 0.85}},
+                },
+            ]
+        },
+        "samples": [],
+    }
+    metrics = extract_metrics_from_log(log_data)
+    assert metrics["algo_accuracy"] == 0.9
+    assert metrics["overall_accuracy"] == 0.85
 
 
 def test_extract_metrics_from_log_no_metadata_latency() -> None:
@@ -432,9 +466,10 @@ def test_main_cli_parse_flag() -> None:
 
 
 def test_main_cli_decompile_flag() -> None:
-    payload = json.dumps(
-        {"version": "v1.0", "createSurface": {"surfaceId": "main", "components": []}}
-    )
+    payload = json.dumps({
+        "version": "1.0",
+        "createSurface": {"surfaceId": "main", "components": []},
+    })
     with pytest.raises(SystemExit) as e:
         main(["--format", "atom", "--decompile", payload])
     assert e.value.code == 0
@@ -557,7 +592,10 @@ def test_regenerate_master_index_results_json_fallback(tmp_path: Any) -> None:
             "results": {"scores": []},
             "samples": [{
                 "id": "s1",
-                "metadata": {"name": "sample_1", "inference_duration_seconds": 1.5},
+                "metadata": {
+                    "name": "sample_1",
+                    "inference_duration_seconds": 1.5,
+                },
             }],
         }),
         encoding="utf-8",
@@ -606,7 +644,10 @@ def test_main_cli_archive(mock_archive: MagicMock) -> None:
 @patch("optimize_format.load_log_data")
 @patch("glob.glob")
 def test_main_cli_save_baseline(
-    mock_glob: MagicMock, mock_load: MagicMock, mock_run_eval: MagicMock, tmp_path: Any
+    mock_glob: MagicMock,
+    mock_load: MagicMock,
+    mock_run_eval: MagicMock,
+    tmp_path: Any,
 ) -> None:
     mock_glob.return_value = [str(tmp_path / "test.eval")]
     mock_load.return_value = {

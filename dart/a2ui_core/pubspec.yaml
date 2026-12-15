@@ -17,16 +17,18 @@ description: >-
   Core of the A2UI protocol for Dart: messages, the data model, data binding
   and expressions shared by A2UI renderers and agents.
 repository: https://github.com/a2ui-project/a2ui/tree/main/dart/a2ui_core
-version: 0.3.0
+topics:
+  - a2ui
+  - generative-ui
+  - ai
+  - agents
+  - protocol
+version: 0.10.0
 
 resolution: workspace
 
 environment:
-  # Lower than the bound of a2ui_flutter on purpose. a2ui_core is plain Dart,
-  # used outside Flutter too, such as by agents and servers, and by Flutter
-  # apps on older SDKs, so it allows every SDK its own code compiles with. 3.5
-  # is the lowest version that `resolution: workspace` allows.
-  sdk: ">=3.5.0 <4.0.0"
+  sdk: ">=3.13.0 <4.0.0"
 
 dependencies:
   collection: ^1.18.0

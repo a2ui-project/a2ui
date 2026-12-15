@@ -19,10 +19,6 @@ import 'package:test/test.dart';
 import '../support/renderer_catalog.dart';
 import 'conformance_harness.dart';
 
-/// Cases in `core/message_processor_v1_0.yaml` expected to fail, with the
-/// reason each is currently failing.
-const Map<String, String> _v10ExpectedFailures = {};
-
 /// The `process_messages` cases in `core/reserved_keys.yaml` expected to
 /// fail, with the reason each is currently failing.
 const Map<String, String> _reservedKeysExpectedFailures = {};
@@ -31,23 +27,99 @@ const Map<String, String> _reservedKeysExpectedFailures = {};
 /// reason each is currently failing.
 const Map<String, String> _functionsExpectedFailures = {};
 
+const Map<String, Set<String>> _knownKeys = {
+  'case:process_messages': {
+    ...caseMetadataKeys,
+    'catalog',
+    'catalogPaths',
+    'catalogs',
+    'expect',
+    'expectError',
+    'messages',
+    'payload',
+    'protocolVersion',
+    'steps',
+    'strictMode',
+    'validationConfig',
+  },
+  'case:validate': {
+    ...caseMetadataKeys,
+    'catalog',
+    'catalogPaths',
+    'catalogs',
+    'expect',
+    'expectError',
+    'messages',
+    'payload',
+    'protocolVersion',
+    'steps',
+    'strictMode',
+    'validationConfig',
+  },
+  'case:get_renderer_data_model': {
+    ...caseMetadataKeys,
+    'args',
+    'catalog',
+    'catalogPaths',
+    'catalogs',
+    'expect',
+    'messages',
+    'payload',
+    'protocolVersion',
+    'steps',
+  },
+  'case:get_renderer_capabilities': {
+    ...caseMetadataKeys,
+    'args',
+    'catalog',
+    'catalogPaths',
+    'catalogs',
+    'expect',
+    'protocolVersion',
+  },
+  'case:resolve_path': {...caseMetadataKeys, 'args', 'expect'},
+  'args:get_renderer_data_model': {'version'},
+  'args:get_renderer_capabilities': {'includeInlineCatalogs', 'version'},
+  'args:resolve_path': {'contextPath', 'path'},
+  'step': {
+    'addCatalogPaths',
+    'description',
+    'expect',
+    'expectError',
+    'messages',
+    'payload',
+    'validationConfig',
+  },
+  'expect:surfaces': {'surfaces'},
+  'surface': {
+    'catalogId',
+    'components',
+    'dataModel',
+    'exists',
+    'metadata',
+    'rootId',
+    'sendDataModel',
+    'theme',
+  },
+};
+
 /// Runs the shared message-processor suites against [MessageProcessor] and
 /// [DataContext]: `core/message_processor_v0_9.yaml`,
-/// `core/message_processor_v1_0.yaml`, the `process_messages` cases of
+/// `core/message_processor_v1_0.yaml`, `core/add_catalog.yaml`,
+/// `core/composition_constraints.yaml`, the `process_messages` cases of
 /// `core/reserved_keys.yaml`, and the `validate` cases of
 /// `core/functions.yaml`, `core/expressions.yaml`, `core/index_function.yaml`,
 /// and `core/multi_catalog.yaml`, which render basic-catalog components.
 void main() {
   _registerSuite('core/message_processor_v0_9.yaml');
-  _registerSuite(
-    'core/message_processor_v1_0.yaml',
-    expectedFailures: _v10ExpectedFailures,
-  );
+  _registerSuite('core/message_processor_v1_0.yaml');
+  _registerSuite('core/add_catalog.yaml');
   _registerSuite(
     'core/reserved_keys.yaml',
     onlyAction: 'process_messages',
     expectedFailures: _reservedKeysExpectedFailures,
   );
+  _registerSuite('core/composition_constraints.yaml');
   _registerSuite(
     'core/functions.yaml',
     onlyAction: 'validate',
@@ -70,20 +142,29 @@ void _registerSuite(
 
   group('conformance $suite', () {
     test('suite is not empty', () => expect(cases, isNotEmpty));
-    runConformanceSuite(cases, _runCase, expectedFailures: expectedFailures);
+    runConformanceSuite(
+      cases,
+      _runCase,
+      suite: suite,
+      expectedFailures: expectedFailures,
+    );
   });
 }
 
 String _actionOf(Map<String, Object?> testCase) =>
     (testCase['action'] as String?) ?? 'process_messages';
 
-void _runCase(Map<String, Object?> testCase) {
+Future<void> _runCase(Map<String, Object?> testCase) async {
   final String action = _actionOf(testCase);
+  final Set<String>? allowed = _knownKeys['case:$action'];
+  if (allowed != null) {
+    assertKnownKeys(testCase, allowed, 'case:$action');
+  }
   switch (action) {
     case 'process_messages' || 'validate':
-      _runProcessMessagesCase(testCase);
+      await _runProcessMessagesCase(testCase);
     case 'get_renderer_data_model':
-      _runGetRendererDataModelCase(testCase);
+      await _runGetRendererDataModelCase(testCase);
     case 'get_renderer_capabilities':
       _runGetRendererCapabilitiesCase(testCase);
     case 'resolve_path':
@@ -93,37 +174,96 @@ void _runCase(Map<String, Object?> testCase) {
   }
 }
 
-void _runProcessMessagesCase(Map<String, Object?> testCase) {
+/// The flags a case's `validationConfig` may set (`validationConfig` in
+/// `conformance_schema.json`).
+const Set<String> _caseValidationFlags = {
+  'allowOrphanComponents',
+  'allowDanglingReferences',
+  'allowMissingRoot',
+  'allowUnknownElements',
+};
+
+/// The processor's validation config for [testCase].
+///
+/// A case's `validationConfig` sets its checks, so they don't depend on this
+/// harness: a flag it leaves out is false. Without one, a `validate` case or a
+/// case with `strictMode` is checked strictly, and any other case with the
+/// relaxed config.
+ValidationConfig _validationConfigFor(
+  Map<String, Object?> testCase, {
+  required bool isValidate,
+}) {
+  final Object? raw = testCase['validationConfig'];
+  if (raw == null) {
+    return isValidate || testCase['strictMode'] == true
+        ? ValidationConfig.strict
+        : ValidationConfig.relaxed;
+  }
+  final Map<String, Object?> flags = (raw as Map).cast<String, Object?>();
+  final Iterable<String> unknown = flags.keys.where(
+    (name) => !_caseValidationFlags.contains(name),
+  );
+  if (unknown.isNotEmpty) {
+    throw UnsupportedError('Unknown validationConfig flags: $unknown');
+  }
+  bool flag(String name) => flags[name] as bool? ?? false;
+  return ValidationConfig(
+    allowOrphanComponents: flag('allowOrphanComponents'),
+    allowDanglingReferences: flag('allowDanglingReferences'),
+    allowMissingRoot: flag('allowMissingRoot'),
+    allowUnknownElements: flag('allowUnknownElements'),
+  );
+}
+
+Future<void> _runProcessMessagesCase(Map<String, Object?> testCase) async {
   final name = testCase['name']! as String;
   final isValidate = _actionOf(testCase) == 'validate';
-  final bool strictMode = isValidate || testCase['strictMode'] == true;
+  final emittedErrors = <ErrorMessage>[];
   final processor = MessageProcessor<ComponentApi>(
     catalogs: _catalogsFor(testCase),
-    validationConfig:
-        strictMode ? ValidationConfig.strict : ValidationConfig.relaxed,
+    validationConfig: _validationConfigFor(testCase, isValidate: isValidate),
+    outboundListener: (msg) {
+      if (msg is ErrorMessage) {
+        emittedErrors.add(msg);
+      }
+    },
   );
 
   if (testCase['steps'] case final List<Object?> steps) {
-    _runSteps(
+    await _runSteps(
       processor,
       testCase,
       steps.cast<Map<String, Object?>>(),
       resolveNodes: isValidate,
+      emittedErrors: emittedErrors,
     );
     return;
   }
 
   final Object? expectError = testCase['expectError'];
   if (expectError != null) {
-    expect(
+    final Object? firstRaw = switch (testCase['messages'] ??
+        testCase['payload']) {
+      final List<Object?> list when list.isNotEmpty => list.first,
+      final Object other => other,
+      _ => null,
+    };
+    await expectLater(
       () => _process(processor, testCase, resolveNodes: isValidate),
-      throwsA(_matchesError(expectError as Map<String, Object?>)),
+      throwsA(
+        _matchesError(
+          expectError as Map<String, Object?>,
+          rawMessage: firstRaw,
+          defaultVersion: _versionOf(testCase),
+          emittedErrors: emittedErrors,
+        ),
+      ),
       reason: name,
     );
     return;
   }
 
-  _process(processor, testCase, resolveNodes: isValidate);
+  await _process(processor, testCase, resolveNodes: isValidate);
 
   final Map<String, Object?> expected =
       (testCase['expect'] as Map<String, Object?>?) ?? const {};
@@ -133,31 +273,68 @@ void _runProcessMessagesCase(Map<String, Object?> testCase) {
 /// Processes each step's payload in turn, as the validator harness does.
 ///
 /// A step's own `expectError` applies to that step, and the case's applies to
-/// the last one. The case's `expect` is checked once every step has run.
-void _runSteps(
+/// the last one. A step's `validationConfig` replaces the processor's for
+/// that step. The case's `expect` is checked once every step has run.
+Future<void> _runSteps(
   MessageProcessor<ComponentApi> processor,
   Map<String, Object?> testCase,
   List<Map<String, Object?>> steps, {
   bool resolveNodes = false,
-}) {
+  List<ErrorMessage> emittedErrors = const [],
+}) async {
   final name = testCase['name']! as String;
   for (var index = 0; index < steps.length; index++) {
     final Map<String, Object?> step = steps[index];
+    assertKnownKeys(step, _knownKeys['step']!, 'step');
     final Object? payload = step['messages'] ?? step['payload'];
-    final Object? expectError = step['expectError'] ??
-        (index == steps.length - 1 ? testCase['expectError'] : null);
-    if (expectError != null) {
-      expect(
-        () => _processPayload(
+    final List<Catalog<ComponentApi, FunctionImplementation>> added =
+        _stepCatalogs(testCase, step);
+    final ValidationConfig? validationConfig =
+        switch (step['validationConfig']) {
+          final Map<String, Object?> rules => _validationConfig(rules),
+          _ => null,
+        };
+    Future<void> runStep() async {
+      for (final catalog in added) {
+        processor.addCatalog(catalog);
+      }
+      if (payload != null) {
+        await _processPayload(
           processor,
           payload,
           resolveNodes: resolveNodes,
+          validationConfig: validationConfig,
+        );
+      }
+    }
+
+    final Object? expectError =
+        step['expectError'] ??
+        (index == steps.length - 1 ? testCase['expectError'] : null);
+    emittedErrors.clear();
+    if (expectError != null) {
+      final Object? firstRaw = switch (payload) {
+        final List<Object?> list when list.isNotEmpty => list.first,
+        final Object other => other,
+        _ => null,
+      };
+      await expectLater(
+        runStep,
+        throwsA(
+          _matchesError(
+            expectError as Map<String, Object?>,
+            rawMessage: firstRaw,
+            defaultVersion: _versionOf(testCase),
+            emittedErrors: emittedErrors,
+          ),
         ),
-        throwsA(_matchesError(expectError as Map<String, Object?>)),
         reason: '$name: step $index',
       );
     } else {
-      _processPayload(processor, payload, resolveNodes: resolveNodes);
+      await runStep();
+      if (step['expect'] case final Map<String, Object?> stepExpect) {
+        _checkSurfaces(processor, stepExpect, '$name: step $index');
+      }
     }
   }
   _checkSurfaces(
@@ -167,9 +344,18 @@ void _runSteps(
   );
 }
 
+/// The validation rules a step names, each one it leaves out strict.
+ValidationConfig _validationConfig(Map<String, Object?> rules) =>
+    ValidationConfig(
+      allowOrphanComponents: rules['allowOrphanComponents'] == true,
+      allowDanglingReferences: rules['allowDanglingReferences'] == true,
+      allowMissingRoot: rules['allowMissingRoot'] == true,
+      allowUnknownElements: rules['allowUnknownElements'] == true,
+    );
+
 /// Runs a data model request, after the case's `messages` or, one batch per
 /// step, its `steps`. `args.version` is the version requested.
-void _runGetRendererDataModelCase(Map<String, Object?> testCase) {
+Future<void> _runGetRendererDataModelCase(Map<String, Object?> testCase) async {
   final name = testCase['name']! as String;
   final processor = MessageProcessor<ComponentApi>(
     catalogs: _catalogsFor(testCase),
@@ -178,14 +364,21 @@ void _runGetRendererDataModelCase(Map<String, Object?> testCase) {
   );
   if (testCase['steps'] case final List<Object?> steps) {
     for (final step in steps) {
-      _process(processor, step! as Map<String, Object?>);
+      final stepMap = step! as Map<String, Object?>;
+      assertKnownKeys(stepMap, _knownKeys['step']!, 'step');
+      await _process(processor, stepMap);
     }
   } else {
-    _process(processor, testCase);
+    await _process(processor, testCase);
   }
 
   final Map<String, Object?> args =
       (testCase['args'] as Map<String, Object?>?) ?? const {};
+  assertKnownKeys(
+    args,
+    _knownKeys['args:get_renderer_data_model']!,
+    'args:get_renderer_data_model',
+  );
   final Object? version = args['version'];
   final Map<String, Object?>? actual = processor.getRendererDataModel(
     version: version is String ? A2uiProtocolVersion.parse(version) : null,
@@ -206,6 +399,11 @@ void _runGetRendererCapabilitiesCase(Map<String, Object?> testCase) {
   );
   final Map<String, Object?> args =
       (testCase['args'] as Map<String, Object?>?) ?? const {};
+  assertKnownKeys(
+    args,
+    _knownKeys['args:get_renderer_capabilities']!,
+    'args:get_renderer_capabilities',
+  );
   final Object? version = args['version'];
   final Map<String, Object?> actual = processor
       .getRendererCapabilities(
@@ -227,9 +425,10 @@ void _runResolvePathCase(Map<String, Object?> testCase) {
   final name = testCase['name']! as String;
   final Map<String, Object?> args =
       (testCase['args'] as Map<String, Object?>?) ?? const {};
+  assertKnownKeys(args, _knownKeys['args:resolve_path']!, 'args:resolve_path');
   final String path = (args['path'] as String?) ?? '';
   final String contextPath = (args['contextPath'] as String?) ?? '/';
-  final context = DataContext(DataModel(), (_, __, ___) => null, contextPath);
+  final context = DataContext(DataModel(), (_, _, _) => null, contextPath);
   expect(context.resolvePath(path), equals(testCase['expect']), reason: name);
 }
 
@@ -259,7 +458,7 @@ List<Catalog<ComponentApi, FunctionImplementation>> _catalogsFor(
   ];
   final List<Map<String, Object?>> documents = [
     if (testCase['catalogPaths'] case final List<Object?> paths
-        when compareVersions(version, 'v1.0') >= 0)
+        when compareVersions(version, '1.0') >= 0)
       for (final Object? path in paths)
         if (path is String) readConformanceJson(path),
   ];
@@ -287,16 +486,9 @@ List<Catalog<ComponentApi, FunctionImplementation>> _catalogsFor(
     }
     return built;
   }
-  if (testCase['catalog'] case final Map<String, Object?> document
-      when document.containsKey('components') ||
-          document.containsKey('catalogId')) {
-    return [
-      rendererCatalog(
-        document,
-        asCatalogId: _catalogIdOf(testCase),
-        protocolVersion: version,
-      ),
-    ];
+  if (_singleCatalogFromCase(testCase, version)
+      case final Catalog<ComponentApi, FunctionImplementation> single) {
+    return [single];
   }
   // A case naming no catalog document, or only a protocol version, runs
   // against the basic catalog of its version, under whichever id its
@@ -314,6 +506,30 @@ List<Catalog<ComponentApi, FunctionImplementation>> _catalogsFor(
   ];
 }
 
+Catalog<ComponentApi, FunctionImplementation>? _singleCatalogFromCase(
+  Map<String, Object?> testCase,
+  String version,
+) {
+  final Object? raw = testCase['catalog'];
+  if (raw is! Map<String, Object?>) return null;
+  final Object? nested = raw['catalogSchema'] ?? raw['catalog_schema'];
+  if (nested is Map<String, Object?>) {
+    return rendererCatalog(
+      nested,
+      asCatalogId: _catalogIdOf(testCase),
+      protocolVersion: (raw['protocolVersion'] as String?) ?? version,
+    );
+  }
+  if (raw.containsKey('components') || raw.containsKey('catalogId')) {
+    return rendererCatalog(
+      raw,
+      asCatalogId: _catalogIdOf(testCase),
+      protocolVersion: version,
+    );
+  }
+  return null;
+}
+
 /// The protocol version a case targets: the one it declares, else the one
 /// its first message declares, else v0.9.
 String _versionOf(Map<String, Object?> testCase) {
@@ -324,12 +540,40 @@ String _versionOf(Map<String, Object?> testCase) {
   return 'v0.9';
 }
 
-/// The catalog ids the case's `createSurface` messages name.
-Set<String> _catalogIdsOf(Map<String, Object?> testCase) => <String>{
-      for (final Map<String, Object?> message in _messagesOf(testCase))
-        if (message['createSurface'] case final Map<String, Object?> body)
-          if (body['catalogId'] case final String id) id,
-    };
+/// The catalog ids the case's `createSurface` messages name, other than those
+/// of the catalogs its steps add, which are missing until those steps run.
+Set<String> _catalogIdsOf(Map<String, Object?> testCase) {
+  final Set<String> added = {
+    if (testCase['steps'] case final List<Object?> steps)
+      for (final Object? step in steps)
+        for (final catalog in _stepCatalogs(
+          testCase,
+          (step! as Map).cast<String, Object?>(),
+        ))
+          catalog.id,
+  };
+  return <String>{
+    for (final Map<String, Object?> message in _messagesOf(testCase))
+      if (message['createSurface'] case final Map<String, Object?> body)
+        if (body['catalogId'] case final String id)
+          if (!added.contains(id)) id,
+  };
+}
+
+/// The catalogs a `process_messages` step adds with
+/// [MessageProcessor.addCatalog], from its `addCatalogPaths`.
+List<Catalog<ComponentApi, FunctionImplementation>> _stepCatalogs(
+  Map<String, Object?> testCase,
+  Map<String, Object?> step,
+) => [
+  if (step['addCatalogPaths'] case final List<Object?> paths)
+    for (final Object? path in paths)
+      if (path is String)
+        rendererCatalog(
+          readConformanceJson(path),
+          protocolVersion: _versionOf(testCase),
+        ),
+];
 
 /// The messages a case processes, accepting both the bare list and the
 /// `{messages: [...]}` wrapper the protocol allows, across all of its steps.
@@ -351,24 +595,23 @@ String _catalogIdOf(Map<String, Object?> testCase) =>
     _catalogIdsOf(testCase).firstOrNull ?? 'test-catalog';
 
 /// Processes the case's raw payload, in whichever shape it declares it.
-void _process(
+Future<void> _process(
   MessageProcessor<ComponentApi> processor,
   Map<String, Object?> testCase, {
   bool resolveNodes = false,
-}) {
-  _processPayload(
-    processor,
-    testCase['messages'] ?? testCase['payload'],
-    resolveNodes: resolveNodes,
-  );
-}
+}) => _processPayload(
+  processor,
+  testCase['messages'] ?? testCase['payload'],
+  resolveNodes: resolveNodes,
+);
 
-void _processPayload(
+Future<void> _processPayload(
   MessageProcessor<ComponentApi> processor,
   Object? payload, {
   required bool resolveNodes,
-}) {
-  processor.processMessages(payload);
+  ValidationConfig? validationConfig,
+}) async {
+  processor.processMessages(payload, validationConfig: validationConfig);
   if (!resolveNodes) return;
   for (final SurfaceModel<ComponentApi> surface
       in processor.model.allSurfaces) {
@@ -378,6 +621,7 @@ void _processPayload(
     });
     final resolver = NodeResolver<ComponentApi>(surface);
     resolver.dispose();
+    await Future<void>.microtask(() {});
     sub.unsubscribe();
     if (reported != null) {
       throw A2uiValidationError(reported!.message);
@@ -390,6 +634,7 @@ void _checkSurfaces(
   Map<String, Object?> expected,
   String name,
 ) {
+  assertKnownKeys(expected, _knownKeys['expect:surfaces']!, 'expect:surfaces');
   final surfaces = expected['surfaces'] as Map<String, Object?>?;
   if (surfaces == null) return;
 
@@ -398,73 +643,75 @@ void _checkSurfaces(
       surfaceId,
     );
     final expectations = raw! as Map<String, Object?>;
+    assertKnownKeys(expectations, _knownKeys['surface']!, 'surface');
 
     if (expectations['exists'] == false) {
       expect(surface, isNull, reason: '$name: surface $surfaceId is closed');
       return;
     }
     expect(surface, isNotNull, reason: '$name: surface $surfaceId is open');
-
-    if (expectations.containsKey('catalogId')) {
-      expect(
-        surface!.defaultCatalog?.id,
-        expectations['catalogId'],
-        reason: '$name: $surfaceId catalogId',
-      );
-    }
-    if (expectations.containsKey('rootId')) {
-      expect(
-        surface!.rootId,
-        expectations['rootId'],
-        reason: '$name: $surfaceId rootId',
-      );
-    }
-    if (expectations.containsKey('metadata')) {
-      expect(
-        surface!.metadata,
-        equals(expectations['metadata']),
-        reason: '$name: $surfaceId metadata',
-      );
-    }
-    if (expectations.containsKey('theme')) {
-      expect(
-        surface!.theme,
-        equals(expectations['theme']),
-        reason: '$name: $surfaceId theme',
-      );
-    }
-    if (expectations.containsKey('sendDataModel')) {
-      expect(
-        surface!.sendDataModel,
-        expectations['sendDataModel'],
-        reason: '$name: $surfaceId sendDataModel',
-      );
-    }
-    if (expectations.containsKey('dataModel')) {
-      expect(
-        surface!.dataModel.get('/'),
-        equals(expectations['dataModel']),
-        reason: '$name: $surfaceId data model',
-      );
-    }
-    if (expectations.containsKey('metadata')) {
-      expect(
-        surface!.metadata,
-        equals(expectations['metadata']),
-        reason: '$name: $surfaceId metadata',
-      );
-    }
-    if (expectations.containsKey('components')) {
-      _checkComponents(
-        surface!,
-        _normalizeExpectedComponents(expectations['components']),
-        '$name: $surfaceId',
-        // A map of expectations names the components it checks; a list
-        // names every component the surface holds.
-        exhaustive: expectations['components'] is List,
-      );
-    }
+    _assertSurfaceExpectations(surface!, surfaceId, expectations, name);
   });
+}
+
+void _assertSurfaceExpectations(
+  SurfaceModel<ComponentApi> surface,
+  String surfaceId,
+  Map<String, Object?> expectations,
+  String name,
+) {
+  if (expectations.containsKey('catalogId')) {
+    expect(
+      surface.defaultCatalog?.id,
+      expectations['catalogId'],
+      reason: '$name: $surfaceId catalogId',
+    );
+  }
+  if (expectations.containsKey('rootId')) {
+    expect(
+      surface.rootId,
+      expectations['rootId'],
+      reason: '$name: $surfaceId rootId',
+    );
+  }
+  if (expectations.containsKey('metadata')) {
+    expect(
+      surface.metadata,
+      equals(expectations['metadata']),
+      reason: '$name: $surfaceId metadata',
+    );
+  }
+  if (expectations.containsKey('theme')) {
+    expect(
+      surface.theme,
+      equals(expectations['theme']),
+      reason: '$name: $surfaceId theme',
+    );
+  }
+  if (expectations.containsKey('sendDataModel')) {
+    expect(
+      surface.sendDataModel,
+      expectations['sendDataModel'],
+      reason: '$name: $surfaceId sendDataModel',
+    );
+  }
+  if (expectations.containsKey('dataModel')) {
+    expect(
+      surface.dataModel.get('/'),
+      equals(expectations['dataModel']),
+      reason: '$name: $surfaceId data model',
+    );
+  }
+  if (expectations.containsKey('components')) {
+    _checkComponents(
+      surface,
+      _normalizeExpectedComponents(expectations['components']),
+      '$name: $surfaceId',
+      // A map of expectations names the components it checks; a list
+      // names every component the surface holds.
+      exhaustive: expectations['components'] is List,
+    );
+  }
 }
 
 List<Map<String, Object?>> _normalizeExpectedComponents(Object? raw) {
@@ -496,8 +743,9 @@ void _checkComponents(
   String reason, {
   bool exhaustive = true,
 }) {
-  final Set<String> actualIds =
-      surface.componentsModel.all.map((c) => c.id).toSet();
+  final Set<String> actualIds = surface.componentsModel.all
+      .map((c) => c.id)
+      .toSet();
   final Set<Object?> expectedIds = {
     for (final Map<String, Object?> entry in expected) entry['id'],
   };
@@ -530,6 +778,11 @@ void _checkComponents(
     reason: '$reason: component ids',
   );
 
+  final bool atLeastV1 =
+      A2uiProtocolVersion.tryParse(surface.protocolVersion ?? '')
+          ?.isAtLeast(A2uiProtocolVersion.v1_0) ??
+      false;
+
   for (final entry in expected) {
     final id = entry['id']! as String;
     final ComponentModel? component = surface.componentsModel.get(id);
@@ -539,21 +792,40 @@ void _checkComponents(
     entry.forEach((key, value) {
       if (key == 'id') return;
       if (key == 'component') {
-        expect(node?.type ?? component!.type, value,
-            reason: '$reason: $id type');
+        expect(
+          node?.type ?? component!.type,
+          value,
+          reason: '$reason: $id type',
+        );
         return;
+      }
+      if (key == '@metadata') {
+        expect(
+          node?.metadata.peek() ?? component!.metadata,
+          equals(value),
+          reason: '$reason: $id.@metadata',
+        );
+        return;
+      }
+      // From v1.0 the expectation key alone says what is checked: `@metadata`
+      // is the envelope metadata and a bare `metadata` is a component
+      // property, whatever properties the component actually holds. Below
+      // v1.0 `metadata` is always a property and there is no envelope.
+      if (key == 'metadata' && !atLeastV1) {
+        expect(
+          component?.metadata,
+          isNull,
+          reason: '$reason: $id envelope metadata must be null on pre-1.0',
+        );
       }
       final Object? propVal =
           node == null || node.state == NodeState.unknownType
-              ? component!.properties[key]
-              : _plain(node.props.peek()[key]);
-      final Object? actual =
-          propVal is num && value is String ? propVal.toString() : propVal;
-      expect(
-        actual,
-        equals(value),
-        reason: '$reason: $id.$key',
-      );
+          ? component!.properties[key]
+          : _plain(node.props.peek()[key]);
+      final Object? actual = propVal is num && value is String
+          ? propVal.toString()
+          : propVal;
+      expect(actual, equals(value), reason: '$reason: $id.$key');
     });
   }
 }
@@ -561,90 +833,66 @@ void _checkComponents(
 /// A resolved property as plain JSON: bindings read for their value, child
 /// nodes replaced by their component id.
 Object? _plain(Object? value) => switch (value) {
-      final ResolvedBinding<Object?> binding => _plain(binding.value),
-      final ComponentNode<ComponentApi> node => node.componentId,
-      final Map<Object?, Object?> map => {
-          for (final MapEntry<Object?, Object?> e in map.entries)
-            e.key: _plain(e.value),
-        },
-      final List<Object?> list => [for (final item in list) _plain(item)],
-      _ => value,
-    };
+  final ResolvedBinding<Object?> binding => _plain(binding.value),
+  final ComponentNode<ComponentApi> node => node.componentId,
+  final Map<Object?, Object?> map => {
+    for (final MapEntry<Object?, Object?> e in map.entries)
+      e.key: _plain(e.value),
+  },
+  final List<Object?> list => [for (final item in list) _plain(item)],
+  _ => value,
+};
 
-Matcher _matchesError(Map<String, Object?> expectError) {
+Matcher _matchesError(
+  Map<String, Object?> expectError, {
+  Object? rawMessage,
+  String defaultVersion = 'v0.9',
+  List<ErrorMessage> emittedErrors = const [],
+}) {
   final category = expectError['category'] as String?;
   final message = expectError['message'] as String?;
   Matcher matcher = switch (category) {
+    null => isA<A2uiError>(),
     'DataError' => isA<A2uiDataError>(),
     'ValidationError' => anyOf(
-        isA<A2uiValidationError>(),
-        isA<A2uiIntegrityError>(),
-        isA<A2uiRecursionError>(),
-        isA<A2uiCatalogError>(),
-      ),
+      isA<A2uiValidationError>(),
+      isA<A2uiIntegrityError>(),
+      isA<A2uiRecursionError>(),
+      isA<A2uiCatalogError>(),
+    ),
     'CatalogError' => isA<A2uiCatalogError>(),
     'IntegrityError' => isA<A2uiIntegrityError>(),
     'RecursionError' => isA<A2uiRecursionError>(),
     'StateError' => isA<A2uiStateError>(),
     'ParseError' => isA<A2uiParseError>(),
-    _ => isA<A2uiError>(),
+    'ExpressionError' => isA<A2uiExpressionError>(),
+    _ => throw UnknownConformanceKeyError(
+      'Unknown expectError.category "$category".',
+    ),
   };
   if (message != null) {
-    final String pattern = _align(message);
+    final String pattern = alignErrorPattern(message);
     matcher = allOf(
       matcher,
       isA<A2uiError>().having(
         (e) => e.message,
         'message',
-        matches(RegExp(pattern, caseSensitive: false)),
+        anyOf(
+          contains(message),
+          matches(RegExp(pattern, caseSensitive: false)),
+        ),
       ),
     );
   }
-  return matcher;
-}
-
-String _align(String pattern) {
-  if (pattern.contains('Catalog not found:')) {
-    return '($pattern|is not supported by this processor)';
-  }
-  if (RegExp(r"Unrecognized function '([^']*)'").firstMatch(pattern)
-      case final RegExpMatch match) {
-    return "($pattern|declares no function named '${match[1]}')";
-  }
-  if (pattern.contains('without a type')) {
-    return "($pattern|without a 'component' type)";
-  }
-  if (pattern.contains('Circular reference detected')) {
-    return '($pattern|Self-reference detected)';
-  }
-  if (pattern.contains('Dangling reference')) {
-    return '($pattern|references non-existent component)';
-  }
-  if (pattern.contains('Orphaned component')) {
-    return '($pattern|is not reachable from)';
-  }
-  if (pattern.contains('Validation failed for component')) {
-    return '($pattern|does not match the .* schema)';
-  }
-  if (pattern.contains('Validation failed for theme')) {
-    return '($pattern|Theme does not match the theme schema)';
-  }
-  if (pattern.contains('multiple conflicting update actions')) {
-    return '($pattern|must contain exactly one of)';
-  }
-  if (pattern.contains('beginRendering')) {
-    return '($pattern|Unknown A2UI message type)';
-  }
-  if (pattern.contains('Unsupported protocol version')) {
-    return '($pattern|Unsupported A2UI protocol version)';
-  }
-  if (pattern.contains('Missing required version field')) {
-    return "($pattern|must declare a 'version')";
-  }
-  if (pattern.contains('surfaceId must be a string')) {
-    return "($pattern|Field 'createSurface\\.surfaceId' must be a String)";
-  }
-  return pattern;
+  return allOf(
+    matcher,
+    matchesErrorFields(
+      expectError,
+      rawMessage: rawMessage,
+      defaultVersion: defaultVersion,
+      emittedErrors: emittedErrors,
+    ),
+  );
 }
 
 /// [catalog] with every component schema replaced by one that accepts any
@@ -652,13 +900,12 @@ String _align(String pattern) {
 /// schema-checked.
 Catalog<ComponentApi, FunctionImplementation> _permissive(
   Catalog<ComponentApi, FunctionImplementation> catalog,
-) =>
-    Catalog<ComponentApi, FunctionImplementation>(
-      id: catalog.id,
-      protocolVersion: catalog.protocolVersion,
-      components: [
-        for (final String name in catalog.components.keys)
-          ComponentApi(name: name, schema: Schema.fromMap({'type': 'object'})),
-      ],
-      functions: catalog.functions.values.toList(),
-    );
+) => Catalog<ComponentApi, FunctionImplementation>(
+  id: catalog.id,
+  protocolVersion: catalog.protocolVersion,
+  components: [
+    for (final String name in catalog.components.keys)
+      ComponentApi(name: name, schema: Schema.fromMap({'type': 'object'})),
+  ],
+  functions: catalog.functions.values.toList(),
+);

@@ -71,16 +71,19 @@ class TestBlockLexer(unittest.TestCase):
         self.assertEqual(parts[1].part.a2ui_raw, 'text = "Hello')
         self.assertFalse(parts[1].is_final)
 
-    def test_lexer_embedded_tag_in_comment(self):
-        """Verify embedded close tag inside comment doesn't split the block."""
-        content = "Preamble\n<a2ui>\n# Some </a2ui> comment\ntext = 123\n</a2ui>"
+    def test_lexer_comment_quote_and_same_line_close_tag(self):
+        """Verify quotes inside comments don't hide close tags and same-line close tags close the block."""
+        content = (
+            "Preamble\n<a2ui>\n# User's comment\ntext = 123 # done </a2ui>\nPostamble"
+        )
         lexer = BlockLexer()
         parts = lexer.tokenize(content)
 
-        self.assertEqual(len(parts), 2)
+        self.assertEqual(len(parts), 3)
         self.assertEqual(parts[0].part.text, "Preamble")
-        self.assertEqual(parts[1].part.a2ui_raw, "# Some </a2ui> comment\ntext = 123")
+        self.assertEqual(parts[1].part.a2ui_raw, "# User's comment\ntext = 123 # done")
         self.assertTrue(parts[1].is_final)
+        self.assertEqual(parts[2].part.text, "Postamble")
 
     def test_lexer_open_tag_with_attributes(self):
         """Verify that open tags with attributes are correctly matched and parsed."""
@@ -119,6 +122,63 @@ class TestBlockLexer(unittest.TestCase):
         self.assertEqual(parts[1].part.a2ui_raw, "code_here")
         self.assertTrue(parts[1].is_final)
         self.assertEqual(parts[2].part.text, "Postamble")
+
+    def test_lexer_unmatched_close_tag_with_fence_or_statements(self):
+        """Verify blocks opened with ```a2ui or missing <a2ui> before </a2ui> are recovered."""
+        fenced = (
+            'Preamble\n```a2ui\nsurface("main")\nroot ='
+            ' Text("Hi")\n</a2ui>\n```\nPostamble'
+        )
+        lexer = BlockLexer()
+        parts = lexer.tokenize(fenced)
+        self.assertEqual(len(parts), 3)
+        self.assertEqual(parts[0].part.text, "Preamble")
+        self.assertEqual(parts[1].part.a2ui_raw, 'surface("main")\nroot = Text("Hi")')
+        self.assertTrue(parts[1].is_final)
+        self.assertEqual(parts[2].part.text, "Postamble")
+
+        unfenced = 'Here is the UI.\nsurface("main")\nroot = Text("Hi")\n</a2ui>'
+        parts2 = lexer.tokenize(unfenced)
+        self.assertEqual(len(parts2), 2)
+        self.assertEqual(parts2[0].part.text, "Here is the UI.")
+        self.assertEqual(parts2[1].part.a2ui_raw, 'surface("main")\nroot = Text("Hi")')
+        self.assertTrue(parts2[1].is_final)
+
+    def test_lexer_rejects_empty_block_comment_markers(self):
+        """Verify an empty block comment marker is rejected."""
+        with self.assertRaises(ValueError):
+            BlockLexer(block_comments=[("", "*/")])
+        with self.assertRaises(ValueError):
+            BlockLexer(block_comments=[("/*", "")])
+
+    def test_lexer_raw_string_ending_in_backslash(self):
+        """Verify raw strings do not let a trailing backslash escape the closing quote."""
+        lexer = BlockLexer(string_delimiters={'"'}, raw_string_prefixes={"r", "R"})
+        content = '<a2ui>\na = r"""line\nC:\\"""\nb = R"D:\\"\n</a2ui>\nAfter'
+        parts = lexer.tokenize(content)
+
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(parts[0].part.a2ui_raw, 'a = r"""line\nC:\\"""\nb = R"D:\\"')
+        self.assertTrue(parts[0].is_final)
+        self.assertEqual(parts[1].part.text, "After")
+
+    def test_lexer_raw_prefix_requires_identifier_boundary(self):
+        """Verify an `r` at the end of an identifier does not open a raw string."""
+        lexer = BlockLexer(string_delimiters={'"'}, raw_string_prefixes={"r", "R"})
+        content = '<a2ui>\nbar"escaped \\"</a2ui>\\""\n</a2ui>\nAfter'
+        parts = lexer.tokenize(content)
+
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(parts[0].part.a2ui_raw, 'bar"escaped \\"</a2ui>\\""')
+        self.assertTrue(parts[0].is_final)
+        self.assertEqual(parts[1].part.text, "After")
+
+    def test_lexer_rejects_non_single_char_raw_string_prefixes(self):
+        """Verify empty or multi-character raw string prefixes are rejected."""
+        with self.assertRaises(ValueError):
+            BlockLexer(raw_string_prefixes={""})
+        with self.assertRaises(ValueError):
+            BlockLexer(raw_string_prefixes={"rb"})
 
 
 if __name__ == "__main__":

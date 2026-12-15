@@ -19,7 +19,7 @@ auto-formatter, for each language, as described in
   `environment: sdk:` in its package's `pubspec.yaml`, such as null-aware
   elements (`{'key': ?value}`) from Dart 3.8. Before calling Dart syntax
   invalid, check that version, as
-  [the Dart development skill](../.agents/skills/a2ui-dart-development/SKILL.md)
+  [the Dart language version guide](../.agents/skills/coding-principles/subskills/dart/language-version-and-verification.md)
   describes.
 - PR descriptions should include the Pre-Review Checklist from
   [the PR template](https://github.com/flutter/genui/blob/main/.github/PULL_REQUEST_TEMPLATE.md),

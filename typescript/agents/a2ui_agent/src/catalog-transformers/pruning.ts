@@ -27,17 +27,17 @@ export class ComponentPruningTransformer implements CatalogTransformer {
   /**
    * Initializes a ComponentPruningTransformer.
    *
-   * @param allowedComponents List of allowed component names.
+   * @param allowedComponents List of allowed component names, or null to allow none.
    */
-  constructor(allowedComponents: string[]) {
-    this.allowedComponents = new Set(allowedComponents);
+  constructor(allowedComponents: string[] | null) {
+    this.allowedComponents = new Set(allowedComponents ?? []);
   }
 
   /**
    * Returns a new Catalog filtered to only include components in allowedComponents.
    *
    * @param catalog The catalog to prune.
-   * @returns A new, pruned catalog instance.
+   * @return A new, pruned catalog instance.
    */
   transform(catalog: CatalogApi): CatalogApi {
     const prunedComponents = Array.from(catalog.components.values()).filter(c =>
@@ -64,17 +64,17 @@ export class FunctionPruningTransformer implements CatalogTransformer {
   /**
    * Initializes a FunctionPruningTransformer.
    *
-   * @param allowedFunctions List of allowed function names.
+   * @param allowedFunctions List of allowed function names, or null to allow none.
    */
-  constructor(allowedFunctions: string[]) {
-    this.allowedFunctions = new Set(allowedFunctions);
+  constructor(allowedFunctions: string[] | null) {
+    this.allowedFunctions = new Set(allowedFunctions ?? []);
   }
 
   /**
    * Returns a new Catalog filtered to only include functions in allowedFunctions.
    *
    * @param catalog The catalog to prune.
-   * @returns A new, pruned catalog instance.
+   * @return A new, pruned catalog instance.
    */
   transform(catalog: CatalogApi): CatalogApi {
     const components = Array.from(catalog.components.values());

@@ -14,6 +14,24 @@ The `@a2ui/web_core` package provides state management, protocol parsing, and sc
 
 Rendering is driven by a `SurfaceGroupModel` and its constituent `SurfaceModel` instances, with `DataModel` managing reactive state, `DataContext` providing expression evaluation, and `MessageProcessor` validating and applying incoming protocol messages.
 
+### Universal Web Component Entry Points
+
+- **`@a2ui/web_core/universal/host`**: Lit-free entry point for framework renderers and host applications. Exports Web Component contract types (`A2uiWebComponentElement`, `WebComponentImplementation`), registration and connection helpers (`isWebComponentImplementation`, `registerUniversalElement`, `A2UI_ELEMENT_CONNECTED_EVENT`, `dispatchA2uiElementConnected`), host accessibility helpers (`bindHostAccessibility`, `createAccessibilityTargets`, `AccessibilityTargets`, `CheckableResolvedProps`, `ResolvedAccessibilityAttributes`), and global Markdown renderer registration (`getMarkdownRenderer`, `setMarkdownRenderer`).
+- **`@a2ui/web_core/universal`**: Re-exports the host entry point alongside Lit-based universal authoring primitives (such as `A2uiLitElement`, `A2uiController`, `renderA2uiNode`, `markdown`, and child-ref types) and `sanitizeMediaUrl`.
+
+### Outbound Agent Messages
+
+Pass `outboundListener` with `unifiedOutbound: true` to route all renderer-to-agent wire messages (actions, processing errors, `callAgentFunction` requests, and `rendererFunctionResponse` replies) through a single callback:
+
+```ts
+import {MessageProcessor} from '@a2ui/web_core';
+
+const processor = new MessageProcessor(catalogs, undefined, {
+  outboundListener: send,
+  unifiedOutbound: true,
+});
+```
+
 ## Schema & Code Generation
 
 Protocol message schemas, common types, and catalog definitions are generated directly from the JSON schemas in the `specification/` directory.
@@ -76,6 +94,17 @@ const schema = catalog.validationSchema; // bundled JSON Schema
 
 The `Catalog` constructor takes a `CatalogOptions` object as its fifth argument, with the `themeSchema`, the document-level fields (`instructions`, `schemaUri`, `schemaId`, `title`, `description`, `declaredProtocolVersion`, `declaresCatalogId`, `declaresComponents`, `functionsLayout`, `unions`, `defs`, `extensionFields`) that `toJson` emits, and, for a catalog defined in code, `commonTypesUri`, `themeLocation` and `defModels`. `catalog.withEntries(components, functions)` returns a catalog with the same fields and other entries, as catalog transformers need.
 
+`catalog.derive(options)` returns a new catalog under its own id, built from entries of `catalog` and new ones. In `components` and `functions`, a name keeps the entry of that name and an object adds an entry. The new catalog does not keep the source's `$id`, title, description or instructions, since the instructions of the basic catalog, for example, name its id in their examples:
+
+```ts
+const chatCatalog = basicCatalog.derive({
+  catalogId: 'https://example.com/catalogs/chat.json',
+  components: ['Text', 'Image', 'Row', 'Column', 'Button', carousel],
+  functions: ['openUrl'],
+  instructions,
+});
+```
+
 ### Specification annotations
 
 `spec(schema, annotation)` returns a copy of a Zod schema that records what a catalog document writes about it beyond the schema itself, without changing validation: `mixins` (the common types, such as `'ComponentCommon'`, and the `specDef()` models a component's definition composes with `allOf`), `closure` (`additionalProperties` or `unevaluatedProperties`), `required` (the order of the `required` list), `allOf` (schemas that follow the schema's own, such as a format rule) and `keywords` (such as `format`). `specDef(name, schema)` names a model that the document declares under `$defs`. The descriptions come from `.describe()`, and common types references from `REF:#/$defs/<Name>` description markers.
@@ -124,6 +153,12 @@ Run conformance test suite:
 
 ```bash
 node tests/conformance/conformance_test.mjs
+```
+
+Run the timing cases of `conformance/core/message_processor_scaling.yaml`, which check that processing a surface sent in many small messages takes time in proportion to its size. Times depend on the machine and its load, so `yarn test` leaves these cases out:
+
+```bash
+yarn test:timing
 ```
 
 ### Formatting & Linting

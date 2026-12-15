@@ -13,11 +13,11 @@
 // limitations under the License.
 
 import 'package:a2ui_core/a2ui_core.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../component_implementation.dart';
 import '../../component_props.dart';
+import 'check_hint.dart';
 import 'unbounded_width.dart';
 import 'write_back.dart';
 
@@ -41,7 +41,7 @@ Widget buildDateTimeInput(
   final bool date = (props.boolean('enableDate') ?? false) || !time;
   DateTime? bound(String key) {
     final String text = props.string(key) ?? '';
-    return DateTime.tryParse(date ? text : '1970-01-01T$text')?.toLocal();
+    return (date ? DateTime.tryParse(text) : _time(text))?.toLocal();
   }
 
   return _DateTimeInput(
@@ -53,13 +53,20 @@ Widget buildDateTimeInput(
     label: props.string('label'),
     onChanged: writerFor(context, props, 'value'),
     error: props.validationErrors.firstOrNull,
+    hint: checkHint(props),
   );
 }
 
 /// Parses an ISO 8601 date, date-time or `HH:MM[:SS]` time in local time.
 DateTime? _parse(String text) =>
-    (DateTime.tryParse(text) ?? DateTime.tryParse('1970-01-01T$text'))
-        ?.toLocal();
+    (DateTime.tryParse(text) ?? _time(text))?.toLocal();
+
+/// Parses an `HH:MM[:SS]` time on 1 January 1970.
+///
+/// Text without a colon is not a time, though `DateTime.tryParse` would read
+/// `42` as hour 42, a day later.
+DateTime? _time(String text) =>
+    text.contains(':') ? DateTime.tryParse('1970-01-01T$text') : null;
 
 class _DateTimeInput extends StatefulWidget {
   const _DateTimeInput({
@@ -71,6 +78,7 @@ class _DateTimeInput extends StatefulWidget {
     required this.label,
     required this.onChanged,
     required this.error,
+    required this.hint,
   });
 
   final bool date;
@@ -81,6 +89,7 @@ class _DateTimeInput extends StatefulWidget {
   final String? label;
   final void Function(Object? value)? onChanged;
   final String? error;
+  final String? hint;
 
   @override
   State<_DateTimeInput> createState() => _DateTimeInputState();
@@ -191,6 +200,7 @@ class _DateTimeInputState extends State<_DateTimeInput> {
           decoration: InputDecoration(
             enabled: widget.onChanged != null,
             labelText: widget.label,
+            helperText: widget.hint,
             errorText: widget.error,
             border: const OutlineInputBorder(),
             suffixIcon: Icon(

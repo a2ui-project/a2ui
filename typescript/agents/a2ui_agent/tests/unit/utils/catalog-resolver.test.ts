@@ -14,17 +14,25 @@
  * limitations under the License.
  */
 
-import {describe, it, expect} from 'vitest';
-import {resolveCatalogs} from '../../../src/utils/catalog-resolver.js';
-import {CatalogConfig} from '../../../src/processor/catalog-config.js';
-import {Catalog, CatalogApi, V10RendererCapabilities} from '../../../src/internal/web-core.js';
-import {ComponentPruningTransformer} from '../../../src/catalog-transformers/pruning.js';
-import {A2uiCatalogError} from '../../../src/errors.js';
+import {MessageProcessor} from '@a2ui/web_core';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+
+import {
+  A2UI_CLIENT_CAPABILITIES_KEY,
+  A2UI_RENDERER_CAPABILITIES_KEY,
+  A2uiCatalogError,
+  A2uiValidationError,
+  Catalog,
+  CatalogConfig,
+  readRendererCapabilities,
+  RendererCapabilities,
+  resolveCatalogs,
+} from '../../../src/index.js';
 
 describe('resolveCatalogs', () => {
-  const catBasic = new Catalog('id_basic', 'v1.0', [], []);
-  const catCustom1 = new Catalog('id_custom1', 'v1.0', [], []);
-  const catCustom2 = new Catalog('id_custom2', 'v1.0', [], []);
+  const catBasic = new Catalog('id_basic', '1.0', [], []);
+  const catCustom1 = new Catalog('id_custom1', '1.0', [], []);
+  const catCustom2 = new Catalog('id_custom2', '1.0', [], []);
 
   const configBasic = new CatalogConfig(catBasic);
   const configCustom1 = new CatalogConfig(catCustom1);
@@ -34,8 +42,12 @@ describe('resolveCatalogs', () => {
 
   const inline = (catalogId: string) => ({catalogId, protocolVersion: '1.0', components: {}});
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('activates every catalog the renderer names, in its preference order', () => {
-    const caps: V10RendererCapabilities = {
+    const caps: RendererCapabilities = {
       supportedCatalogIds: ['id_custom2', 'id_basic'],
     };
     const resolved = resolveCatalogs(supportedConfigs, caps);
@@ -43,7 +55,7 @@ describe('resolveCatalogs', () => {
   });
 
   it('ignores ids the agent does not hold', () => {
-    const caps: V10RendererCapabilities = {
+    const caps: RendererCapabilities = {
       supportedCatalogIds: ['id_not_exists', 'id_custom1'],
     };
     const resolved = resolveCatalogs(supportedConfigs, caps);
@@ -51,17 +63,17 @@ describe('resolveCatalogs', () => {
   });
 
   it('throws when the renderer names nothing the agent holds', () => {
-    const caps: V10RendererCapabilities = {supportedCatalogIds: ['id_not_exists']};
+    const caps: RendererCapabilities = {supportedCatalogIds: ['id_not_exists']};
     expect(() => resolveCatalogs(supportedConfigs, caps)).toThrowError(A2uiCatalogError);
   });
 
   it('throws when supportedCatalogIds is empty and nothing is declared inline', () => {
-    const caps: V10RendererCapabilities = {supportedCatalogIds: []};
+    const caps: RendererCapabilities = {supportedCatalogIds: []};
     expect(() => resolveCatalogs(supportedConfigs, caps)).toThrowError(A2uiCatalogError);
   });
 
   it('adds each accepted inline catalog as an active catalog of its own', () => {
-    const caps: V10RendererCapabilities = {
+    const caps: RendererCapabilities = {
       supportedCatalogIds: ['id_basic'],
       inlineCatalogs: [inline('id_inline1'), inline('id_inline2')],
     };
@@ -70,7 +82,7 @@ describe('resolveCatalogs', () => {
   });
 
   it('accepts an inline catalog alone when no registered id matches', () => {
-    const caps: V10RendererCapabilities = {
+    const caps: RendererCapabilities = {
       supportedCatalogIds: [],
       inlineCatalogs: [inline('id_inline')],
     };
@@ -79,7 +91,7 @@ describe('resolveCatalogs', () => {
   });
 
   it('drops inline catalogs the agent does not accept', () => {
-    const caps: V10RendererCapabilities = {
+    const caps: RendererCapabilities = {
       supportedCatalogIds: ['id_basic'],
       inlineCatalogs: [inline('id_inline')],
     };
@@ -88,7 +100,7 @@ describe('resolveCatalogs', () => {
   });
 
   it('throws when an accepted inline catalog states no protocol version', () => {
-    const caps: V10RendererCapabilities = {
+    const caps: RendererCapabilities = {
       supportedCatalogIds: [],
       inlineCatalogs: [{catalogId: 'id_inline', components: {}}],
     };
@@ -99,95 +111,285 @@ describe('resolveCatalogs', () => {
     const resolved = resolveCatalogs(supportedConfigs, undefined);
     expect(resolved.map(c => c.id)).toEqual(['id_basic', 'id_custom1', 'id_custom2']);
   });
-});
 
-describe('resolveCatalogs with cross-catalog references', () => {
-  const peerDocument = {
-    $id: 'https://example.com/peer.json',
-    catalogId: 'id_peer',
-    protocolVersion: '1.0',
-    components: {
-      Base: {
-        type: 'object',
-        properties: {component: {const: 'Base'}, label: {type: 'string'}},
-        required: ['component', 'label'],
+  it('resolves version-keyed capabilities for the registered catalogs protocol version', () => {
+    const caps = {
+      '1.0': {
+        supportedCatalogIds: ['id_custom1', 'id_basic'],
       },
-      Unused: {
-        type: 'object',
-        properties: {component: {const: 'Unused'}},
-        required: ['component'],
-      },
-    },
-  };
-  const referencingDocument = {
-    $id: 'https://example.com/referencing.json',
-    catalogId: 'id_referencing',
-    protocolVersion: '1.0',
-    components: {
-      Derived: {
-        type: 'object',
-        allOf: [{$ref: 'peer.json#/components/Base'}],
-        properties: {component: {const: 'Derived'}},
-        required: ['component'],
-      },
-    },
-  };
-  const derivedAccepts = (catalog: CatalogApi, value: Record<string, unknown>) =>
-    catalog.components.get('Derived')!.schema.safeParse(value).success;
-
-  it('links per-request copies and leaves the registered catalogs unchanged', () => {
-    const peer = Catalog.fromJson(peerDocument);
-    const referencing = Catalog.fromJson(referencingDocument);
-    const configs = [new CatalogConfig(peer), new CatalogConfig(referencing)];
-    const caps: V10RendererCapabilities = {supportedCatalogIds: ['id_referencing', 'id_peer']};
-
-    const first = resolveCatalogs(configs, caps);
-    const second = resolveCatalogs(configs, caps);
-
-    expect(first[0]).not.toBe(referencing);
-    expect(first[0].peerCatalogs).toContain(peer);
-    expect(derivedAccepts(first[0], {label: 'a'})).toBe(true);
-    expect(derivedAccepts(first[0], {})).toBe(false);
-    expect(second[0].peerCatalogs).toEqual(first[0].peerCatalogs);
-    // The peer has no cross-catalog reference, so it is not copied.
-    expect(first[1]).toBe(peer);
-    expect(referencing.peerCatalogs).toEqual([]);
-    expect(peer.peerCatalogs).toEqual([]);
-    expect(configs[1].transformedCatalog).toBe(referencing);
-  });
-
-  it('resolves references into entries a transformer pruned from an active peer', () => {
-    const peer = Catalog.fromJson(peerDocument);
-    const configs = [
-      new CatalogConfig(peer, [new ComponentPruningTransformer(['Unused'])]),
-      new CatalogConfig(Catalog.fromJson(referencingDocument)),
-    ];
-    const resolved = resolveCatalogs(configs, {
-      supportedCatalogIds: ['id_referencing', 'id_peer'],
-    });
-    expect(resolved[1].components.has('Base')).toBe(false);
-    expect(derivedAccepts(resolved[0], {label: 'a'})).toBe(true);
-    expect(derivedAccepts(resolved[0], {})).toBe(false);
-  });
-
-  it('never links inline catalogs the agent refuses', () => {
-    const referencing = Catalog.fromJson(referencingDocument);
-    const configs = [new CatalogConfig(referencing)];
-    const caps: V10RendererCapabilities = {
-      supportedCatalogIds: ['id_referencing'],
-      inlineCatalogs: [peerDocument],
     };
+    const resolved = resolveCatalogs(supportedConfigs, caps);
+    expect(resolved.map(c => c.id)).toEqual(['id_custom1', 'id_basic']);
+  });
 
-    const refused = resolveCatalogs(configs, caps, false);
-    expect(refused.map(c => c.id)).toEqual(['id_referencing']);
-    expect(refused[0].peerCatalogs?.map(c => c.id) ?? []).not.toContain('id_peer');
-    // Without the refused peer, the reference cannot be resolved.
-    expect(() => derivedAccepts(refused[0], {label: 'a'})).toThrowError(A2uiCatalogError);
-    expect(referencing.peerCatalogs).toEqual([]);
+  it('throws A2uiValidationError when version-keyed capabilities omit the catalogs version', () => {
+    const caps = {
+      'v0.8': {
+        supportedCatalogIds: ['id_basic'],
+      },
+    };
+    expect(() => resolveCatalogs(supportedConfigs, caps)).toThrowError(A2uiValidationError);
+  });
 
-    const accepted = resolveCatalogs(configs, caps, true);
-    expect(accepted.map(c => c.id)).toEqual(['id_referencing', 'id_peer']);
-    expect(derivedAccepts(accepted[0], {label: 'a'})).toBe(true);
-    expect(referencing.peerCatalogs).toEqual([]);
+  it('throws A2uiCatalogError when registered catalogs read different capabilities keys', () => {
+    const catV09 = new Catalog('id_v09', 'v0.9', [], []);
+    const mixedConfigs = [configBasic, new CatalogConfig(catV09)];
+    expect(() =>
+      resolveCatalogs(mixedConfigs, {'1.0': {supportedCatalogIds: ['id_basic']}}),
+    ).toThrowError(A2uiCatalogError);
+  });
+
+  it('keeps the active registered catalog and warns when an inline catalog reuses its id', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const caps: RendererCapabilities = {
+      supportedCatalogIds: ['id_basic'],
+      inlineCatalogs: [
+        {
+          catalogId: 'id_basic',
+          protocolVersion: '1.0',
+          components: {
+            Marquee: {
+              type: 'object',
+              properties: {component: {const: 'Marquee'}},
+              required: ['component'],
+            },
+          },
+        },
+      ],
+    };
+    const resolved = resolveCatalogs([configBasic], caps, true);
+    expect(resolved).toEqual([catBasic]);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Dropping inline catalog 'id_basic'"),
+    );
+  });
+
+  it('keeps the first inline catalog and warns when duplicate inline catalog ids appear', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const caps: RendererCapabilities = {
+      supportedCatalogIds: [],
+      inlineCatalogs: [
+        {
+          catalogId: 'id_dup',
+          protocolVersion: '1.0',
+          components: {
+            First: {
+              type: 'object',
+              properties: {component: {const: 'First'}},
+              required: ['component'],
+            },
+          },
+        },
+        {
+          catalogId: 'id_dup',
+          protocolVersion: '1.0',
+          components: {
+            Second: {
+              type: 'object',
+              properties: {component: {const: 'Second'}},
+              required: ['component'],
+            },
+          },
+        },
+      ],
+    };
+    const resolved = resolveCatalogs([configBasic], caps, true);
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0].id).toBe('id_dup');
+    expect([...resolved[0].components.keys()]).toEqual(['First']);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("Dropping inline catalog 'id_dup'"),
+    );
+  });
+
+  it.each([
+    '#/$defs/CatalogComponentCommon',
+    '#/components/Missing',
+    '#/catalogId',
+    '#/__proto__',
+    '#CatalogComponentCommon',
+    '#/$defs/Bad~2Escape',
+  ])('rejects inline catalog with unresolvable local $ref %s', badRef => {
+    const inlineDoc = {
+      catalogId: 'renderer/bad-ref',
+      protocolVersion: '1.0',
+      components: {
+        Marquee: {
+          type: 'object',
+          properties: {
+            component: {const: 'Marquee'},
+            tone: {$ref: badRef},
+          },
+          required: ['component', 'tone'],
+        },
+      },
+    };
+    const caps = {'1.0': {supportedCatalogIds: ['id_basic'], inlineCatalogs: [inlineDoc]}};
+    for (const acceptsInline of [true, false]) {
+      expect(() => resolveCatalogs([configBasic], caps, acceptsInline)).toThrowError(
+        A2uiCatalogError,
+      );
+      expect(() => resolveCatalogs([configBasic], caps, acceptsInline)).toThrowError(badRef);
+    }
+    expect(() =>
+      readRendererCapabilities({[A2UI_RENDERER_CAPABILITIES_KEY]: caps}, '1.0'),
+    ).toThrowError(A2uiCatalogError);
+  });
+
+  it('accepts v0.9 MessageProcessor inline catalogs with bare common_types $defs refs', () => {
+    const v09Catalog = Catalog.fromJson(
+      {
+        catalogId: 'renderer/v09',
+        components: {
+          Label: {
+            type: 'object',
+            properties: {
+              component: {const: 'Label'},
+              text: {$ref: 'common_types.json#/$defs/DynamicString'},
+            },
+            required: ['component', 'text'],
+          },
+        },
+      },
+      'v0.9',
+    );
+    const processor = new MessageProcessor([v09Catalog]);
+    const generated = processor.getRendererCapabilities({
+      versions: ['v0.9'],
+      includeInlineCatalogs: true,
+    });
+    const extracted = readRendererCapabilities({[A2UI_CLIENT_CAPABILITIES_KEY]: generated}, 'v0.9');
+    expect(extracted).toBeDefined();
+    const agentV09 = new CatalogConfig(new Catalog('agent/v09', 'v0.9', [], []));
+    const resolved = resolveCatalogs([agentV09], extracted, true);
+    expect(resolved.map(c => c.id)).toEqual(['renderer/v09']);
+
+    // v1.0-only common types (such as Child) must be rejected on v0.9 inline catalogs.
+    expect(() =>
+      resolveCatalogs(
+        [agentV09],
+        {
+          'v0.9': {
+            supportedCatalogIds: [],
+            inlineCatalogs: [
+              {
+                catalogId: 'renderer/v09-bad-common',
+                components: {
+                  Card: {
+                    type: 'object',
+                    properties: {
+                      component: {const: 'Card'},
+                      child: {$ref: '#/$defs/Child'},
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+        true,
+      ),
+    ).toThrowError(/#\/\$defs\/Child/);
+
+    // Flat v0.9 theme with sibling 'type' and 'default' tokens validates 'default'.
+    expect(() =>
+      resolveCatalogs(
+        [agentV09],
+        {
+          'v0.9': {
+            supportedCatalogIds: [],
+            inlineCatalogs: [
+              {
+                catalogId: 'renderer/theme-tokens',
+                components: {},
+                theme: {
+                  type: {type: 'string'},
+                  default: {$ref: '#/$defs/MissingThemeToken'},
+                },
+              },
+            ],
+          },
+        },
+        true,
+      ),
+    ).toThrowError(/MissingThemeToken/);
+
+    expect(() =>
+      resolveCatalogs(
+        [agentV09],
+        {
+          'v0.9': {
+            supportedCatalogIds: [],
+            inlineCatalogs: [
+              {
+                catalogId: 'renderer/theme-ref',
+                components: {},
+                theme: {$ref: '#/$defs/MissingThemeSchema'},
+              },
+            ],
+          },
+        },
+        true,
+      ),
+    ).toThrowError(/MissingThemeSchema/);
+  });
+
+  it('resolves escaped and indexed local pointers and ignores literal const $ref values', () => {
+    const inlineDoc = {
+      catalogId: 'renderer/escaped',
+      protocolVersion: '1.0',
+      components: {
+        Marquee: {
+          type: 'object',
+          allOf: [{$ref: '#/$defs/a~1b~0c/allOf/0'}],
+          properties: {
+            component: {const: 'Marquee'},
+            literalRef: {
+              type: 'object',
+              const: {$ref: '#/$defs/not_a_schema_ref'},
+            },
+            default: {type: 'string'},
+          },
+          required: ['component'],
+        },
+      },
+      $defs: {
+        'a/b~c': {
+          allOf: [{type: 'object', properties: {label: {type: 'string'}}}],
+        },
+        anyComponent: {
+          oneOf: [{$ref: '#/components/Marquee'}],
+          discriminator: {propertyName: 'component'},
+        },
+        anyFunction: {not: {}},
+      },
+    };
+    const resolved = resolveCatalogs(
+      [configBasic],
+      {'1.0': {supportedCatalogIds: [], inlineCatalogs: [inlineDoc]}},
+      true,
+    );
+    expect(resolved.map(c => c.id)).toEqual(['renderer/escaped']);
+
+    const badDefaultProp = {
+      ...inlineDoc,
+      components: {
+        Marquee: {
+          type: 'object',
+          properties: {
+            component: {const: 'Marquee'},
+            default: {$ref: '#/$defs/MissingDefaultSchema'},
+          },
+          required: ['component'],
+        },
+      },
+    };
+    expect(() =>
+      resolveCatalogs(
+        [configBasic],
+        {'1.0': {supportedCatalogIds: [], inlineCatalogs: [badDefaultProp]}},
+        true,
+      ),
+    ).toThrowError(/MissingDefaultSchema/);
   });
 });

@@ -20,7 +20,13 @@
  * Reconstructs standard A2UI envelopes back into A2UI Express DSL code.
  */
 
-import {AgentToRendererMessage, CatalogApi} from '../../internal/web-core.js';
+import {
+  A2uiValidationError,
+  AgentToRendererMessage,
+  CatalogApi,
+  compareSemVer,
+  isValidUax31Identifier,
+} from '../../internal/web-core.js';
 import {A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG} from '../../parser/constants.js';
 import {RawResponsePart} from '../../parser/response-part.js';
 import {
@@ -31,9 +37,9 @@ import {
   unknownCatalogError,
   unknownSymbolError,
 } from './catalogs.js';
-import {ExpressInvalidIdentifierError, ExpressValidationError} from './errors.js';
-import {isExpressIdentifier} from './identifier.js';
-import {CatalogSchemaHelper, commonDefName} from './schema-helper.js';
+import {ExpressValidationError} from './errors.js';
+import {assignVariableNames, isExpressIdentifier} from './identifier.js';
+import {CatalogSchemaHelper, commonDefName, getEnvelopeValue} from './schema-helper.js';
 
 /**
  * Wrapper for numeric literals that must retain raw formatting (e.g. floats like 1500.0).
@@ -46,7 +52,7 @@ export class RawNumber {
  * Returns the value as a plain object, or undefined if it is not one.
  *
  * @param value The value to check.
- * @returns The value typed as a record, or undefined.
+ * @return The value typed as a record, or undefined.
  */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -60,7 +66,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
  * @param value The field's value.
  * @param owner Describes the object holding the field, for the error message.
  * @param field The field's name, for the error message.
- * @returns The value as a record, or an empty record when it is absent or null.
+ * @return The value as a record, or an empty record when it is absent or null.
  * @throws {ExpressValidationError} If the value is present but not a plain object.
  */
 function optionalObjectField(
@@ -102,7 +108,7 @@ export function hasDataToWrite(value: unknown): boolean {
  * A non-object value yields a single entry at the root path `''`.
  *
  * @param dataDict The nested data object, or any other JSON value.
- * @returns Array of [path, value] tuples.
+ * @return Array of [path, value] tuples.
  */
 export function flattenDataModel(dataDict: unknown): Array<[string, unknown]> {
   const results: Array<[string, unknown]> = [];
@@ -136,13 +142,19 @@ export function flattenDataModel(dataDict: unknown): Array<[string, unknown]> {
  * Catalog-agnostic: uses exact def name matching via `commonDefName` (plan §5.1, §5.2 item 6).
  *
  * @param propSchema The property JSON schema to inspect.
- * @returns True if property references component ID.
+ * @return True if property references component ID.
  */
-export function isComponentReferenceProperty(propSchema: unknown): boolean {
-  if (!propSchema || typeof propSchema !== 'object') {
+export function isComponentReferenceProperty(
+  propSchema: unknown,
+  helper?: CatalogSchemaHelper,
+  visited: Set<unknown> = new Set(),
+): boolean {
+  if (!propSchema || typeof propSchema !== 'object' || visited.has(propSchema)) {
     return false;
   }
-  const schema = propSchema as Record<string, unknown>;
+  visited.add(propSchema);
+  const schema =
+    helper?.dereferenceLocalSchema(propSchema) ?? (propSchema as Record<string, unknown>);
   if (typeof schema.$ref === 'string') {
     const def = commonDefName(schema.$ref);
     if (def === 'ComponentId' || def === 'Child' || def === 'ChildList') {
@@ -153,53 +165,95 @@ export function isComponentReferenceProperty(propSchema: unknown): boolean {
     const subs = schema[key];
     if (Array.isArray(subs)) {
       for (const sub of subs) {
-        if (isComponentReferenceProperty(sub)) {
+        if (isComponentReferenceProperty(sub, helper, visited)) {
           return true;
         }
       }
     }
   }
   if (schema.type === 'array' && schema.items) {
-    return isComponentReferenceProperty(schema.items);
+    return isComponentReferenceProperty(schema.items, helper, visited);
   }
   return false;
+}
+
+/**
+ * Writes a number the way ECMAScript `Number.prototype.toString` does, which is
+ * the spelling the Express grammar and every SDK's decompiler agree on: plain
+ * decimal for 1e-6 ≤ |v| < 1e21, otherwise exponent form such as `1e-7` or
+ * `1.5e+21`. Negative zero is written `-0.0`, since `String(-0)` is `"0"`.
+ *
+ * @param val The number to decompile.
+ * @return The Express number literal.
+ * @throws {A2uiValidationError} When `val` is `NaN` or infinite, which Express
+ *   has no notation for.
+ */
+export function decompileNumber(val: number): string {
+  if (!Number.isFinite(val)) {
+    throw new A2uiValidationError(`The number ${val} has no Express notation.`);
+  }
+  if (Object.is(val, -0)) {
+    return '-0.0';
+  }
+  return String(val);
 }
 
 /**
  * Formats a string literal using the cleanest/most readable representation.
  *
  * @param val The string value to decompile.
- * @returns The quoted Express string literal.
+ * @return The quoted Express string literal.
  */
 export function decompileString(val: string): string {
-  const hasNewline = val.includes('\n') || val.includes('\r');
-  const hasTab = val.includes('\t');
-  const hasBackslash = val.includes('\\');
-
-  // 1. Multi-line strings use triple-quotes
-  if (hasNewline && !val.endsWith('"') && !val.includes('"""')) {
-    // Use raw triple quotes if there are backslashes but no tabs
-    if (hasBackslash && !hasTab) {
+  // 1. Multi-line strings are raw triple-quoted, so code reads as written. A
+  // raw string ends at the first `"""`, so a value that contains one or ends
+  // in `"` is escaped instead: every `"` that starts a `""` pair or ends the
+  // value is written `\"`.
+  if (val.includes('\n') || val.includes('\r')) {
+    if (!val.includes('"""') && !val.endsWith('"')) {
       return `r"""${val}"""`;
     }
-    // Otherwise standard triple quotes
-    const escaped = val.replaceAll('\\', '\\\\').replaceAll('\t', '\\t');
+    const escaped = val.replaceAll('\\', '\\\\').replace(/"(?="|$)/g, '\\"');
     return `"""${escaped}"""`;
   }
 
-  // 2. Use single-line raw string if it has backslashes but no quotes/tabs/newlines
-  if (hasBackslash && !hasNewline && !hasTab && !val.includes('"')) {
+  // 2. Use single-line raw string if it has backslashes but no quotes or tabs
+  if (val.includes('\\') && !val.includes('\t') && !val.includes('"')) {
     return `r"${val}"`;
   }
 
   // 3. Fall back to standard double-quoted string with escapes
-  const escaped = val
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')
-    .replaceAll('\t', '\\t');
+  const escaped = val.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\t', '\\t');
   return `"${escaped}"`;
+}
+
+/**
+ * Writes a reference to a component by ID.
+ *
+ * A component defined in the same block is referenced by its variable name.
+ * A component defined elsewhere, such as in an earlier turn, is referenced
+ * by a bare name when its ID is a valid UAX 31 variable name that the block
+ * does not define, which the compiler reads back as that ID, and by a quoted
+ * ID otherwise.
+ */
+function decompileReference(componentId: string, varNames: ReadonlyMap<string, string>): string {
+  const assigned = varNames.get(componentId);
+  if (assigned !== undefined) {
+    return assigned;
+  }
+  if (isExpressIdentifier(componentId)) {
+    let isTaken = false;
+    for (const value of varNames.values()) {
+      if (value === componentId) {
+        isTaken = true;
+        break;
+      }
+    }
+    if (!isTaken) {
+      return componentId;
+    }
+  }
+  return decompileString(componentId);
 }
 
 /**
@@ -210,6 +264,7 @@ export class ExpressDecompiler {
   readonly catalogs: CatalogApi[];
   readonly protocolVersion: string;
   private readonly soleCatalogId: string | undefined;
+  private readonly isV1: boolean;
 
   /**
    * @param catalogs The catalog, or several.
@@ -221,6 +276,33 @@ export class ExpressDecompiler {
     this.protocolVersion = protocolVersion;
     this.helpers = buildSchemaHelpers(this.catalogs, protocolVersion);
     this.soleCatalogId = this.catalogs.length === 1 ? this.catalogs[0].id : undefined;
+    this.isV1 = compareSemVer(this.protocolVersion, '1.0.0') >= 0;
+  }
+
+  /**
+   * Returns a helper that reads the system function a call names.
+   *
+   * A system function, such as `@index`, is defined by the protocol rather than a
+   * catalog, so every helper of the version reads it.
+   *
+   * @throws {A2uiValidationError} If the version defines no system function of
+   *   that name, or the call names a `catalogId`.
+   */
+  private systemFunctionHelper(
+    funcCall: Record<string, unknown>,
+    name: string,
+  ): CatalogSchemaHelper {
+    const helper = this.helpers.values().next().value!;
+    if (!helper.systemFunctions.has(name)) {
+      throw new A2uiValidationError(`Unknown system function '${name}'.`);
+    }
+    if ('catalogId' in funcCall) {
+      throw new A2uiValidationError(
+        `System function '${name}' is defined by the protocol, not a catalog, so it takes` +
+          ' no catalogId.',
+      );
+    }
+    return helper;
   }
 
   /**
@@ -348,7 +430,7 @@ export class ExpressDecompiler {
    */
   private formatSurfaceHeader(
     surfaceId: string,
-    opts: {sendDataModel?: boolean; update?: boolean} = {},
+    opts: {sendDataModel?: boolean; update?: boolean; extensions?: Record<string, unknown>} = {},
   ): string {
     const parts: string[] = [decompileString(surfaceId)];
     if (typeof opts.sendDataModel === 'boolean') {
@@ -357,25 +439,17 @@ export class ExpressDecompiler {
     if (opts.update) {
       parts.push('update=true');
     }
+    if (opts.extensions !== undefined) {
+      parts.push(`extensions=${this.decompileValue(opts.extensions, new Map(), false)}`);
+    }
     return `surface(${parts.join(', ')})`;
-  }
-
-  /**
-   * Wraps individual decompiled A2UI Express DSL blocks within sentinel tags.
-   *
-   * @param blocks A list of decompiled A2UI Express DSL statement strings.
-   * @returns The merged A2UI Express DSL string enclosed within opening and closing sentinel tags.
-   */
-  wrapDecompiledBlocks(blocks: string[]): string {
-    const fullDsl = blocks.join('\n');
-    return `${A2UI_INFERENCE_OPEN_TAG}\n${fullDsl}\n${A2UI_INFERENCE_CLOSE_TAG}`;
   }
 
   /**
    * Wraps raw response parts, adding format tags around A2UI payload sections.
    *
    * @param blocks A list of raw response parts.
-   * @returns The formatted response string.
+   * @return The formatted response string.
    */
   wrap(blocks: RawResponsePart[]): string {
     let result = '';
@@ -392,18 +466,12 @@ export class ExpressDecompiler {
   /**
    * Decompiles standard A2UI wire JSON into clean A2UI Express lines.
    *
-   * @param messages Standard A2UI wire JSON envelope dict or list of message dicts.
+   * @param messages Standard A2UI wire JSON message envelopes.
    * @param useKeywordArgs Whether to format component arguments as keyword parameters (e.g. param=value).
-   * @returns The decompiled A2UI Express DSL string.
+   * @return The decompiled A2UI Express DSL string.
    */
-  decompile(
-    messages: AgentToRendererMessage | AgentToRendererMessage[],
-    useKeywordArgs = false,
-  ): string {
-    const rawList = Array.isArray(messages) ? messages : [messages];
-    const coalesced = this.coalesceSurfaceMessages(
-      rawList as unknown as Array<Record<string, unknown>>,
-    );
+  decompile(messages: AgentToRendererMessage[], useKeywordArgs = false): string {
+    const coalesced = this.coalesceSurfaceMessages(messages);
     const surfaceCatalogs = new Map<string, string>();
     const blocks: string[] = [];
     let callIndex = 0;
@@ -464,20 +532,37 @@ export class ExpressDecompiler {
     return {surfaceCatalogId, helper};
   }
 
-  private collectComponentIds(components: Array<Record<string, unknown>>): Set<string> {
-    const compIds = new Set<string>();
+  private checkComponentIds(componentIds: readonly string[]): void {
+    if (!this.isV1) {
+      return;
+    }
+    const details = componentIds
+      .filter(cid => !isValidUax31Identifier(cid))
+      .map(cid => ({
+        path: `components.${cid}.id`,
+        code: 'invalid_identifier',
+        message: `Component id '${cid}' must be a valid UAX #31 identifier`,
+      }));
+    if (details.length > 0) {
+      throw new A2uiValidationError(details[0].message, details);
+    }
+  }
+
+  private collectVariableNames(components: Array<Record<string, unknown>>): Map<string, string> {
+    const compIds: string[] = [];
     for (const c of components) {
       if (typeof c.id === 'string') {
-        compIds.add(c.id);
+        compIds.push(c.id);
       }
     }
-    return compIds;
+    this.checkComponentIds(compIds);
+    return assignVariableNames(compIds);
   }
 
   private formatDataModelLines(
     dataVal: unknown,
     basePath: string,
-    compIds: Set<string>,
+    varNames: ReadonlyMap<string, string>,
     helper: CatalogSchemaHelper,
     surfaceCatalogId: string | undefined,
   ): string[] {
@@ -488,7 +573,7 @@ export class ExpressDecompiler {
     flattened.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     return flattened.map(([leafPath, val]) => {
       const combinedPath = basePath ? `${basePath}${leafPath}` : leafPath;
-      const valStr = this.decompileValue(val, compIds, false, helper, surfaceCatalogId);
+      const valStr = this.decompileValue(val, varNames, false, helper, surfaceCatalogId);
       return `$${combinedPath} = ${valStr}`;
     });
   }
@@ -511,7 +596,7 @@ export class ExpressDecompiler {
       functionCallId && functionCallId !== `call_${callIndex}`
         ? [`functionCallId=${decompileString(functionCallId)}`]
         : undefined;
-    return this.formatFunctionCall(funcOp, new Set(), this.soleCatalogId, extraKwargs);
+    return this.formatFunctionCall(funcOp, new Map(), this.soleCatalogId, extraKwargs);
   }
 
   private decompileUpdateDataModel(
@@ -525,22 +610,14 @@ export class ExpressDecompiler {
     const rawPath = typeof valOp.path === 'string' && valOp.path ? valOp.path : '/';
     const basePath = rawPath.replace(/\/+$/, '');
     const dataVal = basePath ? (valOp.value ?? null) : (valOp.value ?? {});
-    const dataLines = this.formatDataModelLines(
-      dataVal,
-      basePath,
-      new Set(),
-      helper,
-      surfaceCatalogId,
-    );
-    if (dataLines.length === 0) {
-      return undefined;
-    }
+    const valStr = this.decompileValue(dataVal, new Map(), false, helper, surfaceCatalogId);
+    const pathStr = basePath ? `$${basePath}` : '$/';
 
     const dslLines: string[] = [];
     if (!(isFirst && surfaceId === 'default_surface')) {
       dslLines.push(this.formatSurfaceHeader(surfaceId));
     }
-    dslLines.push(...dataLines);
+    dslLines.push(`${pathStr} = ${valStr}`);
     return dslLines.join('\n');
   }
 
@@ -563,24 +640,33 @@ export class ExpressDecompiler {
     const {surfaceCatalogId, helper} = this.resolveSurfaceContext(surfaceId, surfaceCatalogs);
 
     const sendDataModel = typeof cs.sendDataModel === 'boolean' ? cs.sendDataModel : undefined;
+    const meta = this.isV1 ? asRecord(cs.metadata) : undefined;
+    const extensions = meta ? asRecord(meta.extensions) : undefined;
     const dslLines: string[] = [];
-    if (!(isFirst && surfaceId === 'default_surface' && sendDataModel === undefined)) {
-      dslLines.push(this.formatSurfaceHeader(surfaceId, {sendDataModel}));
+    if (
+      !(
+        isFirst &&
+        surfaceId === 'default_surface' &&
+        sendDataModel === undefined &&
+        extensions === undefined
+      )
+    ) {
+      dslLines.push(this.formatSurfaceHeader(surfaceId, {sendDataModel, extensions}));
     }
 
     const components = Array.isArray(cs.components)
       ? (cs.components as Array<Record<string, unknown>>)
       : [];
-    const compIds = this.collectComponentIds(components);
+    const varNames = this.collectVariableNames(components);
 
     if (asRecord(cs.dataModel)) {
       dslLines.push(
-        ...this.formatDataModelLines(cs.dataModel, '', compIds, helper, surfaceCatalogId),
+        ...this.formatDataModelLines(cs.dataModel, '', varNames, helper, surfaceCatalogId),
       );
     }
 
     for (const c of components) {
-      dslLines.push(this.formatComponent(c, compIds, surfaceCatalogId, useKeywordArgs));
+      dslLines.push(this.formatComponent(c, varNames, surfaceCatalogId, useKeywordArgs));
     }
 
     return dslLines.length > 0 ? dslLines.join('\n') : undefined;
@@ -609,9 +695,9 @@ export class ExpressDecompiler {
       );
     }
 
-    const compIds = this.collectComponentIds(components);
+    const varNames = this.collectVariableNames(components);
     for (const c of components) {
-      dslLines.push(this.formatComponent(c, compIds, surfaceCatalogId, useKeywordArgs));
+      dslLines.push(this.formatComponent(c, varNames, surfaceCatalogId, useKeywordArgs));
     }
 
     return dslLines.length > 0 ? dslLines.join('\n') : undefined;
@@ -627,7 +713,7 @@ export class ExpressDecompiler {
     propName: string,
     checksVal: unknown,
     comp: Record<string, unknown>,
-    compIds: Set<string>,
+    varNames: ReadonlyMap<string, string>,
     surfaceCatalogId: string | undefined,
     useKeywordArgs: boolean,
   ): string | undefined {
@@ -639,7 +725,7 @@ export class ExpressDecompiler {
     for (const rc of checksVal) {
       const ruleRecord = asRecord(rc);
       if (ruleRecord) {
-        compiledChecksList.push(this.formatCheckRule(ruleRecord, comp, compIds, surfaceCatalogId));
+        compiledChecksList.push(this.formatCheckRule(ruleRecord, comp, varNames, surfaceCatalogId));
       }
     }
 
@@ -656,17 +742,17 @@ export class ExpressDecompiler {
     propName: string,
     properties: string[],
     checkProp: string | undefined,
-    compIds: Set<string>,
+    varNames: ReadonlyMap<string, string>,
     helper: CatalogSchemaHelper,
     surfaceCatalogId: string | undefined,
     useKeywordArgs: boolean,
   ): string | undefined {
     if (propName in comp) {
       const pSchema = helper.getPropertySchema(compName, propName);
-      const isPropRef = isComponentReferenceProperty(pSchema);
+      const isPropRef = isComponentReferenceProperty(pSchema, helper);
       const valStr = this.decompileValue(
         comp[propName],
-        compIds,
+        varNames,
         isPropRef,
         helper,
         surfaceCatalogId,
@@ -684,52 +770,115 @@ export class ExpressDecompiler {
   }
 
   /**
+   * Returns the catalog override of a component, or undefined when it names none.
+   *
+   * From v1.0 the override is `@catalogId`. A bare `catalogId`, which v1.0
+   * payloads used before the cutover, is read too, unless the component's
+   * surface catalog declares `catalogId` as a property of the component.
+   */
+  private getComponentCatalogId(
+    comp: Record<string, unknown>,
+    surfaceCatalogId: string | undefined,
+  ): unknown {
+    if (!this.isV1) {
+      return comp.catalogId;
+    }
+    if (Object.hasOwn(comp, '@catalogId')) {
+      return comp['@catalogId'];
+    }
+    const legacy = comp.catalogId;
+    if (legacy === undefined) {
+      return undefined;
+    }
+    const home = surfaceCatalogId ? this.helpers.get(surfaceCatalogId) : undefined;
+    const compName = comp.component;
+    if (typeof compName === 'string') {
+      if (home && home.components.has(compName)) {
+        if (home.getCustomEnvelopeProperties(compName).has('catalogId')) {
+          return undefined;
+        }
+      } else {
+        const declaring = [...this.helpers.values()].filter(h => h.components.has(compName));
+        if (
+          declaring.length > 0 &&
+          declaring.every(h => h.getCustomEnvelopeProperties(compName).has('catalogId'))
+        ) {
+          return undefined;
+        }
+      }
+    }
+    return legacy;
+  }
+
+  /**
    * Formats a single component definition into an Express assignment line.
    */
   private formatComponent(
     comp: Record<string, unknown>,
-    compIds: Set<string>,
+    varNames: ReadonlyMap<string, string>,
     surfaceCatalogId: string | undefined,
     useKeywordArgs: boolean,
   ): string {
     const compId = typeof comp.id === 'string' ? comp.id : '';
+    const varName = varNames.get(compId) ?? compId;
     const compName = typeof comp.component === 'string' ? comp.component : '';
-    if (compId && !isExpressIdentifier(compId)) {
-      throw new ExpressInvalidIdentifierError(compId);
-    }
 
     const {helper, catalogId: emitCatalogId} = this.resolveSymbol(
       'component',
       compName,
-      comp.catalogId,
+      this.getComponentCatalogId(comp, surfaceCatalogId),
       surfaceCatalogId,
     );
 
     const properties = helper.getComponentProperties(compName);
+    const customEnvelope = helper.getCustomEnvelopeProperties(compName);
     const checkProp = helper.getCheckRuleProperty(compName);
     const argsReprs: string[] = [];
+    const metaRecord = this.isV1
+      ? asRecord(getEnvelopeValue(comp, 'metadata', true, customEnvelope))
+      : undefined;
+    const compExtensions = metaRecord ? asRecord(metaRecord.extensions) : undefined;
 
-    for (const propName of properties) {
+    // The `catalogId=` keyword names the component's catalog, so a property the
+    // component declares as `catalogId` is written positionally, along with
+    // every property before it.
+    const positionalUntil =
+      useKeywordArgs && properties.includes('catalogId') && 'catalogId' in comp
+        ? properties.indexOf('catalogId')
+        : -1;
+
+    for (let propIdx = 0; propIdx < properties.length; propIdx++) {
+      const propName = properties[propIdx];
+      const keyword = useKeywordArgs && propIdx > positionalUntil;
+      if (
+        propName === 'metadata' &&
+        !customEnvelope.has('metadata') &&
+        compExtensions !== undefined
+      ) {
+        continue;
+      }
       const arg =
-        checkProp && propName === checkProp
+        checkProp && propName === checkProp && !customEnvelope.has(checkProp)
           ? this.formatCheckPropertyArg(
               propName,
-              comp[checkProp],
+              checkProp === 'checks'
+                ? getEnvelopeValue(comp, 'checks', this.isV1, customEnvelope)
+                : comp[checkProp],
               comp,
-              compIds,
+              varNames,
               surfaceCatalogId,
-              useKeywordArgs,
+              keyword,
             )
           : this.formatRegularPropertyArg(
               comp,
               compName,
               propName,
               properties,
-              checkProp,
-              compIds,
+              checkProp && !customEnvelope.has(checkProp) ? checkProp : undefined,
+              varNames,
               helper,
               surfaceCatalogId,
-              useKeywordArgs,
+              keyword,
             );
       if (arg !== undefined) {
         argsReprs.push(arg);
@@ -738,11 +887,33 @@ export class ExpressDecompiler {
 
     this.trimTrailingPlaceholders(argsReprs);
 
+    if (checkProp === 'checks' && customEnvelope.has('checks')) {
+      const checkArg = this.formatCheckPropertyArg(
+        'checks',
+        getEnvelopeValue(comp, 'checks', this.isV1, customEnvelope),
+        comp,
+        varNames,
+        surfaceCatalogId,
+        false,
+      );
+      if (checkArg !== undefined && checkArg !== '_') {
+        argsReprs.push(checkArg);
+      }
+    }
+
     if (emitCatalogId !== undefined) {
       argsReprs.push(`catalogId=${decompileString(emitCatalogId)}`);
     }
+    if (varName !== compId) {
+      argsReprs.push(`id=${decompileString(compId)}`);
+    }
+    if (compExtensions !== undefined) {
+      argsReprs.push(
+        `extensions=${this.decompileValue(compExtensions, varNames, false, helper, surfaceCatalogId)}`,
+      );
+    }
 
-    return `${compId} = ${compName}(${argsReprs.join(', ')})`;
+    return `${varName} = ${compName}(${argsReprs.join(', ')})`;
   }
 
   /**
@@ -751,7 +922,7 @@ export class ExpressDecompiler {
   private formatCheckRule(
     rule: Record<string, unknown>,
     component: Record<string, unknown>,
-    compIds: Set<string>,
+    varNames: ReadonlyMap<string, string>,
     surfaceCatalogId: string | undefined,
   ): string {
     const hasCondition = 'condition' in rule && asRecord(rule.condition) !== undefined;
@@ -798,7 +969,7 @@ export class ExpressDecompiler {
       const p = checkProps[idx];
       if (p in checkArgs) {
         explicitArgsReprs.push(
-          this.decompileValue(checkArgs[p], compIds, false, helper, surfaceCatalogId),
+          this.decompileValue(checkArgs[p], varNames, false, helper, surfaceCatalogId),
         );
       } else {
         explicitArgsReprs.push('_');
@@ -828,7 +999,7 @@ export class ExpressDecompiler {
    */
   private formatFunctionCall(
     funcCall: Record<string, unknown>,
-    compIds: Set<string>,
+    varNames: ReadonlyMap<string, string>,
     surfaceCatalogId: string | undefined,
     extraKwargs?: string[],
   ): string {
@@ -840,12 +1011,9 @@ export class ExpressDecompiler {
       ? {}
       : optionalObjectField(rawArgs, `Function call '${funcName}'`, 'args');
 
-    const {helper, catalogId: emitCatalogId} = this.resolveSymbol(
-      'function',
-      funcName,
-      funcCall.catalogId,
-      surfaceCatalogId,
-    );
+    const {helper, catalogId: emitCatalogId} = funcName.startsWith('@')
+      ? {helper: this.systemFunctionHelper(funcCall, funcName), catalogId: undefined}
+      : this.resolveSymbol('function', funcName, funcCall.catalogId, surfaceCatalogId);
 
     const fnProps = helper.getFunctionProperties(funcName);
     const argsReprs: string[] = [];
@@ -854,7 +1022,7 @@ export class ExpressDecompiler {
       const present = isListArgs ? idx < rawArgs.length : p in dictArgs;
       if (present) {
         const argVal = isListArgs ? rawArgs[idx] : dictArgs[p];
-        argsReprs.push(this.decompileValue(argVal, compIds, false, helper, surfaceCatalogId));
+        argsReprs.push(this.decompileValue(argVal, varNames, false, helper, surfaceCatalogId));
       } else {
         argsReprs.push('_');
       }
@@ -875,15 +1043,15 @@ export class ExpressDecompiler {
    * Decompiles a single value node back to A2UI Express notation.
    *
    * @param val The JSON-serialized property value structure.
-   * @param compIds A set of all component IDs registered in the surface context.
+   * @param varNames Maps the ID of each component defined in the same block to its variable name.
    * @param isRef Whether this value is a component reference.
    * @param helper The schema helper of the value's catalog. Defaults to the first catalog.
    * @param surfaceCatalogId The catalog of the enclosing surface, if any.
-   * @returns A plain-text representation of the value.
+   * @return A plain-text representation of the value.
    */
   decompileValue(
     val: unknown,
-    compIds: Set<string>,
+    varNames: ReadonlyMap<string, string>,
     isRef = false,
     helper: CatalogSchemaHelper = this.helpers.get(this.catalogs[0].id)!,
     surfaceCatalogId: string | undefined = this.soleCatalogId,
@@ -901,20 +1069,19 @@ export class ExpressDecompiler {
     }
 
     if (typeof val === 'number') {
-      return String(val);
+      return decompileNumber(val);
     }
 
     if (typeof val === 'string') {
-      // If it matches a component ID reference, keep it as a variable identifier
-      if (isRef && compIds.has(val)) {
-        return val;
+      if (isRef) {
+        return decompileReference(val, varNames);
       }
       return decompileString(val);
     }
 
     if (Array.isArray(val)) {
       const listReprs = val.map(item =>
-        this.decompileValue(item, compIds, isRef, helper, surfaceCatalogId),
+        this.decompileValue(item, varNames, isRef, helper, surfaceCatalogId),
       );
       return `[${listReprs.join(', ')}]`;
     }
@@ -931,17 +1098,19 @@ export class ExpressDecompiler {
       ) {
         const pathRepr = this.decompileValue(
           {[helper.keys.path]: obj.path},
-          compIds,
+          varNames,
           false,
           helper,
           surfaceCatalogId,
         );
-        const compIdRepr = obj.componentId;
+        const compIdRepr = decompileReference(obj.componentId, varNames);
         return `_template(${pathRepr}, ${compIdRepr})`;
       }
 
+      // A data binding is an object whose only key is the version's binding key, so a plain
+      // `path` key in v1.0, or a binding key beside other keys, is data.
       const boundPath = obj[helper.keys.path];
-      if (typeof boundPath === 'string') {
+      if (typeof boundPath === 'string' && Object.keys(obj).length === 1) {
         const pathStr = boundPath;
         if (pathStr.startsWith('/')) {
           return `$/${pathStr.slice(1)}`;
@@ -949,36 +1118,54 @@ export class ExpressDecompiler {
         return `$${pathStr}`;
       }
 
-      if ('event' in obj && obj.event && typeof obj.event === 'object') {
+      // Before v1.0 an event has no userMessage, and the compiler rejects `userMessage=`,
+      // so such an object is written as a map literal that compiles back as written.
+      if (
+        'event' in obj &&
+        obj.event &&
+        typeof obj.event === 'object' &&
+        (this.isV1 || (obj.event as Record<string, unknown>).userMessage === undefined)
+      ) {
         const evt = obj.event as Record<string, unknown>;
         const name = typeof evt.name === 'string' ? evt.name : '';
-        const ctx = optionalObjectField(evt.context, `Event '${name}'`, 'context');
-        const ctxReprs: string[] = [];
-        for (const [k, v] of Object.entries(ctx)) {
-          const kRepr = isExpressIdentifier(k) ? k : decompileString(k);
-          ctxReprs.push(
-            `${kRepr}: ${this.decompileValue(v, compIds, false, helper, surfaceCatalogId)}`,
+        const eventArgs = [decompileString(name)];
+        // An empty context is written out so that it compiles back.
+        if (evt.context !== undefined && evt.context !== null) {
+          const ctx = optionalObjectField(evt.context, `Event '${name}'`, 'context');
+          const ctxReprs: string[] = [];
+          for (const [k, v] of Object.entries(ctx)) {
+            const kRepr = isExpressIdentifier(k) ? k : decompileString(k);
+            ctxReprs.push(
+              `${kRepr}: ${this.decompileValue(v, varNames, false, helper, surfaceCatalogId)}`,
+            );
+          }
+          eventArgs.push(`{${ctxReprs.join(', ')}}`);
+        }
+        if (evt.userMessage !== undefined && evt.userMessage !== null) {
+          const userMessage = this.decompileValue(
+            evt.userMessage,
+            varNames,
+            false,
+            helper,
+            surfaceCatalogId,
           );
+          eventArgs.push(`userMessage=${userMessage}`);
         }
-        if (ctxReprs.length > 0) {
-          return `Event(${decompileString(name)}, {${ctxReprs.join(', ')}})`;
-        }
-        return `Event(${decompileString(name)})`;
+        return `Event(${eventArgs.join(', ')})`;
       }
 
       if ('functionCall' in obj && obj.functionCall && typeof obj.functionCall === 'object') {
         return this.formatFunctionCall(
           obj.functionCall as Record<string, unknown>,
-          compIds,
+          varNames,
           surfaceCatalogId,
         );
       }
 
-      const callName =
-        obj[helper.keys.call] ??
-        ('call' in obj && ('args' in obj || 'catalogId' in obj) ? obj.call : undefined);
+      // Only the version's function call key names a call, so a plain `call` key in v1.0 is data.
+      const callName = obj[helper.keys.call];
       if (typeof callName === 'string') {
-        return this.formatFunctionCall(obj, compIds, surfaceCatalogId);
+        return this.formatFunctionCall(obj, varNames, surfaceCatalogId);
       }
 
       // General dict
@@ -987,7 +1174,7 @@ export class ExpressDecompiler {
         const itemIsRef = isRef || k === 'child' || k === 'componentId';
         const kRepr = isExpressIdentifier(k) ? k : decompileString(k);
         itemsReprs.push(
-          `${kRepr}: ${this.decompileValue(v, compIds, itemIsRef, helper, surfaceCatalogId)}`,
+          `${kRepr}: ${this.decompileValue(v, varNames, itemIsRef, helper, surfaceCatalogId)}`,
         );
       }
       return `{${itemsReprs.join(', ')}}`;

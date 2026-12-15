@@ -1,5 +1,25 @@
 ## Unreleased
 
+## 0.17.0
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.17.0`.
+- (v0_8) Fix `Text` `additionalStyles` detection so complete 7-key and partial hinted style maps apply without requiring `h6`. A partial map that omits the active `usageHint` applies no inline styles ([#602](https://github.com/a2ui-project/a2ui/issues/602), [#4355](https://github.com/a2ui-project/a2ui/pull/4355)).
+- `Modal` (from `@a2ui/web_core`) shows its overlay in a native `<dialog>` opened with `showModal()`, so it renders in the browser's top layer and is no longer covered by host UI when an ancestor of the surface creates a stacking context. It also closes on Escape. [#3807](https://github.com/a2ui-project/a2ui/issues/3807)
+
+## 0.16.0
+
+- (v0_9) Import `Catalog` and `ComponentApi` from `@a2ui/web_core` instead of `@a2ui/web_core/v0_9` in the v0.9 basic catalog barrel. [#4182](https://github.com/a2ui-project/a2ui/pull/4182)
+
+## 0.15.0
+
+- **BREAKING CHANGE**: `<a2ui-surface>` renders nothing until its root component arrives, instead of `Loading surface...`. Apps that relied on the built-in text should render their own loading state until the fallback API from [#2013](https://github.com/a2ui-project/a2ui/issues/2013) lands. [#3723](https://github.com/a2ui-project/a2ui/pull/3723)
+- `<a2ui-surface>` tolerates a surface whose `componentsModel` has no `onCreated` or `onDeleted` event source, such as a partial test double, instead of throwing while subscribing to the root ([#3658](https://github.com/a2ui-project/a2ui/pull/3658)).
+- `<a2ui-surface>` manages a per-surface `NodeResolver` and renders the resolved root `ComponentNode` via `renderA2uiNode`. [#3705](https://github.com/a2ui-project/a2ui/pull/3705)
+- Add `A2uiSurface.rootNode` getter returning the resolved root `ComponentNode` when mounted. [#3583](https://github.com/a2ui-project/a2ui/pull/3583)
+
+## 0.14.0
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.14.0`.
 - (v1_0) `<a2ui-surface>` renders a surface whose `createSurface` names no default catalog: the root resolves against its own catalog. `SurfaceModel.defaultCatalog` (and the deprecated `catalog` getter) from `@a2ui/web_core` may now be `undefined`, so code that reads `surface.defaultCatalog` must handle that case.
 - `<a2ui-surface>` re-renders when the root component's model is replaced, as happens when an update changes the root's type or catalog. It used to stop listening once the root first appeared.
 - Relocate package directory from `renderers/lit` to `typescript/renderers/lit`.

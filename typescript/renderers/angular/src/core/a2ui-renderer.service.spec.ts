@@ -18,8 +18,11 @@ import {Injectable} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {A2uiRendererService, A2UI_RENDERER_CONFIG, provideA2Ui} from './a2ui-renderer.service';
 import {BasicCatalog} from '../basic-catalog';
-import {isWebComponentImplementation} from '@a2ui/web_core/v0_9/universal';
-import {getMarkdownRenderer, setMarkdownRenderer} from '@a2ui/web_core/v0_9/basic_catalog';
+import {
+  getMarkdownRenderer,
+  isWebComponentImplementation,
+  setMarkdownRenderer,
+} from '@a2ui/web_core/universal';
 import {MarkdownRenderer} from './markdown';
 
 describe('A2uiRendererService', () => {
@@ -55,6 +58,7 @@ describe('A2uiRendererService', () => {
 
   it('should be created', () => {
     expect(service).toBeTruthy();
+    expect(service.useUniversalComponents).toBeTrue();
   });
 
   describe('initialization', () => {
@@ -130,7 +134,10 @@ describe('A2uiRendererService', () => {
       TestBed.configureTestingModule({
         providers: [
           A2uiRendererService,
-          {provide: A2UI_RENDERER_CONFIG, useValue: {catalogs: [mockCatalog]}},
+          {
+            provide: A2UI_RENDERER_CONFIG,
+            useValue: {catalogs: [mockCatalog], useUniversalComponents: false},
+          },
           {provide: MarkdownRenderer, useValue: {render: async () => '<p>rendered</p>'}},
         ],
       });
@@ -147,8 +154,8 @@ describe('A2uiRendererService', () => {
 
     it('should delegate processMessagesAsync to MessageProcessor', async () => {
       const spy = spyOn(service.processor, 'processMessagesAsync').and.resolveTo();
-      await service.processMessagesAsync({version: 'v1.0', messages: []});
-      expect(spy).toHaveBeenCalledWith({version: 'v1.0', messages: []});
+      await service.processMessagesAsync({version: '1.0', messages: []});
+      expect(spy).toHaveBeenCalledWith({version: '1.0', messages: []});
     });
 
     it('should delegate callAgentFunction to MessageProcessor', async () => {
@@ -189,6 +196,7 @@ describe('provideA2Ui', () => {
 
     const service = TestBed.inject(A2uiRendererService);
     expect(service).toBeTruthy();
+    expect(service.useUniversalComponents).toBeTrue();
   });
 
   it('should support providing the configuration via a factory function', () => {
@@ -204,6 +212,7 @@ describe('provideA2Ui', () => {
 
     const service = TestBed.inject(A2uiRendererService);
     expect(service).toBeTruthy();
+    expect(service.useUniversalComponents).toBeTrue();
   });
 
   it('should provide BasicCatalog in configuration', () => {
@@ -236,7 +245,7 @@ describe('provideA2Ui', () => {
     TestBed.configureTestingModule({
       providers: [provideA2Ui({catalogs: [basicCat], useUniversalComponents: false})],
     });
-    TestBed.inject(A2uiRendererService);
+    expect(TestBed.inject(A2uiRendererService).useUniversalComponents).toBeFalse();
     expect(basicCat.components.size).toBeGreaterThan(1);
     for (const comp of basicCat.components.values()) {
       expect(comp.component).toEqual(jasmine.any(Function));
@@ -260,5 +269,57 @@ describe('provideA2Ui', () => {
     for (const comp of customCatalog.components.values()) {
       expect(comp.component).toEqual(jasmine.any(Function));
     }
+  });
+
+  it('should forward processorOptions with unifiedOutbound and route surface actions to outboundListener', async () => {
+    const basicCat = new BasicCatalog();
+    const outboundMessages: unknown[] = [];
+    const actionHandler = jasmine.createSpy('actionHandler');
+    TestBed.configureTestingModule({
+      providers: [
+        provideA2Ui({
+          catalogs: [basicCat],
+          actionHandler,
+          processorOptions: {
+            outboundListener: msg => {
+              outboundMessages.push(msg);
+            },
+            unifiedOutbound: true,
+          },
+        }),
+      ],
+    });
+
+    const svc = TestBed.inject(A2uiRendererService);
+    svc.processMessages([
+      {
+        version: '1.0',
+        createSurface: {surfaceId: 's1', catalogId: basicCat.id},
+      },
+    ]);
+    await svc.surfaceGroup
+      .getSurface('s1')!
+      .dispatchAction({event: {name: 'click', context: {ok: true}}}, 'btn-1');
+
+    expect(outboundMessages.length).toBe(1);
+    expect(outboundMessages[0]).toEqual(
+      jasmine.objectContaining({
+        version: '1.0',
+        action: jasmine.objectContaining({
+          name: 'click',
+          surfaceId: 's1',
+          sourceComponentId: 'btn-1',
+          context: {ok: true},
+        }),
+      }),
+    );
+    expect(actionHandler).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({
+        name: 'click',
+        surfaceId: 's1',
+        sourceComponentId: 'btn-1',
+        context: {ok: true},
+      }),
+    );
   });
 });

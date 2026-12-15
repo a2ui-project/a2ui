@@ -14,9 +14,8 @@
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'fixture_catalog.dart';
 
@@ -119,15 +118,10 @@ class SurfaceHarness {
   Object? data(String path, {String surfaceId = testSurfaceId}) =>
       surface(surfaceId).dataModel.get(path);
 
-  /// Processes [messages] without pumping a frame. Processing errors are
-  /// thrown.
+  /// Processes [messages], each under the version it declares, without
+  /// pumping a frame. Processing errors are thrown.
   void process(List<Map<String, Object?>> messages) {
-    processor.processMessages(
-      AgentToRendererMessagePayload.fromJson(
-        messages,
-        protocolVersion: A2uiProtocolVersion.v0_9,
-      ),
-    );
+    processor.processMessages(messages);
   }
 
   /// Processes [messages] and pumps a frame.
@@ -137,26 +131,29 @@ class SurfaceHarness {
   }
 }
 
-/// Builds a processor over [catalog] (the fixture catalog by default),
-/// processes [messages], and pumps an app that renders every surface the
-/// processor creates, in creation order, each in an [A2uiSurface].
+/// Builds a processor over [catalog] (the fixture catalog by default) and
+/// [moreCatalogs], processes [messages], and pumps an app that renders every
+/// surface the processor creates, in creation order, each in an
+/// [A2uiSurface].
 ///
 /// A null [validationConfig] builds the processor without one.
 ///
 /// [host] lays the surfaces out as a `Scaffold` body inside a `MaterialApp`;
-/// the default scrolls. The processor is disposed when the test ends.
+/// the default scrolls. Each surface gets [fallbacks]. The processor is
+/// disposed when the test ends.
 Future<SurfaceHarness> pumpSurface(
   WidgetTester tester,
   List<Map<String, Object?>> messages, {
   CatalogImplementation? catalog,
+  List<CatalogImplementation> moreCatalogs = const [],
   ValidationConfig? validationConfig = ValidationConfig.strict,
   SurfaceHost host = scrollingHost,
+  A2uiFallbacks? fallbacks,
 }) async {
   final harness = SurfaceHarness._(
     tester,
     MessageProcessor<ComponentImplementation>(
-      catalogs: [catalog ?? fixtureCatalog()],
-      defaultVersion: A2uiProtocolVersion.v0_9,
+      catalogs: [catalog ?? fixtureCatalog(), ...moreCatalogs],
       validationConfig: validationConfig,
     ),
   );
@@ -185,7 +182,11 @@ Future<SurfaceHarness> pumpSurface(
               valueListenable: harness._surfaces,
               builder: (context, surfaces, _) => host([
                 for (final s in surfaces)
-                  A2uiSurface(key: ObjectKey(s), surface: s),
+                  A2uiSurface(
+                    key: ObjectKey(s),
+                    surface: s,
+                    fallbacks: fallbacks,
+                  ),
               ]),
             ),
       ),
@@ -203,6 +204,7 @@ Future<SurfaceHarness> pumpComponents(
   Map<String, Object?>? data,
   ValidationConfig? validationConfig = ValidationConfig.strict,
   SurfaceHost host = scrollingHost,
+  A2uiFallbacks? fallbacks,
 }) {
   final CatalogImplementation resolved = catalog ?? fixtureCatalog();
   return pumpSurface(
@@ -215,5 +217,6 @@ Future<SurfaceHarness> pumpComponents(
     catalog: resolved,
     validationConfig: validationConfig,
     host: host,
+    fallbacks: fallbacks,
   );
 }

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import functools
+import inspect
 import os
 from typing import Any, TypeVar, cast
 import warnings
@@ -39,7 +40,12 @@ _MESSAGE = (
 
 def _is_suppressed() -> bool:
     value = os.environ.get(SUPPRESS_ENV_VAR)
-    return value is not None and value.strip().lower() in ("1", "true", "yes", "on")
+    return value is not None and value.strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
 
 def _warn(name: str) -> None:
@@ -78,6 +84,15 @@ def experimental(obj: T) -> T:
 
     if callable(obj):
         func = cast(Callable[..., Any], obj)
+
+        if inspect.iscoroutinefunction(func):
+
+            @functools.wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                _warn(name)
+                return await func(*args, **kwargs)
+
+            return cast(T, async_wrapper)
 
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:

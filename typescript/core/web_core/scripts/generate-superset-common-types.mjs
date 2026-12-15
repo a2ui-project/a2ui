@@ -142,7 +142,7 @@ export function mergeObjectSchemas(schemas) {
  * @param {object} schema The definition to flatten.
  * @param {Record<string, object>} defs All `$defs` from the same document.
  * @param {Set<string>} seen Definition names already inlined, guarding cycles.
- * @returns {object} The schema with inherited properties folded in.
+ * @return {object} The schema with inherited properties folded in.
  */
 export function inlineAllOfRefs(schema, defs, seen = new Set()) {
   if (!schema || typeof schema !== 'object' || !Array.isArray(schema.allOf)) {
@@ -197,7 +197,7 @@ export function mergeEnumSchemas(schemas) {
  * Deep merges a list of JSON Schema definitions across versions into a superset schema.
  *
  * @param {Array<object>} schemas List of schema objects in chronological order.
- * @returns {object} The merged superset JSON Schema.
+ * @return {object} The merged superset JSON Schema.
  */
 export function deepMergeSchemas(schemas) {
   if (!schemas || schemas.length === 0) return {};
@@ -486,6 +486,7 @@ export function generateSupersetCommonTypes(options = {}) {
 
   let outTs = HEADER;
   outTs += `import {z} from 'zod';
+import {isValidUax31Identifier} from '../common/uax31.js';
 import {markChildRef} from './child-ref-helpers.js';
 
 `;
@@ -574,6 +575,7 @@ import {markChildRef} from './child-ref-helpers.js';
     .describe('The catalog ID for this function, overriding any surface-level default catalogId.')
     .optional(),
 })
+.strict()
 .refine(data => data['@call'] !== undefined || data.call !== undefined, {
   message: "Either '@call' or 'call' must be provided.",
 })
@@ -582,7 +584,7 @@ import {markChildRef} from './child-ref-helpers.js';
       zodCode = `z.record(z.string(), z.unknown())
   .superRefine((value, ctx) => {
     for (const key in value) {
-      if (!key.match(/^[\\p{XID_Start}_][\\p{XID_Continue}]*$/u)) {
+      if (!isValidUax31Identifier(key)) {
         ctx.addIssue({
           path: [key],
           code: z.ZodIssueCode.custom,

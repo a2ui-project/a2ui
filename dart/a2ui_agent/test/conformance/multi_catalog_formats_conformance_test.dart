@@ -24,6 +24,30 @@ import 'suites.dart';
 /// The suite is about a surface drawing on several catalogs, which only v1.0
 /// can state: a component or function call names its own `catalogId`. So it
 /// runs as written in v1.0 only.
+const Map<String, Set<String>> _knownKeys = {
+  'case:compile': {
+    ...caseMetadataKeys,
+    'args',
+    'expect',
+    'expect_error',
+    'input',
+  },
+  'case:create_format': {...caseMetadataKeys, 'args', 'expect_error'},
+  'case:decompile': {
+    ...caseMetadataKeys,
+    'args',
+    'expect_absent',
+    'expect_contains',
+    'expect_round_trip',
+    'messages',
+  },
+  'case:parse_response': {...caseMetadataKeys, 'args', 'expect', 'input'},
+  'args:compile': {'catalogs', 'format'},
+  'args:create_format': {'catalogs', 'format'},
+  'args:decompile': {'catalogs', 'format'},
+  'args:parse_response': {'catalogs', 'format'},
+};
+
 void main() {
   const path = 'agent/multi_catalog_formats.yaml';
   const SuiteVersion version = SuiteVersion.v1_0;
@@ -31,22 +55,27 @@ void main() {
     final List<Map<String, Object?>> cases = loadSuite(path);
     test('suite is not empty', () => expect(cases, isNotEmpty));
     for (final testCase in cases) {
-      test(
-        testCase['name']! as String,
-        () => version.run(() => _runCase(testCase, version)),
-      );
+      test(testCase['name']! as String, () => _runCase(testCase, version));
     }
   });
 }
 
 void _runCase(Map<String, Object?> testCase, SuiteVersion version) {
+  final action = testCase['action'] as String?;
+  final Set<String>? allowedCaseKeys = _knownKeys['case:$action'];
+  if (allowedCaseKeys == null) {
+    throw UnsupportedError('Unknown action $action');
+  }
+  assertKnownKeys(testCase, allowedCaseKeys, 'case:$action');
+  final args = testCase['args']! as Map<String, Object?>;
+  assertKnownKeys(args, _knownKeys['args:$action']!, 'args:$action');
   final Object? error = testCase['expect_error'];
   if (error != null) {
     expectThrowsCategory(() => _perform(testCase, version), error);
     return;
   }
   final Object? result = _perform(testCase, version);
-  switch (testCase['action']) {
+  switch (action) {
     case 'decompile':
       _checkDecompiled(testCase, version, result! as String);
     default:
@@ -73,7 +102,9 @@ Object? _perform(Map<String, Object?> testCase, SuiteVersion version) {
     case 'create_format':
       return null;
     case 'compile':
-      return version.messagesJson(format.createParser().compile(input!));
+      return version.messagesJson(
+        compileChecked(format.createParser(), input!),
+      );
     case 'decompile':
       return format.createParser().decompile(
         version.messages(testCase['messages']! as List<Object?>),
@@ -101,10 +132,10 @@ void _checkDecompiled(
     expect(output, isNot(contains(text)));
   }
   if (testCase['expect_round_trip'] == true) {
-    final List<AgentToRendererMessage> recompiled = _format(
-      testCase,
-      version,
-    ).createParser().compile(output);
+    final List<AgentToRendererMessage> recompiled = compileChecked(
+      _format(testCase, version).createParser(),
+      output,
+    );
     expect(
       version.messagesJson(recompiled),
       testCase['messages'],

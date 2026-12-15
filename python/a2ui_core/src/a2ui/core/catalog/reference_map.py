@@ -442,6 +442,14 @@ def analyze_child_ref_schema(
                         ):
                             items = target_schema.get("items")
                             if isinstance(items, dict):
+                                # An array of ComponentId (or ChildList) refs
+                                # declared directly. Check before resolving, which
+                                # would replace the ref with its plain string type.
+                                if _is_single_child_json_schema(
+                                    items
+                                ) or _is_child_list_json_schema(items):
+                                    list_refs.add(prop_name)
+                                    continue
                                 if "$ref" in items:
                                     resolved_items = _resolve_schema_ref(
                                         items["$ref"], schema, catalog_schema
@@ -480,7 +488,9 @@ def build_component_ref_map(catalog: Any) -> dict[str, ComponentRefSpec]:
     if not catalog or not hasattr(catalog, "components"):
         return ref_map
 
-    catalog_schema = getattr(catalog, "validation_schema", None) or getattr(
+    from .catalog import _get_readonly_validation_schema
+
+    catalog_schema = _get_readonly_validation_schema(catalog) or getattr(
         catalog, "schema", None
     )
     comps = catalog.components

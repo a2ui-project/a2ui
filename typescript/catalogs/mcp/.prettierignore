@@ -4,3 +4,6 @@
 dist
 node_modules
 *.tsbuildinfo
+.wireit
+src/catalog.json
+tests/fixtures/generated

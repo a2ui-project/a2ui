@@ -23,7 +23,7 @@ import {jsonSchemaToZod} from 'json-schema-to-zod';
  *
  * @param {string} version Specification version string (e.g. 'v0.9', 'v1.0').
  * @param {string} [generatorSource] Generator script name.
- * @returns {string} File header comment block.
+ * @return {string} File header comment block.
  */
 export function getHeader(version, generatorSource = 'scripts/generate-zod-schemas.mjs') {
   return `/*
@@ -51,7 +51,7 @@ export function getHeader(version, generatorSource = 'scripts/generate-zod-schem
  * Cleans generic syntax emitted by json-schema-to-zod.
  *
  * @param {string} code Raw JS string.
- * @returns {string} Cleaned code.
+ * @return {string} Cleaned code.
  */
 export function transformZodSyntax(code) {
   let clean = code;
@@ -71,7 +71,7 @@ export function transformZodSyntax(code) {
  *
  * @param {object} node Schema node.
  * @param {Set<string>} deps Set of accumulated dependencies.
- * @returns {Set<string>} The dependency set.
+ * @return {Set<string>} The dependency set.
  */
 export function getDependencies(node, deps = new Set(), parentDefName) {
   if (!node || typeof node !== 'object') return deps;
@@ -96,7 +96,7 @@ export function getDependencies(node, deps = new Set(), parentDefName) {
  * and produces a valid topological ordering along with the set of cyclic/lazy edges.
  *
  * @param {Record<string, object>} defs Map of definition names to JSON Schema objects.
- * @returns {{topologicalOrder: string[], lazyEdges: Set<string>}}
+ * @return {{topologicalOrder: string[], lazyEdges: Set<string>}}
  */
 export function analyzeDependencies(defs) {
   const graph = new Map();
@@ -140,7 +140,7 @@ export function analyzeDependencies(defs) {
  * @param {string} parentDefName The enclosing definition name.
  * @param {Set<string>} [lazyEdges] Set of detected cycle edges.
  * @param {string[]} [topologicalOrder] Topologically sorted definition names.
- * @returns {object|null} Modified JSON Schema node or null.
+ * @return {object|null} Modified JSON Schema node or null.
  */
 export function resolveRefTarget(refString, parentDefName, lazyEdges, topologicalOrder) {
   if (refString.startsWith('https://') || refString.startsWith('http://')) {
@@ -176,13 +176,73 @@ export function resolveRefTarget(refString, parentDefName, lazyEdges, topologica
 }
 
 /**
+ * Whether a schema only constrains which keys are present, such as
+ * `{required: ['a'], not: {required: ['b']}}`.
+ *
+ * @param {unknown} branch Schema node.
+ * @return {boolean} True for a key-presence-only schema.
+ */
+function isKeyPresenceSchema(branch) {
+  if (!branch || typeof branch !== 'object' || Array.isArray(branch)) return false;
+  if (!Object.keys(branch).every(k => k === 'required' || k === 'not')) return false;
+  if (branch.required !== undefined && !Array.isArray(branch.required)) return false;
+  if (branch.not === undefined) return Array.isArray(branch.required);
+  // `not: {required: [a, b]}` means "not all of a and b", which a single
+  // `false` per key cannot express, so only single-key exclusions qualify.
+  const not = branch.not;
+  return (
+    not !== null &&
+    typeof not === 'object' &&
+    Object.keys(not).length === 1 &&
+    Array.isArray(not.required) &&
+    not.required.length === 1
+  );
+}
+
+/**
+ * Rewrites key-presence-only `oneOf`/`anyOf` branches into object schemas.
+ *
+ * json-schema-to-zod ignores `required` on schemas without `properties`, so
+ * `not: {required: ['b']}` compiles to `!z.any().safeParse(value).success`,
+ * which rejects every value. Each required key takes its schema from the
+ * enclosing object's `properties`, and each excluded key becomes `false`,
+ * which only passes when the key is absent. A branch that requires a key the
+ * enclosing object does not declare is left as it is.
+ *
+ * @param {object} node Schema node.
+ * @return {object} The node with rewritten branches.
+ */
+function expandKeyPresenceBranches(node) {
+  if (!node.properties) return node;
+  const rewrite = branches =>
+    branches.map(branch => {
+      if (!isKeyPresenceSchema(branch)) return branch;
+      const required = branch.required ?? [];
+      if (!required.every(key => node.properties[key])) return branch;
+      const properties = {};
+      for (const key of required) {
+        const schema = {...node.properties[key]};
+        delete schema.description;
+        properties[key] = schema;
+      }
+      for (const key of branch.not?.required ?? []) properties[key] = false;
+      return {type: 'object', properties, required};
+    });
+  const res = {...node};
+  for (const k of ['oneOf', 'anyOf']) {
+    if (Array.isArray(res[k])) res[k] = rewrite(res[k]);
+  }
+  return res;
+}
+
+/**
  * Recursively prepares JSON Schema nodes by resolving local/remote #/$defs references.
  *
  * @param {object} node Schema node.
  * @param {string} parentDefName Enclosing definition name.
  * @param {Set<string>} [lazyEdges] Set of detected cycle edges.
  * @param {string[]} [topologicalOrder] Topologically sorted definition names.
- * @returns {object} Prepared schema node.
+ * @return {object} Prepared schema node.
  */
 export function prepareRef(node, parentDefName, lazyEdges, topologicalOrder) {
   if (!node || typeof node !== 'object') return node;
@@ -203,7 +263,7 @@ export function prepareRef(node, parentDefName, lazyEdges, topologicalOrder) {
     return prepareRef(fnRef, parentDefName, lazyEdges, topologicalOrder);
   }
   const res = {};
-  for (const [k, v] of Object.entries(node)) {
+  for (const [k, v] of Object.entries(expandKeyPresenceBranches(node))) {
     // Simplify oneOf to anyOf for union schemas so jsonSchemaToZod emits clean z.union([...])
     if (
       k === 'oneOf' &&
@@ -245,7 +305,7 @@ export function prepareRef(node, parentDefName, lazyEdges, topologicalOrder) {
  * @param {Set<string>} [options.lazyEdges] Detected cyclic edges.
  * @param {string[]} [options.topologicalOrder] Topologically sorted definition names.
  * @param {function} [options.transformCode] Custom code transform callback.
- * @returns {string} Generated TypeScript code string.
+ * @return {string} Generated TypeScript code string.
  */
 export function compileDefToZod(rawDef, name, options = {}) {
   const prep = prepareRef(rawDef, name, options.lazyEdges, options.topologicalOrder);
@@ -274,7 +334,9 @@ export function compileDefToZod(rawDef, name, options = {}) {
  */
 export function writeIndexFile(destDir, version, generatorSource) {
   const generatedFiles = readdirSync(destDir)
-    .filter(f => f.endsWith('.ts') && f !== 'index.ts' && f !== 'helpers.ts')
+    .filter(
+      f => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'index.ts' && f !== 'helpers.ts',
+    )
     .sort();
 
   let indexTs = getHeader(version, generatorSource);

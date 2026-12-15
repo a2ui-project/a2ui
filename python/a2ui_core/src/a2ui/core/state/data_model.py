@@ -15,7 +15,7 @@
 import copy
 import re
 from typing import Any, Callable, Final
-from ..common.events import Subscription
+from ..common.events import Subscription, batch
 from ..exceptions import A2uiDataError
 
 # Regex to check if path segment is numeric (representing array index)
@@ -34,7 +34,7 @@ class DataModel:
     """An atomic RFC 6901 JSON Pointer reactive store."""
 
     def __init__(self, initial_data: dict[str, Any] | None = None):
-        self._data = initial_data if initial_data is not None else {}
+        self._data = copy.deepcopy(initial_data) if initial_data is not None else {}
         self._listeners: dict[str, list[Callable[[Any], None]]] = {}
 
     @staticmethod
@@ -169,7 +169,7 @@ class DataModel:
         old_values = {p: copy.deepcopy(self.get(p)) for p in self._listeners.keys()}
 
         if not tokens:
-            self._data = value if value is not None else {}
+            self._data = copy.deepcopy(value) if value is not None else {}
             self._trigger_cascade(tokens, old_values)
             return self
 
@@ -240,7 +240,7 @@ class DataModel:
             if value is None:
                 current.pop(last_token, None)
             else:
-                current[last_token] = value
+                current[last_token] = copy.deepcopy(value)
         elif isinstance(current, list):
             if not NUMERIC_PATTERN.match(last_token):
                 raise A2uiDataError(
@@ -263,7 +263,7 @@ class DataModel:
             else:
                 while len(current) <= idx:
                     current.append(None)
-                current[idx] = value
+                current[idx] = copy.deepcopy(value)
         else:
             raise A2uiDataError(
                 f"Cannot set path '{path}': segment '{last_token}' is a primitive"
@@ -317,6 +317,24 @@ class DataModel:
             if not self._listeners[norm_path]:
                 del self._listeners[norm_path]
 
+    @staticmethod
+    def _is_cascade_relevant(p_tokens: list[str], tokens: list[str]) -> bool:
+        return (
+            p_tokens == tokens
+            or (len(p_tokens) < len(tokens) and tokens[: len(p_tokens)] == p_tokens)
+            or (len(p_tokens) > len(tokens) and p_tokens[: len(tokens)] == tokens)
+        )
+
+    @staticmethod
+    def _notify_listeners(
+        listener_list: list[Callable[[Any], None]], new_val: Any
+    ) -> None:
+        for listener in list(listener_list):
+            try:
+                listener(new_val)
+            except Exception:
+                pass
+
     def _trigger_cascade(self, tokens: list[str], old_values: dict[str, Any]) -> None:
         """Notifies listeners for both parent and descendant path changes.
 
@@ -328,22 +346,14 @@ class DataModel:
             tokens: Parsed JSON pointer tokens of the mutated path.
             old_values: Snapshot of values at watched paths prior to mutation.
         """
-        for registered_path, listener_list in list(self._listeners.items()):
-            p_tokens = self._parse_pointer(registered_path)
-            is_relevant = (
-                p_tokens == tokens
-                or (len(p_tokens) < len(tokens) and tokens[: len(p_tokens)] == p_tokens)
-                or (len(p_tokens) > len(tokens) and p_tokens[: len(tokens)] == tokens)
-            )
-            if is_relevant:
+        with batch():
+            for registered_path, listener_list in list(self._listeners.items()):
+                p_tokens = self._parse_pointer(registered_path)
+                if not self._is_cascade_relevant(p_tokens, tokens):
+                    continue
                 new_val = self.get(registered_path)
-                old_val = old_values.get(registered_path)
-                if old_val != new_val:
-                    for listener in list(listener_list):
-                        try:
-                            listener(new_val)
-                        except Exception:
-                            pass
+                if old_values.get(registered_path) != new_val:
+                    self._notify_listeners(listener_list, new_val)
 
     def dispose(self) -> None:
         """Disposes of the data model and all its listeners."""

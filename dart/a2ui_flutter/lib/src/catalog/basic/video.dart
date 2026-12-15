@@ -13,15 +13,15 @@
 // limitations under the License.
 
 import 'package:a2ui_core/a2ui_core.dart';
-// ignore: deprecated_member_use, see https://github.com/a2ui-project/a2ui/issues/3235
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../component_implementation.dart';
 import '../../component_props.dart';
 import 'media.dart';
 
 /// Builds the basic `Video` component: the video at an `http` or `https`
-/// `url` above its playback controls.
+/// `url` above its playback controls, showing the image at `posterUrl` until
+/// playback starts or fails.
 Widget buildVideo(
   BuildContext context,
   ComponentNode<ComponentImplementation> node,
@@ -29,5 +29,9 @@ Widget buildVideo(
   ChildWidgetBuilder buildChild,
 ) => LimitedBox(
   maxWidth: 300,
-  child: MediaPlayer(url: props.string('url'), showVideo: true),
+  child: MediaPlayer(
+    url: props.string('url'),
+    showVideo: true,
+    posterUrl: props.string('posterUrl'),
+  ),
 );

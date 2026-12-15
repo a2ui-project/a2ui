@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:developer' as developer;
+
 import 'package:a2ui_core/a2ui_core.dart';
 
 import '../processor/catalog_config.dart';
@@ -44,25 +46,21 @@ import 'catalogs.dart';
 /// The catalogs returned are the transformed ones, so a pruning transformer is
 /// visible both in the prompt and in what the processor accepts.
 ///
-/// Inline catalogs the renderer declares are ignored unless
-/// [acceptsInlineCatalogs] is true. An accepted inline catalog is active as
-/// the renderer declared it, after the registered ones: no transformer
-/// applies to it, since transformers belong to a registration. One whose id
-/// is already active is dropped, so a renderer that names a catalog and also
+/// Inline catalogs the renderer declares are checked for local `$ref`
+/// integrity and then ignored unless [acceptsInlineCatalogs] is true. An
+/// accepted inline catalog is active as the renderer declared it, after the
+/// registered ones: no transformer applies to it, since transformers belong to
+/// a registration. One whose id is already active is dropped with a
+/// `dart:developer` warning log, so a renderer that names a catalog and also
 /// redefines it gets the agent's registration.
-///
-/// The active catalogs are copies linked with one another, and with each
-/// registered catalog of their version as declared and as transformed, so a
-/// cross-catalog `$ref` resolves, including one to an entry a transformer
-/// pruned; see [linkCatalogs]. The registered catalogs are not changed. A
-/// refused inline catalog is linked with nothing.
 ///
 /// Without capabilities, throws [A2uiCatalogError] if the registered
 /// catalogs target different versions. Given capabilities, throws
 /// [A2uiValidationError] if they declare nothing for any version of the
-/// registered catalogs, and [A2uiCatalogError] if no catalog is registered
-/// or none is active: in no version both declare does the renderer support a
-/// registered catalog or declare an inline catalog the agent accepts.
+/// registered catalogs, and [A2uiCatalogError] if an inline catalog contains
+/// an unresolvable local `$ref`, or if no catalog is registered or none is
+/// active: in no version both declare does the renderer support a registered
+/// catalog or declare an inline catalog the agent accepts.
 List<CatalogApi> resolveCatalogs(
   List<CatalogConfig> catalogs,
   A2uiRendererCapabilities? rendererCapabilities, {
@@ -74,9 +72,9 @@ List<CatalogApi> resolveCatalogs(
         for (final CatalogConfig config in catalogs) config.catalog,
       ]);
     }
-    return linkCatalogs([
+    return [
       for (final CatalogConfig config in catalogs) config.transformedCatalog,
-    ], extraPeers: _registeredPeers(catalogs));
+    ];
   }
   if (catalogs.isEmpty) {
     throw A2uiCatalogError(
@@ -96,13 +94,10 @@ List<CatalogApi> resolveCatalogs(
     final List<CatalogApi> active = _activate(
       configs,
       capabilities,
+      version: version,
       acceptsInlineCatalogs: acceptsInlineCatalogs,
     );
-    // An accepted inline catalog is already active, and a refused one is
-    // linked with nothing.
-    if (active.isNotEmpty) {
-      return linkCatalogs(active, extraPeers: _registeredPeers(configs));
-    }
+    if (active.isNotEmpty) return active;
     declined.add(
       '${version.jsonValue}: renderer ${capabilities.supportedCatalogIds}, '
       'agent ${[for (final CatalogConfig c in configs) c.catalog.id]}',
@@ -121,13 +116,6 @@ List<CatalogApi> resolveCatalogs(
     '${declined.join('; ')}.',
   );
 }
-
-/// Each of [catalogs] as declared and as transformed, so a reference to an
-/// entry a transformer pruned still resolves.
-List<CatalogApi> _registeredPeers(List<CatalogConfig> catalogs) => [
-  for (final CatalogConfig config in catalogs) config.catalog,
-  for (final CatalogConfig config in catalogs) config.transformedCatalog,
-];
 
 /// [catalogs] grouped by the protocol version they target, latest version
 /// first, each group in registration order.
@@ -164,8 +152,16 @@ Map<A2uiProtocolVersion, List<CatalogConfig>> _byVersion(
 List<CatalogApi> _activate(
   List<CatalogConfig> catalogs,
   A2uiVersionCapabilities capabilities, {
+  required A2uiProtocolVersion version,
   required bool acceptsInlineCatalogs,
 }) {
+  for (final CatalogApi inline in capabilities.inlineCatalogs) {
+    validateInlineCatalogLocalRefs(
+      inline.toJson(),
+      inline.id,
+      protocolVersion: inline.protocolVersion ?? version,
+    );
+  }
   final Map<String, CatalogConfig> registered = {
     for (final CatalogConfig config in catalogs) config.catalog.id: config,
   };
@@ -177,9 +173,16 @@ List<CatalogApi> _activate(
   ];
   if (acceptsInlineCatalogs) {
     for (final CatalogApi inline in capabilities.inlineCatalogs) {
-      if (active.every((CatalogApi c) => c.id != inline.id)) {
-        active.add(inline);
+      if (active.any((CatalogApi c) => c.id == inline.id)) {
+        developer.log(
+          "Dropping inline catalog '${inline.id}': a catalog with this ID is "
+          'already active.',
+          name: 'a2ui_agent',
+          level: 900,
+        );
+        continue;
       }
+      active.add(inline);
     }
   }
   return active;
