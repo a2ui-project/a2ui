@@ -49,7 +49,12 @@ from a2ui.core import (
     STRICT_VALIDATION,
 )
 from a2ui.core.basic_catalog import BasicCatalog
-from a2ui.core.schema.v0_9 import UpdateComponents, UpdateComponentsMessage
+from a2ui.core.schema.v0_9 import (
+    CreateSurface,
+    CreateSurfaceMessage,
+    UpdateComponents,
+    UpdateComponentsMessage,
+)
 from a2ui.core.schema.v1_0 import (
     CreateSurface as CreateSurfaceV10,
     CreateSurfaceMessage as CreateSurfaceMessageV10,
@@ -559,21 +564,17 @@ def test_v10_macro_catalog_id_dual_read_and_primitive_stamping():
     expander = MacroExpander(
         [BrandBadge],
         catalog_id=brand_cid,
-        base_catalogs=[BasicCatalog("1.0")],
         on_error="raise",
     )
     for cid_key in ("@catalogId", "catalogId"):
-        out = expander.transform_to_transport(
-            [
-                _v10_update([{
-                    "id": "b1",
-                    "component": "BrandBadge",
-                    cid_key: brand_cid,
-                    "label": "Hi",
-                }])
-            ],
-            surface_catalogs={"main": None},
-        )
+        out = expander.transform_to_transport([
+            _v10_update([{
+                "id": "b1",
+                "component": "BrandBadge",
+                cid_key: brand_cid,
+                "label": "Hi",
+            }])
+        ])
         comps = out[0].update_components.components
         assert [c["component"] for c in comps] == ["Text", "Card"]
         for comp in comps:
@@ -581,18 +582,15 @@ def test_v10_macro_catalog_id_dual_read_and_primitive_stamping():
             assert "catalogId" not in comp
 
     # A legacy bare catalogId does not override the `@catalogId` scope.
-    out = expander.transform_to_transport(
-        [
-            _v10_update([{
-                "id": "b2",
-                "component": "BrandBadge",
-                "@catalogId": "https://example.com/other.json",
-                "catalogId": brand_cid,
-                "label": "Hi",
-            }])
-        ],
-        surface_catalogs={"main": None},
-    )
+    out = expander.transform_to_transport([
+        _v10_update([{
+            "id": "b2",
+            "component": "BrandBadge",
+            "@catalogId": "https://example.com/other.json",
+            "catalogId": brand_cid,
+            "label": "Hi",
+        }])
+    ])
     assert out[0].update_components.components[0]["component"] == "BrandBadge"
 
 
@@ -626,16 +624,12 @@ def test_v09_envelope_fields_stay_bare_on_expanded_root():
     assert not {k for k in root if k.startswith("@")}
 
 
-def test_scoped_logging_surface_catalogs_immutability_and_lru_eviction(caplog):
-    basic_cid = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-    brand_cid = "https://example.com/brand.json"
+def test_scoped_logging_and_stateless_immutability(caplog):
+    brand_cid = "https://example.com/brand_macros.json"
 
     @macro
     def BrandBadge(label: str) -> builder_v1_0.Card:
-        return builder_v1_0.Card(
-            catalog_id=basic_cid,
-            child=builder_v1_0.Text(text=label, catalog_id=basic_cid),
-        )
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
 
     scoped_expander = MacroExpander([BrandBadge], catalog_id=brand_cid)
     standalone_msg = UpdateComponentsMessageV10(
@@ -674,44 +668,36 @@ def test_scoped_logging_surface_catalogs_immutability_and_lru_eviction(caplog):
     assert not any("b_untracked" in m for m in warning_msgs)
     assert any("b_untracked" in m and "untracked_surface" in m for m in debug_msgs)
 
-    # Stateless surface_catalogs override does not mutate internal _surface_catalogs
-    _ = scoped_expander.transform_to_transport(
-        [
-            UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="main",
-                    components=[{
-                        "id": "root",
-                        "component": "BrandBadge",
-                        "label": "Ok",
-                    }],
-                ),
-            )
-        ],
-        surface_catalogs={"main": brand_cid},
-    )
-    assert scoped_expander._surface_catalogs == {}
-
-    # Exceeding _MAX_TRACKED_SURFACES (256) evicts oldest entry and logs warning
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        scoped_expander.transform_to_transport([
-            CreateSurfaceMessageV10(
-                version="1.0",
-                createSurface=CreateSurfaceV10(
-                    surfaceId=f"surf_{i}", catalogId=basic_cid
-                ),
-            )
-            for i in range(257)
-        ])
-    assert "surf_0" not in scoped_expander._surface_catalogs
-    assert "surf_256" in scoped_expander._surface_catalogs
-    assert any(
-        r.levelno == logging.WARNING
-        and "Evicted oldest tracked surface 'surf_0'" in r.message
-        for r in caplog.records
-    )
+    # Stateless expander retains no per-surface state across calls
+    first = scoped_expander.transform_to_transport([
+        CreateSurfaceMessageV10(
+            version="1.0",
+            createSurface=CreateSurfaceV10(surfaceId="main", catalogId=brand_cid),
+        ),
+        UpdateComponentsMessageV10(
+            version="1.0",
+            updateComponents=UpdateComponentsV10(
+                surfaceId="main",
+                components=[{"id": "root", "component": "BrandBadge", "label": "Ok"}],
+            ),
+        ),
+    ])
+    assert first[0].create_surface.catalog_id is None
+    assert [c["component"] for c in first[1].update_components.components] == [
+        "Text",
+        "Card",
+    ]
+    # A subsequent standalone update without createSurface or @catalogId is skipped on a scoped expander
+    second = scoped_expander.transform_to_transport([
+        UpdateComponentsMessageV10(
+            version="1.0",
+            updateComponents=UpdateComponentsV10(
+                surfaceId="main",
+                components=[{"id": "root", "component": "BrandBadge", "label": "Next"}],
+            ),
+        )
+    ])
+    assert second[0].update_components.components[0]["component"] == "BrandBadge"
 
 
 def test_v09_deferred_nested_and_cyclic_component_nodes():
@@ -860,8 +846,8 @@ def test_python_version_detection_mixing_and_decorator_name_validation(caplog):
         catalog_id=BasicCatalog("1.0").catalog_id,
     )
     assert (
-        MacroExpander([DelegatingV10Macro], base_catalogs=[v10_base])
-        .to_catalog()
+        MacroExpander([DelegatingV10Macro])
+        .transform_catalogs([v10_base])[-1]
         .protocol_version
         == "1.0"
     )
@@ -892,7 +878,7 @@ def test_python_version_detection_mixing_and_decorator_name_validation(caplog):
     with pytest.raises(A2uiValidationError, match="reserved"):
         MacroExpander([NeutralSurface], protocol_version="1.0")
     with pytest.raises(A2uiValidationError, match="reserved"):
-        MacroExpander([NeutralSurface], base_catalogs=[v10_base])
+        MacroExpander([NeutralSurface]).transform_catalogs([v10_base])
 
     # Caller frame variable must not leak into enclosing @macro annotation resolution
     CallerFrameShadowType = int  # noqa: F841
@@ -982,11 +968,11 @@ def test_v1_0_express_format_end_to_end_with_macros():
         catalog_id=BasicCatalog("1.0").catalog_id,
     )
     expander = MacroExpander([HeroBanner])
-    inf_cat = expander.transform_to_inference_catalog(base_cat)
-    assert inf_cat.protocol_version == "1.0"
+    inf_cats = expander.transform_catalogs([base_cat])
+    assert inf_cats[-1].protocol_version == "1.0"
 
     fmt = ExpressFormat(
-        catalogs=[inf_cat],
+        catalogs=inf_cats,
         surface_id="main",
         version="1.0",
     )
@@ -1138,7 +1124,7 @@ def test_v1_0_mixable_catalogs_foo_bar_baz_macro_with_express():
             ]
         )
 
-    expander = MacroExpander([BazMacro], base_catalogs=[foo_catalog, bar_catalog])
+    expander = MacroExpander([BazMacro])
     macro_catalog = expander.to_catalog()
     assert macro_catalog.protocol_version == "1.0"
 
@@ -1297,7 +1283,7 @@ def test_v1_0_transform_catalogs_and_sidecar_basic_catalog_end_to_end():
     def SimpleNotice(msg: str) -> builder_v1_0.Card:
         return builder_v1_0.Card(child=builder_v1_0.Text(text=msg))
 
-    basic_expander = MacroExpander([SimpleNotice], base_catalogs=[basic_cat])
+    basic_expander = MacroExpander([SimpleNotice])
     sidecar_fmt = ExpressFormat(
         catalogs=[basic_cat, basic_expander.to_catalog()],
         surface_id="notice_surf",
@@ -1490,7 +1476,6 @@ def test_macro_edge_cases_parameters_name_any_dict_and_single_root():
     scoped = MacroExpander(
         [BrandText, BannerMacro],
         catalog_id=brand_cid,
-        base_catalogs=[basic_cat],
     )
     lowered_defaultless = scoped.transform_to_transport([
         CreateSurfaceMessageV10(
@@ -1584,33 +1569,6 @@ def test_macro_edge_cases_parameters_name_any_dict_and_single_root():
     assert neutral_exp.to_catalog().protocol_version == "0.9.1"
     _ = neutral_exp.transform_to_inference_catalog(basic_cat)
     assert neutral_exp.to_catalog().protocol_version == "0.9.1"
-
-    # Unregistered primitive on defaultless surface with base_catalogs raises A2uiCatalogError
-    class UnknownWidget(builder_v1_0.ComponentBuilderNode):
-        component: Literal["UnknownWidget"] = "UnknownWidget"
-
-    @macro
-    def EmitsUnknown() -> UnknownWidget:
-        return UnknownWidget()
-
-    with pytest.raises(
-        A2uiCatalogError, match="not found in any registered base catalog"
-    ):
-        MacroExpander(
-            [EmitsUnknown], base_catalogs=[basic_cat]
-        ).transform_to_transport([
-            CreateSurfaceMessageV10(
-                version="1.0",
-                createSurface=CreateSurfaceV10(surfaceId="s_unk"),
-            ),
-            UpdateComponentsMessageV10(
-                version="1.0",
-                updateComponents=UpdateComponentsV10(
-                    surfaceId="s_unk",
-                    components=[{"id": "root", "component": "EmitsUnknown"}],
-                ),
-            ),
-        ])
 
 
 def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
@@ -1716,9 +1674,11 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
         catalog_id=charts_cid,
     )
 
-    class BrandBox(builder_v1_0.ComponentBuilderNode):
+    class BrandBox(builder_v1_0.ComponentBuilderNode, catalog_id=brand_cid):
         component: Literal["BrandBox"] = "BrandBox"
         child: builder_v1_0.Child
+
+    brand_macros_cid = "https://example.com/brand_macros.json"
 
     class InnerBadgeScopedNode(builder_v1_0.ComponentBuilderNode):
         component: Literal["InnerBadgeScoped"] = "InnerBadgeScoped"
@@ -1747,7 +1707,7 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
             child=builder_v1_0.Column(
                 children=[
                     builder_v1_0.Text(text=title, variant="body"),
-                    InnerBadgeScopedNode(label=title, catalog_id=brand_cid),
+                    InnerBadgeScopedNode(label=title, catalog_id=brand_macros_cid),
                 ]
             )
         )
@@ -1756,20 +1716,25 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
     def UnannotatedBrandCard(title: str) -> builder_v1_0.Card:
         return builder_v1_0.Card(child=BrandBox(child=builder_v1_0.Text(text=title)))
 
+    # Sharing a transport catalog ID with a v1.0 MacroExpander is rejected by transform_catalogs
+    colliding_exp = MacroExpander([BrandText], catalog_id=brand_cid)
+    with pytest.raises(A2uiCatalogError, match="collides with an active transport"):
+        colliding_exp.transform_catalogs([basic_cat, brand_cat])
+
     scoped_exp = MacroExpander(
         [BrandText, InnerBadgeScoped, OuterPanelScoped, UnannotatedBrandCard],
-        catalog_id=brand_cid,
+        catalog_id=brand_macros_cid,
         on_error="raise",
     )
     inf_cats = scoped_exp.transform_catalogs([basic_cat, brand_cat, theme_cat])
-    assert len(inf_cats) == 3
+    assert len(inf_cats) == 4
 
     mp = MessageProcessor(
         [basic_cat, brand_cat, theme_cat],
         options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
     )
 
-    # 1. Third-catalog default surface (s_theme): unannotated primitives do not recurse
+    # 1. Third-catalog default surface (s_theme): self-stamped primitives do not recurse
     lowered_theme = scoped_exp.transform_to_transport([
         CreateSurfaceMessageV10(
             version="1.0",
@@ -1782,7 +1747,7 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
                 components=[{
                     "id": "root",
                     "component": "OuterPanelScoped",
-                    "@catalogId": brand_cid,
+                    "@catalogId": brand_macros_cid,
                     "title": "ThemeTitle",
                 }],
             ),
@@ -1801,11 +1766,13 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
         [m.model_dump(by_alias=True, exclude_none=True) for m in lowered_theme]
     )
 
-    # 2. Macro-catalog default surface (s_brand): top-level BrandText and UnannotatedBrandCard expand cleanly
+    # 2. Macro-catalog default surface (s_brand): strips createSurface.catalogId and expands cleanly
     lowered_brand = scoped_exp.transform_to_transport([
         CreateSurfaceMessageV10(
             version="1.0",
-            createSurface=CreateSurfaceV10(surfaceId="s_brand", catalogId=brand_cid),
+            createSurface=CreateSurfaceV10(
+                surfaceId="s_brand", catalogId=brand_macros_cid
+            ),
         ),
         UpdateComponentsMessageV10(
             version="1.0",
@@ -1832,6 +1799,7 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
             ),
         ),
     ])
+    assert lowered_brand[0].create_surface.catalog_id is None
     brand_by_id = {c["id"]: c for c in lowered_brand[1].update_components.components}
     assert brand_by_id["t1"]["component"] == "Card"
     assert brand_by_id["t1"]["@catalogId"] == basic_cid
@@ -1901,7 +1869,7 @@ def test_v10_unannotated_primitives_across_third_and_macro_default_surfaces():
         [m.model_dump(by_alias=True, exclude_none=True) for m in lowered_charts]
     )
 
-    # 4. Bare scoped same-name macro without base_catalogs expands cleanly at depth 0
+    # 4. Bare scoped same-name macro expands cleanly at depth 0
     bare_scoped = MacroExpander([SidecarText], catalog_id=brand_cid, on_error="raise")
     lowered_bare = bare_scoped.transform_to_transport([
         UpdateComponentsMessageV10(
@@ -2079,45 +2047,35 @@ def test_v10_union_branch_type_error_fallback_and_typed_dict_coercion():
             )
 
 
-def test_stamp_lowered_primitives_respects_custom_catalog_id_property():
-    """Verifies _stamp_lowered_primitives stamps @catalogId even when a lowered primitive sets a custom bare catalogId property."""
-    custom_cat = Catalog.from_json({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "catalogId": "https://example.com/custom_badge_cat.json",
-        "protocolVersion": "1.0",
-        "components": {
-            "CatalogBadge": {
-                "type": "object",
-                "allOf": [
-                    {"$ref": "common_types.json#/$defs/ComponentCommon"},
-                    {
-                        "type": "object",
-                        "properties": {
-                            "component": {"const": "CatalogBadge"},
-                            "catalogId": {"type": "string"},
-                        },
-                        "required": ["component", "catalogId"],
-                    },
-                ],
-                "unevaluatedProperties": False,
-            },
-        },
-    })
-    expander = MacroExpander(base_catalogs=[custom_cat], protocol_version="1.0")
-    prims = [{
-        "id": "b1",
-        "component": "CatalogBadge",
-        "catalogId": "custom-prop-val",
-    }]
-    expander._stamp_lowered_primitives(
-        prims,
-        surface_id="s1",
-        transport_surface_catalog_id=None,
-        surface_known=True,
-        is_v1_0=True,
-    )
-    assert prims[0]["@catalogId"] == "https://example.com/custom_badge_cat.json"
-    assert prims[0]["catalogId"] == "custom-prop-val"
+def test_self_stamping_builder_respects_custom_catalog_id_property():
+    """Verifies a v1.0 builder with class catalog_id emits @catalogId alongside a custom catalogId property."""
+    custom_cid = "https://example.com/custom_badge_cat.json"
+
+    class CatalogBadge(builder_v1_0.ComponentBuilderNode, catalog_id=custom_cid):
+        component: Literal["CatalogBadge"] = "CatalogBadge"
+        catalog_id_2: str = Field(alias="catalogId")
+
+    @macro
+    def CustomBadgeMacro(val: str) -> CatalogBadge:
+        return CatalogBadge(catalogId=val)
+
+    exp = MacroExpander([CustomBadgeMacro], protocol_version="1.0")
+    out = exp.transform_to_transport([
+        UpdateComponentsMessageV10(
+            version="1.0",
+            updateComponents=UpdateComponentsV10(
+                surfaceId="s1",
+                components=[{
+                    "id": "b1",
+                    "component": "CustomBadgeMacro",
+                    "val": "custom-prop-val",
+                }],
+            ),
+        )
+    ])
+    prim = out[0].update_components.components[0]
+    assert prim["@catalogId"] == custom_cid
+    assert prim["catalogId"] == "custom-prop-val"
 
 
 def test_macro_expander_reserves_existing_sibling_ids():
@@ -2129,7 +2087,6 @@ def test_macro_expander_reserves_existing_sibling_ids():
         return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
 
     exp = MacroExpander([Badge])
-    exp.transform_catalogs([basic])
 
     msg = CreateSurfaceMessageV10.model_validate({
         "version": "1.0",
@@ -2169,3 +2126,100 @@ def test_macro_expander_reserves_existing_sibling_ids():
         options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
     )
     mp.process_messages(to_message_dicts(lowered))
+
+
+def test_stateless_expander_edge_cases_v09_scoped_bundled_v10_and_empty_catalog_id():
+    """Covers empty catalog_id rejection, stateless transform_catalogs, bundled v1.0 createSurface, and v0.9 scoped matching."""
+    with pytest.raises(ValueError, match="catalog_id"):
+        MacroExpander([], catalog_id="")
+    with pytest.raises(ValueError, match="catalog_id"):
+        MacroExpander([], catalog_id="   ")
+
+    # 1. Stateless transform_catalogs on a version-neutral expander does not lock version.
+    @macro
+    def NeutralTile(label: str):
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
+
+    neutral = MacroExpander([NeutralTile])
+    assert neutral.to_catalog().protocol_version == "0.9.1"
+    v10_cats = neutral.transform_catalogs([BasicCatalog("1.0")])
+    assert len(v10_cats) == 2
+    assert neutral.to_catalog().protocol_version == "0.9.1"
+    v09_cats = neutral.transform_catalogs([BasicCatalog("0.9.1")])
+    assert len(v09_cats) == 1
+
+    # 2. Bundled v1.0 createSurface with catalogId == macro_catalog_id strips catalogId AND expands inline components.
+    @macro
+    def V10Banner(title: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=title))
+
+    v10_exp = MacroExpander([V10Banner])
+    bundled = CreateSurfaceMessageV10.model_validate({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": v10_exp.macro_catalog_id,
+            "components": [{"id": "root", "component": "V10Banner", "title": "Hi"}],
+        },
+    })
+    bundled_wire = to_message_dicts(v10_exp.transform_to_transport([bundled]))
+    assert "catalogId" not in bundled_wire[0]["createSurface"]
+    comps = bundled_wire[0]["createSurface"]["components"]
+    assert any(c["component"] == "Card" for c in comps)
+    assert all(c["component"] != "V10Banner" for c in comps)
+    MessageProcessor(
+        [BasicCatalog("1.0")],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    ).process_messages(bundled_wire)
+
+    # 3. v0.9 scoped MacroExpander matches in-batch createSurface catalogId and skips mismatched or standalone updates.
+    @macro
+    def V09Banner(title: str) -> Card:
+        return Card(child=Text(text=title))
+
+    v09_cid = BasicCatalog("0.9.1").catalog_id
+    scoped_v09 = MacroExpander([V09Banner], catalog_id=v09_cid)
+    matching = scoped_v09.transform_to_transport([
+        CreateSurfaceMessage(
+            version="v0.9.1",
+            createSurface=CreateSurface(surfaceId="s1", catalogId=v09_cid),
+        ),
+        UpdateComponentsMessage(
+            version="v0.9.1",
+            updateComponents=UpdateComponents(
+                surfaceId="s1",
+                components=[{"id": "root", "component": "V09Banner", "title": "Match"}],
+            ),
+        ),
+    ])
+    assert any(
+        c["component"] == "Card" for c in matching[1].update_components.components
+    )
+
+    mismatched = scoped_v09.transform_to_transport([
+        CreateSurfaceMessage(
+            version="v0.9.1",
+            createSurface=CreateSurface(
+                surfaceId="s2", catalogId="https://example.com/other.json"
+            ),
+        ),
+        UpdateComponentsMessage(
+            version="v0.9.1",
+            updateComponents=UpdateComponents(
+                surfaceId="s2",
+                components=[{"id": "root", "component": "V09Banner", "title": "Skip"}],
+            ),
+        ),
+    ])
+    assert mismatched[1].update_components.components[0]["component"] == "V09Banner"
+
+    standalone = scoped_v09.transform_to_transport([
+        UpdateComponentsMessage(
+            version="v0.9.1",
+            updateComponents=UpdateComponents(
+                surfaceId="s3",
+                components=[{"id": "root", "component": "V09Banner", "title": "Skip"}],
+            ),
+        ),
+    ])
+    assert standalone[0].update_components.components[0]["component"] == "V09Banner"

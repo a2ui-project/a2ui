@@ -61,8 +61,18 @@ def _archetype(
     """Wraps ordered block components inside a `Card(Column(...))` surface root."""
     child_ids = [str(block["id"]) for block in blocks]
     components: tuple[Mapping[str, Any], ...] = (
-        {"id": "root", "component": "Card", "child": "main_col"},
-        {"id": "main_col", "component": "Column", "children": child_ids},
+        {
+            "id": "root",
+            "component": "Card",
+            "@catalogId": BASIC_CATALOG_ID,
+            "child": "main_col",
+        },
+        {
+            "id": "main_col",
+            "component": "Column",
+            "@catalogId": BASIC_CATALOG_ID,
+            "children": child_ids,
+        },
         *blocks,
     )
     return GatedTemplateSpec(

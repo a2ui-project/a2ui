@@ -12,16 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Macro expander transforming catalog schemas and lowering message envelopes."""
+"""Stateless macro expander transforming catalog schemas and lowering messages."""
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from collections.abc import Callable, Iterator, Mapping, Sequence, Set as AbstractSet
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping, Sequence, Set as AbstractSet
 import copy
+from dataclasses import dataclass
 import logging
-from types import MappingProxyType
 from typing import Any, Literal
 
 from a2ui.catalog_transformers import ComponentPruningTransformer
@@ -34,7 +32,6 @@ from a2ui.core import (
     CatalogApi,
 )
 from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
-from a2ui.inference_formats._shared.schema_helper import CatalogSchemaHelper
 from a2ui.transformers.macros.macro import (
     MacroVersionFamily,
     _MacroMetadata,
@@ -55,7 +52,6 @@ from a2ui.utils.component_envelope import (
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MACRO_CATALOG_ID = "https://a2ui.org/catalogs/macros"
-_MAX_TRACKED_SURFACES = 256
 
 
 def _instance_envelope_value(
@@ -95,7 +91,7 @@ def _apply_envelope_fields(
     `accessibility` and `checks` propagate in every version and `metadata` from
     v1.0. In v1.0 they are written as `@accessibility`, `@checks` and
     `@metadata`. The instance's `catalogId` names the macro catalog, so it is
-    never copied; `MacroExpander` stamps primitive catalog IDs separately.
+    never copied; v1.0 builder nodes carry their own explicit `@catalogId`.
     """
     if not expanded_macro:
         return
@@ -156,21 +152,57 @@ def _apply_envelope_fields(
             root_comp[meta_key] = meta_copy
 
 
-class MacroExpander:
-    """Expands composite macro components into standard A2UI primitive component subtrees.
+@dataclass(frozen=True, slots=True)
+class _ExpansionContext:
+    """Immutable per-body context threaded through recursive macro expansion."""
 
-    Acts as a catalog and message transformer:
-    1. ``transform_catalogs``: Transforms transport catalogs into inference catalogs
-       (augmenting a single catalog in v0.9 or appending a standalone macro sidecar
-       catalog in v1.0 while registering the base catalogs).
-    2. ``transform_to_inference_catalog``: Augments a single base catalog in place
-       with synthesized macro component schemas.
-    3. ``transform_to_transport``: Rewrites outbound messages by expanding macro
-       components into flat primitive ASTs closed over the registered base catalogs.
-       Stateful surface tracking is intended for single-session instances; multi-tenant
-       servers should construct one ``MacroExpander`` per session or pass
-       ``surface_catalogs`` on each ``transform_to_transport`` call.
-    4. ``transform_to_inference``: Passes transport messages through untouched (safe identity pass-through).
+    surface_id: str | None
+    batch_surface_catalog_id: str | None
+    surface_in_batch: bool
+    protocol_version: str | None
+    is_v1_0: bool
+    max_depth: int = 16
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedInvocation:
+    """Resolved macro invocation metadata and extracted arguments."""
+
+    meta: _MacroMetadata
+    name: str
+    instance_id: str | None
+    params: dict[str, Any]
+
+
+@dataclass
+class _PreparedMessageBody:
+    """Intermediate message body prepared for component expansion."""
+
+    body_key: str
+    body: dict[str, Any]
+    body_modified: bool
+    components: list[dict[str, Any]] | None
+    ctx: _ExpansionContext
+
+
+class MacroExpander:
+    """Stateless transformer expanding composite macros into A2UI primitive subtrees.
+
+    Acts as both a catalog transformer and a message transformer without holding
+    per-session mutable state, so a single ``MacroExpander`` instance can be
+    shared safely across concurrent requests:
+
+    1. ``transform_catalogs``: Derives inference catalogs from transport
+       catalogs (appending a standalone macro sidecar catalog in v1.0, or
+       augmenting the sole catalog in place in v0.9).
+    2. ``transform_to_inference_catalog``: Purely augments a single base catalog
+       in place with synthesized macro component schemas.
+    3. ``transform_to_transport``: Purely lowers outbound inference messages by
+       expanding macro components into flat primitive ASTs. In v1.0, generated
+       builders carry explicit ``@catalogId`` and function ``catalogId``
+       attributes, and ``createSurface.catalogId`` pointing at this expander's
+       macro catalog is stripped to produce a defaultless v1.0 surface.
+    4. ``transform_to_inference``: Identity pass-through.
     """
 
     def __init__(
@@ -179,38 +211,34 @@ class MacroExpander:
         *,
         passthrough_components: Sequence[str] | None = None,
         catalog_id: str | None = None,
-        base_catalogs: Sequence[CatalogApi] | None = None,
         protocol_version: str | ProtocolVersion | None = None,
         on_error: Literal["passthrough", "raise"] = "passthrough",
     ):
-        """Initializes the macro expander.
+        """Initializes the stateless macro expander.
 
         Args:
             macros: Explicit sequence of macro functions decorated with @macro.
-            passthrough_components: Optional sequence of component names from the source
-                catalog to pass through to the inference catalog. If None (default), all
-                source catalog components pass through. If specified, only these
-                components are retained from the source catalog alongside the macros.
-                Passing an empty sequence ([]) retains zero source catalog components,
-                exposing exclusively the macros.
-            catalog_id: Optional catalog ID the macros belong to. When set, a macro
-                component expands only if its explicit ``catalogId``, or the default
-                ``catalogId`` of its surface as seen in ``createSurface`` (or passed via
-                ``surface_catalogs``), equals ``catalog_id``. Applications combining
-                multiple sidecar ``MacroExpander`` instances should pass distinct
-                ``catalog_id`` URIs. Reuse one ``MacroExpander`` instance per renderer
-                session or supply ``surface_catalogs`` on ``transform_to_transport``.
-                Also used as the catalog ID of ``to_catalog()``.
-            base_catalogs: Optional sequence of base catalogs whose primitive component
-                names are pre-registered via ``register_catalog`` so ``transform_to_transport``
-                can disambiguate mixed-catalog components and auto-stamp unique owning
-                ``catalogId``s on defaultless v1.0 surfaces.
-            protocol_version: Optional protocol version (e.g. ``"1.0"`` or ``"0.9.1"``)
-                constraining this expander to a single A2UI protocol family.
-            on_error: Error handling policy when expanding a macro fails at runtime:
-                ``"passthrough"`` (default) logs the error and retains the unexpanded
-                component; ``"raise"`` raises ``A2uiValidationError`` so agent retry
-                loops can surface and self-correct the error.
+            passthrough_components: Optional sequence of component names from the
+                source catalog(s) to pass through to the inference catalog(s).
+                If None (default), all source catalog components pass through.
+                Passing an empty sequence (``[]``) retains zero source catalog
+                components.
+            catalog_id: Optional catalog ID for this expander's macro catalog
+                (defaults to ``"https://a2ui.org/catalogs/macros"`` via
+                ``macro_catalog_id``). When explicitly set, unannotated
+                components are expanded only when a ``createSurface`` in the
+                same message batch sets ``catalogId == catalog_id``; in v1.0,
+                components carrying ``@catalogId`` always match iff
+                ``@catalogId == macro_catalog_id``. Applications combining
+                multiple sidecar ``MacroExpander`` instances should pass
+                distinct ``catalog_id`` URIs.
+            protocol_version: Optional protocol version (e.g. ``"1.0"`` or
+                ``"0.9.1"``) constraining this expander to a single A2UI
+                protocol family.
+            on_error: Error handling policy when expanding a macro fails at
+                runtime: ``"passthrough"`` (default) logs the error and retains
+                the unexpanded component; ``"raise"`` raises
+                ``A2uiValidationError``.
         """
         if on_error not in ("passthrough", "raise"):
             raise ValueError(
@@ -226,8 +254,9 @@ class MacroExpander:
                 elif hasattr(m, "__a2ui_macro__"):
                     self.macros.append(getattr(m, "__a2ui_macro__"))
                 elif callable(m):
+                    m_name = getattr(m, "__name__", type(m).__name__)
                     raise ValueError(
-                        f"Callable '{m.__name__}' is not decorated with @macro."
+                        f"Callable '{m_name}' is not decorated with @macro."
                     )
 
         explicit_version_str = (
@@ -257,108 +286,65 @@ class MacroExpander:
         self.processor = _MacroProcessor(
             macro_map, default_version_family=self._target_family
         )
+        if catalog_id is not None and not catalog_id.strip():
+            raise ValueError("catalog_id must be a non-empty string when provided.")
         self.passthrough_components: set[str] | None = (
             set(passthrough_components) if passthrough_components is not None else None
         )
         self.catalog_id: str | None = catalog_id
-        self._catalog_base_components: dict[str, set[str]] = {}
-        self._catalog_helpers: dict[str, CatalogSchemaHelper] = {}
-        self._registered_base_catalog_ids: list[str] = []
-        if catalog_id is not None:
-            self._catalog_base_components[catalog_id] = set()
-        if base_catalogs:
-            for catalog in base_catalogs:
-                self.register_catalog(catalog)
-        self._surface_catalogs: OrderedDict[str, str | None] = OrderedDict()
 
     @property
     def macro_catalog_id(self) -> str:
         """Returns the catalog ID used for standalone sidecar macro schemas."""
         return self.catalog_id or _DEFAULT_MACRO_CATALOG_ID
 
-    @property
-    def surface_catalogs(self) -> Mapping[str, str | None]:
-        """Returns a read-only snapshot of inference-side `surfaceId -> catalogId` tracking.
-
-        Unlike `RendererState` (which stores post-expansion transport catalog IDs),
-        this mapping preserves sidecar macro catalog IDs declared on `createSurface`
-        so later unannotated macro turns can still be resolved.
-        """
-        return MappingProxyType(dict(self._surface_catalogs))
-
-    @contextmanager
-    def transaction(self) -> Iterator[MacroExpander]:
-        """Runs a block against tracked surface catalogs, rolling back on error.
-
-        If the block exits normally, any surface-tracking updates applied by
-        ``transform_to_transport`` remain in effect. If an exception is raised
-        (for example, when ``RendererState.commit`` rejects the lowered batch),
-        tracked surface catalogs are restored to their pre-block state and the
-        exception propagates. Transactions nest safely.
-        """
-        snapshot = OrderedDict(self._surface_catalogs)
-        try:
-            yield self
-        except BaseException:
-            self._surface_catalogs = snapshot
-            raise
-
-    def _register_base_components(self, catalog: CatalogApi) -> None:
-        """Records a transport catalog's primitive component names without mutating protocol version state."""
-        if not catalog.catalog_id:
-            return
-        schema = catalog.to_json()
-        comps_map = schema.get(CATALOG_COMPONENTS_KEY, {})
-        if isinstance(comps_map, Mapping):
-            self._catalog_base_components[catalog.catalog_id] = set(comps_map.keys())
-            try:
-                self._catalog_helpers[catalog.catalog_id] = CatalogSchemaHelper(catalog)
-            except Exception:
-                pass
-            if catalog.catalog_id not in self._registered_base_catalog_ids:
-                self._registered_base_catalog_ids.append(catalog.catalog_id)
-
-    def register_catalog(self, catalog: CatalogApi) -> None:
-        """Registers a base catalog's primitive component names for mixed-catalog scoping."""
-        if catalog.protocol_version:
+    def _resolve_catalog_family(
+        self, catalogs: Sequence[CatalogApi]
+    ) -> MacroVersionFamily | None:
+        """Validates catalog protocol versions against ``self._target_family`` without mutating ``self``."""
+        effective_family = self._target_family
+        for catalog in catalogs:
+            if not catalog.protocol_version:
+                continue
             cat_family = _normalize_version_family(catalog.protocol_version)
-            if self._target_family is not None and self._target_family != cat_family:
+            if effective_family is not None and effective_family != cat_family:
                 raise _MacroProtocolError(
-                    f"Cannot register v{catalog.protocol_version} catalog with"
-                    f" v{self._target_family} MacroExpander."
+                    f"Cannot combine v{catalog.protocol_version} catalog with"
+                    f" v{effective_family} MacroExpander."
                 )
-            if self._target_family is None:
-                if cat_family == "1.0":
-                    for m in self.macros:
-                        _validate_v1_0_macro_name(m.name)
-                self._target_family = cat_family
-                self.processor.default_version_family = cat_family
-        self._register_base_components(catalog)
+            effective_family = cat_family
+        return effective_family
 
     def transform_catalogs(
         self,
         catalogs: Sequence[CatalogApi],
     ) -> list[CatalogApi]:
-        """Transforms transport catalogs into inference catalogs for prompt generation and parsing.
+        """Purely transforms transport catalogs into inference catalogs.
 
-        Registers ``catalogs`` as base catalogs on this expander so subsequent
-        ``transform_to_transport`` calls resolve mixed-catalog primitives and
-        surface defaults automatically:
-        - In v0.9, augments the sole catalog in place via ``transform_to_inference_catalog``.
-        - In v1.0, optionally prunes base catalog components via ``passthrough_components``
-          and appends ``to_catalog()`` as a sidecar catalog (or augments in place when
-          ``self.catalog_id`` matches one of ``catalogs``).
+        - In v1.0, optionally prunes base catalog components via
+          ``passthrough_components`` and appends ``to_catalog()`` as a
+          dedicated sidecar catalog (raising ``A2uiCatalogError`` if a
+          transport catalog already uses ``self.macro_catalog_id``).
+        - In v0.9, augments the sole catalog in place via
+          ``transform_to_inference_catalog``.
         """
-        for catalog in catalogs:
-            self.register_catalog(catalog)
+        effective_family = self._resolve_catalog_family(catalogs)
 
         if not catalogs:
             return [self.to_catalog()] if self.macros else []
 
-        if self._target_family == "1.0":
-            has_matching_catalog_id = self.catalog_id is not None and any(
-                c.catalog_id == self.catalog_id for c in catalogs
-            )
+        if effective_family == "1.0":
+            for m in self.macros:
+                _validate_v1_0_macro_name(m.name)
+            if self.macros and any(
+                c.catalog_id == self.macro_catalog_id for c in catalogs
+            ):
+                raise A2uiCatalogError(
+                    f"MacroExpander catalog_id {self.macro_catalog_id!r}"
+                    " collides with an active transport catalog. In v1.0,"
+                    " macros live in their own sidecar catalog; choose a"
+                    " distinct catalog_id."
+                )
             out: list[CatalogApi] = []
             pruner = (
                 ComponentPruningTransformer(sorted(self.passthrough_components))
@@ -366,14 +352,13 @@ class MacroExpander:
                 else None
             )
             for c in catalogs:
-                if has_matching_catalog_id and c.catalog_id == self.catalog_id:
-                    out.append(self.transform_to_inference_catalog(c))
-                elif pruner is not None:
-                    out.append(pruner.transform(c))
-                else:
-                    out.append(c)
-            if not has_matching_catalog_id and self.macros:
-                out.append(self.to_catalog())
+                out.append(pruner.transform(c) if pruner is not None else c)
+            if self.macros:
+                out.append(
+                    self._build_standalone_catalog(
+                        version=to_version_number(ProtocolVersion.V1_0)
+                    )
+                )
             return out
 
         if len(catalogs) != 1:
@@ -383,10 +368,13 @@ class MacroExpander:
         return [self.transform_to_inference_catalog(catalogs[0])]
 
     def transform_to_inference_catalog(self, base_catalog: CatalogApi) -> CatalogApi:
-        """Derives an authoring/inference catalog by augmenting the base catalog with macro schemas.
+        """Purely derives a single augmented inference catalog from ``base_catalog``.
 
-        Also records ``base_catalog``'s primitive component names so subsequent
-        ``transform_to_transport`` calls recognize its primitive components.
+        Intended for single-catalog A2UI v0.9 setups and raw schema synthesis.
+        In v1.0 applications (including single-catalog v1.0 agents), always use
+        ``transform_catalogs([base_catalog, ...])`` so macros live in a
+        dedicated sidecar catalog matching ``self.macro_catalog_id`` during
+        stateless ``transform_to_transport`` lowering.
 
         Args:
             base_catalog: The base client catalog.
@@ -396,8 +384,9 @@ class MacroExpander:
 
         Raises:
             A2uiCatalogError: If a macro component collides with an existing
-                retained component in the base catalog.
-            A2uiValidationError: If macro protocol versions or v1.0 component names are invalid.
+                component in the base catalog.
+            A2uiValidationError: If macro protocol versions or v1.0 component
+                names are invalid.
         """
         base_family = (
             _normalize_version_family(base_catalog.protocol_version)
@@ -436,7 +425,6 @@ class MacroExpander:
         elif was_empty_not and self.macros and isinstance(defs_map, dict):
             any_comp_refs = []
 
-        # Filter base catalog components if passthrough_components is specified
         if self.passthrough_components is not None:
             pruned_base_names = set(comps_map.keys()) - self.passthrough_components
             for name in pruned_base_names:
@@ -485,8 +473,6 @@ class MacroExpander:
             else:
                 defs_map["anyComponent"] = {"not": {}}
 
-        self._register_base_components(base_catalog)
-
         schema_copy[CATALOG_COMPONENTS_KEY] = comps_map
         return Catalog.from_json(
             catalog_schema=schema_copy,
@@ -494,31 +480,14 @@ class MacroExpander:
             catalog_id=base_catalog.catalog_id,
         )
 
-    def to_catalog(self) -> CatalogApi:
-        """Exports a standalone Catalog containing exclusively the macro component schemas.
-
-        Infers the catalog's protocol version from the expander's configured
-        ``protocol_version``, registered ``base_catalogs``, or v1.0 macro
-        annotations, defaulting to ``"0.9.1"`` otherwise.
-
-        Returns:
-            A Catalog instance ready to be used by inference formats and prompt generators.
-        """
-        # catalog_definition.json writes the version without the leading "v".
-        if self._explicit_protocol_version is not None:
-            version = self._explicit_protocol_version
-        elif self._target_family == "1.0":
-            version = to_version_number(ProtocolVersion.V1_0)
-        else:
-            version = to_version_number(ProtocolVersion.V0_9_1)
-
+    def _build_standalone_catalog(self, *, version: str) -> CatalogApi:
+        """Builds a standalone macro Catalog for an explicit protocol version string."""
         is_v1_0 = _normalize_version_family(version) == "1.0"
         if is_v1_0:
             for m in self.macros:
                 _validate_v1_0_macro_name(m.name)
 
         catalog_id = self.macro_catalog_id
-
         components = {
             m.name: m.to_json_schema(
                 include_component_const=is_v1_0,
@@ -565,147 +534,119 @@ class MacroExpander:
             catalog_id=catalog_id,
         )
 
-    def _is_pure_macro_sidecar_id(self, cid: str | None) -> bool:
-        """Returns True if ``cid`` names this expander's synthetic macro catalog rather than a transport catalog."""
-        return (
-            isinstance(cid, str)
-            and bool(cid)
-            and cid == self.macro_catalog_id
-            and cid not in self._registered_base_catalog_ids
+    def to_catalog(self) -> CatalogApi:
+        """Exports a standalone Catalog containing exclusively the macro component schemas.
+
+        Infers the catalog's protocol version from the expander's configured
+        ``protocol_version`` or v1.0 macro annotations, defaulting to ``"0.9.1"``
+        otherwise.
+
+        Returns:
+            A Catalog instance ready to be used by inference formats and prompt generators.
+        """
+        if self._explicit_protocol_version is not None:
+            version = self._explicit_protocol_version
+        elif self._target_family == "1.0":
+            version = to_version_number(ProtocolVersion.V1_0)
+        else:
+            version = to_version_number(ProtocolVersion.V0_9_1)
+        return self._build_standalone_catalog(version=version)
+
+    @staticmethod
+    def _assemble_message(
+        msg: AgentToRendererMessage,
+        msg_dict: dict[str, Any],
+        bodies: list[_PreparedMessageBody],
+    ) -> AgentToRendererMessage:
+        """Re-validates ``msg`` only when at least one body was modified."""
+        modified = False
+        for item in bodies:
+            if item.body_modified:
+                msg_dict[item.body_key] = item.body
+                modified = True
+        return type(msg).model_validate(msg_dict) if modified else msg
+
+    def _prepare_message(
+        self,
+        msg: AgentToRendererMessage,
+        *,
+        batch_surfaces: dict[str, str | None],
+    ) -> tuple[dict[str, Any], list[_PreparedMessageBody]] | None:
+        """Validates message version, tracks in-batch surface defaults, and extracts bodies."""
+        msg_dict: dict[str, Any] = msg.model_dump(by_alias=True, exclude_none=True)
+        raw_version = msg_dict.get("version")
+        protocol_version = (
+            to_version_number(raw_version) if isinstance(raw_version, str) else None
         )
-
-    def _resolve_surface_catalog_pair(
-        self,
-        cid: str | None,
-        *,
-        is_v1_0: bool,
-        rewrite_create_surface: bool,
-    ) -> tuple[str | None, str | None]:
-        """Returns ``(inference_surface_cid, transport_surface_cid)`` for a surface default ``catalogId``."""
-        norm_cid = cid if isinstance(cid, str) and cid else None
-        if is_v1_0 and self._is_pure_macro_sidecar_id(norm_cid):
-            if not self._registered_base_catalog_ids:
-                if rewrite_create_surface:
-                    raise A2uiCatalogError(
-                        f"Surface default catalogId {norm_cid!r} is a standalone macro"
-                        " catalog, and no base_catalogs are registered on"
-                        " MacroExpander to resolve a transport catalog."
-                    )
-                return norm_cid, None
-            if len(self._registered_base_catalog_ids) == 1:
-                return norm_cid, self._registered_base_catalog_ids[0]
-            return norm_cid, None
-        return norm_cid, norm_cid
-
-    def _stamp_lowered_primitives(
-        self,
-        primitives: list[dict[str, Any]],
-        *,
-        surface_id: str | None,
-        transport_surface_catalog_id: str | None,
-        surface_known: bool,
-        is_v1_0: bool,
-    ) -> None:
-        """Stamps unique owning ``catalogId``s from ``base_catalogs`` onto unannotated lowered v1.0 primitives."""
-        if not is_v1_0 or not surface_known or not self._registered_base_catalog_ids:
-            return
-
-        for prim in primitives:
-            if not isinstance(prim, dict):
-                continue
-            p_name = prim.get("component")
-            if not isinstance(p_name, str):
-                continue
-            if (
-                self.on_error == "passthrough"
-                and self.processor.has_macro(p_name)
-                and not any(
-                    p_name in self._catalog_base_components.get(cid, set())
-                    for cid in self._registered_base_catalog_ids
+        is_v1_0 = protocol_version == to_version_number(ProtocolVersion.V1_0)
+        if protocol_version is not None:
+            msg_family = _normalize_version_family(protocol_version)
+            if self._target_family is not None and self._target_family != msg_family:
+                raise _MacroProtocolError(
+                    f"Cannot lower v{protocol_version} message envelope with"
+                    f" v{self._target_family} MacroExpander."
                 )
-            ):
-                continue
+        if not self.macros:
+            return None
 
-            owners = [
-                cid
-                for cid in self._registered_base_catalog_ids
-                if p_name in self._catalog_base_components.get(cid, set())
-            ]
-            custom_props: frozenset[str] = frozenset()
-            if owners and all(
-                cid in self._catalog_helpers
-                and "catalogId"
-                in self._catalog_helpers[cid].get_custom_envelope_properties(p_name)
-                for cid in owners
-            ):
-                custom_props = frozenset({"catalogId"})
-            if (
-                get_envelope_value(
-                    prim,
-                    "catalogId",
-                    at_least_v10=True,
-                    custom_properties=custom_props,
-                )
-                is not None
-            ):
-                continue
+        if "deleteSurface" in msg_dict and isinstance(msg_dict["deleteSurface"], dict):
+            del_sid = msg_dict["deleteSurface"].get("surfaceId")
+            if isinstance(del_sid, str):
+                batch_surfaces.pop(del_sid, None)
 
-            if transport_surface_catalog_id is None:
-                if len(owners) == 1:
-                    prim["@catalogId"] = owners[0]
-                elif len(owners) > 1:
-                    raise A2uiCatalogError(
-                        f"Expanded component {p_name!r} has no catalogId on"
-                        f" defaultless surface {surface_id!r} and is defined in"
-                        f" multiple base catalogs: {owners}. Set catalog_id"
-                        " explicitly on the builder node."
-                    )
-                else:
-                    raise A2uiCatalogError(
-                        f"Expanded component {p_name!r} has no catalogId on"
-                        f" defaultless surface {surface_id!r} and is not found in"
-                        " any registered base catalog:"
-                        f" {self._registered_base_catalog_ids}."
-                    )
-            elif (
-                transport_surface_catalog_id in self._registered_base_catalog_ids
-                and p_name
-                not in self._catalog_base_components.get(
-                    transport_surface_catalog_id, set()
+        prepared_bodies: list[_PreparedMessageBody] = []
+        for body_key in ("surfaceUpdate", "createSurface", "updateComponents"):
+            if body_key not in msg_dict or not isinstance(msg_dict[body_key], dict):
+                continue
+            body = dict(msg_dict[body_key])
+            body_modified = False
+            surface_id = body.get("surfaceId")
+            if body_key == "createSurface" and isinstance(surface_id, str):
+                raw_cid = body.get("catalogId")
+                norm_cid = raw_cid if isinstance(raw_cid, str) and raw_cid else None
+                batch_surfaces[surface_id] = norm_cid
+                if is_v1_0 and norm_cid == self.macro_catalog_id:
+                    body.pop("catalogId", None)
+                    body_modified = True
+
+            surface_in_batch = (
+                isinstance(surface_id, str) and surface_id in batch_surfaces
+            )
+            batch_surface_cid = (
+                batch_surfaces[surface_id]
+                if surface_in_batch and isinstance(surface_id, str)
+                else None
+            )
+
+            raw_comps = body.get("components")
+            comps = (
+                raw_comps if isinstance(raw_comps, list) and bool(raw_comps) else None
+            )
+            prepared_bodies.append(
+                _PreparedMessageBody(
+                    body_key=body_key,
+                    body=body,
+                    body_modified=body_modified,
+                    components=comps,
+                    ctx=_ExpansionContext(
+                        surface_id=surface_id if isinstance(surface_id, str) else None,
+                        batch_surface_catalog_id=batch_surface_cid,
+                        surface_in_batch=surface_in_batch,
+                        protocol_version=protocol_version,
+                        is_v1_0=is_v1_0,
+                    ),
                 )
-            ):
-                if len(owners) == 1:
-                    prim["@catalogId"] = owners[0]
-                elif len(owners) > 1:
-                    raise A2uiCatalogError(
-                        f"Expanded component {p_name!r} has no catalogId on surface"
-                        f" {surface_id!r} (default {transport_surface_catalog_id!r})"
-                        f" and is defined in multiple base catalogs: {owners}. Set"
-                        " catalog_id explicitly on the builder node."
-                    )
-                else:
-                    raise A2uiCatalogError(
-                        f"Expanded component {p_name!r} has no catalogId on surface"
-                        f" {surface_id!r} (default {transport_surface_catalog_id!r})"
-                        " and is not found in any registered base catalog:"
-                        f" {self._registered_base_catalog_ids}."
-                    )
+            )
+        return msg_dict, prepared_bodies
 
     def transform_to_transport(
         self,
         messages: Sequence[AgentToRendererMessage],
-        *,
-        surface_catalogs: Mapping[str, str | None] | None = None,
     ) -> list[AgentToRendererMessage]:
-        """Lowers outbound inference messages by expanding macro components into primitive subtrees.
+        """Purely lowers outbound inference messages by expanding macro components into primitive subtrees.
 
         Args:
             messages: Sequence of strongly-typed AgentToRendererMessage envelopes.
-            surface_catalogs: Optional per-call mapping from ``surfaceId`` to its default
-                ``catalogId`` (or ``None`` for a v1.0 surface created with no default
-                catalog). When provided, surface lifecycle updates in ``messages`` apply
-                only to a local copy rather than mutating instance state, allowing a
-                single ``MacroExpander`` to be shared safely across sessions.
 
         Returns:
             List containing the lowered messages with expanded primitive components.
@@ -713,108 +654,23 @@ class MacroExpander:
         if not self.macros and self._target_family is None:
             return list(messages)
 
-        active_surfaces: OrderedDict[str, str | None] = (
-            OrderedDict(surface_catalogs)
-            if surface_catalogs is not None
-            else OrderedDict(self._surface_catalogs)
-        )
-
+        batch_surfaces: dict[str, str | None] = {}
         result: list[AgentToRendererMessage] = []
         for msg in messages:
-            msg_dict: dict[str, Any] = msg.model_dump(by_alias=True, exclude_none=True)
-            raw_version = msg_dict.get("version")
-            protocol_version = (
-                to_version_number(raw_version) if isinstance(raw_version, str) else None
-            )
-            is_v1_0 = protocol_version == to_version_number(ProtocolVersion.V1_0)
-            if protocol_version is not None:
-                msg_family = _normalize_version_family(protocol_version)
-                if (
-                    self._target_family is not None
-                    and self._target_family != msg_family
-                ):
-                    raise _MacroProtocolError(
-                        f"Cannot lower v{protocol_version} message envelope with"
-                        f" v{self._target_family} MacroExpander."
-                    )
-            if not self.macros:
+            prepared = self._prepare_message(msg, batch_surfaces=batch_surfaces)
+            if prepared is None:
                 result.append(msg)
                 continue
-            if "deleteSurface" in msg_dict and isinstance(
-                msg_dict["deleteSurface"], dict
-            ):
-                del_sid = msg_dict["deleteSurface"].get("surfaceId")
-                if isinstance(del_sid, str):
-                    active_surfaces.pop(del_sid, None)
-
-            for body_key in (
-                "surfaceUpdate",
-                "createSurface",
-                "updateComponents",
-            ):
-                if body_key in msg_dict and isinstance(msg_dict[body_key], dict):
-                    body = dict(msg_dict[body_key])
-                    body_modified = False
-                    surface_id = body.get("surfaceId")
-                    if body_key == "createSurface" and isinstance(surface_id, str):
-                        cid = body.get("catalogId")
-                        inf_cid, trans_cid = self._resolve_surface_catalog_pair(
-                            cid if isinstance(cid, str) else None,
-                            is_v1_0=is_v1_0,
-                            rewrite_create_surface=True,
-                        )
-                        if trans_cid != (cid if isinstance(cid, str) and cid else None):
-                            if trans_cid is not None:
-                                body["catalogId"] = trans_cid
-                            else:
-                                body.pop("catalogId", None)
-                            body_modified = True
-                        active_surfaces[surface_id] = inf_cid
-                        active_surfaces.move_to_end(surface_id)
-                        if len(active_surfaces) > _MAX_TRACKED_SURFACES:
-                            evicted_sid, _ = active_surfaces.popitem(last=False)
-                            logger.warning(
-                                "Evicted oldest tracked surface %r from MacroExpander"
-                                " (limit=%d)",
-                                evicted_sid,
-                                _MAX_TRACKED_SURFACES,
-                            )
-
-                    if isinstance(surface_id, str) and surface_id in active_surfaces:
-                        surface_known = True
-                        surface_catalog_id, transport_surface_catalog_id = (
-                            self._resolve_surface_catalog_pair(
-                                active_surfaces[surface_id],
-                                is_v1_0=is_v1_0,
-                                rewrite_create_surface=False,
-                            )
-                        )
-                    else:
-                        surface_known = False
-                        surface_catalog_id = None
-                        transport_surface_catalog_id = None
-                    comps = body.get("components")
-                    if comps and isinstance(comps, list):
-                        body["components"] = self._expand_component_list(
-                            comps,
-                            surface_id=surface_id
-                            if isinstance(surface_id, str)
-                            else None,
-                            surface_catalog_id=surface_catalog_id,
-                            transport_surface_catalog_id=transport_surface_catalog_id,
-                            surface_known=surface_known,
-                            protocol_version=protocol_version,
-                        )
-                        body_modified = True
-                    if body_modified:
-                        msg_dict[body_key] = body
-
-            lowered = type(msg).model_validate(msg_dict)
-            result.append(lowered)
-
-        if surface_catalogs is None:
-            self._surface_catalogs = active_surfaces
-
+            msg_dict, bodies = prepared
+            for item in bodies:
+                if item.components is not None:
+                    expanded = self._expand_component_list(
+                        item.components, ctx=item.ctx
+                    )
+                    if expanded is not item.components:
+                        item.body["components"] = expanded
+                        item.body_modified = True
+            result.append(self._assemble_message(msg, msg_dict, bodies))
         return result
 
     def transform_to_inference(
@@ -823,133 +679,62 @@ class MacroExpander:
         """Lifts transport messages to inference level (safe identity pass-through)."""
         return list(messages)
 
-    def _inherits_enclosing_catalog(
-        self,
-        c_name: str,
-        *,
-        depth: int,
-        enclosing_catalog_id: str | None,
-        surface_catalog_id: str | None,
-        active_macros: frozenset[str],
-    ) -> bool:
-        """Returns whether an unannotated nested component inherits ``enclosing_catalog_id``."""
-        if depth == 0 or enclosing_catalog_id is None:
-            return False
-        if (
-            surface_catalog_id is not None
-            and surface_catalog_id != enclosing_catalog_id
-            and surface_catalog_id != self.macro_catalog_id
-            and surface_catalog_id not in self._catalog_base_components
-        ):
-            return False
-        if any(c_name in comps for comps in self._catalog_base_components.values()):
-            return False
-        if c_name in active_macros and not any(self._catalog_base_components.values()):
-            return False
-        return True
-
-    def _resolve_macro_target(
+    def _resolve_macro_invocation(
         self,
         comp: dict[str, Any],
         *,
-        c_name: str,
-        c_id: Any,
+        ctx: _ExpansionContext,
         depth: int,
-        surface_id: str | None,
-        surface_catalog_id: str | None,
-        surface_known: bool,
-        is_v1_0: bool,
-        active_macros: frozenset[str],
-        enclosing_catalog_id: str | None,
-    ) -> tuple[_MacroMetadata | None, str | None]:
-        """Resolves whether `comp` should expand as a macro and its effective catalog ID."""
+    ) -> _ResolvedInvocation | None:
+        """Resolves whether ``comp`` invokes a registered macro and extracts its params."""
+        c_name = comp.get("component")
+        c_id = comp.get("id")
+        if not isinstance(c_name, str):
+            return None
+
         meta = self.processor.get_macro(c_name)
         if meta is None:
-            return None, None
+            return None
 
-        raw_cid = get_envelope_value(
-            comp,
-            "catalogId",
-            at_least_v10=is_v1_0,
-            custom_properties=meta.parameters,
-        )
-        if raw_cid is not None:
-            if not isinstance(raw_cid, str) or not raw_cid:
-                logger.warning(
-                    "Skipping macro %r on component %r: invalid catalogId %r",
-                    c_name,
-                    c_id,
-                    raw_cid,
-                )
-                return None, None
-            effective_catalog_id: str | None = raw_cid
-        elif self._inherits_enclosing_catalog(
-            c_name,
-            depth=depth,
-            enclosing_catalog_id=enclosing_catalog_id,
-            surface_catalog_id=surface_catalog_id,
-            active_macros=active_macros,
-        ):
-            effective_catalog_id = enclosing_catalog_id
-        else:
-            effective_catalog_id = surface_catalog_id
-
-        if depth > 0 and raw_cid is None:
-            if any(c_name in comps for comps in self._catalog_base_components.values()):
-                return None, None
-
-        if c_name in active_macros:
-            is_base_primitive = (
-                effective_catalog_id != enclosing_catalog_id
-                or (
-                    effective_catalog_id is not None
-                    and c_name
-                    in self._catalog_base_components.get(effective_catalog_id, set())
-                )
-                or (
-                    raw_cid is None
-                    and any(
-                        c_name in comps
-                        for comps in self._catalog_base_components.values()
-                    )
-                )
+        if ctx.is_v1_0:
+            raw_cid = get_envelope_value(
+                comp,
+                "catalogId",
+                at_least_v10=True,
+                custom_properties=meta.parameters,
             )
-            if is_base_primitive:
-                return None, None
-
-        if self.catalog_id is not None:
-            if effective_catalog_id != self.catalog_id:
-                if raw_cid is None and not surface_known and depth == 0:
-                    logger.debug(
-                        "Skipping scoped macro %r on component %r: surface"
-                        " %r has no known catalogId (expected %r)",
+            if raw_cid is not None:
+                if not isinstance(raw_cid, str) or not raw_cid:
+                    logger.warning(
+                        "Skipping macro %r on component %r: invalid catalogId %r",
                         c_name,
                         c_id,
-                        surface_id,
+                        raw_cid,
+                    )
+                    return None
+                if raw_cid != self.macro_catalog_id:
+                    return None
+            elif depth == 0:
+                if ctx.surface_in_batch:
+                    if ctx.batch_surface_catalog_id != self.macro_catalog_id:
+                        return None
+                elif self.catalog_id is not None:
+                    logger.debug(
+                        "Skipping scoped macro %r on component %r: surface %r"
+                        " has no createSurface in batch (expected %r)",
+                        c_name,
+                        c_id,
+                        ctx.surface_id,
                         self.catalog_id,
                     )
-                return None, None
-        elif self._catalog_base_components and effective_catalog_id is not None:
+                    return None
+        elif self.catalog_id is not None and depth == 0:
             if (
-                effective_catalog_id not in self._catalog_base_components
-                and effective_catalog_id != self.macro_catalog_id
+                not ctx.surface_in_batch
+                or ctx.batch_surface_catalog_id != self.catalog_id
             ):
-                return None, None
-            if c_name in self._catalog_base_components.get(
-                effective_catalog_id, set()
-            ) and (
-                self.passthrough_components is None
-                or c_name in self.passthrough_components
-            ):
-                return None, None
+                return None
 
-        return meta, effective_catalog_id
-
-    @staticmethod
-    def _extract_macro_params(
-        comp: dict[str, Any], meta: _MacroMetadata, *, is_v1_0: bool
-    ) -> dict[str, Any]:
-        """Extracts macro parameter kwargs from a component dict."""
         if "parameters" not in meta.parameters and isinstance(
             comp.get("parameters"), dict
         ):
@@ -961,118 +746,67 @@ class MacroExpander:
                     and env_key not in params
                 ):
                     params[env_key] = comp[env_key]
-            return params
-
-        excluded_keys = (
-            {"component", "id"}
-            if "parameters" in meta.parameters
-            else {"component", "id", "parameters"}
+        else:
+            excluded_keys = (
+                {"component", "id"}
+                if "parameters" in meta.parameters
+                else {"component", "id", "parameters"}
+            )
+            params = {
+                k: v
+                for k, v in comp.items()
+                if k not in excluded_keys
+                and not is_envelope_key(
+                    k,
+                    at_least_v10=ctx.is_v1_0,
+                    custom_properties=meta.parameters,
+                )
+            }
+        return _ResolvedInvocation(
+            meta=meta,
+            name=c_name,
+            instance_id=c_id if isinstance(c_id, str) else None,
+            params=params,
         )
-        return {
-            k: v
-            for k, v in comp.items()
-            if k not in excluded_keys
-            and not is_envelope_key(
-                k,
-                at_least_v10=is_v1_0,
-                custom_properties=meta.parameters,
-            )
-        }
 
-    def _expand_single_macro(
+    def _handle_expansion_error(
         self,
-        comp: dict[str, Any],
-        meta: _MacroMetadata,
+        exc: Exception,
         *,
-        c_name: str,
-        c_id: Any,
-        effective_catalog_id: str | None,
-        depth: int,
+        inv: _ResolvedInvocation,
         max_depth: int,
-        surface_id: str | None,
-        surface_catalog_id: str | None,
-        transport_surface_catalog_id: str | None,
-        surface_known: bool,
-        protocol_version: str | None,
-        is_v1_0: bool,
-        active_macros: frozenset[str],
-        reserved_ids: AbstractSet[str] | None = None,
+        comp: dict[str, Any],
     ) -> list[dict[str, Any]]:
-        """Expands one resolved macro component and stamps top-level primitives."""
-        params = self._extract_macro_params(comp, meta, is_v1_0=is_v1_0)
-        try:
-            expanded_macro = self.processor.expand(
-                c_name,
-                params,
-                instance_id=c_id,
-                protocol_version=protocol_version,
-                reserved_ids=reserved_ids,
-            )
-            _apply_envelope_fields(
-                comp,
-                declared_params=meta.parameters,
-                expanded_macro=expanded_macro,
-                instance_id=c_id,
-                protocol_version=protocol_version,
-            )
-            expanded_sub = self._expand_component_list(
-                expanded_macro,
-                depth=depth + 1,
-                max_depth=max_depth,
-                surface_id=surface_id,
-                surface_catalog_id=surface_catalog_id,
-                transport_surface_catalog_id=transport_surface_catalog_id,
-                surface_known=surface_known,
-                protocol_version=protocol_version,
-                active_macros=active_macros | {c_name},
-                enclosing_catalog_id=effective_catalog_id or self.catalog_id,
-                reserved_ids=reserved_ids,
-            )
-        except (A2uiRecursionError, RecursionError):
+        """Applies structural vs runtime error policy."""
+        if isinstance(exc, A2uiRecursionError):
+            raise exc
+        if isinstance(exc, RecursionError):
             raise A2uiRecursionError(
                 f"Macro expansion exceeded maximum recursion depth of {max_depth}."
-            )
-        except (_MacroProtocolError, A2uiCatalogError):
-            raise
-        except Exception as e:
-            if self.on_error == "raise":
-                if isinstance(e, A2uiValidationError):
-                    raise
-                raise A2uiValidationError(
-                    f"Failed to expand macro {c_name!r} (id={c_id!r}): {e}"
-                ) from e
-            logger.error("Failed to expand macro %r: %s", c_name, e, exc_info=True)
-            return [comp]
-
-        if depth == 0:
-            self._stamp_lowered_primitives(
-                expanded_sub,
-                surface_id=surface_id,
-                transport_surface_catalog_id=transport_surface_catalog_id,
-                surface_known=surface_known,
-                is_v1_0=is_v1_0,
-            )
-        return expanded_sub
+            ) from exc
+        if isinstance(exc, (_MacroProtocolError, A2uiCatalogError)):
+            raise exc
+        if self.on_error == "raise":
+            if isinstance(exc, A2uiValidationError):
+                raise exc
+            raise A2uiValidationError(
+                f"Failed to expand macro {inv.name!r} (id={inv.instance_id!r}): {exc}"
+            ) from exc
+        logger.error("Failed to expand macro %r: %s", inv.name, exc, exc_info=exc)
+        return [comp]
 
     def _expand_component_list(
         self,
         components: list[dict[str, Any]],
         *,
+        ctx: _ExpansionContext,
         depth: int = 0,
-        max_depth: int = 16,
-        surface_id: str | None = None,
-        surface_catalog_id: str | None = None,
-        transport_surface_catalog_id: str | None = None,
-        surface_known: bool = False,
-        protocol_version: str | None = None,
-        active_macros: frozenset[str] = frozenset(),
-        enclosing_catalog_id: str | None = None,
         reserved_ids: AbstractSet[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Expands macro components in a flat component list."""
-        if depth > max_depth:
+        if depth > ctx.max_depth:
             raise A2uiRecursionError(
-                f"Macro expansion exceeded maximum recursion depth of {max_depth}."
+                f"Macro expansion exceeded maximum recursion depth of {ctx.max_depth}."
             )
 
         known_ids: set[str] = set(reserved_ids) if reserved_ids else set()
@@ -1080,57 +814,63 @@ class MacroExpander:
             if isinstance(item, dict) and isinstance(item.get("id"), str):
                 known_ids.add(item["id"])
 
-        is_v1_0 = protocol_version == to_version_number(ProtocolVersion.V1_0)
+        changed = False
         expanded: list[dict[str, Any]] = []
         for comp in components:
-            if not isinstance(comp, dict) or not isinstance(comp.get("component"), str):
+            if not isinstance(comp, dict):
                 expanded.append(comp)
                 continue
 
-            c_name = comp["component"]
-            c_id = comp.get("id")
-            meta, effective_catalog_id = self._resolve_macro_target(
+            inv = self._resolve_macro_invocation(
                 comp,
-                c_name=c_name,
-                c_id=c_id,
+                ctx=ctx,
                 depth=depth,
-                surface_id=surface_id,
-                surface_catalog_id=surface_catalog_id,
-                surface_known=surface_known,
-                is_v1_0=is_v1_0,
-                active_macros=active_macros,
-                enclosing_catalog_id=enclosing_catalog_id,
             )
-            if meta is None:
+            if inv is None:
                 expanded.append(comp)
                 continue
 
             sibling_ids = (
-                known_ids - {c_id} if isinstance(c_id, str) else set(known_ids)
+                known_ids - {inv.instance_id}
+                if inv.instance_id is not None
+                else set(known_ids)
             )
-            expanded_sub = self._expand_single_macro(
-                comp,
-                meta,
-                c_name=c_name,
-                c_id=c_id,
-                effective_catalog_id=effective_catalog_id,
-                depth=depth,
-                max_depth=max_depth,
-                surface_id=surface_id,
-                surface_catalog_id=surface_catalog_id,
-                transport_surface_catalog_id=transport_surface_catalog_id,
-                surface_known=surface_known,
-                protocol_version=protocol_version,
-                is_v1_0=is_v1_0,
-                active_macros=active_macros,
-                reserved_ids=sibling_ids,
-            )
-            for emitted in expanded_sub:
-                if isinstance(emitted, dict) and isinstance(emitted.get("id"), str):
-                    known_ids.add(emitted["id"])
-            expanded.extend(expanded_sub)
 
-        return expanded
+            try:
+                expanded_macro = self.processor.expand(
+                    inv.name,
+                    inv.params,
+                    instance_id=inv.instance_id,
+                    protocol_version=ctx.protocol_version,
+                    reserved_ids=sibling_ids,
+                )
+                _apply_envelope_fields(
+                    comp,
+                    declared_params=inv.meta.parameters,
+                    expanded_macro=expanded_macro,
+                    instance_id=inv.instance_id,
+                    protocol_version=ctx.protocol_version,
+                )
+                expanded_sub = self._expand_component_list(
+                    expanded_macro,
+                    ctx=ctx,
+                    depth=depth + 1,
+                    reserved_ids=sibling_ids,
+                )
+            except Exception as exc:
+                expanded.extend(
+                    self._handle_expansion_error(
+                        exc, inv=inv, max_depth=ctx.max_depth, comp=comp
+                    )
+                )
+            else:
+                changed = True
+                for emitted in expanded_sub:
+                    if isinstance(emitted, dict) and isinstance(emitted.get("id"), str):
+                        known_ids.add(emitted["id"])
+                expanded.extend(expanded_sub)
+
+        return expanded if changed else components
 
 
 __all__ = ["MacroExpander"]

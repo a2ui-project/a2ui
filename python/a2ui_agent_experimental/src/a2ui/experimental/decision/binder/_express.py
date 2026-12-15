@@ -84,7 +84,6 @@ class ExpressSurfaceTemplate:
             inference_catalogs: list[CatalogApi] = MacroExpander(
                 unshadowed_macros,
                 catalog_id=macro_catalog_id,
-                base_catalogs=catalogs,
                 on_error="raise",
             ).transform_catalogs(catalogs)
         else:

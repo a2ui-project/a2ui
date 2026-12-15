@@ -3,7 +3,7 @@
     "version": "1.0",
     "createSurface": {
       "surfaceId": "conformance",
-      "catalogId": "org.a2ui.basic"
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
     }
   },
   {
@@ -29,10 +29,7 @@
           "component": "Row",
           "id": "root__row_1",
           "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-          "children": [
-            "root__text_1",
-            "root__text_2"
-          ]
+          "children": ["root__text_1", "root__text_2"]
         },
         {
           "component": "Card",

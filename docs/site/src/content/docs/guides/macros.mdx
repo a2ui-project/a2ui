@@ -79,7 +79,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
 </a2ui>
 ```
 
-`MacroExpander` runs `FlightCard` on the server and sends the expanded components over the wire, with static arguments baked in and the `/flight/status` data binding preserved:
+`MacroExpander` runs `FlightCard` on the server and sends the expanded components over the wire, with static arguments baked in and the `/flight/status` data binding preserved. In v1.0, each expanded component names its catalog with `@catalogId`, so the surface needs no default catalog:
 
 <Tabs syncKey="protocol-version">
   <TabItem label="v1.0">
@@ -90,32 +90,36 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
     "version": "1.0",
     "createSurface": {
       "surfaceId": "main",
-      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
       "components": [
         {
           "component": "Text",
           "id": "root__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "### OS 87"
         },
         {
           "component": "Text",
           "id": "root__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Vienna to New York",
           "variant": "caption"
         },
         {
           "component": "Text",
           "id": "root__text_3",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": {"@path": "/flight/status"}
         },
         {
           "component": "Column",
           "id": "root__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["root__text_1", "root__text_2", "root__text_3"]
         },
         {
           "component": "Card",
           "id": "root",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "root__column_1"
         }
       ],
@@ -248,7 +252,7 @@ Because a macro is regular Python running on your server, it can also take an id
 
 ### Step 3: Set up the expander and request processor
 
-Create a `MacroExpander` with your macro list, create an inference catalog that includes the macro schemas, and pass that catalog to `A2uiRequestProcessor`:
+Create a `MacroExpander` with your macro list, create the inference catalogs that include the macro schemas, and pass those catalogs to `A2uiRequestProcessor`:
 
 ```python title="agent.py"
 from a2ui.core.basic_catalog import BasicCatalog
@@ -258,13 +262,13 @@ from a2ui.transformers.macros import MacroExpander
 from flight_macros import FlightCard
 
 expander = MacroExpander([FlightCard], on_error="raise")
-inference_catalog = expander.transform_to_inference_catalog(BasicCatalog("1.0"))
+inference_catalogs = expander.transform_catalogs([BasicCatalog("1.0")])
 
-processor = A2uiRequestProcessor(catalogs=[inference_catalog])
+processor = A2uiRequestProcessor(catalogs=inference_catalogs)
 system_prompt = processor.prompt_snippet  # Append to your model's system instruction.
 ```
 
-`MacroExpander` runs alongside `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). Because `MacroExpander` tracks active surface catalogs across turns, create one `MacroExpander` per session (or pass `surface_catalogs` to `transform_to_transport`) in multi-session servers. `A2uiRequestProcessor` uses the Express inference format by default, and works with any format factory you pass via `format_factory`.
+`MacroExpander` runs alongside `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry because it acts both before inference (exposing macros in a dedicated inference-only sidecar catalog) and after parsing (expanding macro calls in outgoing messages). `MacroExpander` is pure and stateless, so a single instance can be safely shared across concurrent sessions without per-session surface tracking. `A2uiRequestProcessor` uses the Express inference format by default, and works with any format factory you pass via `format_factory`.
 
 ### Step 4: Parse model output and expand macros
 
@@ -368,13 +372,13 @@ a2ui codegen --lang python --catalog travel_catalog.json --out travel_builders.p
 The generated `travel_builders.py` file contains a typed `ComponentBuilderNode` subclass for every component in your catalog:
 
 ```python title="travel_builders.py (excerpt)"
-class BoardingPass(ComponentBuilderNode):
+class BoardingPass(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""A boarding pass with a scannable code."""
 
     component: Literal["BoardingPass"] = "BoardingPass"
     passenger: str
     seat: str
-    gate: str | DataBinding | FunctionCall
+    gate: DynamicString
 ```
 
 Re-run `a2ui codegen` whenever `travel_catalog.json` changes rather than editing the generated file by hand.
@@ -442,7 +446,7 @@ inference_messages = [
 transport_messages = expander.transform_to_transport(inference_messages)
 ```
 
-In v1.0, `transform_catalogs` registers your base catalogs on the expander and appends an inference-only sidecar catalog for the macros. When `transform_to_transport` expands `TripSummary`, it removes the sidecar catalog and stamps the owning `catalogId` onto each expanded `Card`, `Column`, `Text`, and `BoardingPass` component automatically.
+In v1.0, `transform_catalogs` purely appends an inference-only sidecar catalog for your macros without mutating the expander. Because generated v1.0 builders self-stamp their own `CATALOG_ID`, expanding `TripSummary` emits `Card`, `Column`, `Text`, and `BoardingPass` components already tagged with their owning `@catalogId` and strips any macro-sidecar `createSurface.catalogId` to produce a defaultless v1.0 surface.
 
 ## Reference
 
@@ -491,11 +495,11 @@ By default, all components from your base catalogs remain visible to the model a
 
 #### Explicit `protocol_version`
 
-`MacroExpander` normally infers the protocol version from your macro parameter and return annotations or registered catalogs. If a v1.0 macro uses only version-neutral annotations (such as `str`, `int`, or `Child`, with no v1.0 return type) and you export a standalone macro catalog with `expander.to_catalog()` before registering any v1.0 catalogs, pass `protocol_version="1.0"` to `MacroExpander(...)`.
+`MacroExpander` normally infers the protocol version from your macro parameter and return annotations or the catalogs passed to `transform_catalogs`. If a v1.0 macro uses only version-neutral annotations (such as `str`, `int`, or `Child`, with no v1.0 return type) and you export a standalone macro catalog with `expander.to_catalog()`, pass `protocol_version="1.0"` to `MacroExpander(...)`.
 
-#### Disambiguating duplicate component names (`catalog_id`)
+#### Overriding component catalog IDs (`catalog_id`)
 
-When multiple registered v1.0 catalogs define a component with the same name, specify the owning catalog when instantiating that builder class, such as `BoardingPass(..., catalog_id=TRAVEL_CATALOG_ID)`.
+Generated v1.0 builders bind their catalog's `CATALOG_ID` automatically. Pass `catalog_id=...` when instantiating a builder to override it, or `catalog_id=None` to omit `@catalogId` on a component.
 
 ### Related resources
 
