@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:a2ui_cli/a2ui_cli.dart';
+import 'package:a2ui_core/a2ui_core.dart' show A2uiReturnType;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -94,7 +95,7 @@ void main() {
         final String generated = emitter.generate();
 
         expect(generated, contains('class LinkButton(ComponentBuilderNode):'));
-        expect(generated, contains('class OpenUrl(FunctionCall):'));
+        expect(generated, contains('class OpenUrl(AnyFunctionCall):'));
         expect(
           generated,
           contains(
@@ -214,16 +215,32 @@ void main() {
           generated,
           contains('class ChoicePickerOption(BuilderBaseModel):'),
         );
-        expect(generated, contains('tabs: Sequence[TabItem]'));
+        expect(
+          generated,
+          contains('tabs: Sequence[TabItem] = Field(min_length=1)'),
+        );
         expect(generated, contains('options: Sequence[ChoicePickerOption]'));
         expect(
           generated,
-          contains(
-            'name: IconName | IconNameSvgPath | DataBinding | FunctionCall',
+          contains('name: IconName | IconNameSvgPath | DataBinding'),
+        );
+        expect(
+          generated,
+          isNot(
+            contains(
+              'name: IconName | IconNameSvgPath | DataBinding | FunctionCall',
+            ),
           ),
         );
         expect(generated, contains('alias="validationRegexp"'));
-        expect(generated, contains('class OpenUrl(FunctionCall):'));
+        expect(generated, contains('class OpenUrl(VoidFunctionCall):'));
+        expect(generated, contains('class FormatString(StringFunctionCall):'));
+        expect(generated, contains('class Required(BooleanFunctionCall):'));
+        expect(
+          generated,
+          contains('def __init__(self, *, value: Any, **kwargs: Any):'),
+        );
+        expect(generated, contains('class And(BooleanFunctionCall):'));
         expect(generated, isNot(contains('def to_dict(')));
         expect(generated, isNot(contains('_serialize_prop')));
         expect(generated, isNot(contains('call_id')));
@@ -270,14 +287,42 @@ void main() {
       expect(generated, contains('class TextField(ComponentBuilderNode):'));
       expect(
         generated,
-        contains(
-          'placeholder: Optional[str | DataBinding | FunctionCall] = None',
-        ),
+        contains('placeholder: Optional[DynamicString] = None'),
       );
       expect(generated, contains('class Slider(ComponentBuilderNode):'));
-      expect(generated, contains('steps: Optional[float] = None'));
+      expect(
+        generated,
+        contains('steps: Optional[int] = Field(default=None, ge=1)'),
+      );
+      expect(generated, contains('class DateTimeInput(ComponentBuilderNode):'));
+      expect(generated, contains('min: Optional[DynamicString] = None'));
+      expect(generated, contains('max: Optional[DynamicString] = None'));
+      expect(
+        generated,
+        contains(
+          'CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"',
+        ),
+      );
+      expect(
+        generated,
+        contains('CATALOG_COMPONENTS: dict[str, type[ComponentBuilderNode]]'),
+      );
       expect(generated, contains('class Video(ComponentBuilderNode):'));
       expect(generated, contains('alias="posterUrl"'));
+      expect(generated, contains('class OpenUrl(VoidFunctionCall):'));
+      expect(generated, contains('class FormatString(StringFunctionCall):'));
+      expect(
+        generated,
+        contains('class Required(ValidationResultFunctionCall):'),
+      );
+      expect(
+        generated,
+        contains(
+          'def __init__(self, *, value: DynamicValue | None, **kwargs: Any):',
+        ),
+      );
+      expect(generated, contains('value: DynamicString | DynamicArray,'));
+      expect(generated, contains('class And(BooleanFunctionCall):'));
 
       final String checkedInPath = p.join(
         repoRoot,
@@ -320,8 +365,8 @@ void main() {
       final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(catalog);
       final emitter = PythonEmitter(analysed);
       final String code = emitter.generate();
-      expect(code, contains('page_size: float'));
-      expect(code, contains('max_results: Optional[float] = None'));
+      expect(code, contains('page_size: int'));
+      expect(code, contains('max_results: Optional[int] = None'));
       expect(code, contains('"pageSize": page_size'));
       expect(code, contains('args["maxResults"] = max_results'));
     });
@@ -463,7 +508,30 @@ void main() {
                 'type': 'object',
                 'default': {'theme': 'dark', 'count': 42},
               },
+              'maxRows': {'type': 'integer', 'minimum': 1, 'default': 10},
+              'title': {'type': 'string', 'default': 'Untitled'},
+              'collapsed': {'type': 'boolean', 'default': false},
+              'offset': {'type': 'integer', 'default': 0},
+              'prefix': {'type': 'string', 'default': ''},
+              'tags': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'default': <String>[],
+              },
+              'meta': {'type': 'object', 'default': <String, dynamic>{}},
+              'items': {
+                'type': 'array',
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'label': {'type': 'string'},
+                    'active': {'type': 'boolean', 'default': false},
+                  },
+                  'required': ['label'],
+                },
+              },
             },
+            'required': ['title'],
           },
         },
       };
@@ -472,14 +540,107 @@ void main() {
       final emitter = PythonEmitter(analysed);
       final String code = emitter.generate();
 
+      expect(code, contains('from pydantic import Field'));
       expect(
         code,
-        contains('sizes: Optional[Sequence[str]] = ["s", "m", "l"]'),
+        contains(
+          'sizes: Optional[Sequence[str]] = Field(\n'
+          '        default=None, json_schema_extra={"default": ["s", "m", "l"]}\n'
+          '    )',
+        ),
       );
       expect(
         code,
         contains(
-          'config: Optional[Mapping[str, Any]] = {"theme": "dark", "count": 42}',
+          'config: Optional[Mapping[str, Any]] = Field(\n'
+          '        default=None, json_schema_extra={"default": {"theme": "dark", "count": 42}}\n'
+          '    )',
+        ),
+      );
+      expect(
+        code,
+        contains(
+          'max_rows: Optional[int] = Field(\n'
+          '        default=None, alias="maxRows", ge=1, json_schema_extra={"default": 10}\n'
+          '    )',
+        ),
+      );
+      // Required field with a schema default does not receive default=None.
+      expect(code, contains('    title: str\n'));
+      // Falsy defaults stay default=None and preserve their literal in json_schema_extra.
+      expect(
+        code,
+        contains(
+          'collapsed: Optional[bool] = Field(\n'
+          '        default=None, json_schema_extra={"default": False}\n'
+          '    )',
+        ),
+      );
+      expect(
+        code,
+        contains(
+          'offset: Optional[int] = Field('
+          'default=None, json_schema_extra={"default": 0})',
+        ),
+      );
+      expect(
+        code,
+        contains(
+          'prefix: Optional[str] = Field('
+          'default=None, json_schema_extra={"default": ""})',
+        ),
+      );
+      expect(
+        code,
+        contains(
+          'tags: Optional[Sequence[str]] = Field(\n'
+          '        default=None, json_schema_extra={"default": []}\n'
+          '    )',
+        ),
+      );
+      expect(
+        code,
+        contains(
+          'meta: Optional[Mapping[str, Any]] = Field(\n'
+          '        default=None, json_schema_extra={"default": {}}\n'
+          '    )',
+        ),
+      );
+      // Inline array item-model properties also omit unauthored defaults.
+      expect(
+        code,
+        contains(
+          'class BoxItem(BuilderBaseModel):\n'
+          '    r"""BoxItem item model."""\n'
+          '\n'
+          '    label: str\n'
+          '    active: Optional[bool] = Field('
+          'default=None, json_schema_extra={"default": False})',
+        ),
+      );
+
+      // Default alone (no alias or bounds) still triggers `from pydantic import Field`.
+      final String defaultOnlyCode = PythonEmitter(
+        CatalogAnalyzer.analyzeCodegen(
+          CodegenCatalog.fromJson({
+            'catalogId': 'https://a2ui.org/catalogs/test/default_only',
+            'components': {
+              'Tag': {
+                'type': 'object',
+                'properties': {
+                  'tone': {'type': 'string', 'default': 'neutral'},
+                },
+              },
+            },
+          }),
+        ),
+      ).generate();
+      expect(defaultOnlyCode, contains('from pydantic import Field'));
+      expect(
+        defaultOnlyCode,
+        contains(
+          'tone: Optional[str] = Field('
+          'default=None, json_schema_extra={"default": "neutral"})',
         ),
       );
     });
@@ -561,7 +722,7 @@ void main() {
         expect(
           code,
           contains(
-            '    checks_2: Optional[float] = Field(default=None, '
+            '    checks_2: Optional[int] = Field(default=None, '
             'alias="checks")',
           ),
         );
@@ -574,6 +735,283 @@ void main() {
             '    )',
           ),
         );
+      },
+    );
+
+    test('preserves numeric/boolean/float/nullable enums, bounds, allOf, and FunctionCall refs', () {
+      final json = <String, dynamic>{
+        'catalogId': 'https://a2ui.org/catalogs/test/enums_and_nullable',
+        'protocolVersion': '1.0',
+        'components': {
+          'Rating': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Rating'},
+              'stars': {
+                'type': 'integer',
+                'enum': [1, 2, 3, 4, 5],
+              },
+              'flag': {
+                'type': 'boolean',
+                'enum': [true, false],
+              },
+              'weight': {
+                'type': 'number',
+                'enum': [0.5, 1.0, 2.0],
+              },
+              'tier': {
+                'enum': ['low', 'high', null],
+              },
+              'note': {
+                'type': ['string', 'null'],
+              },
+              'score': {
+                'allOf': [
+                  {'type': 'integer'},
+                  {'minimum': 0, 'maximum': 100},
+                ],
+              },
+              'tags': {
+                'type': 'array',
+                'items': {'type': 'string'},
+                'minItems': 1,
+                'maxItems': 5,
+              },
+              'subtitle': {
+                'anyOf': [
+                  {r'$ref': r'common_types.json#/$defs/DynamicString'},
+                  {'type': 'null'},
+                ],
+              },
+              'callback': {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+              'level': {
+                'anyOf': [
+                  {'type': 'integer', 'minimum': 1, 'maximum': 9},
+                  {'type': 'null'},
+                ],
+              },
+              'percent': {
+                'type': 'integer',
+                'allOf': [
+                  {'minimum': 0},
+                  {'minimum': 10, 'maximum': 90},
+                ],
+              },
+              'strictLabel': {
+                'allOf': [
+                  {
+                    'type': ['string', 'null'],
+                  },
+                  {'type': 'string'},
+                ],
+              },
+              'nullableBounded': {
+                'allOf': [
+                  {
+                    'type': ['string', 'null'],
+                  },
+                  {'minLength': 1},
+                ],
+              },
+            },
+            'required': [
+              'component',
+              'stars',
+              'note',
+              'strictLabel',
+              'nullableBounded',
+            ],
+          },
+        },
+        'functions': {
+          'ping': {
+            'type': 'object',
+            'returnType': 'void',
+            'properties': {
+              '@call': {'const': 'ping'},
+              'args': {
+                'type': 'object',
+                'properties': {
+                  'reason': {
+                    'type': ['string', 'null'],
+                  },
+                },
+                'required': ['reason'],
+              },
+            },
+          },
+        },
+      };
+      final catalog = CodegenCatalog.fromJson(json);
+      final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(catalog);
+      final emitter = PythonEmitter(analysed);
+      final String code = emitter.generate();
+
+      // CATALOG_ID is emitted after imports (PEP 8 E402).
+      expect(
+        code.indexOf('from a2ui.builder.v1_0 import ('),
+        lessThan(code.indexOf('CATALOG_ID =')),
+      );
+      expect(code, contains('RatingStars = Literal[1, 2, 3, 4, 5]'));
+      expect(code, contains('RatingFlag = Literal[True, False]'));
+      expect(code, contains('RatingWeight = float'));
+      expect(
+        code,
+        contains('RatingTier = Annotated[Literal["low", "high"], OPEN_ENUM]'),
+      );
+      expect(code, contains('    tier: Optional[RatingTier] = None\n'));
+      expect(code, contains('    note: Optional[str]\n'));
+      expect(code, contains('ge=0, le=100'));
+      expect(code, contains('min_length=1, max_length=5'));
+      expect(code, contains('    subtitle: Optional[DynamicString] = None\n'));
+      expect(code, contains('    callback: Optional[FunctionCall] = None\n'));
+      expect(code, contains('reason: Optional[str]'));
+      // Bounds survive a nullable anyOf branch and an outer-typed allOf, and
+      // allOf keeps the tightest bound.
+      expect(code, contains('ge=1, le=9'));
+      expect(code, contains('ge=10, le=90'));
+      expect(code, isNot(contains('ge=0, le=90')));
+      // allOf nullability is an intersection across typed branches, ignoring
+      // constraint-only branches.
+      expect(
+        code,
+        contains('    strict_label: str = Field(alias="strictLabel")\n'),
+      );
+      expect(
+        code,
+        contains(
+          '    nullable_bounded: Optional[str] = Field(alias="nullableBounded")\n',
+        ),
+      );
+    });
+
+    test('maps all 8 A2uiReturnType variants to return-typed FunctionCall bases', () {
+      Map<String, dynamic> fnSchema(String name, String? ret) => {
+        'type': 'object',
+        'returnType': ?ret,
+        'properties': {
+          '@call': {'const': name},
+          'args': {'type': 'object', 'properties': <String, dynamic>{}},
+        },
+      };
+      final v10Catalog = CodegenCatalog.fromJson({
+        'catalogId': 'https://a2ui.org/catalogs/test/all_returns',
+        'protocolVersion': '1.0',
+        'components': <String, dynamic>{},
+        'functions': {
+          'getStr': fnSchema('getStr', 'string'),
+          'getNum': fnSchema('getNum', 'number'),
+          'getBool': fnSchema('getBool', 'boolean'),
+          'getArr': fnSchema('getArr', 'array'),
+          'getObj': fnSchema('getObj', 'object'),
+          'getVal': fnSchema('getVal', 'validationResult'),
+          'doVoid': fnSchema('doVoid', 'void'),
+          'getAny': fnSchema('getAny', 'any'),
+        },
+      });
+      final String v10Code = PythonEmitter(
+        CatalogAnalyzer.analyzeCodegen(v10Catalog),
+      ).generate();
+      expect(v10Code, contains('class GetStr(StringFunctionCall):'));
+      expect(v10Code, contains('class GetNum(NumberFunctionCall):'));
+      expect(v10Code, contains('class GetBool(BooleanFunctionCall):'));
+      expect(v10Code, contains('class GetArr(ArrayFunctionCall):'));
+      expect(v10Code, contains('class GetObj(ObjectFunctionCall):'));
+      expect(v10Code, contains('class GetVal(ValidationResultFunctionCall):'));
+      expect(v10Code, contains('class DoVoid(VoidFunctionCall):'));
+      expect(v10Code, contains('class GetAny(AnyFunctionCall):'));
+
+      // v0.9 must not import or export v1.0-only ValidationResultFunctionCall,
+      // and maps any validationResult returnKind to BooleanFunctionCall.
+      final v09Catalog = CodegenCatalog.fromJson({
+        'catalogId': 'https://a2ui.org/catalogs/test/v09_returns',
+        'protocolVersion': '0.9',
+        'components': <String, dynamic>{},
+        'functions': {'getObj': fnSchema('getObj', 'object')},
+      });
+      final AnalysedCatalog analysedV09 = CatalogAnalyzer.analyzeCodegen(
+        v09Catalog,
+      );
+      final String v09Code = PythonEmitter(
+        AnalysedCatalog(
+          catalogId: analysedV09.catalogId,
+          specVersion: analysedV09.specVersion,
+          components: analysedV09.components,
+          functions: {
+            ...analysedV09.functions,
+            'getVal': const AnalysedFunctionApi(
+              name: 'getVal',
+              parameters: {},
+              requiredParameters: [],
+              returnKind: A2uiReturnType.validationResult,
+            ),
+          },
+          enums: analysedV09.enums,
+          objectModels: analysedV09.objectModels,
+        ),
+      ).generate();
+      expect(v09Code, contains('class GetObj(ObjectFunctionCall):'));
+      expect(v09Code, contains('class GetVal(BooleanFunctionCall):'));
+      expect(v09Code, isNot(contains('ValidationResultFunctionCall')));
+    });
+
+    test(
+      'maps non-primitive DynamicType unions and v1.0 unconstrained function '
+      'params without untyped FunctionCall holes',
+      () {
+        final v10Catalog = CodegenCatalog.fromJson({
+          'catalogId': 'https://a2ui.org/catalogs/test/dynamic_unions',
+          'protocolVersion': '1.0',
+          'components': <String, dynamic>{},
+          'functions': {
+            'checkLen': {
+              'type': 'object',
+              'returnType': 'validationResult',
+              'properties': {
+                '@call': {'const': 'checkLen'},
+                'args': {
+                  'type': 'object',
+                  'properties': {
+                    'strOrArr': {
+                      'oneOf': [
+                        {'type': 'string'},
+                        {'type': 'array'},
+                        {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                        {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                      ],
+                    },
+                    'typedNums': {
+                      'oneOf': [
+                        {
+                          'type': 'array',
+                          'items': {'type': 'integer'},
+                        },
+                        {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                        {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                      ],
+                    },
+                    'anything': {'description': 'Unconstrained required.'},
+                    'optAny': {'description': 'Unconstrained optional.'},
+                  },
+                  'required': ['strOrArr', 'typedNums', 'anything'],
+                },
+              },
+            },
+          },
+        });
+        final String v10Code = PythonEmitter(
+          CatalogAnalyzer.analyzeCodegen(v10Catalog),
+        ).generate();
+        expect(v10Code, contains('str_or_arr: DynamicString | DynamicArray,'));
+        expect(
+          v10Code,
+          contains(
+            'typed_nums: Sequence[int] | DataBinding | NonVoidFunctionCall,',
+          ),
+        );
+        expect(v10Code, contains('anything: DynamicValue | None,'));
+        expect(v10Code, contains('opt_any: Optional[DynamicValue] = None,'));
+        expect(v10Code, isNot(contains('| FunctionCall')));
       },
     );
   });

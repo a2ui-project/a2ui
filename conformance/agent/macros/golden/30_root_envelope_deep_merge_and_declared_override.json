@@ -31,9 +31,7 @@
         {
           "component": "Row",
           "id": "ann_badge__row_1",
-          "children": ["ann_badge__text_1", "ann_badge__text_2"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["ann_badge__text_1", "ann_badge__text_2"]
         },
         {
           "component": "Card",
@@ -57,8 +55,7 @@
         {
           "component": "Text",
           "id": "decl_a11y__text_1",
-          "text": "Explicit Param",
-          "variant": "body"
+          "text": "Explicit Param"
         },
         {
           "component": "Card",
@@ -71,8 +68,7 @@
         {
           "component": "Text",
           "id": "weighted_card__text_1",
-          "text": "Weighted",
-          "variant": "body"
+          "text": "Weighted"
         },
         {
           "component": "Card",

@@ -30,6 +30,8 @@ Inference formats separate what is best for the model to generate from what is b
 
 Not every A2UI agent uses free-form model generation. Regulated or deterministic workflows can also construct wire messages directly in server code (driven by a classifier, state machine, or [macro](../../guides/macros/)) and send the resulting JSON to the renderer without an LLM compilation step.
 
+An extension package can add a format of its own. `DecisionFormat` in the experimental `a2ui-agent-experimental` package is one: the model writes a compact block that says what to show, and a decision model picks the layout. See [How to Use Decision Models with A2UI](../../guides/decision-models/).
+
 ## Express vs. wire JSON
 
 In Express, the model calls component constructors with positional or keyword arguments, writes [data model](../data-binding/) values with `$/path = value`, and nests child components inline instead of inventing string IDs by hand.

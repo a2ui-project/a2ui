@@ -34,6 +34,7 @@ final _probe = ComponentImplementation(
       'count': _dynamicNumber,
       'variant': Schema.string(),
       'tags': Schema.list(items: Schema.string()),
+      'items': CommonSchemas.dynamicStringList,
       'tabs': Schema.list(
         items: Schema.object(
           properties: {
@@ -150,15 +151,15 @@ void main() {
     test('reads a bound list', () {
       final ComponentProps props = _resolve(
         {
-          'text': {'path': '/tags'},
+          'items': {'path': '/tags'},
         },
         data: {
           'tags': ['x', 'y'],
         },
       );
 
-      expect(props.list('text'), ['x', 'y']);
-      expect(props.string('text'), isNull);
+      expect(props.list('items'), ['x', 'y']);
+      expect(props.string('items'), isNull);
     });
 
     test('returns the action closure', () {

@@ -9,7 +9,7 @@ The universal component submodule provides primitives for creating A2UI componen
 - **`WebComponentImplementation`**: Type of a catalog entry: a component API (`name`, `schema`) paired with the custom element `tagName` and `element` class.
 - **`registerUniversalElement(component)`**: Defines `component.element` under `component.tagName` in `customElements` if it is not defined yet. Renderers call it for every catalog entry before rendering a surface.
 - **`isWebComponentImplementation(obj)`**: Type guard to identify `WebComponentImplementation` objects.
-- **`renderA2uiNode(context, catalog)`**: Renders a dynamic A2UI node into a Lit `TemplateResult` using the catalog.
+- **`renderA2uiNode(context, catalog)`**: Renders a dynamic A2UI node into a Lit `TemplateResult` using the catalog, and sets `data-a2ui-id` on the element to the component id.
 
 ## Quick Example
 

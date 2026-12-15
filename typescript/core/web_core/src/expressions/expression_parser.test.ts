@@ -143,4 +143,14 @@ describe('ExpressionParser', () => {
     }, /Unclosed string literal/);
     assert.strictEqual(parser.parseExpression("'it\\'s'"), "it's");
   });
+
+  it('parses null keyword as literal null in parseExpression', () => {
+    assert.strictEqual(parser.parseExpression('null'), null);
+    assert.deepStrictEqual(parser.parse('a${null}b'), ['a', 'b']);
+    assert.deepStrictEqual(parser.parseExpression('fn(x: null)'), {
+      call: 'fn',
+      args: {x: null},
+      returnType: 'any',
+    });
+  });
 });
