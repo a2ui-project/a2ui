@@ -7,4 +7,5 @@ This folder contains A2UI examples, that are auto-generated from [text-only simp
 Ask an agent to use the
 [a2ui-refresh-samples](../../.agents/skills/a2ui-refresh-samples/SKILL.md)
 skill. It follows [generation.blueprint.md](./generation.blueprint.md) and
-delivers the examples as a pull request named 'Refresh samples'.
+delivers the examples as a pull request titled
+`feat(samples): refresh simple_chat examples`.

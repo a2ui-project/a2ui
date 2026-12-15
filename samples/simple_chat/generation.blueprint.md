@@ -14,8 +14,8 @@ language, without blank lines, comments, configuration and lockfiles.
 
 ## Deliverables
 
-The generated examples are delivered as a pull request named 'Refresh samples'
-for this repository, that:
+The generated examples are delivered as the refresh PR: a pull request for
+this repository, titled `feat(samples): refresh simple_chat examples`, that:
 
 1. Refreshes the content of the folder `a2ui`.
 2. Makes sure [launch.json](../../.vscode/launch.json) contains a configuration
@@ -77,9 +77,12 @@ repository, except previous versions of the generated examples.
 
 ## Steps and quality of the generated examples
 
-1. Create a draft PR named 'Refresh samples'. Its first commit is the
-   skeleton of the central README, `samples/simple_chat/a2ui/README.md`
-   (a PR cannot be opened without a commit).
+1. Create the refresh PR as a draft, with exactly the title above:
+   [pr_lint.yml](../../.github/workflows/pr_lint.yml) accepts only
+   conventional titles, and a fixed title lets the next run find this PR.
+   Its first commit is the skeleton of the central README,
+   `samples/simple_chat/a2ui/README.md` (a PR cannot be opened without a
+   commit).
 2. If the language differs, create packages `shared` and `text_only` in the
    needed language(s). It is fine to reuse them if they already exist.
 3. Generate the samples with a very simple generic prompt, extended with
@@ -103,7 +106,6 @@ repository, except previous versions of the generated examples.
 5. In addition, use common sense to detect issues of the A2UI SDKs or the
    protocol specification that lowered the quality of the examples, or made
    it hard to create examples of good quality.
-6. File the issues on GitHub, and cross-link them with the 'Refresh samples'
-   PR.
+6. File the issues on GitHub, and cross-link them with the refresh PR.
 7. Re-generate the samples, improving their quality if needed.
 8. Make the PR ready for review.
