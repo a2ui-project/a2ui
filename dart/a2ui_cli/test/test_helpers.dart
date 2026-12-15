@@ -49,16 +49,20 @@ String get dartExecutable {
 /// A sink whose writes throw, to make a command fail with an exception the
 /// CLI does not expect.
 final class ThrowingSink implements StringSink {
+  final Error _error;
+
+  ThrowingSink([Error? error]) : _error = error ?? StateError('sink is broken');
+
   @override
-  void write(Object? object) => throw StateError('sink is broken');
+  void write(Object? object) => throw _error;
 
   @override
   void writeAll(Iterable<Object?> objects, [String separator = '']) =>
-      throw StateError('sink is broken');
+      throw _error;
 
   @override
-  void writeCharCode(int charCode) => throw StateError('sink is broken');
+  void writeCharCode(int charCode) => throw _error;
 
   @override
-  void writeln([Object? object = '']) => throw StateError('sink is broken');
+  void writeln([Object? object = '']) => throw _error;
 }

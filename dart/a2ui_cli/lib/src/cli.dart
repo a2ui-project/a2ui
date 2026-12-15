@@ -282,25 +282,20 @@ Future<int> runCliWithAnalytics(
       }
       exitCode = 64;
     } catch (e, stackTrace) {
-      if (e is ArgumentError) {
-        err.writeln('Error: ${e.message}');
-        exitCode = 64;
-      } else {
-        err.writeln('Error: $e');
-        exitCode = 1;
-        exceptionType = exceptionTypeLabel(e);
-        exceptionFrame = exceptionFrameLabel(stackTrace);
-        // An invalid catalog or a file system failure is the user's to fix.
-        // Anything else is a bug in the CLI.
-        if (e is! A2uiError && e is! io.IOException) {
-          err
-            ..writeln(stackTrace)
-            ..writeln(
-              'This is a bug in the A2UI CLI ($packageVersion). Please '
-              'report it, with the output above, at:',
-            )
-            ..writeln(_issueTrackerUrl);
-        }
+      err.writeln('Error: $e');
+      exitCode = 1;
+      exceptionType = exceptionTypeLabel(e);
+      exceptionFrame = exceptionFrameLabel(stackTrace);
+      // An invalid catalog or a file system failure is the user's to fix.
+      // Anything else is a bug in the CLI.
+      if (e is! A2uiError && e is! io.IOException) {
+        err
+          ..writeln(stackTrace)
+          ..writeln(
+            'This is a bug in the A2UI CLI ($packageVersion). Please '
+            'report it, with the output above, at:',
+          )
+          ..writeln(_issueTrackerUrl);
       }
     }
   }

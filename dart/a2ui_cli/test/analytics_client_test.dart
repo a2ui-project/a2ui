@@ -1059,6 +1059,36 @@ void main() {
       },
     );
 
+    test('a RangeError sends failure with exception fields instead of '
+        'usage_error', () async {
+      await invoke(<String>['--help']);
+      transport.payloads.clear();
+
+      final Analytics analytics = buildClient();
+      final err = StringBuffer();
+      final int code = await runCliWithAnalytics(
+        <String>['codegen', '-c', minimalCatalogPath, '-o', tmpDir.path],
+        stdout: ThrowingSink(RangeError.index(5, const <int>[])),
+        stderr: err,
+        analytics: analytics,
+      );
+      await analytics.close();
+
+      expect(code, equals(1));
+      validateAnalyticsPayload(transport.payloads.single);
+      final Map<String, Object?> params = _firstParams(
+        transport.payloads.single,
+      );
+      expect(params['outcome'], equals('failure'));
+      expect(params['exception_type'], equals('IndexError'));
+      expect(
+        params['exception_frame'],
+        matches(
+          RegExp(r'^package:a2ui_cli/src/commands/codegen_command\.dart:\d+$'),
+        ),
+      );
+    });
+
     test('a catalog that fails to load sends its exception type and source '
         'location', () async {
       await invoke(<String>['--help']);

@@ -277,6 +277,16 @@ void main() {
       expect(result.stderr, contains('Option out is mandatory.'));
     });
 
+    test(
+      'fails with exit code 64 when lint required --catalog is missing',
+      () async {
+        final ({int exitCode, String stderr, String stdout}) result =
+            await _captureCli(['lint']);
+        expect(result.exitCode, equals(64));
+        expect(result.stderr, contains('Option catalog is mandatory.'));
+      },
+    );
+
     test('fails with exit code 1 when catalog file does not exist', () async {
       final Directory tmpDir = Directory.systemTemp.createTempSync(
         'cli-test-nonexist-',
@@ -399,6 +409,29 @@ void main() {
         tmpDir.deleteSync(recursive: true);
       }
     });
+
+    test(
+      'treats RangeError inside a command as an unexpected exception',
+      () async {
+        final Directory tmpDir = Directory.systemTemp.createTempSync(
+          'cli-test-range-error-',
+        );
+        try {
+          final stderrBuf = StringBuffer();
+          final int exitCode = await runCli(
+            ['codegen', '-c', minimalCatalogPath, '-o', tmpDir.path],
+            stdout: ThrowingSink(RangeError.index(5, const <int>[])),
+            stderr: stderrBuf,
+          );
+          final stderr = stderrBuf.toString();
+          expect(exitCode, equals(1));
+          expect(stderr, contains('RangeError'));
+          expect(stderr, contains('This is a bug in the A2UI CLI'));
+        } finally {
+          tmpDir.deleteSync(recursive: true);
+        }
+      },
+    );
 
     test('prints only the message for a catalog that fails to load', () async {
       final Directory tmpDir = Directory.systemTemp.createTempSync(

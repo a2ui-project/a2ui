@@ -61,6 +61,9 @@ class LintCommand extends Command<int> {
 
   @override
   Future<int> run() async {
+    if (!argResults!.wasParsed('catalog')) {
+      usageException('Option catalog is mandatory.');
+    }
     final catalogArg = argResults!['catalog'] as String;
     final fatalWarnings = argResults!['fatal-warnings'] as bool;
 
