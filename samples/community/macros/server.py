@@ -62,9 +62,11 @@ macro_expander = runtime.expander
 format_instance = runtime.format
 
 
-def compile_dsl_with_macros(dsl: str, surface_id: str = "main") -> List[Dict[str, Any]]:
+async def compile_dsl_with_macros(
+    dsl: str, surface_id: str = "main"
+) -> List[Dict[str, Any]]:
     """Compiles Express DSL containing macros and lowers output messages to transport."""
-    return runtime.compile_dsl(dsl, surface_id=surface_id)
+    return await runtime.compile_dsl(dsl, surface_id=surface_id)
 
 
 ROLE_DESCRIPTION = """You are an A2UI interface assistant. When helpful, respond with visual UI using the compact A2UI Express DSL inside `<a2ui>` tags.
@@ -291,14 +293,14 @@ SAMPLE_PARAMS = {
 
 @app.get("/macros")
 @app.get("/api/macros")
-def list_macros():
+async def list_macros():
     res = []
     for m in runtime.macros:
         m_name = m.name
         sample_params = SAMPLE_PARAMS.get(m_name, {})
         schema = m.to_json_schema()
         try:
-            expanded_components = runtime.expand(
+            expanded_components = await runtime.expand(
                 m_name, sample_params, instance_id="root"
             )
             sample_messages = [
@@ -388,7 +390,9 @@ async def resolve_macro(macro_id: str, req: DynamicResolveRequest):
         raise HTTPException(status_code=404, detail="Macro not found")
 
     try:
-        expanded_components = runtime.expand(macro_id, req.params, instance_id="root")
+        expanded_components = await runtime.expand(
+            macro_id, req.params, instance_id="root"
+        )
         sample_messages = [
             {
                 "version": "v0.9.1",
@@ -435,7 +439,7 @@ async def chat(req: ChatRequest):
     # 1. Preset shortcut responses for instant offline evaluation
     if prompt_lower in PRESET_RESPONSES:
         dsl = PRESET_RESPONSES[prompt_lower]
-        messages = compile_dsl_with_macros(dsl, surface_id=req.surfaceId)
+        messages = await compile_dsl_with_macros(dsl, surface_id=req.surfaceId)
         latency = round(time.perf_counter() - start_time, 3)
         return {
             "messages": messages,
@@ -465,7 +469,9 @@ async def chat(req: ChatRequest):
             )
             latency = round(time.perf_counter() - start_time, 2)
             raw_text = response.text or ""
-            text, messages = runtime.parse_response(raw_text, surface_id=req.surfaceId)
+            text, messages = await runtime.parse_response(
+                raw_text, surface_id=req.surfaceId
+            )
 
             thinking_tokens = 0
             candidates_tokens = 0

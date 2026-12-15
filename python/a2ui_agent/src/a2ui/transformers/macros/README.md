@@ -9,7 +9,7 @@ Rather than binding to one syntax or inference format, macros work as a catalog 
 When models author raw A2UI component trees directly, recurring UI patterns can take many lines of nested components, bindings, and actions. With [`@macro`](macro.py), a Python function defines a reusable composite component once:
 
 1. At prompt time, `MacroExpander` exposes JSON Schema definitions for registered macros so inference formats (`ExpressFormat`, `DirectJsonFormat`, `ElementalFormat`) can include them in prompts and validate model output.
-2. At transport time, `MacroExpander.transform_to_transport` purely expands macro invocations in outbound messages (`createSurface`, `updateComponents`, `surfaceUpdate`) into flat primitive component lists. The client renderer only needs to know the underlying primitive catalogs.
+2. At transport time, `await MacroExpander.transform_to_transport(...)` purely and asynchronously expands macro invocations in outbound messages (`createSurface`, `updateComponents`, `surfaceUpdate`) into flat primitive component lists. The client renderer only needs to know the underlying primitive catalogs.
 
 ## Defining macros with `@macro`
 
@@ -176,7 +176,7 @@ transport_messages = [
     msg
     for part in parts
     if isinstance(part, A2uiPart)
-    for msg in expander.transform_to_transport(part.a2ui)
+    for msg in await expander.transform_to_transport(part.a2ui)
 ]
 ```
 
@@ -207,13 +207,13 @@ transport_messages = [
     msg
     for part in parts
     if isinstance(part, A2uiPart)
-    for msg in expander.transform_to_transport(part.a2ui)
+    for msg in await expander.transform_to_transport(part.a2ui)
 ]
 ```
 
 ### Component-to-catalog resolution
 
-`MacroExpander` is pure and stateless across calls. During `transform_to_transport`, it determines whether a component invokes a registered macro as follows:
+`MacroExpander` is pure and stateless across calls. During `await transform_to_transport(...)`, it determines whether a component invokes a registered macro as follows:
 
 1. In v1.0:
    - An explicit non-empty catalog ID on the component takes precedence: `@catalogId` is read first, and a legacy bare `catalogId` is read only when the macro declares no parameter of that name (`null` behaves like omitting it, while an empty string or non-string logs a warning and leaves the component unexpanded).
@@ -236,7 +236,7 @@ expander = MacroExpander([ProductCard], passthrough_components=[])
 
 ### Error handling (`on_error`)
 
-By default (`on_error="raise"`), if a macro fails argument coercion or raises a runtime exception during `transform_to_transport`, `MacroExpander` raises `A2uiValidationError` immediately so agent validation and retry loops can recover cleanly. Pass `on_error="passthrough"` to log the error and retain the unexpanded component instead:
+By default (`on_error="raise"`), if a macro fails argument coercion or raises a runtime exception during `await transform_to_transport(...)`, `MacroExpander` raises `A2uiValidationError` immediately so agent validation and retry loops can recover cleanly. Pass `on_error="passthrough"` to log the error and retain the unexpanded component instead:
 
 ```python
 expander = MacroExpander([ProductCard], on_error="passthrough")
@@ -250,8 +250,28 @@ Structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-versio
 
 - `expander.macro_names`: tuple of registered macro names in registration order.
 - `expander.has_macro(name)`: returns whether `name` is registered.
-- `expander.expand_macro(name, args, *, instance_id=None, protocol_version=None)`: expands a single registered macro (and any nested macros it emits) into flat component dicts, raising `A2uiValidationError` on unknown macros, protocol mismatches, argument coercion errors, or runtime failures.
+- `await expander.expand_macro(name, args, *, instance_id=None, protocol_version=None)`: asynchronously expands a single registered sync or async macro (and any nested macros it emits) into flat component dicts, raising `A2uiValidationError` on unknown macros, protocol mismatches, argument coercion errors, or runtime failures.
 
 ### Stateless sharing across sessions
 
 `MacroExpander` holds no mutable per-session or per-surface state, so a single configured instance can be safely shared across concurrent requests, agents, and tenants without cloning or passing surface maps on each call.
+
+### Async and parallel macros
+
+Macros that perform I/O (such as hydrating an entity identifier into live API metadata, pricing, or media URLs) can be defined as `async def` functions and expanded concurrently via `await expander.transform_to_transport(...)`:
+
+```python
+@macro
+async def ArtistBadge(artist_name: str) -> Card:
+    """Hydrates an artist name into a card asynchronously."""
+    profile = await lookup_artist(artist_name)
+    return Card(child=Text(text=f"{profile.name} ({profile.era})"))
+
+
+transport_messages = await expander.transform_to_transport(
+    messages,
+    max_concurrency=8,  # optional per-call bound on concurrent macro invocations
+)
+```
+
+Synchronous and `async def` macros can be mixed in the same `MacroExpander` (synchronous macros run inline on the event loop without thread offloading). Envelopes in `messages` run sequentially so `createSurface` and `deleteSurface` transitions within a batch take effect in order, while sibling macro invocations within each message execute concurrently and reassemble in input order.
