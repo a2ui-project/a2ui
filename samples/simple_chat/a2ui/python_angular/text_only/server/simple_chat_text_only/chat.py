@@ -56,3 +56,11 @@ class Assistant(Protocol):
         Closing the iterator early stops the answer.
         """
         ...
+
+
+async def aclose(answer: AsyncIterator[Any]) -> None:
+    """Closes `answer`, which stops it, if it can be closed, as an async
+    generator can. Leaving an `async for` early doesn't close what it reads."""
+    close = getattr(answer, "aclose", None)
+    if close is not None:
+        await close()

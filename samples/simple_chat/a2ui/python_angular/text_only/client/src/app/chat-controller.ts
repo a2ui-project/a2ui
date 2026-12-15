@@ -183,6 +183,8 @@ export class ChatController {
       this.error.set(error instanceof Error ? error.message : String(error));
       return;
     }
+    // A pause or dispose() that came as the stream ended.
+    if (control.signal.aborted) return;
 
     answer.interrupted.set(false);
     this.answer = null;

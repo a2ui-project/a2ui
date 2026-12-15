@@ -13,11 +13,11 @@ For python_angular the agent reuses the text-only server, which counts on
 both sides. This is the first refresh, so there is no previous number to
 compare with.
 
-| Directory                        | Video                                                                           | README                             | A2UI complexity        | Previous | Delta |
-| -------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------- | ---------------------- | -------- | ----- |
-| [dart_flutter](dart_flutter)     | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569883704) | [README](dart_flutter/README.md)   | 410 → 630 lines (+220) | none     |       |
-| [ts_react](ts_react)             | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569883971) | [README](ts_react/README.md)       | 370 → 568 lines (+198) | none     |       |
-| [python_angular](python_angular) | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569884251) | [README](python_angular/README.md) | 595 → 997 lines (+402) | none     |       |
+| Directory                        | Video                                                                           | README                             | A2UI complexity         | Previous | Delta |
+| -------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------- | ----------------------- | -------- | ----- |
+| [dart_flutter](dart_flutter)     | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569883704) | [README](dart_flutter/README.md)   | 410 → 633 lines (+223)  | none     |       |
+| [ts_react](ts_react)             | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569883971) | [README](ts_react/README.md)       | 387 → 585 lines (+198)  | none     |       |
+| [python_angular](python_angular) | [video](https://github.com/a2ui-project/a2ui/pull/4693#issuecomment-7569884251) | [README](python_angular/README.md) | 639 → 1048 lines (+409) | none     |       |
 
 ## TODO
 

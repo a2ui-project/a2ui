@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {ChangeDetectionStrategy, Component, computed, input, OnDestroy} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, effect, input} from '@angular/core';
 
 import {
   AnimatedEllipsisComponent,
@@ -91,7 +91,7 @@ import {Assistant, ChatController} from './chat-controller';
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class ChatPageComponent implements OnDestroy {
+export class ChatPageComponent {
   readonly assistant = input.required<Assistant>();
 
   static readonly firstPrompt =
@@ -102,7 +102,11 @@ export class ChatPageComponent implements OnDestroy {
 
   protected readonly chat = computed(() => new ChatController(this.assistant()));
 
-  ngOnDestroy() {
-    this.chat().dispose();
+  constructor() {
+    // Stops the answer of a controller that is replaced or destroyed.
+    effect(onCleanup => {
+      const controller = this.chat();
+      onCleanup(() => controller.dispose());
+    });
   }
 }

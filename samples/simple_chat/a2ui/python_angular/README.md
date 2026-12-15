@@ -29,14 +29,14 @@ both sides.
 
 |                 | text-only pair        | A2UI pair                  |
 | --------------- | --------------------- | -------------------------- |
-| Python          | `server` 207          | `server` 207 + `agent` 198 |
-| Angular         | `client` 388          | `renderer` 592             |
-| Lines of source | 595                   | 997                        |
-| Tests           | 10 Python, 20 Angular | 9 Python, 22 Angular       |
+| Python          | `server` 247          | `server` 247 + `agent` 202 |
+| Angular         | `client` 392          | `renderer` 599             |
+| Lines of source | 639                   | 1048                       |
+| Tests           | 16 Python, 15 Angular | 10 Python, 22 Angular      |
 
-The 402 added lines are [a2ui.py](agent/simple_chat_a2ui_agent/a2ui.py) (158
+The 409 added lines are [a2ui.py](agent/simple_chat_a2ui_agent/a2ui.py) (162
 lines: catalog, instructions, the agent's processor) and
-[a2ui.ts](renderer/src/app/a2ui.ts) (90 lines: catalog, component, the
+[a2ui.ts](renderer/src/app/a2ui.ts) (89 lines: catalog, component, the
 renderer's processor), with the wiring in the agent's server module and the
 renderer's chat controller and page. The `shared` Angular library serves both
 pairs and is not counted.
@@ -55,9 +55,10 @@ yarn install
 yarn workspace @a2ui-samples/simple-chat-renderer start
 ```
 
-Then open http://localhost:4202. The agent listens on port 8002, and the dev
-server proxies `/chat` to it. In VS Code, the `simple_chat-python_angular-agent`
-and `simple_chat-python_angular-renderer` launch configurations do the same.
+`start` builds the A2UI Angular renderer first. Then open http://localhost:4202.
+The agent listens on port 8002, and the dev server proxies `/chat` to it. In VS
+Code, the `simple_chat-python_angular-agent` and
+`simple_chat-python_angular-renderer` launch configurations do the same.
 
 ## Run the text-only chat
 

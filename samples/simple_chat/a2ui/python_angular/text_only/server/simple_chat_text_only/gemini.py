@@ -42,9 +42,16 @@ _INTERRUPTED_NOTE = "(The user stopped the answer above before it was finished.)
 class GeminiAssistant:
     """Streams answers from the Gemini REST API, with the model's thoughts."""
 
-    def __init__(self, api_key: str, system_prompt: str):
+    def __init__(
+        self,
+        api_key: str,
+        system_prompt: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        """`transport` is for tests: it answers in place of the Gemini API."""
         self.api_key = api_key
         self.system_prompt = system_prompt
+        self._transport = transport
 
     async def answer(
         self, history: Sequence[ChatMessage]
@@ -56,7 +63,9 @@ class GeminiAssistant:
         }
         headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
         # A client per answer, so that closing it stops this answer only.
-        async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=30)) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(None, connect=30), transport=self._transport
+        ) as client:
             async with client.stream(
                 "POST", _ENDPOINT, headers=headers, json=body
             ) as response:
@@ -69,12 +78,29 @@ class GeminiAssistant:
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
-                    for part in _parts(json.loads(line[5:])):
+                    payload = line[5:].strip()
+                    if not payload or payload == "[DONE]":
+                        continue
+                    data = json.loads(payload)
+                    check_failure(data)
+                    for part in _parts(data):
                         text = part.get("text")
                         if not text:
                             continue
                         kind = "thought" if part.get("thought") else "text"
                         yield {"type": kind, "text": text}
+
+
+def check_failure(response: dict[str, Any]) -> None:
+    """Raises when a streamed `response` reports an error or a blocked prompt,
+    which come without candidates and would otherwise end the answer empty and
+    silently."""
+    error = response.get("error")
+    if error is not None:
+        raise RuntimeError(f"Gemini failed: {error.get('message')}")
+    block_reason = (response.get("promptFeedback") or {}).get("blockReason")
+    if block_reason is not None:
+        raise RuntimeError(f"Gemini blocked the prompt: {block_reason}.")
 
 
 def _parts(response: dict[str, Any]) -> list[dict[str, Any]]:

@@ -68,7 +68,10 @@ export class GeminiAssistant implements Assistant {
     // Server-sent events: each 'data:' line holds one JSON response.
     for await (const line of lines(response.body)) {
       if (!line.startsWith('data:')) continue;
-      const json = JSON.parse(line.slice(5)) as Record<string, unknown>;
+      const payload = line.slice(5).trim();
+      if (payload.length === 0 || payload === '[DONE]') continue;
+      const json = JSON.parse(payload) as Record<string, unknown>;
+      checkFailure(json);
       for (const part of partsOf(json)) {
         if (!part.text) continue;
         yield {text: part.text, isThought: part.thought === true};
@@ -107,6 +110,20 @@ export class GeminiAssistant implements Assistant {
   }
 }
 
+/**
+ * Throws when a streamed response reports an error or a blocked prompt, which
+ * come without candidates and would otherwise end the answer empty and
+ * silently.
+ */
+export function checkFailure(json: Record<string, unknown>): void {
+  const error = json.error as {message?: string} | undefined;
+  if (error !== undefined) throw new Error(`Gemini failed: ${error.message}`);
+  const feedback = json.promptFeedback as {blockReason?: string} | undefined;
+  if (feedback?.blockReason !== undefined) {
+    throw new Error(`Gemini blocked the prompt: ${feedback.blockReason}.`);
+  }
+}
+
 /** The parts of the first candidate of a streamed response. */
 function partsOf(json: Record<string, unknown>): Part[] {
   const candidates = json.candidates as {content?: {parts?: Part[]}}[] | undefined;
@@ -118,15 +135,24 @@ async function* lines(body: ReadableStream<Uint8Array>): AsyncIterable<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  for (;;) {
-    const {value, done} = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, {stream: true});
-    let end: number;
-    while ((end = buffer.indexOf('\n')) >= 0) {
-      yield buffer.slice(0, end).replace(/\r$/, '');
-      buffer = buffer.slice(end + 1);
+  let done = false;
+  try {
+    while (!done) {
+      const chunk = await reader.read();
+      done = chunk.done;
+      buffer += done ? decoder.decode() : decoder.decode(chunk.value, {stream: true});
+      let end: number;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        yield buffer.slice(0, end).replace(/\r$/, '');
+        buffer = buffer.slice(end + 1);
+      }
     }
+    if (buffer.length > 0) yield buffer.replace(/\r$/, '');
+  } finally {
+    // A reader that stops early, as on an error in the stream, cancels the
+    // response rather than leaving it open and locked.
+    // Not awaited: the cancel takes effect at once, and the lock can go.
+    if (!done) reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  if (buffer.length > 0) yield buffer;
 }

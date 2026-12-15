@@ -41,6 +41,9 @@ the environment to the app (`envPrefix` in [vite.config.ts](vite.config.ts));
 `VITE_GEMINI_API_KEY`, in the environment or a `.env` file, works too. Without
 a key the app shows a message asking for it.
 
+Vite puts the key into the app's code, so a build holds it in plain text. Use
+the app locally only: never deploy or commit `dist/`.
+
 In VS Code, use the `simple_chat-ts_react-app` launch configuration.
 
 ## Test it

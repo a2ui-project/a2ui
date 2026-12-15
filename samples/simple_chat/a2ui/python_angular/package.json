@@ -5,6 +5,8 @@
   "description": "Angular workspace of the simple chat python_angular example: the shared UI, the text-only client and the A2UI renderer.",
   "scripts": {
     "ng": "ng",
+    "serve:renderer": "wireit",
+    "serve:text-only-client": "wireit",
     "build": "wireit",
     "test": "wireit",
     "lint": "eslint .",
@@ -14,6 +16,20 @@
     "clean": "rm -rf dist .angular .wireit"
   },
   "wireit": {
+    "serve:renderer": {
+      "command": "ng serve renderer",
+      "dependencies": [
+        "../../../../typescript/renderers/angular:build"
+      ],
+      "service": true
+    },
+    "serve:text-only-client": {
+      "command": "ng serve text-only-client",
+      "dependencies": [
+        "../../../../typescript/renderers/angular:build"
+      ],
+      "service": true
+    },
     "build": {
       "command": "ng build text-only-client && ng build renderer",
       "dependencies": [

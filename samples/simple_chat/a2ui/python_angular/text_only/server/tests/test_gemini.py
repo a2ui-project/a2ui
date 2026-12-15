@@ -12,7 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from simple_chat_text_only import ChatMessage, contents_of
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from simple_chat_text_only import ChatMessage, GeminiAssistant, contents_of
 
 
 def roles(contents):
@@ -62,3 +68,57 @@ def test_skips_an_answer_nothing_was_written_to():
     contents = contents_of([ChatMessage("user", "hi"), ChatMessage("model", "")])
 
     assert roles(contents) == ["user"]
+
+
+def answer_of(status, body):
+    """The events of an answer, from a Gemini API that sends `body`."""
+    transport = httpx.MockTransport(lambda request: httpx.Response(status, text=body))
+    assistant = GeminiAssistant("key", "prompt", transport=transport)
+
+    async def collect():
+        return [event async for event in assistant.answer([ChatMessage("user", "hi")])]
+
+    return asyncio.run(collect())
+
+
+def event(data):
+    return f"data: {json.dumps(data)}\n\n"
+
+
+def part(text, thought=False):
+    return {
+        "candidates": [{"content": {"parts": [{"text": text, "thought": thought}]}}]
+    }
+
+
+def test_streams_thoughts_and_text_skipping_empty_events():
+    body = "".join([
+        event(part("Hmm", thought=True)),
+        "data: \n\n",
+        event(part("Hello")),
+        "data: [DONE]\n\n",
+    ])
+
+    assert answer_of(200, body) == [
+        {"type": "thought", "text": "Hmm"},
+        {"type": "text", "text": "Hello"},
+    ]
+
+
+def test_fails_on_a_status_other_than_200():
+    with pytest.raises(RuntimeError, match="429"):
+        answer_of(429, "")
+
+
+def test_fails_on_an_error_in_the_stream():
+    body = event(part("Hel")) + event({"error": {"message": "Quota exceeded"}})
+
+    with pytest.raises(RuntimeError, match="Quota exceeded"):
+        answer_of(200, body)
+
+
+def test_fails_on_a_blocked_prompt():
+    body = event({"promptFeedback": {"blockReason": "SAFETY"}})
+
+    with pytest.raises(RuntimeError, match="SAFETY"):
+        answer_of(200, body)

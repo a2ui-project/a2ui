@@ -36,6 +36,9 @@ GEMINI_API_KEY=... yarn workspace @a2ui/simple-chat-react-text-only dev   # http
 GEMINI_API_KEY=... yarn workspace @a2ui/simple-chat-react-app dev         # http://localhost:5174
 ```
 
+Vite puts the API key into the app's code, so a build holds it in plain text.
+Use the apps locally only: never deploy or commit `dist/`.
+
 In VS Code, use the `simple_chat-ts_react-text_only` and
 `simple_chat-ts_react-app` launch configurations.
 
@@ -50,8 +53,8 @@ complexity.
 
 |                | `text_only` | `app` |
 | -------------- | ----------- | ----- |
-| Lines in `src` | 370         | 568   |
-| Tests          | 33          | 43    |
+| Lines in `src` | 387         | 585   |
+| Tests          | 37          | 47    |
 
 The 198 added lines are [a2ui.tsx](app/src/a2ui.tsx) (125 lines: catalog,
 component, instructions, `AnswerUi`) and 73 net lines of wiring in

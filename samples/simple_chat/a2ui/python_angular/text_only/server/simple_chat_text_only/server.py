@@ -25,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
-from .chat import AnswerEvent, Assistant, ChatMessage
+from .chat import AnswerEvent, Assistant, ChatMessage, aclose
 
 
 def parse_history(body: Any) -> list[ChatMessage]:
@@ -48,6 +48,12 @@ def create_app(assistant: Assistant | None) -> Starlette:
     async def chat(request: Request) -> JSONResponse | StreamingResponse:
         if assistant is None:
             return JSONResponse({"error": "GEMINI_API_KEY is not set."}, 503)
+        # A browser sends a JSON request from another site only after a
+        # preflight, which this server does not allow. So another page open in
+        # the browser cannot spend the API key through it.
+        content_type = request.headers.get("content-type", "")
+        if content_type.split(";")[0].strip().lower() != "application/json":
+            return JSONResponse({"error": "Expected application/json."}, 415)
         try:
             history = parse_history(await request.json())
         except ValueError as error:
@@ -66,9 +72,14 @@ def create_app(assistant: Assistant | None) -> Starlette:
 
 async def _events(answer: AsyncIterator[AnswerEvent]) -> AsyncIterator[str]:
     """Encodes the answer as Server-Sent Events. A failure is sent as an event
-    too, because the response has already started when it happens."""
+    too, because the response has already started when it happens.
+
+    When the client goes away, the answer is closed, which stops it: `async
+    for` alone leaves it suspended, with its request to the model open."""
     try:
         async for event in answer:
             yield f"data: {json.dumps(event)}\n\n"
     except Exception as error:  # pylint: disable=broad-except
         yield f"data: {json.dumps({'type': 'error', 'message': str(error)})}\n\n"
+    finally:
+        await aclose(answer)

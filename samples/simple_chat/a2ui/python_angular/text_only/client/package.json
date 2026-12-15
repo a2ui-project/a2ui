@@ -4,7 +4,7 @@
   "private": true,
   "description": "Angular client of the text-only chat, talking to the Python text-only server.",
   "scripts": {
-    "start": "yarn workspace @a2ui-samples/simple-chat-angular ng serve text-only-client",
+    "start": "yarn workspace @a2ui-samples/simple-chat-angular serve:text-only-client",
     "build": "yarn workspace @a2ui-samples/simple-chat-angular build",
     "test": "yarn workspace @a2ui-samples/simple-chat-angular ng test text-only-client --watch=false --browsers=ChromeHeadless",
     "lint": "yarn workspace @a2ui-samples/simple-chat-angular eslint text_only/client",

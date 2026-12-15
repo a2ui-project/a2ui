@@ -171,8 +171,10 @@ export class ChatController {
     // Set when this stream continues a paused answer, until its first text.
     const isContinuation = answer.text() !== '';
     let joinNext = isContinuation;
-    // The agent reads a resumed answer again from its start.
-    if (isContinuation) answer.ui.set(new AnswerUi());
+    // The agent reads a resumed answer again from its start. The parts already
+    // on screen stay there until the replay begins, so that a resume that
+    // fails, or is paused before the agent answers, does not clear them.
+    let resetUi = isContinuation;
 
     const control = new AbortController();
     this.answer = control;
@@ -193,6 +195,10 @@ export class ChatController {
           case 'error':
             throw new Error(event.message);
           default:
+            if (resetUi) {
+              answer.ui.set(new AnswerUi());
+              resetUi = false;
+            }
             answer.ui()?.add(event);
         }
       }
@@ -204,6 +210,8 @@ export class ChatController {
       this.error.set(error instanceof Error ? error.message : String(error));
       return;
     }
+    // A pause or dispose() that came as the stream ended.
+    if (control.signal.aborted) return;
 
     answer.interrupted.set(false);
     this.answer = null;

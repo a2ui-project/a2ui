@@ -46,11 +46,12 @@ again:
    catalog's instructions, so the app writes its own.
 2. In the Express prompt a `Button` takes a child component, so the model
    writes `Button(Text("I rent"), action=Event("answer", userMessage="I rent"))`.
-3. The basic catalog is built on `package:material_ui`, while the prototype's
-   widgets use `package:flutter/material.dart`. The app is a `material_ui`
-   `MaterialApp` with `MaterialUiCompatibilityBridge` in its `builder`, and
-   each surface sits in a `material_ui` `Material`, because the two libraries
-   check for their own `Material` ancestor.
+3. The basic catalog and the prototype's widgets are both built on
+   `package:material_ui`, so the app is a plain `material_ui` `MaterialApp`
+   and the surfaces need no extra theme. Only `flutter_markdown_plus` still
+   needs `MaterialUiCompatibilityBridge`, as in the prototype's
+   `message_bubble.dart`: wrap every `MarkdownBody` in it, the app's own ones
+   included.
 4. `A2uiRendererCapabilities.forCatalogIds` defaults to protocol v0.9: pass
    `version: A2uiProtocolVersion.v1_0`.
 5. A `MessageProcessor` per answer, with `ValidationConfig.relaxed`, lets a

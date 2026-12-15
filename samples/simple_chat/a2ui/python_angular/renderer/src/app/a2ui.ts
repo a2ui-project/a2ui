@@ -17,7 +17,6 @@
 import {
   AngularCatalog,
   BASIC_COMPONENTS,
-  BASIC_FUNCTIONS,
   CatalogComponent,
   createComponentImplementation,
 } from '@a2ui/angular';
@@ -76,7 +75,8 @@ export function chatCatalog(): AngularCatalog {
       ...BASIC_COMPONENTS.filter(component => basicComponents.includes(component.name)),
       createComponentImplementation(MdCarouselApi, MdCarouselComponent),
     ],
-    BASIC_FUNCTIONS,
+    // No functions, as in the catalog the agent derives.
+    [],
   );
 }
 

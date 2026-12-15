@@ -111,3 +111,49 @@ test('fails with the status when Gemini does not answer', async () => {
 
   await expect(read()).rejects.toThrow('Gemini returned 503.');
 });
+
+/** A streamed Gemini response of `events`, each a raw `data:` payload. */
+function rawSseResponse(...events: string[]): Response {
+  return new Response(events.map(event => `data: ${event}\n\n`).join(''), {status: 200});
+}
+
+async function answerOf(response: Response) {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+  const chunks = [];
+  for await (const chunk of new GeminiAssistant('key', '').answer(
+    [ChatMessage.user('hi')],
+    new AbortController().signal,
+  )) {
+    chunks.push(chunk);
+  }
+  return chunks;
+}
+
+const textPart = (text: string) => JSON.stringify({candidates: [{content: {parts: [{text}]}}]});
+
+test('skips empty events and the end marker', async () => {
+  const chunks = await answerOf(rawSseResponse(textPart('Hel'), '', textPart('lo'), '[DONE]'));
+
+  expect(chunks.map(c => c.text)).toEqual(['Hel', 'lo']);
+});
+
+test('fails on an error in the stream', async () => {
+  const response = rawSseResponse(
+    textPart('Hel'),
+    JSON.stringify({error: {message: 'Quota exceeded'}}),
+  );
+
+  await expect(answerOf(response)).rejects.toThrow('Gemini failed: Quota exceeded');
+});
+
+test('fails on a blocked prompt', async () => {
+  const response = rawSseResponse(JSON.stringify({promptFeedback: {blockReason: 'SAFETY'}}));
+
+  await expect(answerOf(response)).rejects.toThrow('Gemini blocked the prompt: SAFETY.');
+});
+
+test('reads a last event that has no line break after it', async () => {
+  const chunks = await answerOf(new Response(`data: ${textPart('Hello')}`, {status: 200}));
+
+  expect(chunks.map(c => c.text)).toEqual(['Hello']);
+});

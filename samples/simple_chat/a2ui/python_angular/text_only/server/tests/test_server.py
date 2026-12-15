@@ -12,11 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 import json
 
 from starlette.testclient import TestClient
 
 from simple_chat_text_only import ChatMessage, create_app, parse_history
+from simple_chat_text_only.server import _events
 
 
 class FakeAssistant:
@@ -80,6 +82,38 @@ def test_rejects_a_request_without_history():
 
     assert client.post("/chat", json={}).status_code == 400
     assert client.post("/chat", json={"history": []}).status_code == 400
+
+
+def test_rejects_a_request_that_is_not_json():
+    client = TestClient(create_app(FakeAssistant()))
+
+    response = client.post(
+        "/chat",
+        content=json.dumps({"history": [{"role": "user", "text": "hi"}]}),
+        headers={"content-type": "text/plain"},
+    )
+
+    assert response.status_code == 415
+
+
+def test_closing_the_events_stops_the_answer():
+    closed = []
+
+    async def answer():
+        try:
+            yield {"type": "text", "text": "Hel"}
+            yield {"type": "text", "text": "lo"}
+        finally:
+            closed.append(True)
+
+    async def read_one_and_leave():
+        events = _events(answer())
+        await anext(events)
+        await events.aclose()
+
+    asyncio.run(read_one_and_leave())
+
+    assert closed == [True]
 
 
 def test_parses_the_history_the_client_sends():

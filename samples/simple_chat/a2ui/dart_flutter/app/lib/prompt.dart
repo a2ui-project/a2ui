@@ -24,9 +24,13 @@ class _Assets {
 
 /// Reads the system prompt: how to guide the user, then the domain knowledge,
 /// then every landing page and every product card.
-Future<String> loadSystemPrompt() async {
+///
+/// The documents come from [bundle], which is the app's own assets unless a
+/// test passes another.
+Future<String> loadSystemPrompt({AssetBundle? bundle}) async {
+  final AssetBundle assets = bundle ?? rootBundle;
   final AssetManifest manifest = await AssetManifest.loadFromAssetBundle(
-    rootBundle,
+    assets,
   );
 
   /// The products in [folder], sorted by path.
@@ -46,7 +50,7 @@ Future<String> loadSystemPrompt() async {
     ...productsIn(_Assets.landingPages),
     ...productsIn(_Assets.productCards),
   ]) {
-    documents.add(await rootBundle.loadString(path));
+    documents.add(await assets.loadString(path));
   }
   return documents.join('\n\n---\n\n');
 }

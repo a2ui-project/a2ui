@@ -34,7 +34,7 @@ from a2ui.agent import (
 from a2ui.core import CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.catalog import ComponentApi
-from simple_chat_text_only import AnswerEvent, Assistant, ChatMessage
+from simple_chat_text_only import AnswerEvent, Assistant, ChatMessage, aclose
 
 # The catalog this chat renders: a few components of the A2UI basic catalog
 # and MD_CAROUSEL, under an id of its own.
@@ -178,18 +178,23 @@ class A2uiAssistant:
         for part in stream.feed(partial):
             yield _event(part)
         is_continuation = bool(partial)
-        async for event in self.model.answer(history):
-            if event["type"] != "text":
-                yield event
-                continue
-            text = event["text"]
-            yield {"type": "raw", "text": text}
-            if is_continuation:
-                # Joined as the client joins it, so both read the same answer.
-                text = join_continuation(partial, text)[len(partial) :]
-                is_continuation = False
-            for part in stream.feed(text):
-                yield _event(part)
+        answer = self.model.answer(history)
+        try:
+            async for event in answer:
+                if event["type"] != "text":
+                    yield event
+                    continue
+                text = event["text"]
+                yield {"type": "raw", "text": text}
+                if is_continuation:
+                    # Joined as the client joins it, so both read the same answer.
+                    text = join_continuation(partial, text)[len(partial) :]
+                    is_continuation = False
+                for part in stream.feed(text):
+                    yield _event(part)
+        finally:
+            # Stops the model's answer when this one is closed early.
+            await aclose(answer)
         for part in stream.close():
             yield _event(part)
 
@@ -203,11 +208,12 @@ def _event(part: StreamPart) -> AnswerEvent:
     return {"type": "a2ui_error", "message": str(part.error)}
 
 
-# Ends a word, so a word that follows needs a space.
-_WORD_END = re.compile(r"[\w.,!?;:]$")
+# Ends a word, so a word that follows needs a space. A letter or a digit, as
+# the client's \p{L} and \p{N}: unlike \w, [^\W_] leaves out '_'.
+_WORD_END = re.compile(r"(?:[^\W_]|[.,!?;:])$")
 
 # Starts a word.
-_WORD_START = re.compile(r"^\w")
+_WORD_START = re.compile(r"^[^\W_]")
 
 
 def join_continuation(partial: str, next_text: str) -> str:

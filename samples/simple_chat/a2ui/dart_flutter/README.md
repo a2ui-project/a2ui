@@ -31,6 +31,9 @@ From [app](app):
 flutter run -d chrome --dart-define=GEMINI_API_KEY=$GEMINI_API_KEY
 ```
 
+A web build made with `--dart-define` holds the API key in plain text. Use it
+locally only: never deploy or commit `build/web`.
+
 On macOS, `flutter run -d macos` also reads `GEMINI_API_KEY` from the
 environment. In VS Code, use the `simple_chat-dart_flutter` launch
 configuration.
@@ -47,11 +50,11 @@ complexity.
 
 |                 | Prototype `text_only` | `app` |
 | --------------- | --------------------- | ----- |
-| Lines in `lib`  | 410                   | 630   |
+| Lines in `lib`  | 410                   | 633   |
 | Lines in `test` | 497                   | 646   |
-| Tests           | 33                    | 42    |
+| Tests           | 38                    | 42    |
 
-The 220 added lines are [a2ui.dart](app/lib/a2ui.dart) (131 lines: catalog,
+The 223 added lines are [a2ui.dart](app/lib/a2ui.dart) (131 lines: catalog,
 component, instructions, `AnswerUi`) and the wiring in `chat_controller.dart`,
 `chat_page.dart` and `main.dart`. `gemini.dart` and `prompt.dart` are
 unchanged: the model's answers are kept as written, Express blocks included,

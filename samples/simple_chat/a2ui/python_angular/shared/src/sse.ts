@@ -17,23 +17,35 @@
 /**
  * Reads the Server-Sent Events of `response`, one parsed JSON `data` payload
  * at a time. Ends when the response ends, or throws when it was aborted.
+ *
+ * A reader that stops early, as on an error event, cancels the response
+ * rather than leaving it open and locked.
  */
 export async function* readSse(response: Response): AsyncGenerator<unknown> {
   if (!response.body) throw new Error('The response has no body.');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  for (;;) {
-    const {done, value} = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, {stream: true});
-    // An event ends with a blank line; the last piece may still be unfinished.
-    const events = buffer.split('\n\n');
-    buffer = events.pop() ?? '';
-    for (const event of events) {
-      for (const line of event.split('\n')) {
-        if (line.startsWith('data:')) yield JSON.parse(line.slice(5));
+  let done = false;
+  try {
+    while (!done) {
+      const chunk = await reader.read();
+      done = chunk.done;
+      buffer += done ? decoder.decode() : decoder.decode(chunk.value, {stream: true});
+      // An event ends with a blank line; the last piece may still be
+      // unfinished, unless the response has ended.
+      const events = buffer.split(/\r?\n\r?\n/);
+      buffer = done ? '' : (events.pop() ?? '');
+      for (const event of events) {
+        for (const line of event.split(/\r?\n/)) {
+          const payload = line.startsWith('data:') ? line.slice(5).trim() : '';
+          if (payload) yield JSON.parse(payload);
+        }
       }
     }
+  } finally {
+    // Not awaited: the cancel takes effect at once, and the lock can go.
+    if (!done) reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 }

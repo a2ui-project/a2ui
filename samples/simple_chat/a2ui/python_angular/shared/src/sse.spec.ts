@@ -45,4 +45,32 @@ describe('readSse', () => {
       {type: 'text', text: 'lo'},
     ]);
   });
+
+  it('reads events that end with CRLF, and a last one with no blank line', async () => {
+    const response = responseOf('data: {"n": 1}\r\n\r\ndata: {"n": 2}');
+
+    const events = [];
+    for await (const event of readSse(response)) events.push(event);
+
+    expect(events).toEqual([{n: 1}, {n: 2}]);
+  });
+
+  it('cancels and releases the response when the reader stops early', async () => {
+    let cancelled = false;
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"n": 1}\n\n'));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+    );
+
+    for await (const _ of readSse(response)) break;
+
+    expect(cancelled).toBeTrue();
+    expect(response.body!.locked).toBeFalse();
+  });
 });

@@ -183,6 +183,9 @@ def test_join_continuation_adds_the_space_a_resumed_turn_leaves_out():
     assert join_continuation("dedicated", ", water") == "dedicated, water"
     assert join_continuation("(", "like") == "(like"
     assert join_continuation("**", "Slim**") == "**Slim**"
+    # As in the client, '_' is not a letter.
+    assert join_continuation("own_", "text") == "own_text"
+    assert join_continuation("own", "_text") == "own_text"
 
 
 @pytest.mark.parametrize("partial", ["Hello", ""])
@@ -195,3 +198,25 @@ def test_a_resumed_answer_is_joined_as_the_client_joins_it(partial):
     events = events_of(A2uiAssistant(model, a2ui), history)
 
     assert text_of(events, "text") == join_continuation(partial, "world")
+
+
+def test_closing_the_answer_stops_the_model():
+    closed = []
+
+    class EndlessModel:
+
+        async def answer(self, history):
+            try:
+                while True:
+                    yield {"type": "text", "text": "word "}
+            finally:
+                closed.append(True)
+
+    async def read_one_and_leave():
+        events = A2uiAssistant(EndlessModel(), a2ui).answer([ChatMessage("user", "hi")])
+        await anext(events)
+        await events.aclose()
+
+    asyncio.run(read_one_and_leave())
+
+    assert closed == [True]

@@ -154,10 +154,15 @@ class _ChatPageState extends State<ChatPage> {
 /// Renders the Markdown of a surface's Text with [style] as its paragraph
 /// style, with links that open like the ones in a bubble.
 Widget _markdown(BuildContext context, String markdown, TextStyle style) =>
-    MarkdownBody(
-      data: markdown,
-      styleSheet: MarkdownStyleSheet(p: style),
-      onTapLink: (text, href, title) => openLink(href),
+    // TODO(flutter_markdown_plus#144): Remove MaterialUiCompatibilityBridge
+    // once flutter_markdown_plus migrates to package:material_ui.
+    // ignore: deprecated_member_use
+    MaterialUiCompatibilityBridge(
+      child: MarkdownBody(
+        data: markdown,
+        styleSheet: MarkdownStyleSheet(p: style),
+        onTapLink: (text, href, title) => openLink(href),
+      ),
     );
 
 /// How [message] shows that the user interrupted it, given the chat's

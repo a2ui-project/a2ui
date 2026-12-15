@@ -207,6 +207,33 @@ describe('ChatController', () => {
     expect(assistant.requests.length).toBe(2);
   });
 
+  it('a resume that fails keeps the parts already on screen', async () => {
+    chat.send('hi');
+    assistant.write('Hel', {type: 'text', text: 'Hel'});
+    await settle();
+    chat.pause();
+
+    chat.resume();
+    assistant.fail('Gemini returned 503.');
+    await settle();
+
+    expect(chat.messages().at(-1)!.ui()!.parts()).toEqual([{kind: 'text', text: 'Hel'}]);
+  });
+
+  it('a resumed answer replaces its parts once the agent reads them again', async () => {
+    chat.send('hi');
+    assistant.write('Hel', {type: 'text', text: 'Hel'});
+    await settle();
+    chat.pause();
+
+    chat.resume();
+    // The agent reads the partial answer again, then what the model adds.
+    assistant.write('lo', {type: 'text', text: 'Hel'}, {type: 'text', text: 'lo'});
+    await assistant.finish();
+
+    expect(chat.messages().at(-1)!.ui()!.parts()).toEqual([{kind: 'text', text: 'Hello'}]);
+  });
+
   it('sends the history as the server reads it', () => {
     chat.send('hi');
 

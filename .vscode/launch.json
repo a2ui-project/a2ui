@@ -75,15 +75,15 @@
     },
     {
       // The text-only chat as a Python server and an Angular client. Start
-      // the server first; the client proxies /chat to it on port 8001.
+      // the server first; the client proxies /chat to it on port 8001. The
+      // servers read GEMINI_API_KEY from the environment or a .env file. No
+      // "env" here: an unset ${env:...} is an empty string, which would hide
+      // the key in .env.
       "name": "simple_chat-python_angular-text_only-server",
       "type": "node-terminal",
       "request": "launch",
       "command": "uv run simple-chat-text-only",
-      "cwd": "${workspaceFolder}",
-      "env": {
-        "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
-      }
+      "cwd": "${workspaceFolder}"
     },
     {
       "name": "simple_chat-python_angular-text_only-client",
@@ -99,10 +99,7 @@
       "type": "node-terminal",
       "request": "launch",
       "command": "uv run simple-chat-a2ui-agent",
-      "cwd": "${workspaceFolder}",
-      "env": {
-        "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
-      }
+      "cwd": "${workspaceFolder}"
     },
     {
       "name": "simple_chat-python_angular-renderer",
