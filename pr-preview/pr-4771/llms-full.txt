@@ -9219,7 +9219,7 @@ What each step of the diagram means:
 - **+ Template selection:** with templates registered, the router also asks `route:template`. The chosen template fixes the layout, so the LLM no longer arranges components.
 - **+ Optional components:** `GatedTemplateEvaluator` asks one yes-or-no question for each optional component of the template, such as the "Running late" line.
 - **+ Data binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
-- **`DecisionCascadeRouter` + `DecisionFormat`:** the router asks `gate:needs_ui` and the `prune:*` questions before the LLM is called. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs. On the other turns the LLM writes only a `DecisionBlock` with the content, and `DecisionFormat` picks the template, its optional components and the bindings.
+- **`DecisionCascadeRouter` + `DecisionFormat`:** the router asks `gate:needs_ui` and the `prune:*` questions before the LLM is called. Pass it your templates so it can tell the turns a template fits from the rest. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs, or with the full catalog when pruning cannot narrow them. On the other turns the LLM writes only a `DecisionBlock` with the content, and `DecisionFormat` picks the template, its optional components and the bindings.
 
 The steps add the strategies in order only to show the full picture. At every step, a turn the decision model is not sure about can fall back to Express.
 
@@ -9433,7 +9433,7 @@ Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-exp
 
 `DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM no longer writes components. It writes a small JSON block, the `DecisionBlock`, with what to show and what the user can do. The decision model then picks a template, decides its optional components and binds the values. The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
 
-It makes decisions 3 to 5: template selection, optional components and data binding. It leaves the first two to `DecisionCascadeRouter`. By default it asks no `prune:*` questions, because the LLM reads no catalog and the template brings its components, and it does not make the surface decision, because the LLM already chose to write a block. To delegate all five, call `DecisionCascadeRouter` before the LLM: leave the `DecisionFormat` prompt out of turns it routes to `CascadeTier.TEXT_ONLY`, and give the LLM `RouteResult.catalogs` with Express on turns it routes to `CascadeTier.PRUNED_CATALOG`. Each turn takes one path, described in [When the decision model is not sure](#when-the-decision-model-is-not-sure).
+It makes decisions 3 to 5: template selection, optional components and data binding. It leaves the first two to `DecisionCascadeRouter`. By default it asks no `prune:*` questions, because the LLM reads no catalog and the template brings its components, and it does not make the surface decision, because the LLM already chose to write a block. To delegate all five, call `DecisionCascadeRouter` with your templates before the LLM: leave the `DecisionFormat` prompt out of turns it routes to `CascadeTier.TEXT_ONLY`, use `DecisionFormat` on `CascadeTier.TEMPLATE`, and give the LLM `RouteDecision.catalogs` with Express on `CascadeTier.PRUNED_CATALOG` and `CascadeTier.FULL_CATALOG`. Each turn takes one path, described in [When the decision model is not sure](#when-the-decision-model-is-not-sure).
 
 #### Python
 
@@ -13624,7 +13624,7 @@ A2UI v1.0 is defined by three interacting JSON schemas.
 
 The [`common_types.json`] schema defines reusable primitives used throughout the protocol.
 
-- **`DynamicString` / `DynamicNumber` / `DynamicBoolean` / `DynamicStringList`**: The core of the data binding system. Any property that can be bound to data is defined as a `Dynamic*` type. It accepts either a literal value, a `DataBinding` (`{"@path": "..."}` using [JSON Pointer]), or a `FunctionCall` (`{"@call": "...", "args": {...}}`). When a `DynamicBoolean` resolves to a `ValidationResult` object (an object with a boolean `valid` property), it is coerced to `result.valid`; strings, numbers, `null`, objects, and arrays are coerced as defined under [`DynamicBoolean` and `CheckRule` Coercion](#dynamicboolean-and-checkrule-coercion).
+- **`DynamicString` / `DynamicNumber` / `DynamicBoolean` / `DynamicStringList`**: The core of the data binding system. Any property that can be bound to data is defined as a `Dynamic*` type. It accepts either a literal value, a `DataBinding` (`{"@path": "..."}` using [JSON Pointer]), or a `FunctionCall` (`{"@call": "...", "args": {...}}`). When a `DynamicString` resolves to a non-string value other than `null`, booleans coerce to `"true"` or `"false"`, numbers format using ECMAScript `Number.prototype.toString` rules, and plain objects and arrays serialize as compact JSON. When a `DynamicBoolean` resolves to a `ValidationResult` object (an object with a boolean `valid` property), it is coerced to `result.valid`; strings, numbers, `null`, objects, and arrays are coerced as defined under [`DynamicBoolean` and `CheckRule` Coercion](#dynamicboolean-and-checkrule-coercion).
 - **`ChildList`**: Defines how containers hold children. It supports:
   - `array`: A static array of `ComponentId` component references.
   - `object`: A template for generating children from a list in the data model (requires a template `componentId` and a JSON Pointer `path` string; note that `path` here is a plain string property on the template object, not a `DataBinding` `{"@path": "..."}` object).
@@ -15208,7 +15208,7 @@ Note that A2UI extension activation is optional as renderers and agents can nego
 
 ## Extension URI
 
-The URI of this extension is https://a2ui.org/a2a-extension/a2ui/v1.0
+The URI of this extension is `https://a2ui.org/a2a-extension/a2ui/v1.0`
 
 This URI is the canonical way to communicate protocol versioning between renderers and agents. The extension URI explicitly encodes the version (e.g., `v1.0`). A renderer requesting this specific URI indicates it supports the v1.0 schema format.
 
@@ -17802,7 +17802,7 @@ Note that A2UI extension activation is optional as clients and agents can negoti
 
 ## Extension URI
 
-The URI of this extension is https://a2ui.org/a2a-extension/a2ui/v0.9.1
+The URI of this extension is `https://a2ui.org/a2a-extension/a2ui/v0.9.1`
 
 This URI is the canonical way to communicate protocol versioning between clients and agents. The extension URI explicitly encodes the version (e.g., `v0.9.1`). A client requesting this specific URI indicates it supports the v0.9.1 schema format.
 
