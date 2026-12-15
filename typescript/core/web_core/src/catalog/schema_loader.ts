@@ -29,6 +29,7 @@ import {
   buildFunctionUnion,
   deepCopyJson,
   deepFreeze,
+  THEME_DOCUMENT_KEYS,
 } from './schema_serializer.js';
 import type {CatalogDocumentOptions, ComponentApi, FunctionApi} from './types.js';
 
@@ -1825,7 +1826,15 @@ export function parseCatalogSchema(
     atLeastV10,
   );
 
-  const themeSchema = parseThemeSchema(catalogSchema, defs);
+  if (atLeastV10 && catalogSchema.metadata !== undefined) {
+    try {
+      validateMetadata(catalogSchema.metadata);
+    } catch (err) {
+      throw new A2uiCatalogError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const themeSchema = atLeastV10 ? undefined : parseThemeSchema(catalogSchema, defs);
 
   // The copy is frozen: the entries' definitions and the document fields
   // refer into it.
@@ -1837,7 +1846,7 @@ export function parseCatalogSchema(
     components,
     functions,
     themeSchema,
-    ...readDocumentFields(catalogSchema, components, functions),
+    ...readDocumentFields(catalogSchema, components, functions, atLeastV10),
   };
 }
 
@@ -1881,6 +1890,7 @@ function readDocumentFields(
   document: Readonly<Record<string, unknown>>,
   components: readonly ComponentApi[],
   functions: readonly FunctionApi[],
+  atLeastV10: boolean,
 ): CatalogDocumentOptions {
   const fields: CatalogDocumentOptions = {};
   const extensionFields: Record<string, unknown> = {};
@@ -1903,15 +1913,19 @@ function readDocumentFields(
       fields.unions = {anyComponent, anyFunction};
       const defs: Record<string, unknown> = {};
       for (const [name, def] of Object.entries(value)) {
-        if ((name === 'anyComponent' && anyComponent) || (name === 'anyFunction' && anyFunction)) {
+        if (
+          (name === 'anyComponent' && anyComponent) ||
+          (name === 'anyFunction' && anyFunction) ||
+          (atLeastV10 && name === 'theme')
+        ) {
           continue;
         }
         defs[name] = def;
       }
       fields.defs = Object.freeze(defs);
     } else if (
-      !DOCUMENT_STRUCTURE_FIELDS.has(key) ||
-      (key === 'components' && !isPlainObject(value))
+      (!DOCUMENT_STRUCTURE_FIELDS.has(key) || (key === 'components' && !isPlainObject(value))) &&
+      !(atLeastV10 && (THEME_DOCUMENT_KEYS as readonly string[]).includes(key))
     ) {
       extensionFields[key] = value;
     }

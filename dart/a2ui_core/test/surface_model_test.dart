@@ -290,6 +290,66 @@ void main() {
       );
     });
 
+    test(
+      'addCatalog enforces constructor duplicate-id and version invariants',
+      () {
+        final Catalog<ComponentApi, FunctionImplementation> basic =
+            catalogNamed('basic', protocolVersion: A2uiProtocolVersion.v1_0);
+        final Catalog<ComponentApi, FunctionImplementation> custom =
+            catalogNamed('custom', protocolVersion: A2uiProtocolVersion.v1_0);
+        final surface = SurfaceModel<ComponentApi>(
+          's1',
+          protocolVersion: '1.0',
+          defaultCatalog: basic,
+        );
+
+        surface.addCatalog(custom);
+        expect(surface.availableCatalogs['custom'], same(custom));
+
+        // Re-adding the identical catalog instance is a no-op.
+        surface.addCatalog(custom);
+
+        // Adding a different instance with an existing id throws.
+        expect(
+          () => surface.addCatalog(
+            catalogNamed('basic', protocolVersion: A2uiProtocolVersion.v1_0),
+          ),
+          throwsA(
+            catalogError(
+              "Surface 's1' was given two catalogs with id 'basic'.",
+              catalogId: 'basic',
+            ),
+          ),
+        );
+
+        // Adding an incompatible protocol version throws.
+        expect(
+          () => surface.addCatalog(
+            catalogNamed('old', protocolVersion: A2uiProtocolVersion.v0_9),
+          ),
+          throwsA(
+            catalogError(
+              "Protocol version mismatch: cannot mix catalog 'old' (v0.9) with "
+              'surface version 1.0.',
+              catalogId: 'old',
+            ),
+          ),
+        );
+
+        // Adding an unversioned catalog to a v1.0 surface throws.
+        expect(
+          () => surface.addCatalog(catalogNamed('unversioned')),
+          throwsA(
+            catalogError(
+              'Protocol version mismatch: cannot mix unversioned catalog '
+              "'unversioned' with surface version 1.0.",
+              catalogId: 'unversioned',
+            ),
+          ),
+        );
+      },
+    );
+
     test('accepts catalogs of compatible protocol versions', () {
       final surface = SurfaceModel<ComponentApi>(
         's1',

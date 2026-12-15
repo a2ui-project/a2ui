@@ -36,7 +36,7 @@ describe('TextComponent', () => {
       providers: [
         {provide: MarkdownRenderer, useValue: mockMarkdownRenderer},
         A2uiRendererService,
-        {provide: A2UI_RENDERER_CONFIG, useValue: {catalogs: []}},
+        {provide: A2UI_RENDERER_CONFIG, useValue: {catalogs: [], useUniversalComponents: false}},
       ],
     }).compileComponents();
 

@@ -121,6 +121,24 @@
       "height": 584,
       "bytes": 451313
     },
+    "guides/decision-models/card-dealer-demo": {
+      "filename": "guides--decision-models--card-dealer-demo.6a128387.mp4",
+      "url": "https://github.com/a2ui-project/a2ui/releases/download/docs-assets/guides--decision-models--card-dealer-demo.6a128387.mp4",
+      "sha256": "6a128387ff56c4f9017dc1e82049ca1b2bd11f0896b966e6dc9c7090d61cfdc8",
+      "ext": "mp4",
+      "width": 900,
+      "height": 686,
+      "bytes": 566260
+    },
+    "guides/decision-models/typeahead-demo": {
+      "filename": "guides--decision-models--typeahead-demo.33aa72d5.mp4",
+      "url": "https://github.com/a2ui-project/a2ui/releases/download/docs-assets/guides--decision-models--typeahead-demo.33aa72d5.mp4",
+      "sha256": "33aa72d5b39100ae30a5ac9ca7f6453b284fef3f270c78a62c5c46a055a6ebdf",
+      "ext": "mp4",
+      "width": 900,
+      "height": 642,
+      "bytes": 304582
+    },
     "quickstart/travel-a2ui/a2ui-vs-app": {
       "filename": "quickstart--travel-a2ui--a2ui-vs-app.6cf941df.webp",
       "url": "https://github.com/a2ui-project/a2ui/releases/download/docs-assets/quickstart--travel-a2ui--a2ui-vs-app.6cf941df.webp",
