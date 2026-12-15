@@ -233,7 +233,7 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
             problems, [f"Card.x{'.a' * 40}.iconUrl: no x-a2ui-url-context"]
         )
 
-    def test_built_in_list_covers_basic_catalog_ids_only(self):
+    def test_requires_explicit_marks_even_for_basic_catalog_ids(self):
         components = {
             "Image": {"properties": {"url": DYNAMIC_STRING}},
             "Video": {
@@ -243,17 +243,112 @@ class FindUrlAnnotationProblemsTest(unittest.TestCase):
         for catalog_id in [
             "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
             "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            "urn:my-catalog",
         ]:
             with self.subTest(catalog_id=catalog_id):
                 self.assertEqual(
-                    find_url_annotation_problems(catalog(components, catalog_id)), []
+                    find_url_annotation_problems(catalog(components, catalog_id)),
+                    [
+                        "Image.url: no x-a2ui-url-context",
+                        "Video.url: no x-a2ui-url-context",
+                        "Video.posterUrl: no x-a2ui-url-context",
+                    ],
                 )
+
+    def test_accepts_url_context_via_ref_and_combinators(self):
+        document = catalog(
+            {
+                "Card": {
+                    "properties": {
+                        "imageUrl": {"$ref": "#/$defs/MediaUrl"},
+                        "posterUrl": {
+                            "anyOf": [{"$ref": "#/$defs/MediaUrl"}, {"type": "null"}]
+                        },
+                        "avatarUrl": {
+                            "oneOf": [
+                                {"type": "string", "x-a2ui-url-context": "media"},
+                                {"type": "null"},
+                            ]
+                        },
+                    }
+                }
+            },
+            **{
+                "$defs": {
+                    "MediaUrl": {
+                        "type": "string",
+                        "x-a2ui-url-context": "media",
+                    }
+                }
+            },
+        )
+        self.assertEqual(find_url_annotation_problems(document), [])
+
+    def test_walks_additional_properties(self):
+        marked = {"type": "string", "x-a2ui-url-context": "media"}
+        document = catalog({
+            "Board": {
+                "properties": {
+                    "cards": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                                "imageUrl": DYNAMIC_STRING,
+                                "nested": {
+                                    "type": "object",
+                                    "patternProperties": {"^x": marked},
+                                },
+                            },
+                        },
+                    },
+                    "links": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-a2ui-url-context": "bogus",
+                        },
+                    },
+                }
+            }
+        })
         self.assertEqual(
-            find_url_annotation_problems(catalog(components, "urn:my-catalog")),
+            find_url_annotation_problems(document),
             [
-                "Image.url: no x-a2ui-url-context",
-                "Video.url: no x-a2ui-url-context",
-                "Video.posterUrl: no x-a2ui-url-context",
+                "Board.cards.*.imageUrl: no x-a2ui-url-context",
+                (
+                    "Board.cards.*.nested.patternProperties:"
+                    " x-a2ui-url-context is not supported under patternProperties"
+                ),
+                'Board.links.*: unknown x-a2ui-url-context value "bogus"',
+            ],
+        )
+
+    def test_checks_theme_url_properties(self):
+        document = catalog(
+            {},
+            **{
+                "$defs": {
+                    "theme": {
+                        "type": "object",
+                        "properties": {
+                            "iconUrl": {
+                                "type": "string",
+                                "x-a2ui-url-context": "media",
+                            },
+                            "logoUrl": {"type": "string"},
+                            "badUrl": {"type": "string", "x-a2ui-url-context": "bogus"},
+                            "primaryColor": {"type": "string"},
+                        },
+                    }
+                }
+            },
+        )
+        self.assertEqual(
+            find_url_annotation_problems(document),
+            [
+                "theme.logoUrl: no x-a2ui-url-context",
+                'theme.badUrl: unknown x-a2ui-url-context value "bogus"',
             ],
         )
 

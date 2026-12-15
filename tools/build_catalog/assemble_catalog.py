@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 
-from url_annotations import add_built_in_url_marks, find_url_annotation_problems
+from url_annotations import find_url_annotation_problems
 
 try:
     import jsonschema
@@ -132,10 +132,6 @@ class CatalogAssembler:
                 logger.debug(f"Reading local JSON: {path}")
                 data = json.loads(path.read_text(encoding="utf-8"))
 
-            # The published basic catalogs carry no URL marks; renderers know
-            # their URL properties by catalog ID, which the assembled catalog
-            # doesn't keep, so the marks are written into the copy.
-            add_built_in_url_marks(data)
             self.file_cache[uri] = data
             return data
         except Exception as e:

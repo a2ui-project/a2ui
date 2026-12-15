@@ -121,15 +121,12 @@ the catalog marks it with `x-a2ui-url-context`: `media` (loaded automatically),
 `navigation` (opened when the user acts), or `embed` (embedded). A property
 whose name looks like a URL but holds something else is marked `"none"`.
 
-`assemble_catalog.py` logs a warning for each component property whose name
-looks like a URL (`url`, `uri`, `href`, `src`, or a name ending in `Url`, `URL`,
-`Uri`, `URI`, `_url`, or `_uri`), whose schema may hold a string, and that has no mark,
-as well as any unknown `x-a2ui-url-context` value or mark placed under unsupported
-keywords (`patternProperties`, `unevaluatedProperties`, `prefixItems`). It
-also writes the marks for the basic catalog's `Image.url`, `Video.url`,
-`Video.posterUrl`, `AudioPlayer.url`, and `theme.iconUrl` into the assembled catalog, since the
-published basic catalogs carry none and renderers only recognize those
-properties by the basic catalog's ID.
+`assemble_catalog.py` logs a warning for each component or theme property whose
+name looks like a URL (`url`, `uri`, `href`, `src`, or a name ending in `Url`,
+`URL`, `Uri`, `URI`, `_url`, or `_uri`), whose schema may hold a string, and
+that has no mark, as well as any unknown `x-a2ui-url-context` value or mark
+placed under unsupported keywords (`patternProperties`, `unevaluatedProperties`,
+`prefixItems`).
 
 `url_annotations.py` runs the same check on catalog files, or on every
 `catalog.json` under a directory, and exits with status 1 when it finds a

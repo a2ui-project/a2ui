@@ -153,7 +153,6 @@ export {
 export {
   AllowlistUrlSecurityPolicy,
   applyUrlSecurityPolicy,
-  BASIC_CATALOG_URL_PROPERTIES,
   PermissiveUrlSecurityPolicy,
   redactUrl,
 } from '@a2ui/web_core';

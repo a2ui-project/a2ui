@@ -21,7 +21,6 @@
 import {
   AgentToRendererMessage,
   applyUrlSecurityPolicy,
-  BASIC_CATALOG_URL_PROPERTIES,
   BehaviorNode,
   CatalogApi,
   ComponentApi,
@@ -228,11 +227,11 @@ type ObjectBehavior = Extract<BehaviorNode, {type: 'OBJECT'}>;
  * earlier line: it lets an agent log, drop, or retry a response from a model that was
  * prompted into putting data into a URL, before the payload leaves the agent.
  *
- * Which properties hold URLs comes from the catalogs: a property marked with
- * `x-a2ui-url-context` (written by `mediaUrl()` and its kin), the built-in list for the
- * basic catalogs' `Image`, `Video`, and `AudioPlayer`, and the policy's `urlProperties` map,
- * which wins over the catalog. The basic catalogs' `theme.iconUrl` is checked as `media`, and
- * the literal URL of an `openUrl` call (such as a button action) as `navigation`.
+ * Which properties hold URLs comes from the catalogs: properties marked with
+ * `x-a2ui-url-context` (written by `mediaUrl()` and its kin, including on the basic catalogs'
+ * `Image`, `Video`, `AudioPlayer`, and `theme.iconUrl`), and the policy's `urlProperties` map,
+ * which wins over the catalog. The literal URL of an `openUrl` call (such as a button action) is
+ * checked as `navigation`.
  *
  * The messages are replayed in order, as the renderer applies them, and each value is checked
  * as the renderer resolves it:
@@ -250,8 +249,8 @@ type ObjectBehavior = Extract<BehaviorNode, {type: 'OBJECT'}>;
  * catalog the component names in `@catalogId`; otherwise its surface's catalog, from the
  * payload's `createSurface`, or, for a surface the payload only updates, the first catalog
  * that defines the component's type. When `catalogs` doesn't hold the named catalog, no other
- * catalog's schema is used: only the properties that the built-in list or the policy's
- * `urlProperties` name for that catalog ID are checked.
+ * catalog's schema is used: only the properties that the policy's `urlProperties` names for
+ * that catalog ID are checked.
  *
  * The data is replayed on the renderer's `DataModel`, so an update the renderer rejects, such
  * as one through `__proto__`, changes nothing here either. Messages the renderer rejects are
@@ -278,7 +277,7 @@ export function checkPayloadUrls(
   const policy = options.policy ?? new PermissiveUrlSecurityPolicy();
   const messages = toMessageList(payload);
   const templateChildren = collectTemplateChildren(messages, catalogs);
-  const surfaces = new Map<string, SurfaceState>();
+  const surfaces = new Map<string, SurfaceState[]>();
   const deleted = new Set<string>();
   const epochs = new Map<string, number>();
   const behaviorCache = new Map<string, ObjectBehavior | null>();
@@ -388,27 +387,30 @@ export function checkPayloadUrls(
     checkBoundValue(surface, bound, value, below.map(Number));
   };
 
-  const liveSurface = (surfaceId: string): SurfaceState | undefined => {
-    let surface = surfaces.get(surfaceId);
-    if (surface === undefined && !deleted.has(surfaceId)) {
+  const liveSurfaces = (surfaceId: string): SurfaceState[] => {
+    let states = surfaces.get(surfaceId);
+    if (states === undefined) {
+      if (deleted.has(surfaceId)) return [];
       // A surface an earlier payload created: its catalog and data are unknown here.
-      surface = {
-        implicit: true,
-        templateIds: templateChildren.get(
-          surfaceLifetimeKey(surfaceId, epochs.get(surfaceId) ?? 0),
-        ),
-        dataModel: new DataModel(),
-        writes: newWriteIndex(),
-        bindings: new Map(),
-        bindingIndex: newBindingNode(),
-        components: new Map(),
-      };
-      surfaces.set(surfaceId, surface);
+      states = [
+        {
+          implicit: true,
+          templateIds: templateChildren.get(
+            surfaceLifetimeKey(surfaceId, epochs.get(surfaceId) ?? 0),
+          ),
+          dataModel: new DataModel(),
+          writes: newWriteIndex(),
+          bindings: new Map(),
+          bindingIndex: newBindingNode(),
+          components: new Map(),
+        },
+      ];
+      surfaces.set(surfaceId, states);
     }
-    return surface;
+    return states;
   };
 
-  /** Checks the URL properties a component's catalog, the built-in list, or the policy marks. */
+  /** Checks the URL properties a component's catalog or the policy marks. */
   const checkMarkedUrls = (
     component: JsonObject,
     componentId: string | undefined,
@@ -515,7 +517,7 @@ export function checkPayloadUrls(
           catalogId = catalog.id;
         } else if (effectiveId !== undefined && !catalogs.some(c => c.id === effectiveId)) {
           // The component's catalog isn't one the agent holds. Its schema is unknown, so only the
-          // properties the built-in list or the policy's `urlProperties` name for it are checked.
+          // properties the policy's `urlProperties` names for it are checked.
           catalogId = effectiveId;
         }
         if (componentId !== undefined) {
@@ -560,12 +562,12 @@ export function checkPayloadUrls(
     if (isJsonObject(create) && typeof create['surfaceId'] === 'string') {
       const surfaceId = create['surfaceId'];
       const existing = surfaces.get(surfaceId);
-      if (existing !== undefined && !existing.implicit) return; // The renderer rejects it.
+      if (existing !== undefined && existing.some(s => !s.implicit)) return; // The renderer rejects it.
       if (existing !== undefined) {
         // Messages for the surface came first. For a new surface the renderer rejected them and
         // applies this message; for one an earlier payload created, it rejects this one and keeps
-        // the components those messages set. The check follows both readings: it checks this
-        // message as a new surface and keeps rechecking the earlier components' bindings.
+        // the state those messages built. Keep both candidate states isolated so a rejected
+        // `createSurface.dataModel` cannot overwrite earlier updates.
         epochs.set(surfaceId, (epochs.get(surfaceId) ?? 0) + 1);
       }
       deleted.delete(surfaceId);
@@ -574,18 +576,13 @@ export function checkPayloadUrls(
         templateIds: templateChildren.get(
           surfaceLifetimeKey(surfaceId, epochs.get(surfaceId) ?? 0),
         ),
-        // The data the earlier messages set stays, for the reading where they apply.
-        dataModel: existing?.dataModel ?? new DataModel(),
-        writes: existing?.writes ?? newWriteIndex(),
+        dataModel: new DataModel(),
+        writes: newWriteIndex(),
         bindings: new Map(),
         bindingIndex: newBindingNode(),
-        components: new Map(existing?.components),
+        components: new Map(),
       };
-      surfaces.set(surfaceId, surface);
-      for (const [componentId, bindings] of existing?.bindings ?? []) {
-        surface.bindings.set(componentId, bindings);
-        for (const bound of bindings) addBinding(surface.bindingIndex, bound);
-      }
+      surfaces.set(surfaceId, existing !== undefined ? [...existing, surface] : [surface]);
       if (isJsonObject(create['dataModel'])) {
         applyInitialData(surface, create['dataModel'], messageIndex);
       }
@@ -595,26 +592,20 @@ export function checkPayloadUrls(
         const themeBehavior = themeCatalog?.themeSchema
           ? scrapeSchemaBehavior(themeCatalog.themeSchema)
           : undefined;
-        const themeShape = themeBehavior?.type === 'OBJECT' ? themeBehavior.shape : {};
-        const keys = new Set(Object.keys(themeShape));
-        if (isBasicCatalog(surface.catalogId)) keys.add('iconUrl');
-        for (const key of keys) {
-          const marked = Object.hasOwn(themeShape, key)
-            ? urlContextOfNode(themeShape[key])
-            : undefined;
-          const context =
-            marked === 'none'
-              ? undefined
-              : (marked ??
-                (key === 'iconUrl' && isBasicCatalog(surface.catalogId) ? 'media' : undefined));
-          if (!context || typeof theme[key] !== 'string') continue;
-          checkString(
-            theme[key],
-            context,
-            {messageIndex, surfaceId, catalogId: surface.catalogId, propertyName: `theme.${key}`},
-            ['createSurface', 'theme', key],
-            true,
-          );
+        const themeShape = themeBehavior?.type === 'OBJECT' ? themeBehavior.shape : undefined;
+        if (themeShape !== undefined) {
+          for (const [key, propNode] of Object.entries(themeShape)) {
+            const marked = urlContextOfNode(propNode);
+            const context = marked === 'none' ? undefined : marked;
+            if (!context || typeof theme[key] !== 'string') continue;
+            checkString(
+              theme[key],
+              context,
+              {messageIndex, surfaceId, catalogId: surface.catalogId, propertyName: `theme.${key}`},
+              ['createSurface', 'theme', key],
+              true,
+            );
+          }
         }
       }
       checkComponents(create['components'], surfaceId, surface, messageIndex, atLeastV10, [
@@ -626,27 +617,29 @@ export function checkPayloadUrls(
 
     const update = message['updateComponents'];
     if (isJsonObject(update) && typeof update['surfaceId'] === 'string') {
-      const surface = liveSurface(update['surfaceId']);
-      if (surface === undefined) return;
-      checkComponents(
-        update['components'],
-        update['surfaceId'],
-        surface,
-        messageIndex,
-        atLeastV10,
-        ['updateComponents', 'components'],
-      );
+      const states = liveSurfaces(update['surfaceId']);
+      for (const surface of states) {
+        checkComponents(
+          update['components'],
+          update['surfaceId'],
+          surface,
+          messageIndex,
+          atLeastV10,
+          ['updateComponents', 'components'],
+        );
+      }
       return;
     }
 
     const data = message['updateDataModel'];
     if (isJsonObject(data) && typeof data['surfaceId'] === 'string') {
-      const surface = liveSurface(data['surfaceId']);
-      if (surface === undefined) return;
-      const write = applyDataUpdate(surface, data['path'], data['value'], messageIndex);
-      if (write === undefined) return;
-      for (const bound of bindingsAffectedBy(surface.bindingIndex, write.segments)) {
-        checkWrittenPart(surface, bound, write.segments);
+      const states = liveSurfaces(data['surfaceId']);
+      for (const surface of states) {
+        const write = applyDataUpdate(surface, data['path'], data['value'], messageIndex);
+        if (write === undefined) continue;
+        for (const bound of bindingsAffectedBy(surface.bindingIndex, write.segments)) {
+          checkWrittenPart(surface, bound, write.segments);
+        }
       }
       return;
     }
@@ -708,7 +701,7 @@ function collectTemplateChildren(
   catalogs: CatalogApi[],
 ): Map<string, Set<string>> {
   const templateRoots = new Map<string, Set<string>>();
-  const directRefs = new Map<string, Set<string>>();
+  const anonDirectRefs = new Map<string, Set<string>>();
   const childEdges = new Map<string, Map<string, Set<string>>>();
   const surfaceCatalogs = new Map<string, string | undefined>();
   const live = new Set<string>();
@@ -781,32 +774,34 @@ function collectTemplateChildren(
         tRoots = new Set();
         templateRoots.set(lifetimeKey, tRoots);
       }
-      let dRefs = directRefs.get(lifetimeKey);
-      if (dRefs === undefined) {
-        dRefs = new Set();
-        directRefs.set(lifetimeKey, dRefs);
-      }
       let edges = childEdges.get(lifetimeKey);
       if (edges === undefined) {
         edges = new Map();
         childEdges.set(lifetimeKey, edges);
       }
       const parentId = typeof component['id'] === 'string' ? component['id'] : undefined;
-      let children: Set<string> | undefined;
+      let directTarget: Set<string>;
       if (parentId !== undefined) {
-        children = edges.get(parentId);
+        let children = edges.get(parentId);
         if (children === undefined) {
           children = new Set();
           edges.set(parentId, children);
         }
+        directTarget = children;
+      } else {
+        let anon = anonDirectRefs.get(lifetimeKey);
+        if (anon === undefined) {
+          anon = new Set();
+          anonDirectRefs.set(lifetimeKey, anon);
+        }
+        directTarget = anon;
       }
-      collectTemplateIds(tree, component, tRoots, dRefs, children);
+      collectTemplateIds(tree, component, tRoots, directTarget);
     }
   }
   const result = new Map<string, Set<string>>();
   for (const [lifetimeKey, roots] of templateRoots) {
     const edges = childEdges.get(lifetimeKey);
-    const nonTemplate = directRefs.get(lifetimeKey);
     const expanded = new Set<string>();
     const queue = [...roots];
     while (queue.length > 0) {
@@ -817,10 +812,25 @@ function collectTemplateChildren(
         if (!expanded.has(child)) queue.push(child);
       }
     }
-    if (nonTemplate !== undefined) {
-      for (const id of nonTemplate) {
-        expanded.delete(id);
+    // Remove anything reachable outside a template: the surface root, children of anonymous
+    // components, and children of named parents outside `expanded`, plus their descendants.
+    const rootReachable = new Set<string>();
+    const nonTemplateQueue: string[] = ['root', ...(anonDirectRefs.get(lifetimeKey) ?? [])];
+    for (const [parentId, children] of edges ?? []) {
+      if (!expanded.has(parentId)) {
+        for (const child of children) nonTemplateQueue.push(child);
       }
+    }
+    while (nonTemplateQueue.length > 0) {
+      const id = nonTemplateQueue.pop()!;
+      if (rootReachable.has(id)) continue;
+      rootReachable.add(id);
+      for (const child of edges?.get(id) ?? []) {
+        if (!rootReachable.has(child)) nonTemplateQueue.push(child);
+      }
+    }
+    for (const id of rootReachable) {
+      expanded.delete(id);
     }
     if (expanded.size > 0) {
       result.set(lifetimeKey, expanded);
@@ -830,16 +840,15 @@ function collectTemplateChildren(
 }
 
 /**
- * Adds the `componentId` of each list template (requiring a non-empty `path`) and tracks
- * direct child references so template descendants can be expanded while components also
- * referenced outside a template remain checked at root scope.
+ * Adds the `componentId` of each list template (requiring a non-empty `path`) and records
+ * direct child references into `intoDirect` so template descendants can be expanded while
+ * components also reachable outside a template remain checked at root scope.
  */
 function collectTemplateIds(
   node: BehaviorNode,
   value: unknown,
   intoTemplates: Set<string>,
   intoDirect: Set<string>,
-  parentChildren?: Set<string>,
 ): void {
   switch (node.type) {
     case 'STRUCTURAL':
@@ -852,12 +861,10 @@ function collectTemplateIds(
         intoTemplates.add(value['componentId']);
       } else if (typeof value === 'string' && value.length > 0) {
         intoDirect.add(value);
-        parentChildren?.add(value);
       } else if (Array.isArray(value)) {
         for (const item of value) {
           if (typeof item === 'string' && item.length > 0) {
             intoDirect.add(item);
-            parentChildren?.add(item);
           }
         }
       }
@@ -865,7 +872,7 @@ function collectTemplateIds(
     case 'ARRAY':
       if (Array.isArray(value)) {
         for (const item of value) {
-          collectTemplateIds(node.element, item, intoTemplates, intoDirect, parentChildren);
+          collectTemplateIds(node.element, item, intoTemplates, intoDirect);
         }
       } else if (
         node.templateFallback &&
@@ -882,7 +889,7 @@ function collectTemplateIds(
       for (const [key, child] of Object.entries(value)) {
         const childNode = Object.hasOwn(node.shape, key) ? node.shape[key] : node.catchall;
         if (childNode !== undefined) {
-          collectTemplateIds(childNode, child, intoTemplates, intoDirect, parentChildren);
+          collectTemplateIds(childNode, child, intoTemplates, intoDirect);
         }
       }
       return;
@@ -921,10 +928,6 @@ function componentCatalogId(
   const tree = api ? scrapeSchemaBehavior(api.schema) : undefined;
   const declared = tree?.type === 'OBJECT' && Object.hasOwn(tree.shape, 'catalogId');
   return declared ? undefined : bare;
-}
-
-function isBasicCatalog(catalogId: string): boolean {
-  return Object.hasOwn(BASIC_CATALOG_URL_PROPERTIES, catalogId);
 }
 
 /**
@@ -983,10 +986,9 @@ function withUrlContext(node: BehaviorNode, urlContext: UrlContextAnnotation): B
 
 /**
  * The behavior tree of a component with the URL contexts the renderer applies: those of the
- * schema, the built-in list where the schema has none, and the host's map, which wins. Like
- * the renderer, the lists mark top-level properties only. Without the component's API (its
- * catalog isn't one the agent holds) only the lists apply. Returns `null` when no property of
- * the component holds a URL.
+ * schema and the host's map, which wins. Like the renderer, the host map marks top-level
+ * properties only. Without the component's API (its catalog isn't one the agent holds) only
+ * the host map applies. Returns `null` when no property of the component holds a URL.
  */
 function urlBehaviorOf(
   catalogId: string,
@@ -997,21 +999,13 @@ function urlBehaviorOf(
   const tree: BehaviorNode = api ? scrapeSchemaBehavior(api.schema) : {type: 'OBJECT', shape: {}};
   const shape: Record<string, BehaviorNode> = tree.type === 'OBJECT' ? {...tree.shape} : {};
   const catchall = tree.type === 'OBJECT' ? tree.catchall : undefined;
-  const apply = (property: string, urlContext: UrlContextAnnotation, overrideSchema: boolean) => {
+  const host = lookupUrlProperties(urlProperties, catalogId, componentType);
+  for (const [property, urlContext] of Object.entries(host ?? {})) {
     const node = Object.hasOwn(shape, property)
       ? shape[property]
       : (catchall ?? (api ? {type: 'STATIC'} : {type: 'DYNAMIC'}));
-    if (node.type !== 'DYNAMIC' && node.type !== 'STATIC' && node.type !== 'ARRAY') return;
-    if (!overrideSchema && urlContextOfNode(node) !== undefined) return;
+    if (node.type !== 'DYNAMIC' && node.type !== 'STATIC' && node.type !== 'ARRAY') continue;
     shape[property] = withUrlContext(node, urlContext);
-  };
-  const builtIn = lookupUrlProperties(BASIC_CATALOG_URL_PROPERTIES, catalogId, componentType);
-  for (const [property, urlContext] of Object.entries(builtIn ?? {})) {
-    apply(property, urlContext, false);
-  }
-  const host = lookupUrlProperties(urlProperties, catalogId, componentType);
-  for (const [property, urlContext] of Object.entries(host ?? {})) {
-    apply(property, urlContext, true);
   }
   const result: ObjectBehavior = catchall
     ? {type: 'OBJECT', shape, catchall}

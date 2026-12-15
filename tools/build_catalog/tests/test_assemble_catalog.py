@@ -507,19 +507,31 @@ class TestAssembleCatalog(unittest.TestCase):
         self.assertIn("Card.imageUrl: no x-a2ui-url-context", url_warnings[0])
         self.assertIn("Card", result["components"])
 
-    def test_marks_basic_catalog_url_properties(self):
+    def test_preserves_marked_basic_catalog_and_theme_url_properties(self):
         basic = {
             "catalogId": (
-                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+                "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
             ),
             "components": {
-                "Image": {"properties": {"url": {"type": "string"}}},
+                "Image": {
+                    "properties": {
+                        "url": {"type": "string", "x-a2ui-url-context": "media"}
+                    }
+                },
                 "Video": {
                     "properties": {
                         "url": {"type": "string", "x-a2ui-url-context": "none"},
-                        "posterUrl": {"type": "string"},
+                        "posterUrl": {"type": "string", "x-a2ui-url-context": "media"},
                     }
                 },
+            },
+            "$defs": {
+                "theme": {
+                    "type": "object",
+                    "properties": {
+                        "iconUrl": {"type": "string", "x-a2ui-url-context": "media"}
+                    },
+                }
             },
         }
         with self.assertNoLogs("a2ui-assembler", level="WARNING"):
@@ -528,7 +540,6 @@ class TestAssembleCatalog(unittest.TestCase):
         self.assertEqual(
             components["Image"]["properties"]["url"]["x-a2ui-url-context"], "media"
         )
-        # A mark the catalog already has is kept.
         self.assertEqual(
             components["Video"]["properties"]["url"]["x-a2ui-url-context"], "none"
         )
@@ -536,6 +547,27 @@ class TestAssembleCatalog(unittest.TestCase):
             components["Video"]["properties"]["posterUrl"]["x-a2ui-url-context"],
             "media",
         )
+        self.assertEqual(
+            result["$defs"]["theme"]["properties"]["iconUrl"]["x-a2ui-url-context"],
+            "media",
+        )
+
+    def test_warns_about_unmarked_theme_url_properties(self):
+        with self.assertLogs("a2ui-assembler", level="WARNING") as logs:
+            self.assemble_files({
+                "custom.json": {
+                    "components": {},
+                    "$defs": {
+                        "theme": {
+                            "type": "object",
+                            "properties": {"logoUrl": {"type": "string"}},
+                        }
+                    },
+                }
+            })
+        url_warnings = [line for line in logs.output if "URL annotation" in line]
+        self.assertEqual(len(url_warnings), 1)
+        self.assertIn("theme.logoUrl: no x-a2ui-url-context", url_warnings[0])
 
 
 if __name__ == "__main__":
