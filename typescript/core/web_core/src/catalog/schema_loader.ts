@@ -31,7 +31,7 @@ import {
   deepFreeze,
   THEME_DOCUMENT_KEYS,
 } from './schema_serializer.js';
-import {spec} from './spec_annotations.js';
+import {getSpecAnnotation, spec} from './spec_annotations.js';
 import type {CatalogDocumentOptions, ComponentApi, FunctionApi} from './types.js';
 
 /**
@@ -693,12 +693,14 @@ function convertPropertiesToShape(
       // A required property must be present. A schema that accepts any value,
       // such as `{}`, also accepts a missing key, and a `default` would stand
       // in for one, so a missing key is rejected before either applies.
-      shape[propName] = z.preprocess((value, ctx) => {
+      const wrapped = z.preprocess((value, ctx) => {
         if (value === undefined) {
           ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Required'});
         }
         return value;
       }, zodField);
+      const existing = getSpecAnnotation(zodField);
+      shape[propName] = existing ? spec(wrapped, existing) : wrapped;
     } else {
       shape[propName] = zodField;
     }
