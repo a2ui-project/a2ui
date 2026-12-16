@@ -91,7 +91,7 @@ For a detailed explanation of the methodology, lifecycle, and workflows, read th
 - **`typescript/`**: Framework-agnostic Web Core state and protocol logic (`core/web_core/`), web framework renderers (`renderers/lit/`, `renderers/angular/`, `renderers/react/`), Markdown renderer (`renderers/markdown-it/`), TypeScript agent SDK (`agents/a2ui_agent/`), TypeScript catalog packages (`catalogs/`), shared utilities (`utilities/sandbox/`), and release scripts (`scripts/`).
 - **`samples/`**: Ready-to-run demo agents utilizing Python ADK (`agent/adk/`), MCP server (`agent/mcp/`), sample clients (`client/lit/`, `client/angular/`, `client/react/`, `client/flutter/`), and the text-only chat prototype with the A2UI examples generated from it (`simple_chat/`).
 - **`swift/`**: Native Apple implementation including core state engine (`core/`), SwiftUI adapter (`swiftui/`), and sample iOS client (`sample/`).
-- **`tools/`**: Developer utility suite including visual Composer (`composer/`) and catalog builder (`build_catalog/`).
+- **`tools/`**: Developer utility suite including visual Composer (`composer/`), catalog builder (`build_catalog/`), and catalog skill generator (`catalog_skills/`).
 
 ---
 

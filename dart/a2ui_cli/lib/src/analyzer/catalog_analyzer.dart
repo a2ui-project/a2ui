@@ -163,6 +163,7 @@ class CatalogAnalyzer {
       parameters: parameters,
       requiredParameters: requiredParams,
       returnType: _returnTypeToTypeDescriptor(fn.returnType),
+      returnKind: fn.returnType,
     );
   }
 
