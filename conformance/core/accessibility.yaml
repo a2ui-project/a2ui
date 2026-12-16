@@ -348,6 +348,16 @@
             "@accessibility":
               hidden:
                 "@path": "/isStatusHidden"
+    - version: "1.0"
+      updateDataModel:
+        surfaceId: "a11y_surface"
+        path: "/buttonLabel"
+        value: "Unmute Audio"
+    - version: "1.0"
+      updateDataModel:
+        surfaceId: "a11y_surface"
+        path: "/isButtonHidden"
+        value: true
   steps:
     - messages:
         - version: "1.0"

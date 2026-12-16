@@ -736,6 +736,43 @@
           code: "INVALID_FUNCTION_CALL"
           message: "Function 'secretRendererOnly' cannot be called by agent (allowedCallers is rendererOnly)."
 
+- name: test_rpc_call_renderer_function_nested_user_activation_rejected
+  features: [F-CORE-05, F-CORE-39]
+  description: Verifies callRendererFunction rejects a nested @call targeting a rendererOnly requiresUserActivation function even when user activation is present.
+  catalog:
+    protocolVersion: "1.0"
+  action: handle_rpc
+  args:
+    userActivationPresent: true
+    message:
+      version: "1.0"
+      callRendererFunction:
+        functionCallId: "call-401e"
+        callFunction:
+          "@call": "echoArgs"
+          catalogId: "media_catalog"
+          args:
+            opened:
+              "@call": "openExternalUrl"
+              catalogId: "media_catalog"
+              args:
+                url: "https://example.com"
+    functionMetadata:
+      echoArgs:
+        allowedCallers: "rendererOrAgent"
+        requiresUserActivation: false
+      openExternalUrl:
+        allowedCallers: "rendererOnly"
+        requiresUserActivation: true
+  expect:
+    response:
+      version: "1.0"
+      rendererFunctionResponse:
+        functionCallId: "call-401e"
+        error:
+          code: "INVALID_FUNCTION_CALL"
+          message: "Function 'openExternalUrl' cannot be called by agent (allowedCallers is rendererOnly)."
+
 - name: test_rpc_call_renderer_function_nested_agent_only_allowed
   features: [F-CORE-05, F-CORE-39]
   description: Verifies callRendererFunction allows a nested @call in callFunction.args targeting a function with allowedCallers=agentOnly.

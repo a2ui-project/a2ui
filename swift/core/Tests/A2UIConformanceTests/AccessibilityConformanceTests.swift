@@ -78,8 +78,12 @@ struct AccessibilityConformanceTests {
         "[\(testCase.name)] Unhandled action '\(testCase.action ?? "")'"
       )
     }
-    if let rawSteps = conformanceCase.rawDictionary["steps"] as? [[String: Any]], !rawSteps.isEmpty
-    {
+    if let rawStepsValue = conformanceCase.rawDictionary["steps"] {
+      let rawSteps = try #require(
+        rawStepsValue as? [[String: Any]],
+        "[\(testCase.name)] 'steps' is not an array of objects"
+      )
+      try #require(!rawSteps.isEmpty, "[\(testCase.name)] 'steps' must not be empty")
       try runSteps(rawSteps, testCase: testCase)
       return
     }
@@ -124,25 +128,29 @@ struct AccessibilityConformanceTests {
         "[\(testCase.name)] step[\(index)] has no messages"
       )
       try processor.processMessages(ConformanceTestHelper.toJSONValue(rawMessages))
-      let surface = try #require(
-        processor.surfaceGroupModel.surfacesMap.values.first,
-        "[\(testCase.name)] step[\(index)] MessageProcessor created no surface"
+      guard let rawAssertionsValue = step["assertions"] else { continue }
+      let rawAssertions = try #require(
+        rawAssertionsValue as? [String: Any],
+        "[\(testCase.name)] step[\(index)] assertions is not an object"
       )
-      if let rawAssertions = step["assertions"] as? [String: Any] {
-        try ConformanceTestHelper.assertKnownKeys(
-          rawAssertions,
-          Self.knownAssertionsKeys,
-          "core/accessibility.yaml step[\(index)].assertions in '\(testCase.name)'",
-          allowMetadata: false
-        )
-        if let rawExpectedTree = rawAssertions["accessibilityTree"] {
-          let expectedTree = try #require(
-            ConformanceTestHelper.toJSONValue(rawExpectedTree).objectValue,
-            "[\(testCase.name)] step[\(index)] accessibilityTree is not an object"
-          )
-          checkedFields += try check(expectedTree, on: surface, testCase: testCase)
-        }
-      }
+      try ConformanceTestHelper.assertKnownKeys(
+        rawAssertions,
+        Self.knownAssertionsKeys,
+        "core/accessibility.yaml step[\(index)].assertions in '\(testCase.name)'",
+        allowMetadata: false
+      )
+      guard let rawExpectedTree = rawAssertions["accessibilityTree"] else { continue }
+      let expectedTree = try #require(
+        ConformanceTestHelper.toJSONValue(rawExpectedTree).objectValue,
+        "[\(testCase.name)] step[\(index)] accessibilityTree is not an object"
+      )
+      let surfaces = processor.surfaceGroupModel.surfacesMap
+      try #require(
+        surfaces.count == 1,
+        "[\(testCase.name)] step[\(index)] expected 1 surface, found \(surfaces.count)"
+      )
+      let surface = try #require(surfaces.values.first)
+      checkedFields += try check(expectedTree, on: surface, testCase: testCase)
     }
     #expect(checkedFields > 0, "[\(testCase.name)] no accessibilityTree assertion was checked")
   }

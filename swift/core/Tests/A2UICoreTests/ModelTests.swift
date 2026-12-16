@@ -368,6 +368,33 @@ struct NodeTests {
     #expect(node.explicitAccessibilityAttributes?.live == "assertive")
     #expect(node.accessibilityAttributes?.label == "Critical Alert")
   }
+
+  @Test func accessibilityAttributesSkipsHiddenChildAndRespectsExplicitLabel() {
+    let visibleText = Node(id: "t1", type: "Text", properties: ["text": "Visible Label"])
+    let buttonFromChild = Node(id: "b1", type: "Button", properties: ["child": visibleText])
+    #expect(buttonFromChild.accessibilityAttributes?.label == "Visible Label")
+
+    let hiddenText = Node(
+      id: "t2",
+      type: "Text",
+      properties: [
+        "text": "Hidden Label",
+        "accessibility": ResolvedDictionary(["hidden": true]),
+      ]
+    )
+    let buttonWithHiddenChild = Node(id: "b2", type: "Button", properties: ["child": hiddenText])
+    #expect(buttonWithHiddenChild.accessibilityAttributes == nil)
+
+    let buttonWithExplicitAndHiddenChild = Node(
+      id: "b3",
+      type: "Button",
+      properties: [
+        "child": hiddenText,
+        "accessibility": ResolvedDictionary(["label": "Explicit Override"]),
+      ]
+    )
+    #expect(buttonWithExplicitAndHiddenChild.accessibilityAttributes?.label == "Explicit Override")
+  }
 }
 
 /// A mutable box for testing `DataBinding` closures in a Sendable context.
