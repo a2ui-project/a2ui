@@ -676,6 +676,32 @@ export function first(node: RegexNode): readonly CodePointRange[] {
   }
 }
 
+/** Returns the normalized set of code points that can end a non-empty match of `node`. */
+function last(node: RegexNode): readonly CodePointRange[] {
+  switch (node.kind) {
+    case 'empty':
+    case 'anchor':
+    case 'lookahead':
+      return [];
+    case 'charSet':
+      return node.ranges;
+    case 'group':
+      return last(node.child);
+    case 'repeat':
+      return node.max === 0 ? [] : last(node.child);
+    case 'alt':
+      return normalizeRanges(node.branches.flatMap(last));
+    case 'concat': {
+      const acc: CodePointRange[] = [];
+      for (let i = node.items.length - 1; i >= 0; i--) {
+        acc.push(...last(node.items[i]));
+        if (!nullable(node.items[i])) break;
+      }
+      return normalizeRanges(acc);
+    }
+  }
+}
+
 /** Returns the normalized union of all character sets consumed in `node` outside lookaheads. */
 export function chars(node: RegexNode): readonly CodePointRange[] {
   switch (node.kind) {
@@ -906,6 +932,25 @@ function hasOverlappingAlternation(node: RegexNode, repeatMultiplier: number): b
   }
 }
 
+function containsOverlappingAlt(node: RegexNode): boolean {
+  switch (node.kind) {
+    case 'empty':
+    case 'charSet':
+    case 'anchor':
+      return false;
+    case 'group':
+    case 'lookahead':
+    case 'repeat':
+      return containsOverlappingAlt(node.child);
+    case 'concat':
+      return node.items.some(containsOverlappingAlt);
+    case 'alt':
+      return branchesOverlap(node.branches) || node.branches.some(containsOverlappingAlt);
+  }
+}
+
+type SingleQuantifierRejection = 'OVERLAPPING_ALTERNATION' | 'NESTED_QUANTIFIER';
+
 interface WorkEstimate {
   /** Worst-case steps spent evaluating `node` once from a given starting position. */
   readonly work: number;
@@ -913,6 +958,21 @@ interface WorkEstimate {
   readonly backtrack: number;
   /** Bounded-only backtracking choice factor, saturated at `MAX_BOUNDED_CHOICES + 1`. */
   readonly boundedChoices: number;
+  /**
+   * True if a repeating quantifier (`max === null` or `max > 1`) amplifies backtracking choices
+   * inside its body beyond the safe budget (e.g. `(a{1,2})+` or `(a{1,2}){30}`).
+   */
+  readonly ambiguousRepeat: boolean;
+  /**
+   * Rejection reason when a single repeating quantifier's own choice/span budget overflows (e.g.
+   * `^(?:a|ab){11,12}a$`), preserving accurate single-quantifier rejection tokens.
+   */
+  readonly singleQuantifierOverflow: SingleQuantifierRejection | null;
+  /**
+   * Exact step count for deterministic unit subexpressions (literals, anchors, empties, and
+   * deterministic groups/concats/disjoint alternations of them), or `null` otherwise.
+   */
+  readonly unitSteps: number | null;
 }
 
 /**
@@ -930,12 +990,26 @@ function analyzeWork(
     case 'empty':
     case 'anchor':
     case 'charSet':
-      return {work: 1, backtrack: 1, boundedChoices: 1};
+      return {
+        work: 1,
+        backtrack: 1,
+        boundedChoices: 1,
+        ambiguousRepeat: false,
+        singleQuantifierOverflow: null,
+        unitSteps: 1,
+      };
     case 'group':
       return analyzeWork(node.child, follow, followHasLookahead);
     case 'lookahead': {
       const inner = analyzeWork(node.child, [], false);
-      return {work: inner.work, backtrack: 1, boundedChoices: inner.boundedChoices};
+      return {
+        work: inner.work,
+        backtrack: 1,
+        boundedChoices: inner.boundedChoices,
+        ambiguousRepeat: inner.ambiguousRepeat,
+        singleQuantifierOverflow: inner.singleQuantifierOverflow,
+        unitSteps: null,
+      };
     }
     case 'alt': {
       const estimates = node.branches.map(b => analyzeWork(b, follow, followHasLookahead));
@@ -943,6 +1017,9 @@ function analyzeWork(
       for (const b of node.branches) {
         if (nullable(b)) nullableCount++;
       }
+      const ambiguousRepeat = estimates.some(e => e.ambiguousRepeat);
+      const singleQuantifierOverflow =
+        estimates.find(e => e.singleQuantifierOverflow !== null)?.singleQuantifierOverflow ?? null;
       const ambiguous =
         branchesOverlap(node.branches) ||
         nullableCount > 1 ||
@@ -956,17 +1033,38 @@ function analyzeWork(
           backtrack = satAdd(backtrack, est.backtrack, MAX_BACKTRACK_WORK);
           boundedChoices = satAdd(boundedChoices, est.boundedChoices, MAX_BOUNDED_CHOICES);
         }
-        return {work, backtrack, boundedChoices};
+        return {
+          work,
+          backtrack,
+          boundedChoices,
+          ambiguousRepeat,
+          singleQuantifierOverflow,
+          unitSteps: null,
+        };
       }
       let work = 1;
       let backtrack = 1;
       let boundedChoices = 1;
+      let allUnit = true;
+      let totalUnitSteps = 0;
       for (const est of estimates) {
         if (est.work > work) work = est.work;
         if (est.backtrack > backtrack) backtrack = est.backtrack;
         if (est.boundedChoices > boundedChoices) boundedChoices = est.boundedChoices;
+        if (est.unitSteps === null) {
+          allUnit = false;
+        } else {
+          totalUnitSteps += est.unitSteps;
+        }
       }
-      return {work, backtrack, boundedChoices};
+      return {
+        work,
+        backtrack,
+        boundedChoices,
+        ambiguousRepeat,
+        singleQuantifierOverflow,
+        unitSteps: allUnit ? totalUnitSteps : null,
+      };
     }
     case 'concat': {
       const len = node.items.length;
@@ -994,7 +1092,11 @@ function analyzeWork(
       let totalWork = 0;
       let prefixBacktrack = 1;
       let boundedChoices = 1;
+      let ambiguousRepeat = false;
+      let singleQuantifierOverflow: SingleQuantifierRejection | null = null;
       let unitRunLen = 0;
+      let allUnit = true;
+      let totalUnitSteps = 0;
       const flushUnitRun = () => {
         if (unitRunLen === 0) return;
         const chunks = Math.floor(unitRunLen / UNIT_LITERAL_RUN_CHUNK);
@@ -1004,12 +1106,14 @@ function analyzeWork(
       };
       for (let i = 0; i < len; i++) {
         const item = node.items[i];
-        if (item.kind === 'charSet' || item.kind === 'anchor' || item.kind === 'empty') {
-          unitRunLen++;
+        const est = analyzeWork(item, itemFollows[i], itemLookaheads[i]);
+        if (est.unitSteps !== null) {
+          unitRunLen += est.unitSteps;
+          totalUnitSteps += est.unitSteps;
           continue;
         }
+        allUnit = false;
         flushUnitRun();
-        const est = analyzeWork(item, itemFollows[i], itemLookaheads[i]);
         totalWork = satAdd(
           totalWork,
           satMul(prefixBacktrack, est.work, MAX_BACKTRACK_WORK),
@@ -1017,16 +1121,32 @@ function analyzeWork(
         );
         prefixBacktrack = satMul(prefixBacktrack, est.backtrack, MAX_BACKTRACK_WORK);
         boundedChoices = satMul(boundedChoices, est.boundedChoices, MAX_BOUNDED_CHOICES);
+        if (est.ambiguousRepeat) ambiguousRepeat = true;
+        if (singleQuantifierOverflow === null && est.singleQuantifierOverflow !== null) {
+          singleQuantifierOverflow = est.singleQuantifierOverflow;
+        }
       }
       flushUnitRun();
       return {
         work: Math.max(1, totalWork),
         backtrack: prefixBacktrack,
         boundedChoices,
+        ambiguousRepeat,
+        singleQuantifierOverflow,
+        unitSteps: allUnit ? totalUnitSteps : null,
       };
     }
     case 'repeat': {
-      if (node.max === 0) return {work: 1, backtrack: 1, boundedChoices: 1};
+      if (node.max === 0) {
+        return {
+          work: 1,
+          backtrack: 1,
+          boundedChoices: 1,
+          ambiguousRepeat: false,
+          singleQuantifierOverflow: null,
+          unitSteps: 0,
+        };
+      }
       const repeatsMultiple = node.max === null || node.max > 1;
       const childFollow = repeatsMultiple
         ? normalizeRanges([...first(node.child), ...follow])
@@ -1041,12 +1161,18 @@ function analyzeWork(
             work: MAX_BACKTRACK_WORK + 1,
             backtrack: MAX_BACKTRACK_WORK + 1,
             boundedChoices: MAX_BOUNDED_CHOICES + 1,
+            ambiguousRepeat: true,
+            singleQuantifierOverflow: childEst.singleQuantifierOverflow,
+            unitSteps: null,
           };
         }
         return {
           work: satMul(n, childEst.work, MAX_BACKTRACK_WORK),
           backtrack: canBacktrackToSuffix ? n : 1,
           boundedChoices: 1,
+          ambiguousRepeat: childEst.ambiguousRepeat,
+          singleQuantifierOverflow: childEst.singleQuantifierOverflow,
+          unitSteps: null,
         };
       }
       const bodyBacktrack = satPow(childEst.backtrack, node.max, MAX_BACKTRACK_WORK);
@@ -1058,216 +1184,130 @@ function analyzeWork(
       const span = node.min < node.max ? Math.min(node.max - node.min + 1, n) : 1;
       const quantBacktrack = canBacktrackToSuffix ? span : 1;
       const backtrack = satMul(bodyBacktrack, quantBacktrack, MAX_BACKTRACK_WORK);
+      const boundedChoices = satMul(bodyBounded, quantBacktrack, MAX_BOUNDED_CHOICES);
+      const selfWork = Math.max(bodyWork, backtrack);
+      const selfAmbiguousRepeat =
+        repeatsMultiple &&
+        (bodyBounded > MAX_BOUNDED_CHOICES || bodyBacktrack > MAX_BACKTRACK_WORK);
+      let singleQuantifierOverflow = childEst.singleQuantifierOverflow;
+      if (
+        singleQuantifierOverflow === null &&
+        repeatsMultiple &&
+        childEst.boundedChoices <= MAX_BOUNDED_CHOICES &&
+        childEst.work <= MAX_BACKTRACK_WORK &&
+        (boundedChoices > MAX_BOUNDED_CHOICES || selfWork > MAX_BACKTRACK_WORK)
+      ) {
+        singleQuantifierOverflow = containsOverlappingAlt(node.child)
+          ? 'OVERLAPPING_ALTERNATION'
+          : 'NESTED_QUANTIFIER';
+      }
       return {
-        work: Math.max(bodyWork, backtrack),
+        work: selfWork,
         backtrack,
-        boundedChoices: satMul(bodyBounded, quantBacktrack, MAX_BOUNDED_CHOICES),
+        boundedChoices,
+        ambiguousRepeat: childEst.ambiguousRepeat || selfAmbiguousRepeat,
+        singleQuantifierOverflow,
+        unitSteps: node.min === 1 && node.max === 1 ? childEst.unitSteps : null,
       };
     }
   }
 }
 
+type EdgeDirection = 'leading' | 'trailing';
+
 /**
- * Returns true if any `repeat` node with `max === null` or `max > 1` amplifies backtracking
- * choices inside its body beyond `MAX_BOUNDED_CHOICES` (e.g. `(a{1,2})+` or `(a{1,2}){30}`).
+ * Returns the code points of any quantified subexpression matching `extractRepeat` that can sit at
+ * the leading or trailing edge of `node` (stopping at non-nullable barriers).
  */
-function hasAmbiguousRepeat(
+function edgeQuantifiedChars(
   node: RegexNode,
-  follow: readonly CodePointRange[],
-  followHasLookahead: boolean,
-): boolean {
+  direction: EdgeDirection,
+  extractRepeat: (
+    min: number,
+    max: number | null,
+    child: RegexNode,
+  ) => readonly CodePointRange[] | null,
+): readonly CodePointRange[] {
   switch (node.kind) {
     case 'empty':
     case 'charSet':
     case 'anchor':
-      return false;
-    case 'group':
-      return hasAmbiguousRepeat(node.child, follow, followHasLookahead);
     case 'lookahead':
-      return hasAmbiguousRepeat(node.child, [], false);
-    case 'alt':
-      return node.branches.some(b => hasAmbiguousRepeat(b, follow, followHasLookahead));
-    case 'concat': {
-      let suffixFirst: readonly CodePointRange[] = [];
-      let suffixNullable = true;
-      let suffixHasLookahead = false;
-      for (let i = node.items.length - 1; i >= 0; i--) {
-        const item = node.items[i];
-        const itemFollow = suffixNullable
-          ? normalizeRanges([...suffixFirst, ...follow])
-          : suffixFirst;
-        const itemLookFollow = suffixHasLookahead || (suffixNullable && followHasLookahead);
-        if (hasAmbiguousRepeat(item, itemFollow, itemLookFollow)) return true;
-        const itemLook = hasLeadingLookahead(item);
-        if (nullable(item)) {
-          suffixFirst = normalizeRanges([...first(item), ...suffixFirst]);
-          suffixHasLookahead = itemLook || suffixHasLookahead;
-        } else {
-          suffixFirst = first(item);
-          suffixNullable = false;
-          suffixHasLookahead = itemLook;
-        }
-      }
-      return false;
-    }
+      return [];
+    case 'group':
+      return edgeQuantifiedChars(node.child, direction, extractRepeat);
     case 'repeat': {
-      if (node.max === 0) return false;
-      const repeatsMultiple = node.max === null || node.max > 1;
-      const childFollow = repeatsMultiple
-        ? normalizeRanges([...first(node.child), ...follow])
-        : follow;
-      const childFollowHasLookahead =
-        (repeatsMultiple && hasLeadingLookahead(node.child)) || followHasLookahead;
-      if (repeatsMultiple) {
-        const childEst = analyzeWork(node.child, childFollow, childFollowHasLookahead);
-        if (node.max === null) {
-          if (childEst.backtrack > 1 || childEst.boundedChoices > 1) return true;
-        } else if (
-          satPow(childEst.boundedChoices, node.max, MAX_BOUNDED_CHOICES) > MAX_BOUNDED_CHOICES ||
-          satPow(childEst.backtrack, node.max, MAX_BACKTRACK_WORK) > MAX_BACKTRACK_WORK
-        ) {
-          return true;
+      if (node.max === 0) return [];
+      const extracted = extractRepeat(node.min, node.max, node.child);
+      if (extracted !== null) return extracted;
+      return edgeQuantifiedChars(node.child, direction, extractRepeat);
+    }
+    case 'alt':
+      return normalizeRanges(
+        node.branches.flatMap(branch => edgeQuantifiedChars(branch, direction, extractRepeat)),
+      );
+    case 'concat': {
+      const acc: CodePointRange[] = [];
+      if (direction === 'leading') {
+        for (const item of node.items) {
+          acc.push(...edgeQuantifiedChars(item, direction, extractRepeat));
+          if (!nullable(item)) break;
+        }
+      } else {
+        for (let i = node.items.length - 1; i >= 0; i--) {
+          acc.push(...edgeQuantifiedChars(node.items[i], direction, extractRepeat));
+          if (!nullable(node.items[i])) break;
         }
       }
-      return hasAmbiguousRepeat(node.child, childFollow, childFollowHasLookahead);
-    }
-  }
-}
-
-/**
- * Returns the code points of any unbounded quantifier that can match at the start of `node`
- * (preceded only by nullable items).
- */
-function leadingUnboundedChars(node: RegexNode): readonly CodePointRange[] {
-  switch (node.kind) {
-    case 'empty':
-    case 'charSet':
-    case 'anchor':
-    case 'lookahead':
-      return [];
-    case 'group':
-      return leadingUnboundedChars(node.child);
-    case 'repeat':
-      if (node.max === 0) return [];
-      return node.max === null ? chars(node.child) : leadingUnboundedChars(node.child);
-    case 'alt':
-      return normalizeRanges(node.branches.flatMap(leadingUnboundedChars));
-    case 'concat': {
-      const acc: CodePointRange[] = [];
-      for (const item of node.items) {
-        acc.push(...leadingUnboundedChars(item));
-        if (!nullable(item)) break;
-      }
       return normalizeRanges(acc);
     }
   }
 }
 
-/**
- * Returns the code points of any unbounded quantifier that can match at the end of `node`
- * (followed only by nullable items).
- */
-function trailingUnboundedChars(node: RegexNode): readonly CodePointRange[] {
-  switch (node.kind) {
-    case 'empty':
-    case 'charSet':
-    case 'anchor':
-    case 'lookahead':
-      return [];
-    case 'group':
-      return trailingUnboundedChars(node.child);
-    case 'repeat':
-      if (node.max === 0) return [];
-      return node.max === null ? chars(node.child) : trailingUnboundedChars(node.child);
-    case 'alt':
-      return normalizeRanges(node.branches.flatMap(trailingUnboundedChars));
-    case 'concat': {
-      const acc: CodePointRange[] = [];
-      for (let i = node.items.length - 1; i >= 0; i--) {
-        acc.push(...trailingUnboundedChars(node.items[i]));
-        if (!nullable(node.items[i])) break;
-      }
-      return normalizeRanges(acc);
-    }
-  }
-}
+const extractUnboundedChars = (
+  _min: number,
+  max: number | null,
+  child: RegexNode,
+): readonly CodePointRange[] | null => (max === null ? chars(child) : null);
 
-/**
- * Returns the code points of any variable bounded quantifier with span `> MAX_ADJACENT_BOUNDED_SPAN`
- * that can match at the start of `node` (stopping at non-nullable barriers).
- */
-function leadingLargeBoundedChars(node: RegexNode): readonly CodePointRange[] {
-  switch (node.kind) {
-    case 'empty':
-    case 'charSet':
-    case 'anchor':
-    case 'lookahead':
-      return [];
-    case 'group':
-      return leadingLargeBoundedChars(node.child);
-    case 'repeat':
-      if (node.max === 0 || node.max === null) return [];
-      if (node.max - node.min > MAX_ADJACENT_BOUNDED_SPAN) {
-        return chars(node.child);
-      }
-      return leadingLargeBoundedChars(node.child);
-    case 'alt':
-      return normalizeRanges(node.branches.flatMap(leadingLargeBoundedChars));
-    case 'concat': {
-      const acc: CodePointRange[] = [];
-      for (const item of node.items) {
-        acc.push(...leadingLargeBoundedChars(item));
-        if (!nullable(item)) break;
-      }
-      return normalizeRanges(acc);
-    }
-  }
-}
+const extractLeadingLargeBoundedChars = (
+  min: number,
+  max: number | null,
+  child: RegexNode,
+): readonly CodePointRange[] | null => {
+  if (max === null) return [];
+  return max - min > MAX_ADJACENT_BOUNDED_SPAN ? first(child) : null;
+};
 
-/**
- * Returns the code points of any variable bounded quantifier with span `> MAX_ADJACENT_BOUNDED_SPAN`
- * that can match at the end of `node` (stopping at non-nullable barriers).
- */
-function trailingLargeBoundedChars(node: RegexNode): readonly CodePointRange[] {
-  switch (node.kind) {
-    case 'empty':
-    case 'charSet':
-    case 'anchor':
-    case 'lookahead':
-      return [];
-    case 'group':
-      return trailingLargeBoundedChars(node.child);
-    case 'repeat':
-      if (node.max === 0 || node.max === null) return [];
-      if (node.max - node.min > MAX_ADJACENT_BOUNDED_SPAN) {
-        return chars(node.child);
-      }
-      return trailingLargeBoundedChars(node.child);
-    case 'alt':
-      return normalizeRanges(node.branches.flatMap(trailingLargeBoundedChars));
-    case 'concat': {
-      const acc: CodePointRange[] = [];
-      for (let i = node.items.length - 1; i >= 0; i--) {
-        acc.push(...trailingLargeBoundedChars(node.items[i]));
-        if (!nullable(node.items[i])) break;
-      }
-      return normalizeRanges(acc);
-    }
-  }
-}
+const extractTrailingLargeBoundedChars = (
+  min: number,
+  max: number | null,
+  child: RegexNode,
+): readonly CodePointRange[] | null => {
+  if (max === null) return [];
+  return max - min > MAX_ADJACENT_BOUNDED_SPAN ? last(child) : null;
+};
 
 function concatHasAdjacentOverlap(items: readonly RegexNode[]): boolean {
   for (let i = 0; i < items.length; i++) {
-    const xTrailUnbounded = trailingUnboundedChars(items[i]);
-    const xTrailLargeBounded = trailingLargeBoundedChars(items[i]);
+    const xTrailUnbounded = edgeQuantifiedChars(items[i], 'trailing', extractUnboundedChars);
+    const xTrailLargeBounded = edgeQuantifiedChars(
+      items[i],
+      'trailing',
+      extractTrailingLargeBoundedChars,
+    );
     if (xTrailUnbounded.length === 0 && xTrailLargeBounded.length === 0) continue;
     for (let j = i + 1; j < items.length; j++) {
-      const yLeadUnbounded = leadingUnboundedChars(items[j]);
+      const yLeadUnbounded = edgeQuantifiedChars(items[j], 'leading', extractUnboundedChars);
       if (xTrailUnbounded.length > 0) {
         if (yLeadUnbounded.length > 0 && rangesOverlap(xTrailUnbounded, yLeadUnbounded)) {
           return true;
         }
-        const yLeadLargeBounded = leadingLargeBoundedChars(items[j]);
+        const yLeadLargeBounded = edgeQuantifiedChars(
+          items[j],
+          'leading',
+          extractLeadingLargeBoundedChars,
+        );
         if (yLeadLargeBounded.length > 0 && rangesOverlap(xTrailUnbounded, yLeadLargeBounded)) {
           return true;
         }
@@ -1316,13 +1356,16 @@ export function checkRegexSafety(pattern: string, tree: RegexNode): RegexRejecti
   if (hasOverlappingAlternation(tree, 1)) {
     return 'OVERLAPPING_ALTERNATION';
   }
-  if (hasAmbiguousRepeat(tree, [], false)) {
+  const rootEst = analyzeWork(tree, [], false);
+  if (rootEst.ambiguousRepeat) {
     return 'NESTED_QUANTIFIER';
+  }
+  if (rootEst.singleQuantifierOverflow !== null) {
+    return rootEst.singleQuantifierOverflow;
   }
   if (hasAdjacentOverlap(tree)) {
     return 'ADJACENT_OVERLAP';
   }
-  const rootEst = analyzeWork(tree, [], false);
   const startFactor = hasStartAnchor(tree) ? 1 : MAX_REGEX_VALUE_CODE_POINTS;
   const totalWork = satMul(startFactor, rootEst.work, MAX_BACKTRACK_WORK);
   if (rootEst.boundedChoices > MAX_BOUNDED_CHOICES || totalWork > MAX_BACKTRACK_WORK) {

@@ -228,6 +228,7 @@ describe('regex_subset', () => {
       '^(?:a{1,2}|b)+$',
       '^(?:a{1,2}b?){30}$',
       '((?:a{1,2}b){1,4})+',
+      '^(?:a{1,2}){11,12}a$',
     ];
     for (const pattern of rejected) {
       it(`rejects ${pattern} with NESTED_QUANTIFIER`, () => {
@@ -281,6 +282,7 @@ describe('regex_subset', () => {
       '^(x(a|a))+$',
       '^(a(b|b)){30}$',
       '^(?:a(?:b|bc)){30}$',
+      '^(?:a|ab){11,12}a$',
     ];
     for (const pattern of rejected) {
       it(`rejects ${pattern} with OVERLAPPING_ALTERNATION`, () => {
@@ -300,6 +302,7 @@ describe('regex_subset', () => {
       '(\\d|[a-f])+',
       '^(?:foo|bar|baz){1,5}$',
       '^(?:ab|ac){1,2}$',
+      '^(?:a|ab){11,12}$',
       '^(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)$',
       '^(01|02|03|04|05|06|07|08|09|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31)$',
     ];
@@ -332,6 +335,9 @@ describe('regex_subset', () => {
       '^(?:x+|a{1,4096})a+b$',
       '^(?:a{1,4096}x*)a+b$',
       '^(?:x+|a{1,4096})(?:y+|a+)b$',
+      '^(?:ab)+(?:ab){0,100}c$',
+      '^(?:ab){0,100}(?:ab)+c$',
+      '^(?:[a-z]-?){0,65}[a-z]+$',
       // Chained overlapping unbounded quantifiers (O(n^3)+ polynomial blowup), including trailing
       // unbounded quantifiers that backtrack when `$` or a disjoint suffix fails.
       '^.*a.*a.*a.*b$',
@@ -375,6 +381,7 @@ describe('regex_subset', () => {
       `^.*a.*${'(?=a)'.repeat(45)}$`,
       `^.*a.*${'a'.repeat(240)}$`,
       `.*${'a'.repeat(240)}$`,
+      `^.*a.*${'(?:aaaaaaaaaaaaaaa)'.repeat(12)}$`,
       '^a{1,2000}a{1,2000}a{1,2000}b$',
       '^a{1,100}a{1,100}a{1,100}b$',
     ];
@@ -400,13 +407,16 @@ describe('regex_subset', () => {
       '^[0-9]+(?:\\.[0-9]{1,100})?$',
       '^[a-z]+(?:-[a-z0-9]{1,100})?$',
       '^(?:[a-z]{1,100}-)[a-z]+$',
+      '^(?:[a-z]{1,100}-){0,65}[a-z]+$',
       '^a+(?:b.{1,100})?$',
+      '^a+(?:ba){0,65}$',
       'a+(?:a(?:a{0,100}){0})b',
       '^.{1,4096}\\.pdf$',
       '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$',
       '.*abcd',
       'foo.*bar',
       '^.*foo.*bar$',
+      '^.*foo.*(?:a)(?:b)(?:c)(?:d)$',
       '^.*@.*\\.com$',
       '^https?:\\/\\/.*\\/.*\\.pdf$',
       '^https?:\\/\\/[a-zA-Z0-9.-]+\\.[a-zA-Z0-9.-]+\\.com$',
