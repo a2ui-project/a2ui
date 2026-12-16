@@ -1309,6 +1309,26 @@ public final class MessageProcessor: ObservableObject {
       effectiveConfig.targetVersion = surface.protocolVersion.rawValue
     }
 
+    if surface.protocolVersion.isAtLeastV10 {
+      for (index, componentDict) in components.enumerated() {
+        if let id = componentDict["id"]?.stringValue,
+          !UnicodeIdentifierValidator.isValidIdentifier(id)
+        {
+          let msg = "Component id '\(id)' must be a valid Unicode identifier (UAX #31)"
+          throw A2UIValidationError(
+            msg,
+            details: [
+              A2UIErrorDetail(
+                path: "/components/\(index)/id",
+                code: "invalid_identifier",
+                message: msg
+              )
+            ]
+          )
+        }
+      }
+    }
+
     for (index, componentDict) in components.enumerated() {
       try validateBatchComponent(
         componentDict,
