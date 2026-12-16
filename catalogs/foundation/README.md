@@ -12,7 +12,7 @@ version used internally at Google.
 
 ## Contents
 
-[`v1/catalog.json`](v1/catalog.json) (`1.0.0-alpha.9`) declares **26
+[`v1/catalog.json`](v1/catalog.json) (`1.0.0-alpha.12`) declares **26
 components**, **31 functions**, and shared semantic token and layout
 definitions:
 
