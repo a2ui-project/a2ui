@@ -605,6 +605,33 @@ def test_generate_renderer_to_agent():
         in code
     )
 
+    mock_v10_r2a = {
+        "properties": {
+            "callAgentFunction": {
+                "type": "object",
+                "properties": {
+                    "callFunction": {
+                        "allOf": [
+                            {"$ref": "common_types.json#/$defs/FunctionCall"},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "@call": {"type": "string", "pattern": "^[^@]"}
+                                },
+                                "required": ["@call"],
+                            },
+                        ]
+                    }
+                },
+                "required": ["callFunction"],
+            }
+        }
+    }
+    v10_code = codegen_pydantic.generate_renderer_to_agent("v1.0", mock_v10_r2a)
+    assert "from .._json_schema import SpecAllOf" in v10_code
+    assert "SpecAllOf(" in v10_code
+    assert "'pattern': '^[^@]'" in v10_code or '"pattern": "^[^@]"' in v10_code
+
 
 def test_const_keyword_mapping():
     codegen = codegen_pydantic.PydanticCodegen("v0.9")

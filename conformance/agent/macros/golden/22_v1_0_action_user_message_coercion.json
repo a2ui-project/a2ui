@@ -14,8 +14,7 @@
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "Ask Assistant",
-          "variant": "body"
+          "text": "Ask Assistant"
         },
         {
           "component": "Button",

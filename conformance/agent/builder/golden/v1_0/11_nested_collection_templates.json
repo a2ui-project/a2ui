@@ -9,8 +9,7 @@
           "id": "org_chart__employee_name",
           "text": {
             "@path": "name"
-          },
-          "variant": "body"
+          }
         },
         {
           "component": "Column",
@@ -18,9 +17,7 @@
           "children": {
             "path": "employees",
             "componentId": "org_chart__employee_name"
-          },
-          "justify": "start",
-          "align": "stretch"
+          }
         },
         {
           "component": "Column",
@@ -28,9 +25,7 @@
           "children": {
             "path": "/departments",
             "componentId": "org_chart__department_block"
-          },
-          "justify": "start",
-          "align": "stretch"
+          }
         }
       ]
     }
