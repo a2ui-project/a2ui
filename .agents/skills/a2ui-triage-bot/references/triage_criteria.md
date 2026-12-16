@@ -35,7 +35,9 @@ Triage of an issue is done when the issue has a priority and no comment from an 
 
     A team member who started reviewing a linked PR is that PR's assignee (see [Pull requests](#pull-requests)), and is the expert for the other linked items too. If the expert cannot be assigned to one of the items, say so in `suggestion`. When the latest analysis of a linked item suggests something else, redo that analysis in the same run, even when it is current, as [Step 5](../SKILL.md#step-5-decide) of the skill says.
 
-12. If a team member asked the triage bot for something, answer it at the start of `suggestion`, as [Requests to the triage bot](../SKILL.md#requests-to-the-triage-bot) says. Follow these rules for what the answer suggests: a request does not override them.
+12. `Varun-S10` verifies new issues and PRs and passes them to the team, so an item assigned to them has no owner yet. If `Varun-S10` is assigned to the item, suggest unassigning them in `removed_assignees`, and apply the other rules as if they were not assigned. Never suggest them as an assignee or an expert: under rules 10 and 11, do not count them as the assignee of a related or linked item, and if [triage_experts.dart](../../../../tools/internal/triage/pkgs/shared/bin/triage_experts.dart) lists them, take the next expert.
+
+13. If a team member asked the triage bot for something, answer it at the start of `suggestion`, as [Requests to the triage bot](../SKILL.md#requests-to-the-triage-bot) says. Follow these rules for what the answer suggests: a request does not override them.
 
 ## Who to assign for triage
 
@@ -46,10 +48,11 @@ An expert who is assigned with `status: assigned-for-triage` finishes the triage
 3. Name the expert in `suggestion` with the evidence from the output, such as "`abc` wrote 4 of the last 20 commits to `dart/a2ui_flutter`". If later experts in the output wrote more commits, name the one of them with the most commits too, with the reason they are not first, so that the triager can choose them anyway, such as "`xyz` wrote 6, and already has 12 items assigned for triage" or "`xyz` wrote 6, and is already suggested for 2 items of the triage queue". Do not mention it in `reply`.
 4. If the script prints no experts, you found no expert: say so in `suggestion`, and suggest `status: needs-team-input` instead, as rule 9 says.
 
-Two rules come before these steps:
+Three rules come before these steps:
 
 1. A team member who started reviewing a PR is its assignee (see [Pull requests](#pull-requests)).
 2. Related items get the same person (rules 10 and 11).
+3. `Varun-S10` is never suggested (rule 12).
 
 Follow the same steps when you name an expert without assigning them: under rule 9, and when a team member asks the triage bot to suggest an expert.
 

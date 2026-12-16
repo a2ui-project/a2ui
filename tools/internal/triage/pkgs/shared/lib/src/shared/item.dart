@@ -148,13 +148,21 @@ bool isApprovedByTeam(List<Contribution> contributions) {
 
 /// An entry in an item's history.
 final class IssueEvent {
-  const IssueEvent({required this.event, this.label, required this.createdAt});
+  const IssueEvent({
+    required this.event,
+    this.label,
+    this.assignee,
+    required this.createdAt,
+  });
 
-  /// What happened, such as `labeled`.
+  /// What happened, such as `labeled` or `assigned`.
   final String event;
 
   /// The name of the label that a `labeled` event added.
   final String? label;
+
+  /// The login of the person that an `assigned` event assigned.
+  final String? assignee;
 
   final DateTime createdAt;
 }

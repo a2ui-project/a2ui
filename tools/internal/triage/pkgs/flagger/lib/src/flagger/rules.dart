@@ -116,8 +116,9 @@ bool externalHasResponded(
 /// Why [item] needs [needsTriageLabel], or null if it does not. The flagger
 /// logs the reason, and the triage bot copies it into its analyses.
 ///
-/// [assignedForTriageSince] is when [assignedForTriageLabel] was last added,
-/// or null when that cannot be read. [pings] are the staleness pings on the
+/// [assignedForTriageSince] is when the triage assignment started (see
+/// `ItemHistory.assignedForTriageSince`), or null when that cannot be
+/// read. [pings] are the staleness pings on the
 /// item.
 String? flagReason(
   Item item,

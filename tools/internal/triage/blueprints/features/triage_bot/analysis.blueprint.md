@@ -166,6 +166,8 @@ When candidates with more commits are not first, the `suggestion` names the one 
 
 Two rules come before the balance: a team member who started reviewing a PR is suggested for that PR, and related items get the same person. Linked items, an issue and the PRs that target it, go further: when one of them that has `status: needs-triage` gets `status: assigned-for-triage`, every linked item with `status: needs-triage` gets it too, with the same expert. The triage bot then posts a new analysis on each linked item whose latest analysis suggests something else, even when that analysis is current.
 
+`Varun-S10` verifies new issues and PRs and passes them to the team, so an item assigned to them has no owner yet. The analysis of such an item suggests unassigning them, and never suggests them as an assignee or an expert.
+
 ## The `TriageAnalysis` component
 
 The component is defined in [triage_analysis.dart](../../../pkgs/shared/lib/src/triage_bot/triage_analysis.dart). Its properties:

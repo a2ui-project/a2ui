@@ -156,6 +156,10 @@ IssueEvent _issueEventFromJson(Map<String, Object?> json) => IssueEvent(
     {'name': final String name} => name,
     _ => null,
   },
+  assignee: switch (json['assignee']) {
+    {'login': final String login} => login,
+    _ => null,
+  },
   createdAt: DateTime.parse(json['created_at']! as String),
 );
 

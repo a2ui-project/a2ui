@@ -630,6 +630,48 @@ void main() {
       expect(github.addedFlags, isEmpty);
     });
 
+    test('measures from the assignment of a current assignee, when it is '
+        'later than the labeling', () async {
+      // A new assignee gets the whole time, and the old ping was not for
+      // them.
+      final FakeGitHub github = handedOut(
+        39,
+        labeledDaysAgo: overdue + 10,
+        pingedDaysAgo: assignment.graceDays + 2,
+      );
+      github.itemEvents[39]!.add(assigning('assignee1', 1));
+      await run(github);
+
+      expect(github.addedFlags, isEmpty);
+    });
+
+    test('measures from the labeling, when it is later than the '
+        'assignment', () async {
+      final FakeGitHub github = handedOut(40, labeledDaysAgo: overdue);
+      github.itemEvents[40]!.add(assigning('assignee1', overdue + 10));
+      await run(github);
+
+      expect(github.addedFlags, [40]);
+    });
+
+    test('ignores the assignment of someone who is no longer '
+        'assigned', () async {
+      final FakeGitHub github = handedOut(41, labeledDaysAgo: overdue);
+      github.itemEvents[41]!.add(assigning('former', 1));
+      await run(github);
+
+      expect(github.addedFlags, [41]);
+    });
+
+    test('does not flag when the history records an assignment, but not '
+        'the label being added', () async {
+      final FakeGitHub github = handedOut(42, pingedDaysAgo: overdue);
+      github.itemEvents[42]!.add(assigning('assignee1', overdue));
+      await run(github);
+
+      expect(github.addedFlags, isEmpty);
+    });
+
     test('does not flag when the history does not record the label being '
         'added', () async {
       final FakeGitHub github = handedOut(33, pingedDaysAgo: overdue);

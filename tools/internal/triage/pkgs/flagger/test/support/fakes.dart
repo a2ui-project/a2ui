@@ -146,6 +146,10 @@ Contribution pingComment(StaleCase staleCase, num days) => contribution(
 IssueEvent labeling(String label, num days) =>
     IssueEvent(event: 'labeled', label: label, createdAt: daysAgo(days));
 
+/// The event of [login] being assigned, [days] days ago.
+IssueEvent assigning(String login, num days) =>
+    IssueEvent(event: 'assigned', assignee: login, createdAt: daysAgo(days));
+
 /// A [FlaggerGitHub] that serves the items it is given, and records the
 /// calls.
 class FakeGitHub implements FlaggerGitHub {
