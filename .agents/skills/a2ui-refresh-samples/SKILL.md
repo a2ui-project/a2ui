@@ -70,9 +70,16 @@ gh issue create --label P2 --label agent-detected-friction --title <title> --bod
 ```
 
 When an open issue already describes the problem, don't file a duplicate: add
-the labels to it with
-`gh issue edit <number> --add-label P2 --add-label agent-detected-friction`,
-and link it from the PR like the new ones.
+`agent-detected-friction` to it, and add `P2` only when it has no priority
+label yet (`P0` to `P3`), so that it never ends up with two:
+
+```bash
+gh issue view <number> --json labels -q '.labels[].name'
+gh issue edit <number> --add-label agent-detected-friction --add-label P2
+```
+
+Leave out `--add-label P2` when the first command lists a priority. Link the
+issue from the PR like the new ones.
 
 ## Videos
 
