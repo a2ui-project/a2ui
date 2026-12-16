@@ -1923,6 +1923,9 @@ struct MessageProcessorTests {
       sourceComponentID: "root"
     )
 
+    for _ in 0..<40 where capturedCallID == nil {
+      try await Task.sleep(nanoseconds: 5_000_000)
+    }
     let callID = try #require(capturedCallID)
 
     // Replace `root` with a default-catalog (`cat-a`) component while `mintToken` is pending.
@@ -1953,7 +1956,9 @@ struct MessageProcessorTests {
         }
         """))
 
-    try await Task.sleep(nanoseconds: 20_000_000)
+    for _ in 0..<40 where capturedActions.isEmpty {
+      try await Task.sleep(nanoseconds: 5_000_000)
+    }
     #expect(capturedActions.count == 1)
     #expect(capturedActions.first?.catalogID == "cat-b")
   }
