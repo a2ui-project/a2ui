@@ -128,7 +128,7 @@ class GenerateCatalogSkillsTest(unittest.TestCase):
             "tools/catalog_skills/generate_catalog_skills.py", gen.REGENERATE_COMMAND
         )
 
-    def test_validation_snippet_handles_allof_catalogs_and_v0_9(self) -> None:
+    def test_validation_snippet_handles_allof_catalogs(self) -> None:
         # Basic v1 catalog puts Button/TextField properties inside allOf branches.
         basic_path = REPO_ROOT / "catalogs/basic/v1/catalog.json"
         basic_skill = gen.generate_catalog_skill(
@@ -162,20 +162,191 @@ class GenerateCatalogSkillsTest(unittest.TestCase):
             )
             exec(compile(patched, "<option-a-snippet>", "exec"), {})
 
-        # Verify v0.9 catalog selects unprefixed envelope/checks keys.
-        basic_v09_path = REPO_ROOT / "catalogs/basic/v0_9/catalog.json"
-        v09_skill = gen.generate_catalog_skill(
-            gen.CatalogSkillSpec(
-                name="a2ui-basic-v09",
-                catalog_path=basic_v09_path,
-                protocol_version="0.9",
+    def test_rejects_pre_v1_target_catalogs(self) -> None:
+        basic_v09 = REPO_ROOT / "catalogs/basic/v0_9/catalog.json"
+        with self.assertRaises(ValueError):
+            gen.generate_catalog_skill(
+                gen.CatalogSkillSpec(
+                    name="a2ui-basic-v09",
+                    catalog_path=basic_v09,
+                    protocol_version="0.9",
+                )
             )
-        )
-        self.assertIn(
-            "envelope = {'accessibility', 'component', 'id'}", v09_skill.content
-        )
-        self.assertIn("keys.add('checks')", v09_skill.content)
-        self.assertNotIn("keys.add('@checks')", v09_skill.content)
+
+    def test_extract_and_validate_follow_local_defs_in_allof(self) -> None:
+        catalog_doc = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://example.com/catalogs/mixin/v1/catalog.json",
+            "protocolVersion": "1.0",
+            "catalogId": "https://example.com/catalogs/mixin/v1/catalog.json",
+            "$defs": {
+                "LayoutCommon": {
+                    "type": "object",
+                    "properties": {"weight": {"type": "number"}},
+                },
+                "anyComponent": {"oneOf": [{"$ref": "#/components/Text"}]},
+                "anyFunction": {"oneOf": []},
+            },
+            "components": {
+                "Text": {
+                    "type": "object",
+                    "allOf": [
+                        {"$ref": "#/$defs/LayoutCommon"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "component": {"const": "Text"},
+                                "text": {
+                                    "$ref": "common_types.json#/$defs/DynamicString"
+                                },
+                            },
+                            "required": ["component", "text"],
+                        },
+                    ],
+                }
+            },
+        }
+        payload = [{
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "main",
+                "catalogId": catalog_doc["catalogId"],
+                "components": [
+                    {"id": "root", "component": "Text", "text": "Hi", "weight": 2}
+                ],
+            },
+        }]
+        with tempfile.TemporaryDirectory() as tmp:
+            cat_path = Path(tmp) / "catalog.json"
+            cat_path.write_text(json.dumps(catalog_doc), encoding="utf-8")
+            catalog = FileSystemCatalogProvider(str(cat_path)).load()
+            self.assertEqual(gen.validate_strict_properties(catalog, payload), [])
+            skill = gen.generate_catalog_skill(
+                gen.CatalogSkillSpec(name="a2ui-mixin", catalog_path=cat_path)
+            )
+            self.assertIn("`weight`", skill.content)
+
+    def test_option_a_snippet_follows_local_defs_in_allof(self) -> None:
+        catalog_doc = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://example.com/catalogs/mixin/v1/catalog.json",
+            "protocolVersion": "1.0",
+            "catalogId": "https://example.com/catalogs/mixin/v1/catalog.json",
+            "$defs": {
+                "LayoutCommon": {
+                    "type": "object",
+                    "properties": {"weight": {"type": "number"}},
+                },
+                "anyComponent": {"oneOf": [{"$ref": "#/components/Text"}]},
+                "anyFunction": {"oneOf": []},
+            },
+            "components": {
+                "Text": {
+                    "type": "object",
+                    "allOf": [
+                        {"$ref": "#/$defs/LayoutCommon"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "component": {"const": "Text"},
+                                "text": {
+                                    "$ref": "common_types.json#/$defs/DynamicString"
+                                },
+                            },
+                            "required": ["component", "text"],
+                        },
+                    ],
+                }
+            },
+        }
+        payload = [{
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "main",
+                "catalogId": catalog_doc["catalogId"],
+                "components": [
+                    {"id": "root", "component": "Text", "text": "Hi", "weight": 2}
+                ],
+            },
+        }]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            cat_path = tmp_dir / "catalog.json"
+            cat_path.write_text(json.dumps(catalog_doc), encoding="utf-8")
+            (tmp_dir / "payload.json").write_text(json.dumps(payload), encoding="utf-8")
+            skill = gen.generate_catalog_skill(
+                gen.CatalogSkillSpec(name="a2ui-mixin", catalog_path=cat_path)
+            )
+            snippet = _extract_python_validation_snippet(skill.content)
+            patched = snippet.replace(
+                "Path('catalog.json')", f"Path({str(cat_path)!r})"
+            ).replace(
+                "Path('payload.json')", f"Path({str(tmp_dir / 'payload.json')!r})"
+            )
+            exec(compile(patched, "<option-a-mixin-snippet>", "exec"), {})
+
+    def test_sample_value_handles_circular_defs(self) -> None:
+        defs = {
+            "Node": {
+                "type": "object",
+                "properties": {"next": {"$ref": "#/$defs/Node"}},
+                "required": ["next"],
+            }
+        }
+        value = gen._sample_value_for_schema({"$ref": "#/$defs/Node"}, defs)
+        self.assertIsInstance(value, dict)
+
+    def test_synthesize_examples_button_child_without_text(self) -> None:
+        catalog_doc = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://example.com/catalogs/btn/v1/catalog.json",
+            "protocolVersion": "1.0",
+            "catalogId": "https://example.com/catalogs/btn/v1/catalog.json",
+            "$defs": {
+                "anyComponent": {
+                    "oneOf": [
+                        {"$ref": "#/components/Column"},
+                        {"$ref": "#/components/Button"},
+                        {"$ref": "#/components/Label"},
+                    ]
+                },
+                "anyFunction": {"oneOf": []},
+            },
+            "components": {
+                "Column": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Column"},
+                        "children": {"$ref": "common_types.json#/$defs/ChildList"},
+                    },
+                    "required": ["component", "children"],
+                },
+                "Button": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Button"},
+                        "child": {"$ref": "common_types.json#/$defs/ComponentId"},
+                        "action": {"$ref": "common_types.json#/$defs/Action"},
+                    },
+                    "required": ["component", "child", "action"],
+                },
+                "Label": {
+                    "type": "object",
+                    "properties": {
+                        "component": {"const": "Label"},
+                        "title": {"$ref": "common_types.json#/$defs/DynamicString"},
+                    },
+                    "required": ["component", "title"],
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "catalog.json"
+            p.write_text(json.dumps(catalog_doc), encoding="utf-8")
+            skill = gen.generate_catalog_skill(
+                gen.CatalogSkillSpec(name="a2ui-btn", catalog_path=p)
+            )
+            self.assertIn('"component": "Label"', skill.content)
 
     def test_validation_result_note_omitted_when_unused(self) -> None:
         spec = gen.CatalogSkillSpec(

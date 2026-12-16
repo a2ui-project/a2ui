@@ -288,14 +288,20 @@ envelope = {'@accessibility', '@catalogId', '@metadata', 'component', 'id'}
 
 def declared_keys(schema):
     keys = set(envelope)
+    seen = set()
     stack = [schema]
     while stack:
         node = stack.pop()
         if not isinstance(node, dict):
             continue
         keys.update(node.get('properties', ()))
-        if str(node.get('$ref', '')).endswith('/Checkable'):
-            keys.add('@checks')
+        ref = node.get('$ref', '')
+        if isinstance(ref, str):
+            if ref.endswith('/Checkable'):
+                keys.add('@checks')
+            elif ref.startswith('#/$defs/') and ref not in seen:
+                seen.add(ref)
+                stack.append(catalog_doc.get('$defs', {}).get(ref[8:]))
         stack.extend(node.get('allOf') or ())
     return keys
 
@@ -314,7 +320,7 @@ If an A2UI SDK is not available in your language, extract the three JSON objects
 
 1. **Message envelope check:** Register `common_types.json` by its `$id`, then validate each message object in the payload array against `agent_to_renderer.json`.
 2. **Catalog component and function checks:** Because `agent_to_renderer.json` is catalog-agnostic, also validate:
-   - Every component object in `createSurface.components` and `updateComponents.components` against `catalog.json#/$defs/anyComponent` (with `common_types.json` registered; note that `catalog.json` uses relative `common_types.json#/$defs/...` references, so either register `common_types.json` at the URI resolved relative to `catalog.json`'s `$id` or alias `catalog.json`'s `$id` into the same base URL as `common_types.json`). Allow only `id`, `@catalogId`, `@accessibility`, `@metadata` (plus `@checks` on `Checkable` components) in addition to that component's declared `properties` (including those inside `allOf` branches), and reject undeclared keys.
+   - Every component object in `createSurface.components` and `updateComponents.components` against `catalog.json#/$defs/anyComponent` (with `common_types.json` registered; note that `catalog.json` uses relative `common_types.json#/$defs/...` references, so either register `common_types.json` at the URI resolved relative to `catalog.json`'s `$id` or alias `catalog.json`'s `$id` into the same base URL as `common_types.json`). Allow only `id`, `@catalogId`, `@accessibility`, `@metadata` (plus `@checks` on `Checkable` components) in addition to that component's declared `properties` (including those inside `allOf` branches and local `#/$defs/...` mixins), and reject undeclared keys.
    - Every function call object (`{"@call": ...}`) whose `@call` is not `"@index"` against `catalog.json#/$defs/anyFunction`.
 3. **Structural checks beyond JSON Schema:** Verify that:
    - Every created surface defines a component with `"id": "root"` and lists parents before children (with `"root"` first).

@@ -77,11 +77,6 @@ _V1_ENVELOPE_KEYS = frozenset({
     "@accessibility",
     "@metadata",
 })
-_V0_9_ENVELOPE_KEYS = frozenset({
-    "id",
-    "component",
-    "accessibility",
-})
 _INLINE_ENUM_LIMIT = 8
 _EXCLUDED_DEFS = frozenset({"anyComponent", "anyFunction"})
 
@@ -98,14 +93,11 @@ class CatalogSkillSpec:
     output_path: Path | None = None
 
 
-def _is_v1_or_later(protocol_version: str) -> bool:
+def _is_v1_or_later(protocol_version: str | None) -> bool:
+    if not protocol_version:
+        return False
     parts = [int(p) for p in protocol_version.lstrip("v").split(".") if p.isdigit()]
     return bool(parts) and parts[0] >= 1
-
-
-def _wire_version(protocol_version: str) -> str:
-    bare = protocol_version.lstrip("v")
-    return bare if _is_v1_or_later(protocol_version) else f"v{bare}"
 
 
 def _display_version(protocol_version: str) -> str:
@@ -122,19 +114,29 @@ def _strip_ref_name(ref: str) -> str:
 
 def _extract_component_info(
     schema: Mapping[str, Any],
+    defs: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str], bool]:
     """Extracts merged properties, required keys, and Checkable flag from a component schema."""
     props: dict[str, Any] = {}
     required: list[str] = []
     is_checkable = False
+    seen_defs: set[str] = set()
 
     def _visit(node: Any) -> None:
         nonlocal is_checkable
         if not isinstance(node, Mapping):
             return
         ref = node.get("$ref")
-        if isinstance(ref, str) and ref.endswith("/Checkable"):
-            is_checkable = True
+        if isinstance(ref, str):
+            if ref.endswith("/Checkable"):
+                is_checkable = True
+            elif defs is not None and (
+                ref.startswith("#/$defs/") or ref.startswith("#/definitions/")
+            ):
+                name = _strip_ref_name(ref)
+                if name not in seen_defs and name in defs:
+                    seen_defs.add(name)
+                    _visit(defs[name])
         node_props = node.get("properties")
         if isinstance(node_props, Mapping):
             for key, val in node_props.items():
@@ -151,7 +153,7 @@ def _extract_component_info(
                 _visit(sub)
 
     _visit(schema)
-    if "@checks" in props or "checks" in props:
+    if "@checks" in props:
         is_checkable = True
     return props, required, is_checkable
 
@@ -234,10 +236,12 @@ def _render_components_table(catalog_doc: Mapping[str, Any]) -> str:
         "| Component | Required | Optional properties and types |",
         "| --- | --- | --- |",
     ]
+    raw_defs = catalog_doc.get("$defs")
+    defs: Mapping[str, Any] | None = raw_defs if isinstance(raw_defs, Mapping) else None
     for comp_name, comp_schema in components.items():
         if not isinstance(comp_schema, Mapping):
             continue
-        props, req_list, is_checkable = _extract_component_info(comp_schema)
+        props, req_list, is_checkable = _extract_component_info(comp_schema, defs=defs)
         req_props = [k for k in req_list if k != "component"]
         opt_props = [
             k
@@ -277,22 +281,18 @@ def _render_components_table(catalog_doc: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _render_functions_table(
-    catalog_doc: Mapping[str, Any], *, is_v1: bool = True
-) -> str:
+def _render_functions_table(catalog_doc: Mapping[str, Any]) -> str:
     functions = catalog_doc.get("functions")
     if not isinstance(functions, Mapping) or not functions:
         return ""
 
-    call_key = "@call" if is_v1 else "call"
-    checks_key = "@checks" if is_v1 else "checks"
     has_validation_result = False
 
     lines = [
         "### Functions",
         "",
         (
-            f'Invoke functions as `{{"{call_key}": "<name>", "args": {{...}}}}`.'
+            'Invoke functions as `{"@call": "<name>", "args": {...}}`.'
             " Functions marked `User action only` have `requiresUserActivation: true`"
             " and must only appear inside an `Action` `functionCall`."
         ),
@@ -358,7 +358,7 @@ def _render_functions_table(
                 " `validationResult` evaluate to `{valid: boolean, message?: string,"
                 ' code?: string, severity?: "error" | "warning" | "info"}` (defined'
                 " in `catalog_definition.json`). Renderers automatically coerce"
-                f" `validationResult` inside `{checks_key}.condition` (where"
+                " `validationResult` inside `@checks.condition` (where"
                 " `CheckRule.message` overrides `result.message` on a function call)"
                 " and to `result.valid` when passed into `DynamicBoolean` properties"
                 " or boolean combinators (`and`, `or`, `not`)."
@@ -428,17 +428,17 @@ def validate_strict_properties(
     components_schema = catalog_doc.get("components")
     if not isinstance(components_schema, Mapping):
         return []
-    is_v1 = _is_v1_or_later(catalog.protocol_version)
-    base_envelope = _V1_ENVELOPE_KEYS if is_v1 else _V0_9_ENVELOPE_KEYS
+    raw_defs = catalog_doc.get("$defs")
+    defs: Mapping[str, Any] | None = raw_defs if isinstance(raw_defs, Mapping) else None
 
     allowed_by_comp: dict[str, set[str]] = {}
     for comp_name, comp_schema in components_schema.items():
         if not isinstance(comp_schema, Mapping):
             continue
-        props, _, is_checkable = _extract_component_info(comp_schema)
-        allowed = set(base_envelope) | set(props.keys())
+        props, _, is_checkable = _extract_component_info(comp_schema, defs=defs)
+        allowed = set(_V1_ENVELOPE_KEYS) | set(props.keys())
         if is_checkable:
-            allowed.add("@checks" if is_v1 else "checks")
+            allowed.add("@checks")
         allowed_by_comp[str(comp_name)] = allowed
 
     errors: list[str] = []
@@ -480,6 +480,7 @@ def _sample_value_for_schema(
     defs: Mapping[str, Any],
     *,
     prop_name: str = "",
+    visited: frozenset[str] = frozenset(),
 ) -> Any:
     """Produces a minimal valid literal value for a required catalog property."""
     if not isinstance(prop_schema, Mapping):
@@ -510,7 +511,14 @@ def _sample_value_for_schema(
         if name == "Action":
             return {"event": {"name": "submit"}}
         if name in defs:
-            return _sample_value_for_schema(defs[name], defs, prop_name=prop_name)
+            if name in visited:
+                return {}
+            return _sample_value_for_schema(
+                defs[name],
+                defs,
+                prop_name=prop_name,
+                visited=visited | {name},
+            )
     for comb in ("oneOf", "anyOf"):
         branches = prop_schema.get(comb)
         if isinstance(branches, list) and branches:
@@ -518,8 +526,12 @@ def _sample_value_for_schema(
                 if isinstance(branch, Mapping) and _strip_ref_name(
                     str(branch.get("$ref", ""))
                 ) not in ("DataBinding", "FunctionCall"):
-                    return _sample_value_for_schema(branch, defs, prop_name=prop_name)
-            return _sample_value_for_schema(branches[0], defs, prop_name=prop_name)
+                    return _sample_value_for_schema(
+                        branch, defs, prop_name=prop_name, visited=visited
+                    )
+            return _sample_value_for_schema(
+                branches[0], defs, prop_name=prop_name, visited=visited
+            )
     ptype = prop_schema.get("type")
     if ptype == "string":
         if "url" in prop_name.lower():
@@ -532,7 +544,11 @@ def _sample_value_for_schema(
     if ptype == "array":
         items = prop_schema.get("items")
         if isinstance(items, Mapping):
-            return [_sample_value_for_schema(items, defs, prop_name=prop_name)]
+            return [
+                _sample_value_for_schema(
+                    items, defs, prop_name=prop_name, visited=visited
+                )
+            ]
         return []
     if ptype == "object":
         obj: dict[str, Any] = {}
@@ -541,29 +557,29 @@ def _sample_value_for_schema(
         if isinstance(item_props, Mapping):
             for req_key in item_reqs:
                 obj[str(req_key)] = _sample_value_for_schema(
-                    item_props.get(req_key), defs, prop_name=str(req_key)
+                    item_props.get(req_key),
+                    defs,
+                    prop_name=str(req_key),
+                    visited=visited,
                 )
         return obj
     return "Example"
 
 
 def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, Any]]]]:
-    """Synthesizes minimal SDK-validated JSON examples directly from any catalog schema."""
+    """Synthesizes minimal SDK-validated JSON examples directly from any v1.0+ catalog schema."""
     catalog_doc = catalog.to_json()
     components = catalog_doc.get("components")
     functions = catalog_doc.get("functions") or {}
-    defs = catalog_doc.get("$defs") or {}
+    raw_defs = catalog_doc.get("$defs")
+    defs: Mapping[str, Any] = raw_defs if isinstance(raw_defs, Mapping) else {}
     if not isinstance(components, Mapping) or not components:
         return []
 
-    is_v1 = _is_v1_or_later(catalog.protocol_version)
-    version_value = _wire_version(catalog.protocol_version)
-    path_key = "@path" if is_v1 else "path"
-    call_key = "@call" if is_v1 else "call"
-    checks_key = "@checks" if is_v1 else "checks"
+    version_value = catalog.protocol_version.lstrip("v")
 
     comp_meta: dict[str, tuple[dict[str, Any], list[str], bool]] = {
-        str(name): _extract_component_info(schema)
+        str(name): _extract_component_info(schema, defs=defs)
         for name, schema in components.items()
         if isinstance(schema, Mapping)
     }
@@ -599,32 +615,14 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
                 node[req] = _sample_value_for_schema(
                     props.get(req), defs, prop_name=req
                 )
-        if is_v1:
-            msg: list[dict[str, Any]] = [{
-                "version": version_value,
-                "createSurface": {
-                    "surfaceId": "main",
-                    "catalogId": catalog.catalog_id,
-                    "components": [node],
-                },
-            }]
-        else:
-            msg = [
-                {
-                    "version": version_value,
-                    "createSurface": {
-                        "surfaceId": "main",
-                        "catalogId": catalog.catalog_id,
-                    },
-                },
-                {
-                    "version": version_value,
-                    "updateComponents": {
-                        "surfaceId": "main",
-                        "components": [node],
-                    },
-                },
-            ]
+        msg: list[dict[str, Any]] = [{
+            "version": version_value,
+            "createSurface": {
+                "surfaceId": "main",
+                "catalogId": catalog.catalog_id,
+                "components": [node],
+            },
+        }]
         validate_payload([catalog], msg)
         strict_errors = validate_strict_properties(catalog, msg)
         if strict_errors:
@@ -648,12 +646,12 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
         }
         if "formatString" in functions:
             text_node["text"] = {
-                call_key: "formatString",
+                "@call": "formatString",
                 "args": {"value": "Welcome, ${/user/name}"},
             }
             data_model["user"] = {"name": "Alex"}
         else:
-            text_node["text"] = {path_key: "/user/name"}
+            text_node["text"] = {"@path": "/user/name"}
             data_model["user"] = {"name": "Alex"}
         if "textStyle" in text_props:
             text_node["textStyle"] = _sample_value_for_schema(
@@ -683,17 +681,17 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
         if "value" in in_props:
             val_type = _summarize_property_type(in_props.get("value"))
             if "DynamicString" in val_type:
-                input_node["value"] = {path_key: "/form/email"}
+                input_node["value"] = {"@path": "/form/email"}
                 data_model.setdefault("form", {})["email"] = ""
         if "placeholder" in in_props:
             input_node["placeholder"] = "name@example.com"
         if "required" in functions and input_node.get("value") == {
-            path_key: "/form/email"
+            "@path": "/form/email"
         }:
-            input_node[checks_key] = [{
+            input_node["@checks"] = [{
                 "condition": {
-                    call_key: "required",
-                    "args": {"value": {path_key: "/form/email"}},
+                    "@call": "required",
+                    "args": {"value": {"@path": "/form/email"}},
                 },
                 "message": "Email is required.",
             }]
@@ -717,7 +715,7 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
         if "action" in btn_props:
             action_context: dict[str, Any] = {}
             if "form" in data_model:
-                action_context["email"] = {path_key: "/form/email"}
+                action_context["email"] = {"@path": "/form/email"}
             btn_node["action"] = {
                 "event": {
                     "name": "submit_form",
@@ -725,15 +723,35 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
                 }
             }
         # If Button requires a child component (for example Basic catalog's `child`), add it.
-        if "child" in btn_req and "Text" in comp_meta:
-            btn_node["child"] = "submit_button_label"
-            children_ids.append("submit_button")
-            child_nodes.append(btn_node)
-            child_nodes.append({
-                "id": "submit_button_label",
-                "component": "Text",
-                "text": "Continue",
-            })
+        if "child" in btn_req:
+            child_comp = (
+                "Text"
+                if "Text" in comp_meta
+                else next(
+                    (c for c in comp_meta if c not in ("Button", container_name)),
+                    next((c for c in comp_meta if c != "Button"), None),
+                )
+            )
+            if child_comp is not None:
+                child_props, child_req, _ = comp_meta[child_comp]
+                btn_node["child"] = "submit_button_label"
+                label_node: dict[str, Any] = {
+                    "id": "submit_button_label",
+                    "component": child_comp,
+                }
+                for req in child_req:
+                    if req not in ("component", "id"):
+                        label_node[req] = _sample_value_for_schema(
+                            child_props.get(req), defs, prop_name=req
+                        )
+                if child_comp == "Text" and "text" in child_props:
+                    label_node["text"] = "Continue"
+                children_ids.append("submit_button")
+                child_nodes.append(btn_node)
+                child_nodes.append(label_node)
+            else:
+                children_ids.append("submit_button")
+                child_nodes.append(btn_node)
         else:
             children_ids.append("submit_button")
             child_nodes.append(btn_node)
@@ -758,42 +776,16 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
     }
     all_components = [root_node, *child_nodes]
 
-    if is_v1:
-        create_body: dict[str, Any] = {
-            "surfaceId": "main",
-            "catalogId": catalog.catalog_id,
-            "components": all_components,
-        }
-        if data_model:
-            create_body["dataModel"] = data_model
-        example_1: list[dict[str, Any]] = [
-            {"version": version_value, "createSurface": create_body}
-        ]
-    else:
-        example_1 = [
-            {
-                "version": version_value,
-                "createSurface": {
-                    "surfaceId": "main",
-                    "catalogId": catalog.catalog_id,
-                },
-            },
-            {
-                "version": version_value,
-                "updateComponents": {
-                    "surfaceId": "main",
-                    "components": all_components,
-                },
-            },
-        ]
-        if data_model:
-            example_1.append({
-                "version": version_value,
-                "updateDataModel": {
-                    "surfaceId": "main",
-                    "value": data_model,
-                },
-            })
+    create_body: dict[str, Any] = {
+        "surfaceId": "main",
+        "catalogId": catalog.catalog_id,
+        "components": all_components,
+    }
+    if data_model:
+        create_body["dataModel"] = data_model
+    example_1: list[dict[str, Any]] = [
+        {"version": version_value, "createSurface": create_body}
+    ]
 
     validate_payload([catalog], example_1)
     strict_errors = validate_strict_properties(catalog, example_1)
@@ -896,17 +888,12 @@ def _build_skill_content(
     *,
     schema_block: str,
 ) -> str:
-    """Builds the freestanding dev-time Markdown content for a catalog skill."""
+    """Builds the freestanding dev-time Markdown content for a v1.0+ catalog skill."""
     catalog_doc = catalog.to_json()
     title = str(catalog_doc.get("title") or catalog.catalog_id)
     description = str(catalog_doc.get("description") or "").strip()
     protocol_version = catalog.protocol_version
-    is_v1 = _is_v1_or_later(protocol_version)
-    version_wire = _wire_version(protocol_version)
-    path_key = "@path" if is_v1 else "path"
-    call_key = "@call" if is_v1 else "call"
-    checks_key = "@checks" if is_v1 else "checks"
-    a11y_key = "@accessibility" if is_v1 else "accessibility"
+    version_wire = protocol_version.lstrip("v")
 
     components_count = len(catalog_doc.get("components") or {})
     functions_count = len(catalog_doc.get("functions") or {})
@@ -961,21 +948,20 @@ def _build_skill_content(
         "",
         "Follow these rules whenever you author payloads from scratch:",
         "",
-        '1. **Message envelope:** Every message object has `"version":'
-        f' "{version_wire}"` and exactly one message key (`createSurface`,'
-        " `updateComponents`, `updateDataModel`, `deleteSurface`"
-        + (", `callRendererFunction`, or `agentFunctionResponse`" if is_v1 else "")
-        + ").",
-        "2. **Surface creation:** Set `createSurface.surfaceId` to a unique string"
-        " among active surfaces and set `createSurface.catalogId` to the exact catalog"
-        f" ID `{catalog.catalog_id}`. Never invent a placeholder URL."
-        + (
-            " In v1.0, `createSurface` may include initial `components` and `dataModel`"
+        (
+            '1. **Message envelope:** Every message object has `"version":'
+            f' "{version_wire}"` and exactly one message key (`createSurface`,'
+            " `updateComponents`, `updateDataModel`, `deleteSurface`,"
+            " `callRendererFunction`, or `agentFunctionResponse`)."
+        ),
+        (
+            "2. **Surface creation:** Set `createSurface.surfaceId` to a unique string"
+            " among active surfaces and set `createSurface.catalogId` to the exact"
+            f" catalog ID `{catalog.catalog_id}`. Never invent a placeholder URL. In"
+            " v1.0, `createSurface` may include initial `components` and `dataModel`"
             " inline (the renderer applies `dataModel` first, then `components`), or"
             " you can send separate `updateDataModel` and `updateComponents` messages"
             " after `createSurface`. Do not include `theme` on `createSurface`."
-            if is_v1
-            else ""
         ),
         (
             "3. **Component tree and ordering:** Every newly created surface must"
@@ -987,83 +973,70 @@ def _build_skill_content(
             " container's `children` list and declare the wrapper before the"
             " component it references."
         ),
-        "4. **Component IDs and integrity:**"
-        + (
-            " Component IDs (and every `ComponentId` reference in fields such as"
-            " `children`, `child`, `trigger`, `actions`, and template `componentId`)"
-            " must be valid UAX #31 identifiers: letters, digits, and underscores, not"
-            " starting with a digit (`header_row` and `submitBtn` are valid;"
-            " `header-row`, `1st_item`, and `card.1` are rejected)."
-            if is_v1
-            else " Every referenced component ID must exist in the surface."
-        )
-        + " Every component in a surface creation payload must be reachable from"
-        " `root`, with no dangling references and no cycles.",
-        f"5. **Flat component properties only:** Put `id`, `component`, declared"
-        f" properties from this catalog, and optional protocol envelope keys ("
-        + (
-            "`@catalogId`, `@accessibility`, `@metadata`, plus `@checks` only on"
-            " `Checkable` components"
-            if is_v1
-            else "`accessibility`, plus `checks` only on `Checkable` components"
-        )
-        + ") directly on the component object. Never include undeclared properties; the"
-        " catalog JSON Schema leaves `additionalProperties` open on component objects"
-        " for forward compatibility, so unvalidated extra properties will silently"
-        " pass basic schema checks while being ignored or rejected by strict"
-        " renderers.",
-        "6. **Dynamic values, bindings, and functions:** Dynamic properties accept"
-        f' either a literal value, a data binding `{{"{path_key}": "/pointer"}}`, or a'
-        f' function call `{{"{call_key}": "fnName", "args": {{...}}}}`.'
-        + (
-            " Plain objects inside `DynamicValue` cannot use unescaped single-`@` keys;"
-            ' escape a literal leading `@` by doubling it (`"@@key"` -> `"@key"`).'
-            if is_v1
-            else ""
-        )
-        + " `${...}` interpolation works only inside `formatString.args.value`"
-        " (when `formatString` is declared in the catalog), not inside plain string"
-        " properties or other functions' string arguments (wrap an argument in"
-        " `formatString` if it needs interpolation). Inside `${...}`, call functions"
-        " by bare name with named arguments (for example"
-        " `${formatNumber(value:${/count})}`), never `${@call(...)}`; nested"
-        " `${...}` wrappers are valid inside `formatString` for explicit bindings"
-        " and chained function calls (for example `${upper(${now()})}`), and do not"
-        " invent `+`"
-        f' operators. Prefer structured JSON `{{"{call_key}": "..."}}` objects for'
-        " function calls and nested compositions whenever a property or argument"
-        " accepts a dynamic value.",
-        "7. **Child lists, templates, and literal arrays:** Only properties typed"
-        ' `ChildList` accept a static array of component IDs (`["item_a", "item_b"]`)'
-        ' or a dynamic template (`{"componentId": "row_tpl", "path": "/items"}` —'
-        " note bare `path`, not `@path`). Properties typed as a plain array (`[{...}]`"
-        " without `ChildList` or `| DataBinding` in the Components table) require a"
-        " literal JSON array; never pass a `ChildList` template or a"
-        f' `{{"{path_key}": ...}}` binding to them. To render repeated UI from a'
-        " `dataModel` array, attach a `ChildList` template to a container whose"
-        " property is typed `ChildList`. Inside a template, relative paths"
-        f' (`{{"{path_key}": "title"}}`) resolve against each item'
-        + (
-            ', and `{"@call": "@index"}` (with optional `args.offset`) is valid only'
-            " inside a template."
-            if is_v1
-            else "."
+        (
+            "4. **Component IDs and integrity:** Component IDs (and every `ComponentId`"
+            " reference in fields such as `children`, `child`, `trigger`, `actions`,"
+            " and template `componentId`) must be valid UAX #31 identifiers: letters,"
+            " digits, and underscores, not starting with a digit (`header_row` and"
+            " `submitBtn` are valid; `header-row`, `1st_item`, and `card.1` are"
+            " rejected). Every component in a surface creation payload must be"
+            " reachable from `root`, with no dangling references and no cycles."
         ),
-        "8. **Data updates:** In `updateDataModel`, `path` is a bare JSON Pointer"
-        ' string (omit or set `"/"` for the root data model)'
-        + (
-            ', and `value` is required (set `"value": null` to delete the key at'
-            " `path`)."
-            if is_v1
-            else "."
+        (
+            "5. **Flat component properties only:** Put `id`, `component`, declared"
+            " properties from this catalog, and optional protocol envelope keys"
+            " (`@catalogId`, `@accessibility`, `@metadata`, plus `@checks` only on"
+            " `Checkable` components) directly on the component object. Never include"
+            " undeclared properties; the catalog JSON Schema leaves"
+            " `additionalProperties` open on component objects for forward"
+            " compatibility, so unvalidated extra properties will silently pass basic"
+            " schema checks while being ignored or rejected by strict renderers."
         ),
-        '9. **Actions and user activation:** `Action` properties take either `{"event":'
-        ' {"name": "...", "context": {...}}}` (with optional `userMessage` in v1.0) or'
-        ' `{"functionCall": {"'
-        + call_key
-        + '": "...", "args": {...}}}`. Functions with `requiresUserActivation: true`'
-        " may only be invoked from an `Action` `functionCall`, never from reactive"
-        " component properties or `callRendererFunction`.",
+        (
+            "6. **Dynamic values, bindings, and functions:** Dynamic properties accept"
+            ' either a literal value, a data binding `{"@path": "/pointer"}`, or a'
+            ' function call `{"@call": "fnName", "args": {...}}`. Plain objects inside'
+            " `DynamicValue` cannot use unescaped single-`@` keys; escape a literal"
+            ' leading `@` by doubling it (`"@@key"` -> `"@key"`). `${...}`'
+            " interpolation works only inside `formatString.args.value` (when"
+            " `formatString` is declared in the catalog), not inside plain string"
+            " properties or other functions' string arguments (wrap an argument in"
+            " `formatString` if it needs interpolation). Inside `${...}`, call"
+            " functions by bare name with named arguments (for example"
+            " `${formatNumber(value:${/count})}`), never `${@call(...)}`; nested"
+            " `${...}` wrappers are valid inside `formatString` for explicit bindings"
+            " and chained function calls (for example `${upper(${now()})}`), and do"
+            ' not invent `+` operators. Prefer structured JSON `{"@call": "..."}`'
+            " objects for function calls and nested compositions whenever a property"
+            " or argument accepts a dynamic value."
+        ),
+        (
+            "7. **Child lists, templates, and literal arrays:** Only properties typed"
+            ' `ChildList` accept a static array of component IDs (`["item_a",'
+            ' "item_b"]`) or a dynamic template (`{"componentId": "row_tpl", "path":'
+            ' "/items"}` — note bare `path`, not `@path`). Properties typed as a plain'
+            " array (`[{...}]` without `ChildList` or `| DataBinding` in the"
+            " Components table) require a literal JSON array; never pass a `ChildList`"
+            ' template or a `{"@path": ...}` binding to them. To render repeated UI'
+            " from a `dataModel` array, attach a `ChildList` template to a container"
+            " whose property is typed `ChildList`. Inside a template, relative paths"
+            ' (`{"@path": "title"}`) resolve against each item, and `{"@call":'
+            ' "@index"}` (with optional `args.offset`) is valid only inside a'
+            " template."
+        ),
+        (
+            "8. **Data updates:** In `updateDataModel`, `path` is a bare JSON Pointer"
+            ' string (omit or set `"/"` for the root data model), and `value` is'
+            ' required (set `"value": null` to delete the key at `path`).'
+        ),
+        (
+            "9. **Actions and user activation:** `Action` properties take either"
+            ' `{"event": {"name": "...", "context": {...}}}` (with optional'
+            ' `userMessage` in v1.0) or `{"functionCall": {"@call": "...", "args":'
+            " {...}}}`. Functions with `requiresUserActivation: true` may only be"
+            " invoked from an `Action` `functionCall`, never from reactive component"
+            " properties or `callRendererFunction`."
+        ),
     ]
     sections.append("\n".join(authoring_lines))
 
@@ -1099,58 +1072,49 @@ def _build_skill_content(
             '| v0.8 literal wrappers `{"literalString": "Hi"}`, `{"literalNumber": 5}`,'
             ' `{"literalBoolean": true}` | Direct JSON literals `"Hi"`, `5`, `true` |'
         ),
-    ]
-    if is_v1:
-        migration_lines.extend([
-            (
-                '| v0.8 / v0.9 `{"path": "/a/b"}` in a dynamic value | `{"@path":'
-                ' "/a/b"}` |'
-            ),
-            (
-                '| v0.9 `{"call": "fn", "args": {...}}` | `{"@call": "fn", "args":'
-                " {...}}` (keep `catalogId` unprefixed if present) |"
-            ),
-            (
-                "| v0.9 `accessibility` and `checks` at component root |"
-                " `@accessibility` and `@checks` (`id` and `component` stay"
-                " unprefixed) |"
-            ),
-            (
-                "| `createSurface.theme` (v0.9) | Remove `theme`; express visual intent"
-                " with this catalog's own color/shape/typography properties where"
-                " available |"
-            ),
-            (
-                "| `updateDataModel` omitting `value` (v0.9 key deletion) | Set"
-                ' `"value": null` explicitly |'
-            ),
-            (
-                "| Non-UAX #31 IDs (`user-card`, `1st_row`) | Rename to UAX #31"
-                " (`user_card`, `row_1`) and update every referencing field"
-                " (`children`, `child`, `trigger`, `actions`, `componentId`) |"
-            ),
-            "",
-            (
-                '**Do not blindly find-and-replace `"path"` or `"call"` across the'
-                " whole payload.** Keep bare keys in these positions:"
-            ),
-            "",
-            (
-                '1. `ChildList` template objects: `{"componentId": "item_tpl", "path":'
-                ' "/items"}`.'
-            ),
-            "2. `updateDataModel.path` message parameter.",
-            (
-                "3. Function argument keys literally named `path` (such as `setValue`,"
-                " `toggleValue`, or `adjustValue` `args.path`)."
-            ),
-            (
-                "4. `createSurface.catalogId`, `FunctionCall.catalogId`,"
-                " `createSurface.metadata`, and plain data values inside `dataModel` or"
-                " `updateDataModel.value`."
-            ),
-        ])
-    migration_lines.extend([
+        '| v0.8 / v0.9 `{"path": "/a/b"}` in a dynamic value | `{"@path": "/a/b"}` |',
+        (
+            '| v0.9 `{"call": "fn", "args": {...}}` | `{"@call": "fn", "args":'
+            " {...}}` (keep `catalogId` unprefixed if present) |"
+        ),
+        (
+            "| v0.9 `accessibility` and `checks` at component root | `@accessibility`"
+            " and `@checks` (`id` and `component` stay unprefixed) |"
+        ),
+        (
+            "| `createSurface.theme` (v0.9) | Remove `theme`; express visual intent"
+            " with this catalog's own color/shape/typography properties where"
+            " available |"
+        ),
+        (
+            "| `updateDataModel` omitting `value` (v0.9 key deletion) | Set"
+            ' `"value": null` explicitly |'
+        ),
+        (
+            "| Non-UAX #31 IDs (`user-card`, `1st_row`) | Rename to UAX #31"
+            " (`user_card`, `row_1`) and update every referencing field"
+            " (`children`, `child`, `trigger`, `actions`, `componentId`) |"
+        ),
+        "",
+        (
+            '**Do not blindly find-and-replace `"path"` or `"call"` across the'
+            " whole payload.** Keep bare keys in these positions:"
+        ),
+        "",
+        (
+            '1. `ChildList` template objects: `{"componentId": "item_tpl", "path":'
+            ' "/items"}`.'
+        ),
+        "2. `updateDataModel.path` message parameter.",
+        (
+            "3. Function argument keys literally named `path` (such as `setValue`,"
+            " `toggleValue`, or `adjustValue` `args.path`)."
+        ),
+        (
+            "4. `createSurface.catalogId`, `FunctionCall.catalogId`,"
+            " `createSurface.metadata`, and plain data values inside `dataModel` or"
+            " `updateDataModel.value`."
+        ),
         "",
         (
             "### Pass 2: Adapt components, properties, tokens, and functions to this"
@@ -1172,13 +1136,15 @@ def _build_skill_content(
             " `open`/`trigger`/`children`/`actions`, and how selection or date/time"
             " pickers are split across components)."
         ),
-        "3. **Rewrite properties and strip leftovers:** For each component, rename"
-        " properties to the exact names in this catalog and **delete every property"
-        " from the source catalog that does not exist in this catalog's schema** (such"
-        " as removed `variant`, `fit`, `axis`, `child`, `name`, or `steps` fields)."
-        " Move image alt text or accessibility hints into `"
-        + a11y_key
-        + "` if the target component has no dedicated description field.",
+        (
+            "3. **Rewrite properties and strip leftovers:** For each component, rename"
+            " properties to the exact names in this catalog and **delete every property"
+            " from the source catalog that does not exist in this catalog's schema**"
+            " (such as removed `variant`, `fit`, `axis`, `child`, `name`, or `steps`"
+            " fields). Move image alt text or accessibility hints into"
+            " `@accessibility` if the target component has no dedicated description"
+            " field."
+        ),
         (
             "4. **Convert tokens and enum values:** Map colors, typography roles,"
             " shapes, spacing, and icon names to the exact values in **Shared"
@@ -1186,13 +1152,13 @@ def _build_skill_content(
             " catalog defines one). Never leave bare unprefixed names when the schema"
             " requires prefixed tokens."
         ),
-        "5. **Map function calls and checks:** Verify every `"
-        + call_key
-        + "` name and its `args` keys against the **Functions** table below. Ensure `"
-        + checks_key
-        + "` appears only on components marked `Checkable`, and ensure"
-        " `requiresUserActivation: true` functions appear only inside"
-        " `Action.functionCall`.",
+        (
+            "5. **Map function calls and checks:** Verify every `@call` name and its"
+            " `args` keys against the **Functions** table below. Ensure `@checks`"
+            " appears only on components marked `Checkable`, and ensure"
+            " `requiresUserActivation: true` functions appear only inside"
+            " `Action.functionCall`."
+        ),
         (
             "6. **Verify topology and schema:** Re-check that `root` exists, parents"
             " precede children, all component IDs resolve, no orphan components remain"
@@ -1200,7 +1166,7 @@ def _build_skill_content(
             " into an inline property), and validate using the instructions in"
             " **Dev-time validation**."
         ),
-    ])
+    ]
     sections.append("\n".join(migration_lines))
 
     # 4. Catalog Reference (dynamically generated from catalog.json)
@@ -1211,7 +1177,7 @@ def _build_skill_content(
     comp_table = _render_components_table(catalog_doc)
     if comp_table:
         ref_parts.append(comp_table)
-    fn_table = _render_functions_table(catalog_doc, is_v1=is_v1)
+    fn_table = _render_functions_table(catalog_doc)
     if fn_table:
         ref_parts.append(fn_table)
     defs_section = _render_shared_defs(catalog_doc)
@@ -1222,23 +1188,8 @@ def _build_skill_content(
         ref_parts.append(examples_section)
     sections.append("\n\n".join(ref_parts))
 
-    envelope_keys = sorted(_V1_ENVELOPE_KEYS if is_v1 else _V0_9_ENVELOPE_KEYS)
+    envelope_keys = sorted(_V1_ENVELOPE_KEYS)
     envelope_set_literal = "{" + ", ".join(repr(k) for k in envelope_keys) + "}"
-    option_b_envelope_prose = (
-        "`id`, `@catalogId`, `@accessibility`, `@metadata` (plus `@checks` on"
-        " `Checkable` components)"
-        if is_v1
-        else "`id`, `accessibility` (plus `checks` on `Checkable` components)"
-    )
-    option_b_fn_prose = (
-        'Every function call object (`{"@call": ...}`) whose `@call` is not'
-        ' `"@index"` against `catalog.json#/$defs/anyFunction`.'
-        if is_v1
-        else (
-            'Every function call object (`{"call": ...}`) against'
-            " `catalog.json#/$defs/anyFunction`."
-        )
-    )
 
     # 5. Dev-time validation
     validation_lines = [
@@ -1294,14 +1245,20 @@ def _build_skill_content(
         "",
         "def declared_keys(schema):",
         "    keys = set(envelope)",
+        "    seen = set()",
         "    stack = [schema]",
         "    while stack:",
         "        node = stack.pop()",
         "        if not isinstance(node, dict):",
         "            continue",
         "        keys.update(node.get('properties', ()))",
-        "        if str(node.get('$ref', '')).endswith('/Checkable'):",
-        f"            keys.add({checks_key!r})",
+        "        ref = node.get('$ref', '')",
+        "        if isinstance(ref, str):",
+        "            if ref.endswith('/Checkable'):",
+        "                keys.add('@checks')",
+        "            elif ref.startswith('#/$defs/') and ref not in seen:",
+        "                seen.add(ref)",
+        "                stack.append(catalog_doc.get('$defs', {}).get(ref[8:]))",
         "        stack.extend(node.get('allOf') or ())",
         "    return keys",
         "",
@@ -1347,11 +1304,15 @@ def _build_skill_content(
             " relative `common_types.json#/$defs/...` references, so either register"
             " `common_types.json` at the URI resolved relative to `catalog.json`'s"
             " `$id` or alias `catalog.json`'s `$id` into the same base URL as"
-            f" `common_types.json`). Allow only {option_b_envelope_prose} in addition"
-            " to that component's declared `properties` (including those inside `allOf`"
-            " branches), and reject undeclared keys."
+            " `common_types.json`). Allow only `id`, `@catalogId`, `@accessibility`,"
+            " `@metadata` (plus `@checks` on `Checkable` components) in addition to"
+            " that component's declared `properties` (including those inside `allOf`"
+            " branches and local `#/$defs/...` mixins), and reject undeclared keys."
         ),
-        f"   - {option_b_fn_prose}",
+        (
+            '   - Every function call object (`{"@call": ...}`) whose `@call` is not'
+            ' `"@index"` against `catalog.json#/$defs/anyFunction`.'
+        ),
         "3. **Structural checks beyond JSON Schema:** Verify that:",
         (
             '   - Every created surface defines a component with `"id": "root"` and'
@@ -1406,6 +1367,12 @@ def generate_catalog_skill(spec: CatalogSkillSpec) -> Skill:
         str(spec.catalog_path),
         protocol_version=spec.protocol_version,
     ).load()
+    if not _is_v1_or_later(catalog.protocol_version):
+        raise ValueError(
+            f"Catalog {catalog.catalog_id!r} targets protocol version"
+            f" {catalog.protocol_version!r}; this generator only supports"
+            " A2UI v1.0+ target catalogs."
+        )
 
     # Use DirectJsonFormat + SkillGenerator from the public a2ui.agent facade to derive
     # default skill naming and assemble the authoritative protocol + catalog schema block.
