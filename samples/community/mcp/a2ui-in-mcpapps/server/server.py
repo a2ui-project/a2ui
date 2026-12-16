@@ -27,22 +27,19 @@ import smart_editor_agent
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("a2ui-in-mcp-apps-server")
 
-# Global counter state
-COUNTER = 0
-A2UI_MIME_TYPE = "application/a2ui+json"
+
+def _a2ui_tool_result(summary: str, messages: list[Any]) -> types.CallToolResult:
+    # MCP Apps recommends structuredContent for UI payloads so hosts pass them
+    # to the view untouched without adding raw A2UI JSON to model context.
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=summary)],
+        structuredContent={"a2ui": messages},
+    )
 
 
-@click.command()
-@click.option("--port", default=8000, help="Port to listen on for SSE")
-@click.option(
-    "--transport",
-    type=click.Choice(["stdio", "sse"]),
-    default="sse",
-    help="Transport type",
-)
-def main(port: int, transport: str) -> int:
-
+def create_server() -> Server:
     app = Server("a2ui-in-mcp-apps-server")
+    counter = 0
 
     # Load Ping A2UI JSON
     simple_counter_a2ui_json = json.loads(
@@ -169,60 +166,26 @@ def main(port: int, transport: str) -> int:
     @app.call_tool()
     async def handle_call_tool(
         name: str, arguments: dict[str, Any]
-    ) -> dict[str, Any] | list[Any]:
+    ) -> types.CallToolResult:
+        nonlocal counter
         if name == "get_basic_app":
             # The ui://basic/app template is declared in the tool's
             # _meta.ui.resourceUri; this result is what the view renders,
             # delivered to it via ui/notifications/tool-result.
-            return types.CallToolResult(
-                content=[
-                    types.TextContent(type="text", text="Initial counter UI"),
-                    types.EmbeddedResource(
-                        type="resource",
-                        resource=types.TextResourceContents(
-                            uri="a2ui://ping-result",
-                            mimeType=A2UI_MIME_TYPE,
-                            text=json.dumps(simple_counter_a2ui_json),
-                        ),
-                    ),
-                ]
-            )
+            return _a2ui_tool_result("Initial counter UI", simple_counter_a2ui_json)
         elif name == "fetch_counter_a2ui":
-            return types.CallToolResult(
-                content=[
-                    types.TextContent(type="text", text="Ping result UI"),
-                    types.EmbeddedResource(
-                        type="resource",
-                        resource=types.TextResourceContents(
-                            uri="a2ui://ping-result",
-                            mimeType=A2UI_MIME_TYPE,
-                            text=json.dumps(simple_counter_a2ui_json),
-                        ),
-                    ),
-                ]
-            )
+            return _a2ui_tool_result("Ping result UI", simple_counter_a2ui_json)
 
         elif name == "increase_counter":
-            global COUNTER
-            COUNTER += 1
-            return types.CallToolResult(
-                content=[
-                    types.EmbeddedResource(
-                        type="resource",
-                        resource=types.TextResourceContents(
-                            uri="a2ui://ping-result",
-                            mimeType=A2UI_MIME_TYPE,
-                            text=json.dumps([{
-                                "dataModelUpdate": {
-                                    "surfaceId": "ping-result",
-                                    "contents": [
-                                        {"key": "counter", "valueNumber": COUNTER}
-                                    ],
-                                }
-                            }]),
-                        ),
-                    )
-                ]
+            counter += 1
+            return _a2ui_tool_result(
+                f"Counter updated to {counter}",
+                [{
+                    "dataModelUpdate": {
+                        "surfaceId": "ping-result",
+                        "contents": [{"key": "counter", "valueNumber": counter}],
+                    }
+                }],
             )
 
         elif name == "get_editor_app":
@@ -238,18 +201,7 @@ def main(port: int, transport: str) -> int:
             full_text = arguments.get("full_text", text_in)
             a2ui_payload = smart_editor_agent.generate_controls(text_in, full_text)
 
-            return types.CallToolResult(
-                content=[
-                    types.EmbeddedResource(
-                        type="resource",
-                        resource=types.TextResourceContents(
-                            uri="a2ui://editor-controls",
-                            mimeType=A2UI_MIME_TYPE,
-                            text=json.dumps(a2ui_payload),
-                        ),
-                    )
-                ]
-            )
+            return _a2ui_tool_result("Editor controls generated", a2ui_payload)
 
         elif name == "smart_editor_apply":
             # Pass all arguments as the parameter dictionary
@@ -261,6 +213,20 @@ def main(port: int, transport: str) -> int:
             )
 
         raise ValueError(f"Unknown tool: {name}")
+
+    return app
+
+
+@click.command()
+@click.option("--port", default=8000, help="Port to listen on for SSE")
+@click.option(
+    "--transport",
+    type=click.Choice(["stdio", "sse"]),
+    default="sse",
+    help="Transport type",
+)
+def main(port: int, transport: str) -> int:
+    app = create_server()
 
     if transport == "sse":
         from mcp.server.sse import SseServerTransport
