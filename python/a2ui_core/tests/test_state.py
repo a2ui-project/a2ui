@@ -180,19 +180,19 @@ def test_surface_model_action_and_error_dispatch():
     assert actions[0]["sourceComponentId"] == "btn1"
     assert "catalogId" not in actions[0]
 
-    # Action with catalogId at root
+    # Explicit catalogId on the action payload is ignored; catalogId is derived
+    # solely from the source component's catalog.
     surface.dispatch_action({"name": "submit", "catalogId": "custom_cat"}, "btn2")
     assert len(actions) == 2
     assert actions[1]["name"] == "submit"
-    assert actions[1]["catalogId"] == "custom_cat"
+    assert "catalogId" not in actions[1]
 
-    # Action with catalogId inside event
     surface.dispatch_action(
         {"event": {"name": "save", "catalogId": "another_cat"}}, "btn3"
     )
     assert len(actions) == 3
     assert actions[2]["name"] == "save"
-    assert actions[2]["catalogId"] == "another_cat"
+    assert "catalogId" not in actions[2]
 
     # Action with non-dict event payload or missing name does not emit
     surface.dispatch_action({"event": "custom_string_event"}, "btn4")
@@ -225,6 +225,66 @@ def test_surface_model_action_and_error_dispatch():
     assert errors[0]["surfaceId"] == "main"
 
     surface.dispose()
+
+
+def test_surface_model_dispatch_action_component_catalog_id():
+    from a2ui.core import Catalog
+
+    cat_a = Catalog(catalog_id="cat_a", protocol_version="1.0", components={})
+    cat_b = Catalog(catalog_id="cat_b", protocol_version="1.0", components={})
+
+    surface = SurfaceModel(
+        "s1",
+        default_catalog=cat_a,
+        available_catalogs={"cat_b": cat_b},
+        protocol_version="1.0",
+    )
+    surface.components_model.add_component(
+        ComponentModel("default_btn", "Button", cat_a, {})
+    )
+    surface.components_model.add_component(
+        ComponentModel("custom_btn", "Button", cat_b, {})
+    )
+
+    actions: list[dict[str, Any]] = []
+    surface.on_action.subscribe(actions.append)
+
+    surface.dispatch_action({"event": {"name": "tap_default"}}, "default_btn")
+    surface.dispatch_action({"event": {"name": "tap_custom"}}, "custom_btn")
+    surface.dispatch_action(
+        {
+            "event": {
+                "name": "tap_ignores_event_catalog_id",
+                "catalogId": "override_cat",
+            }
+        },
+        "custom_btn",
+    )
+
+    assert len(actions) == 3
+    assert "catalogId" not in actions[0]
+    assert actions[1]["catalogId"] == "cat_b"
+    assert actions[2]["catalogId"] == "cat_b"
+
+    # Defaultless v1.0 surface emits the source component's catalogId.
+    defaultless = SurfaceModel(
+        "s2",
+        default_catalog=None,
+        available_catalogs={"cat_b": cat_b},
+        protocol_version="1.0",
+    )
+    defaultless.components_model.add_component(
+        ComponentModel("b_btn", "Button", cat_b, {})
+    )
+    defaultless_actions: list[dict[str, Any]] = []
+    defaultless.on_action.subscribe(defaultless_actions.append)
+
+    defaultless.dispatch_action({"event": {"name": "tap_b"}}, "b_btn")
+    assert len(defaultless_actions) == 1
+    assert defaultless_actions[0]["catalogId"] == "cat_b"
+
+    surface.dispose()
+    defaultless.dispose()
 
 
 def test_surface_group_model_unsubscription():

@@ -2776,10 +2776,12 @@ public final class NodeResolver: Sendable {
     basePath: String?,
     index: Int?,
     componentID: String,
+    sourceCatalogID: String? = nil,
     isUserActivated: Bool = true,
     actionCache: AgentCallCache = AgentCallCache()
   ) {
     guard !isDisposed, !actionCache.isStopped else { return }
+    let resolvedCatalogID = sourceCatalogID ?? componentsModel.get(componentID)?.catalogID
     let context = DataContext(
       dataModel: dataModel,
       path: basePath ?? "",
@@ -2797,6 +2799,7 @@ public final class NodeResolver: Sendable {
         basePath: basePath,
         index: index,
         componentID: componentID,
+        sourceCatalogID: resolvedCatalogID,
         isUserActivated: isUserActivated,
         actionCache: actionCache
       )
@@ -2849,8 +2852,9 @@ public final class NodeResolver: Sendable {
         userMessage: resolvedUserMessage
       ),
       sourceComponentID: componentID,
+      sourceCatalogID: resolvedCatalogID,
       metadata: metadata,
-      trigger: {}
+      triggerWithUserActivation: { _, _ in }
     )
     actionHandler?.handle(action: triggerAction, from: surfaceID)
   }
