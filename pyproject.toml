@@ -21,8 +21,8 @@ dependencies = []
 
 [tool.uv]
 package = false
-# Samples still construct 0.3 Part(root=DataPart). a2ui-a2a accepts
-# a2a-sdk 1.x; keep the workspace resolved on 0.3 until those samples migrate.
+# e2e/agents/python still reads 0.3 Part.root. a2ui-a2a accepts
+# a2a-sdk 1.x; keep the workspace resolved on 0.3 until that agent migrates.
 constraint-dependencies = ["a2a-sdk>=0.3.0,<0.4.0"]
 
 [tool.uv.workspace]
@@ -35,21 +35,8 @@ members = [
   "python/a2ui_core",
   "python/a2ui_agent_experimental",
   "eval",
-  "samples/agent/adk/custom-components-example",
-  "samples/agent/adk/decision_playground",
-  "samples/agent/adk/restaurant_finder",
   "samples/simple_chat/a2ui/python_angular/agent",
   "samples/simple_chat/a2ui/python_angular/text_only/server",
-  "samples/community/agent/adk/mcp-apps-in-a2ui-sample",
-  "samples/community/agent/adk/mcp_app_proxy",
-  "samples/community/agent/adk/file_upload_summarizer",
-  "samples/community/agent/adk/orchestrator",
-  "samples/community/agent/adk/personalized_learning",
-  "samples/community/agent/adk/rizzcharts/python",
-  "samples/community/mcp/a2ui-in-mcpapps/server",
-  "samples/community/mcp/a2ui-over-mcp-recipe",
-  "samples/community/mcp/mcp-apps-calculator",
-  "samples/community/macros",
   "python/catalogs/mcp",
   "tools/build_catalog",
   "tools/decision_adapters",
@@ -83,11 +70,6 @@ testpaths = [
     "python/a2ui_core/tests",
     "python/a2ui_agent_experimental/tests",
     "eval/tests",
-    "samples/agent/adk/tests",
-    "samples/agent/adk/decision_playground/tests",
-    "samples/community/agent/adk/file_upload_summarizer/tests",
-    "samples/community/agent/adk/personalized_learning/tests",
-    "samples/community/mcp/a2ui-over-mcp-recipe/tests",
     "samples/simple_chat/a2ui/python_angular/agent/tests",
     "samples/simple_chat/a2ui/python_angular/text_only/server/tests",
     "tools/build_catalog/tests",

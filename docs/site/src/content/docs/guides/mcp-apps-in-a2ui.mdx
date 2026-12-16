@@ -153,34 +153,35 @@ a2ui-mcp-app {
 
 ## Quick start: run the Kanban showcase
 
-The fastest way to see an MCP App working inside an A2UI v1.0 surface is to run the Kanban board showcase ([`samples/community/mcp/a2ui-kanban/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-kanban/README.md)). It connects three local processes: an MCP server that provides a drag-and-drop board widget (`ui://kanban/board`), a Python agent, and a Lit chat app built with `basicCatalog` and `mcpCatalog`.
+The fastest way to see an MCP App working inside an A2UI v1.0 surface is to run the Kanban board showcase ([`samples/a2ui-kanban/`](https://github.com/a2ui-project/labs/tree/main/samples/a2ui-kanban) in [A2UI Labs](https://github.com/a2ui-project/labs)). It connects three local processes: an MCP server that provides a drag-and-drop board widget (`ui://kanban/board`), a Python agent, and a Lit chat app built with `basicCatalog` and `mcpCatalog`.
 
 ### Prerequisites
 
-Install these tools before running the sample from a clone of the A2UI repository:
+Install these tools before running the sample from a clone of the [A2UI Labs repository](https://github.com/a2ui-project/labs):
 
 1. Python 3.10 or later for the agent backend.
 2. [`uv`](https://docs.astral.sh/uv/) to install Python dependencies and start the agent.
-3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) so `yarn` uses the repository's configured workspace manager.
+3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) so `yarn` uses the version each project pins.
 4. A `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey), or `KANBAN_AGENT=scripted` to try the guided walkthrough without an API key.
 
 ### Start the three services
 
-Open three terminals starting from the root of the A2UI repository.
-
-#### Build the packages and start the MCP server
-
-In the first terminal, build `@a2ui/catalog-mcp` and `@a2ui/lit`, install the `samples/community` dependencies, and start the Kanban MCP server on `http://localhost:8788/mcp`:
+The MCP server and the chat app are separate Yarn projects that install the published `@a2ui/*` packages. From the root of the A2UI Labs repository, install the dependencies of each:
 
 ```bash
-yarn install
-yarn workspace @a2ui/catalog-mcp run build
-yarn workspace @a2ui/lit run build
+cd samples/a2ui-kanban
+(cd mcp-server && yarn install)
+(cd client && yarn install)
+```
 
-cd samples/community
-yarn install
+Then open three terminals starting from the root of the A2UI Labs repository.
 
-cd mcp/a2ui-kanban/mcp-server
+#### Start the MCP server
+
+In the first terminal, build the server and the board widget, and start the Kanban MCP server on `http://localhost:8788/mcp`:
+
+```bash
+cd samples/a2ui-kanban/mcp-server
 yarn build
 yarn start
 ```
@@ -190,9 +191,9 @@ yarn start
 In the second terminal, start the Python A2A agent on `http://localhost:10007`:
 
 ```bash
-cd samples/community/mcp/a2ui-kanban/agent
+cd samples/a2ui-kanban/agent
 export GEMINI_API_KEY="your-api-key"  # or: export KANBAN_AGENT=scripted
-uv run .
+uv run python .
 ```
 
 #### Start the chat app
@@ -200,7 +201,7 @@ uv run .
 In the third terminal, start the Vite dev server on `http://localhost:5173`:
 
 ```bash
-cd samples/community/mcp/a2ui-kanban/client
+cd samples/a2ui-kanban/client
 yarn dev
 ```
 
@@ -214,82 +215,18 @@ Open `http://localhost:5173/` and try these interactions to see the widget, the 
 4. Click a card to select it, then ask the agent in chat to split or move that card using the selection context shared by the widget.
 5. Open the **Protocol Debug Inspector** drawer on the right side of the page to inspect the live A2UI messages, `postMessage` frames, and MCP tool calls behind each action.
 
-<details>
-<summary>Pre-1.0 sample (Calculator and Pong)</summary>
-
-This earlier sample predates A2UI v1.0 and `@a2ui/catalog-mcp` (using protocol v0.9) and defines its own sample-local custom component rather than importing `McpApp` from `@a2ui/catalog-mcp`.
-
-#### Calculator and Pong (Angular v0.9 + proxy agent + MCP server)
-
-This sample runs an SSE Calculator MCP server, a Python ADK proxy agent, and an Angular client hosting calculator and Pong widgets in separate sandboxed iframes:
-
-1. Start the Calculator MCP server on `http://localhost:8000` (pass `--port 8001` if port `8000` is in use):
-
-   ```bash
-   cd samples/community/mcp/mcp-apps-calculator/
-   uv run .
-   ```
-
-2. In a second terminal, start the MCP proxy agent on `http://localhost:10006`:
-
-   ```bash
-   cd samples/community/agent/adk/mcp_app_proxy/
-   export GEMINI_API_KEY="your-api-key"
-   uv run .
-   ```
-
-3. Build the monorepo renderer packages at the repository root, then install and start the Angular client on `http://localhost:4200`:
-
-   ```bash
-   yarn build:all
-   cd samples/community/client/angular/
-   yarn install
-   yarn start mcp_calculator
-   ```
-
-4. Open `http://localhost:4200/?disable_security_self_test=true` in your browser. Because this pre-v1.0 sample serves its proxy iframe on the same `localhost` origin without `@a2ui/catalog-mcp`'s automatic origin check, pass `?disable_security_self_test=true` in the URL to skip the cross-origin self-test during local development:
-
-   <table>
-     <thead>
-       <tr>
-         <th>Calculator App</th>
-         <th>Pong App</th>
-       </tr>
-     </thead>
-     <tbody>
-       <tr>
-         <td>
-           <img
-             src={`${baseUrl}/assets/calculator_demo.gif`}
-             alt="Animated GIF of the calculator app performing multiplications."
-           />
-         </td>
-         <td>
-           <img
-             src={`${baseUrl}/assets/pong_demo.gif`}
-             alt="Animated GIF of the Pong app updating a sibling A2UI scoreboard."
-           />
-         </td>
-       </tr>
-     </tbody>
-   </table>
-
-</details>
+An earlier v0.9 sample, with Calculator and Pong widgets in an Angular client, has been removed from the repository. Its last version is in the history: the [Calculator MCP server](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/mcp-apps-calculator), the [proxy agent](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/agent/adk/mcp_app_proxy) and the [Angular client](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/client/angular).
 
 <details>
-<summary>Troubleshooting the samples</summary>
+<summary>Troubleshooting the Kanban showcase</summary>
 
-If a sample fails to build or load, check these common issues:
+If the sample fails to build or load, check these common issues:
 
-| Symptom                                                           | Fix                                                                                                                                              |
-| :---------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GEMINI_API_KEY environment variable not set`                     | Export `GEMINI_API_KEY` in that terminal, add a `.env` file in the agent directory, or set `KANBAN_AGENT=scripted` for the Kanban agent.         |
-| Kanban client fails to compile `@a2ui/catalog-mcp` or `@a2ui/lit` | Run `yarn install`, `yarn workspace @a2ui/catalog-mcp run build`, and `yarn workspace @a2ui/lit run build` at the repository root first.         |
-| Port `8788` or `10007` is already in use on Kanban                | Start the service on another port and pass `?mcp_url=http://localhost:<port>/mcp&agent_url=http://localhost:<port>` to `http://localhost:5173/`. |
-| Angular client shows a blank page or missing renderer imports     | Run `yarn build:all` at the repository root before running `yarn start mcp_calculator` in `samples/community/client/angular/`.                   |
-| `ng serve` not found in the Angular sample                        | Run `yarn install` inside `samples/community/client/angular/` to install `@angular/cli`.                                                         |
-| `"URL with hostname not allowed"` in Angular                      | Open `http://localhost:4200/` rather than `0.0.0.0` (Angular's dev server restricts allowed hosts by default).                                   |
-| Security self-test error in the pre-1.0 Angular sample            | Append `?disable_security_self_test=true` to `http://localhost:4200/`.                                                                           |
+| Symptom                                       | Fix                                                                                                                                              |
+| :-------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GEMINI_API_KEY environment variable not set` | Export `GEMINI_API_KEY` in that terminal, add a `.env` file in the agent directory, or set `KANBAN_AGENT=scripted`.                              |
+| Port `8788` or `10007` is already in use      | Start the service on another port and pass `?mcp_url=http://localhost:<port>/mcp&agent_url=http://localhost:<port>` to `http://localhost:5173/`. |
+| The agent or MCP server answers `403`         | Open the chat app at `http://localhost:5173` or `http://127.0.0.1:5173`, or list your origin in `KANBAN_ALLOWED_ORIGINS`.                        |
 
 </details>
 
