@@ -1029,7 +1029,8 @@ def test_computed_catalog_schema():
     assert schema["instructions"] == "Sample instructions"
     assert "Text" in schema["components"]
     assert "openUrl" in schema["functions"]
-    assert schema["$defs"]["theme"] == {"primaryColor": "#000"}
+    # v1.0 catalogs do not carry a theme schema.
+    assert "theme" not in schema["$defs"]
     assert schema["$defs"]["anyComponent"] == {
         "oneOf": [{"$ref": "#/components/Text"}],
         "discriminator": {"propertyName": "component"},
@@ -1037,6 +1038,15 @@ def test_computed_catalog_schema():
     assert schema["$defs"]["anyFunction"] == {
         "oneOf": [{"$ref": "#/functions/openUrl"}],
     }
+
+    v09_cat = Catalog(
+        catalog_id="https://a2ui.org/computed-catalog-v09",
+        protocol_version="0.9",
+        components=[comp],
+        functions=[fn],
+        theme_schema={"primaryColor": "#000"},
+    )
+    assert v09_cat.validation_schema["$defs"]["theme"] == {"primaryColor": "#000"}
 
 
 def test_catalog_from_json_preserves_custom_defs():

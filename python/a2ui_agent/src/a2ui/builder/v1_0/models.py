@@ -14,45 +14,75 @@
 
 """Protocol v1.0 data models, bindings, actions, and type aliases for A2UI builders.
 
-Re-exports ``AccessibilityAttributes``, ``ActionEvent``, ``CheckRule``,
-``DataBinding``, ``Extensions``, and ``FunctionCall`` from ``a2ui.core.schema.v1_0``.
-Defines ``ComponentBuilderNode``, ``Action``, and ``DynamicChildList`` locally
-for ergonomic authoring.
+Re-exports ``DataBinding`` and ``Extensions`` from ``a2ui.core.schema.v1_0``,
+defines return-typed ``FunctionCall`` subclasses, ``AccessibilityAttributes``,
+``ActionEvent``, and ``CheckRule`` with static and runtime return-type
+enforcement, and provides ``ComponentBuilderNode``, ``Action``, and
+``DynamicChildList`` for ergonomic authoring.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import copy
-from typing import Any, ClassVar, Self, TypeAlias
+import inspect
+import sys
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    ClassVar,
+    Generic,
+    TypeAlias,
+)
 
 from pydantic import (
     AliasChoices,
     AliasPath,
+    ConfigDict,
     Field,
     PydanticUndefinedAnnotation,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
     StrictBool,
     StrictFloat,
     StrictInt,
     StrictStr,
+    ValidationInfo,
     field_serializer,
+    field_validator,
+    model_serializer,
     model_validator,
 )
+from typing_extensions import Self
 
 from a2ui.core.schema.v1_0 import (
-    AccessibilityAttributes as AccessibilityAttributes,
-    ActionEvent as ActionEvent,
-    CheckRule as CheckRule,
+    AccessibilityAttributes as _CoreAccessibilityAttributes,
+    ActionEvent as _CoreActionEvent,
+    CheckRule as _CoreCheckRule,
     ComponentCommonMetadata,
     CreateSurfaceMetadata,
     DataBinding as DataBinding,
     Extensions as Extensions,
-    FunctionCall as FunctionCall,
+    FunctionCall as _CoreFunctionCall,
     LiteralObject,
 )
 from ..core.base_model import BuilderBaseModel
 from ..core.base_node import ComponentBuilderNode as CoreComponentBuilderNode
 from ..core.child import Child
+from ..core.function_call import (
+    ArrayReturn,
+    BooleanReturn,
+    NumberReturn,
+    ObjectReturn,
+    StringReturn,
+    ValueReturn,
+    VoidReturn,
+    coerce_core_model,
+    precompile_arg_adapters,
+    validate_function_return_type,
+    validate_typed_function_args,
+)
 
 _UNSET_CATALOG_ID: Any = object()
 
@@ -63,6 +93,43 @@ _CATALOG_ID_SERIALIZATION_ALIAS = "@catalogId"
 
 def _catalog_id_validation_alias() -> AliasChoices:
     return AliasChoices("@catalogId", "catalogId")
+
+
+def _defines_own_catalog_id(cls: type[Any]) -> bool:
+    if "catalog_id" in cls.__dict__:
+        return True
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        own_annotations = annotationlib.get_annotations(
+            cls, format=annotationlib.Format.FORWARDREF
+        )
+    else:
+        own_annotations = inspect.get_annotations(cls)
+    return "catalog_id" in own_annotations
+
+
+def _catalog_id_dump_key(model_cls: type[Any], by_alias: bool) -> str:
+    if not by_alias:
+        return "catalog_id"
+    cat_field = model_cls.model_fields.get("catalog_id")
+    if cat_field is None:
+        return "catalog_id"
+    return cat_field.serialization_alias or cat_field.alias or "catalog_id"
+
+
+def _validate_non_empty_catalog_id(value: str | None) -> str | None:
+    if value == "":
+        raise ValueError("catalog_id must not be empty.")
+    return value
+
+
+def _validate_default_catalog_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError("catalog_id must not be empty.")
+    return value
 
 
 class ComponentBuilderNode(CoreComponentBuilderNode):
@@ -105,7 +172,7 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
     ) -> None:
         super().__init_subclass__(**kwargs)
         if catalog_id is not _UNSET_CATALOG_ID:
-            cls._default_catalog_id = catalog_id
+            cls._default_catalog_id = _validate_default_catalog_id(catalog_id)
 
     @classmethod
     def __pydantic_init_subclass__(
@@ -116,7 +183,7 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
     ) -> None:
         super().__pydantic_init_subclass__(**kwargs)
         if catalog_id is not _UNSET_CATALOG_ID:
-            cls._default_catalog_id = catalog_id
+            cls._default_catalog_id = _validate_default_catalog_id(catalog_id)
 
         custom_wire_aliases = {
             f.alias or f.serialization_alias
@@ -132,10 +199,13 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
             new_field = copy.copy(cat_field)
             cat_changed = False
 
+            defines_own_field = _defines_own_catalog_id(cls)
+            if defines_own_field and isinstance(new_field.default, str):
+                _validate_default_catalog_id(new_field.default)
+            if defines_own_field and catalog_id is _UNSET_CATALOG_ID:
+                if isinstance(new_field.default, str) or new_field.default is None:
+                    cls._default_catalog_id = new_field.default
             inherited_cid = cls._default_catalog_id
-            defines_own_field = (
-                "catalog_id" in cls.__dict__ or "catalog_id" in cls.__annotations__
-            )
             if not defines_own_field and new_field.default != inherited_cid:
                 new_field.default = inherited_cid
                 cat_changed = True
@@ -196,6 +266,51 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
                 cls.model_rebuild(force=True, raise_errors=True)
             except PydanticUndefinedAnnotation:
                 cls.model_rebuild(force=True, raise_errors=False)
+
+    @field_validator("catalog_id")
+    @classmethod
+    def _reject_empty_catalog_id(cls, value: str | None) -> str | None:
+        return _validate_non_empty_catalog_id(value)
+
+    @model_validator(mode="after")
+    def _sync_catalog_id_fields_set(self) -> Self:
+        _validate_non_empty_catalog_id(self.catalog_id)
+        cat_field = type(self).model_fields.get("catalog_id")
+        default_cid = cat_field.default if cat_field is not None else None
+        if (
+            isinstance(default_cid, str)
+            and "catalog_id" not in self.model_fields_set
+            and self.catalog_id == default_cid
+        ):
+            self.model_fields_set.add("catalog_id")
+        elif self.catalog_id is None:
+            self.model_fields_set.discard("catalog_id")
+        return self
+
+    def model_copy(
+        self,
+        *,
+        update: Mapping[str, Any] | None = None,
+        deep: bool = False,
+    ) -> Self:
+        copied = super().model_copy(update=update, deep=deep)
+        if copied.catalog_id is None:
+            copied.model_fields_set.discard("catalog_id")
+        return copied
+
+    # Omit return annotation so Pydantic preserves each subclass's serialization JSON schema.
+    @model_serializer(mode="wrap")
+    def _preserve_required_none(  # type: ignore[no-untyped-def]
+        self,
+        handler: SerializerFunctionWrapHandler,
+        info: SerializationInfo,
+    ):
+        data: dict[str, Any] = super()._preserve_required_none(handler, info)
+        if self.catalog_id is None:
+            key = _catalog_id_dump_key(type(self), info.by_alias)
+            if key in data and data[key] is None:
+                data.pop(key, None)
+        return data
 
     @field_serializer("extensions")
     def _serialize_extensions(
@@ -278,11 +393,293 @@ def set_surface_extensions(
     return result
 
 
+if TYPE_CHECKING:
+    from typing_extensions import TypeVar
+
+    _ReturnT = TypeVar("_ReturnT", covariant=True, default=Any)
+
+    class FunctionCall(_CoreFunctionCall, Generic[_ReturnT]):
+        """Protocol FunctionCall parameterized by its static return type."""
+
+        model_config = ConfigDict(populate_by_name=True)
+        _declared_return_type: ClassVar[str | None] = None
+        call: str
+        args: dict[str, Any] | None = None
+        catalog_id: str | None = None
+
+    class _TypedFunctionCall(FunctionCall[_ReturnT]):
+        """Static base mirroring runtime declarative ``catalog_id=`` stamping."""
+
+        _default_catalog_id: ClassVar[str | None] = None
+
+        def __init_subclass__(
+            cls,
+            *,
+            catalog_id: str | None = _UNSET_CATALOG_ID,
+            **kwargs: Any,
+        ) -> None:
+            ...
+
+    class StringFunctionCall(_TypedFunctionCall[StringReturn]):
+        """A catalog FunctionCall returning a string value."""
+
+        _declared_return_type: ClassVar[str | None] = "string"
+
+    class NumberFunctionCall(_TypedFunctionCall[NumberReturn]):
+        """A catalog FunctionCall returning a numeric value."""
+
+        _declared_return_type: ClassVar[str | None] = "number"
+
+    class BooleanFunctionCall(_TypedFunctionCall[BooleanReturn]):
+        """A catalog FunctionCall returning a boolean value."""
+
+        _declared_return_type: ClassVar[str | None] = "boolean"
+
+    class ValidationResultFunctionCall(BooleanFunctionCall):
+        """A catalog FunctionCall returning a validation result."""
+
+        _declared_return_type: ClassVar[str | None] = "validationResult"
+
+    class ArrayFunctionCall(_TypedFunctionCall[ArrayReturn]):
+        """A catalog FunctionCall returning an array value."""
+
+        _declared_return_type: ClassVar[str | None] = "array"
+
+    class ObjectFunctionCall(_TypedFunctionCall[ObjectReturn]):
+        """A catalog FunctionCall returning an object value."""
+
+        _declared_return_type: ClassVar[str | None] = "object"
+
+    class VoidFunctionCall(_TypedFunctionCall[VoidReturn]):
+        """A catalog FunctionCall with no return value (side-effect actions only)."""
+
+        _declared_return_type: ClassVar[str | None] = "void"
+
+    class AnyFunctionCall(_TypedFunctionCall[Any]):
+        """A catalog FunctionCall returning an arbitrary dynamic value."""
+
+        _declared_return_type: ClassVar[str | None] = "any"
+
+    _StringFn: TypeAlias = FunctionCall[StringReturn]
+    _NumberFn: TypeAlias = FunctionCall[NumberReturn]
+    _BooleanFn: TypeAlias = FunctionCall[BooleanReturn]
+    _ArrayFn: TypeAlias = FunctionCall[ArrayReturn]
+    NonVoidFunctionCall: TypeAlias = FunctionCall[ValueReturn]
+    _AnyFn: TypeAlias = FunctionCall[Any]
+
+else:
+
+    class FunctionCall(_CoreFunctionCall):
+        """A2UI v1.0 builder FunctionCall allowing ``catalog_id=None`` opt-out and rejecting empty ``catalog_id=""``."""
+
+        model_config = ConfigDict(validate_assignment=True)
+
+        @model_validator(mode="before")
+        @classmethod
+        def _reject_explicit_nulls(cls, data: Any, info: ValidationInfo) -> Any:
+            data = coerce_core_model(cls, _CoreFunctionCall, data)
+            if not isinstance(data, dict):
+                return super()._reject_explicit_nulls(data)
+            check_data = (
+                {info.field_name: data[info.field_name]}
+                if info.field_name is not None and info.field_name in data
+                else data
+            )
+            filtered = {
+                k: v
+                for k, v in check_data.items()
+                if not (k in ("catalog_id", "catalogId") and v is None)
+            }
+            if len(filtered) != len(check_data):
+                super()._reject_explicit_nulls(filtered)
+                return data
+            super()._reject_explicit_nulls(check_data)
+            return data
+
+        @field_validator("catalog_id")
+        @classmethod
+        def _reject_empty_catalog_id(cls, value: str | None) -> str | None:
+            return _validate_non_empty_catalog_id(value)
+
+        @model_validator(mode="after")
+        def _sync_catalog_id_fields_set(self) -> Self:
+            _validate_non_empty_catalog_id(self.catalog_id)
+            if self.catalog_id is None:
+                self.model_fields_set.discard("catalog_id")
+            return self
+
+        def model_copy(
+            self,
+            *,
+            update: Mapping[str, Any] | None = None,
+            deep: bool = False,
+        ) -> Self:
+            copied = super().model_copy(update=update, deep=deep)
+            if copied.catalog_id is None:
+                copied.model_fields_set.discard("catalog_id")
+            return copied
+
+        # Omit return annotation so Pydantic preserves each subclass's serialization JSON schema.
+        @model_serializer(mode="wrap")
+        def _strip_none_catalog_id(  # type: ignore[no-untyped-def]
+            self,
+            handler: SerializerFunctionWrapHandler,
+            info: SerializationInfo,
+        ):
+            data: dict[str, Any] = handler(self)
+            if self.catalog_id is None:
+                key = _catalog_id_dump_key(type(self), info.by_alias)
+                if key in data and data[key] is None:
+                    data.pop(key, None)
+            return data
+
+    class _TypedFunctionCall(FunctionCall):
+        """Runtime base supporting declarative ``catalog_id=`` stamping and ``__init__`` Dynamic* arg validation."""
+
+        _default_catalog_id: ClassVar[str | None] = None
+
+        def __init_subclass__(
+            cls,
+            *,
+            catalog_id: str | None = _UNSET_CATALOG_ID,
+            **kwargs: Any,
+        ) -> None:
+            super().__init_subclass__(**kwargs)
+            if catalog_id is not _UNSET_CATALOG_ID:
+                cls._default_catalog_id = _validate_default_catalog_id(catalog_id)
+
+        @classmethod
+        def __pydantic_init_subclass__(
+            cls,
+            *,
+            catalog_id: str | None = _UNSET_CATALOG_ID,
+            **kwargs: Any,
+        ) -> None:
+            super().__pydantic_init_subclass__(**kwargs)
+            if catalog_id is not _UNSET_CATALOG_ID:
+                cls._default_catalog_id = _validate_default_catalog_id(catalog_id)
+            cat_field = cls.model_fields.get("catalog_id")
+            if cat_field is not None:
+                new_field = copy.copy(cat_field)
+                cat_changed = False
+                defines_own = _defines_own_catalog_id(cls)
+                if defines_own and isinstance(new_field.default, str):
+                    _validate_default_catalog_id(new_field.default)
+                if defines_own and catalog_id is _UNSET_CATALOG_ID:
+                    if isinstance(new_field.default, str) or new_field.default is None:
+                        cls._default_catalog_id = new_field.default
+                inherited = cls._default_catalog_id
+                if not defines_own and new_field.default != inherited:
+                    new_field.default = inherited
+                    cat_changed = True
+                if (
+                    new_field.alias is None
+                    and new_field.serialization_alias is None
+                    and new_field.validation_alias is None
+                ):
+                    new_field.alias = "catalogId"
+                    new_field.validation_alias = "catalogId"
+                    new_field.serialization_alias = "catalogId"
+                    cat_changed = True
+                if cat_changed:
+                    cls.model_fields["catalog_id"] = new_field
+                    try:
+                        cls.model_rebuild(force=True, raise_errors=True)
+                    except PydanticUndefinedAnnotation:
+                        cls.model_rebuild(force=True, raise_errors=False)
+            precompile_arg_adapters(cls)
+
+        @model_validator(mode="after")
+        def _validate_declared_args(self, info: ValidationInfo) -> Self:
+            _validate_non_empty_catalog_id(self.catalog_id)
+            cat_field = type(self).model_fields.get("catalog_id")
+            default_cid = cat_field.default if cat_field is not None else None
+            if (
+                isinstance(default_cid, str)
+                and "catalog_id" not in self.model_fields_set
+                and self.catalog_id == default_cid
+            ):
+                self.model_fields_set.add("catalog_id")
+            elif self.catalog_id is None:
+                self.model_fields_set.discard("catalog_id")
+            return validate_typed_function_args(self, info.context)
+
+    class StringFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning a string value."""
+
+        _declared_return_type: ClassVar[str | None] = "string"
+
+    class NumberFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning a numeric value."""
+
+        _declared_return_type: ClassVar[str | None] = "number"
+
+    class BooleanFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning a boolean value."""
+
+        _declared_return_type: ClassVar[str | None] = "boolean"
+
+    class ValidationResultFunctionCall(BooleanFunctionCall):
+        """A catalog FunctionCall returning a validation result."""
+
+        _declared_return_type: ClassVar[str | None] = "validationResult"
+
+    class ArrayFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning an array value."""
+
+        _declared_return_type: ClassVar[str | None] = "array"
+
+    class ObjectFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning an object value."""
+
+        _declared_return_type: ClassVar[str | None] = "object"
+
+    class VoidFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall with no return value (side-effect actions only)."""
+
+        _declared_return_type: ClassVar[str | None] = "void"
+
+    class AnyFunctionCall(_TypedFunctionCall):
+        """A catalog FunctionCall returning an arbitrary dynamic value."""
+
+        _declared_return_type: ClassVar[str | None] = "any"
+
+    _StringFn = Annotated[
+        FunctionCall, validate_function_return_type(frozenset({"string"}))
+    ]
+    _NumberFn = Annotated[
+        FunctionCall, validate_function_return_type(frozenset({"number"}))
+    ]
+    _BooleanFn = Annotated[
+        FunctionCall,
+        validate_function_return_type(frozenset({"boolean", "validationResult"})),
+    ]
+    _ArrayFn = Annotated[
+        FunctionCall, validate_function_return_type(frozenset({"array"}))
+    ]
+    NonVoidFunctionCall = Annotated[
+        FunctionCall,
+        validate_function_return_type(
+            frozenset({
+                "string",
+                "number",
+                "boolean",
+                "array",
+                "object",
+                "validationResult",
+                "any",
+            })
+        ),
+    ]
+    _AnyFn = FunctionCall
+
+
 # Canonical Protocol Type Aliases
-DynamicString = StrictStr | DataBinding | FunctionCall
-DynamicNumber = StrictInt | StrictFloat | DataBinding | FunctionCall
-DynamicBoolean = StrictBool | DataBinding | FunctionCall
-DynamicStringList = Sequence[StrictStr] | DataBinding | FunctionCall
+DynamicString = StrictStr | DataBinding | _StringFn
+DynamicNumber = StrictInt | StrictFloat | DataBinding | _NumberFn
+DynamicBoolean = StrictBool | DataBinding | _BooleanFn
+DynamicArray = Sequence[Any] | DataBinding | _ArrayFn
+DynamicStringList = Sequence[StrictStr] | DataBinding | _ArrayFn
 DynamicValue = (
     StrictStr
     | StrictInt
@@ -291,15 +688,80 @@ DynamicValue = (
     | Sequence[Any]
     | LiteralObject
     | DataBinding
-    | FunctionCall
+    | NonVoidFunctionCall
 )
+
+
+class CheckRule(_CoreCheckRule):
+    """A single validation check rule applied to an input component.
+
+    Enforces that ``condition`` is a ``DataBinding`` or a boolean/validationResult
+    ``FunctionCall`` (or untyped/``any`` ``FunctionCall``).
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+    condition: DataBinding | _BooleanFn = Field(
+        ...,
+        description=(
+            "Path or function call evaluating to a structured validation result"
+            " object or a boolean."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_core(cls, data: Any) -> Any:
+        return coerce_core_model(cls, _CoreCheckRule, data)
+
+
+class AccessibilityAttributes(_CoreAccessibilityAttributes):
+    """Attributes to enhance accessibility for assistive technologies or model understanding."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    label: DynamicString | None = Field(default=None)
+    description: DynamicString | None = Field(default=None)
+    hidden: DynamicBoolean | None = Field(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_core(cls, data: Any) -> Any:
+        return coerce_core_model(cls, _CoreAccessibilityAttributes, data)
+
+
+class ActionEvent(_CoreActionEvent):
+    """The event to dispatch to the agent."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    user_message: DynamicString | None = Field(
+        default=None,
+        serialization_alias="userMessage",
+        validation_alias=AliasChoices("user_message", "userMessage"),
+    )
+    context: dict[str, DynamicValue] | None = Field(  # type: ignore[assignment]
+        default=None
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_core(cls, data: Any) -> Any:
+        data = coerce_core_model(cls, _CoreActionEvent, data)
+        # ``user_message`` uses split aliases, so ``SpecBaseModel`` cannot see
+        # the wire key; reject an explicit null like the core model does.
+        if isinstance(data, dict):
+            for key in ("userMessage", "user_message"):
+                if key in data and data[key] is None:
+                    raise ValueError(f"{key!r} must not be null.")
+        return data
+
+
+ComponentBuilderNode.model_rebuild()
 
 
 class Action(BuilderBaseModel):
     """Dispatches either an agent ``event`` or a renderer/agent ``function_call`` (mutually exclusive)."""
 
     event: ActionEvent | None = None
-    function_call: FunctionCall | None = Field(
+    function_call: _AnyFn | None = Field(
         default=None,
         serialization_alias="functionCall",
         validation_alias=AliasChoices("function_call", "functionCall"),
@@ -337,10 +799,14 @@ __all__ = [
     "AccessibilityAttributes",
     "Action",
     "ActionEvent",
+    "AnyFunctionCall",
+    "ArrayFunctionCall",
+    "BooleanFunctionCall",
     "CheckRule",
     "ChildList",
     "ComponentBuilderNode",
     "DataBinding",
+    "DynamicArray",
     "DynamicBoolean",
     "DynamicChildList",
     "DynamicNumber",
@@ -349,5 +815,11 @@ __all__ = [
     "DynamicValue",
     "Extensions",
     "FunctionCall",
+    "NonVoidFunctionCall",
+    "NumberFunctionCall",
+    "ObjectFunctionCall",
+    "StringFunctionCall",
+    "ValidationResultFunctionCall",
+    "VoidFunctionCall",
     "set_surface_extensions",
 ]

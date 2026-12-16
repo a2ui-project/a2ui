@@ -89,6 +89,7 @@ Protocol v1.0 components and models are available under `a2ui.builder.v1_0`. In 
 
 - Components like `Button` take a `child: Child` component slot (e.g. `Text`), `TextField` supports `placeholder`, `Slider` supports `steps`, and `Video` supports `poster_url` (`posterUrl`).
 - `DataBinding` serializes to `{"@path": "..."}` and `FunctionCall` to `{"@call": "..."}`.
+- Generated catalog builders self-stamp their catalog: components emit `"@catalogId"` and non-system function calls emit `"catalogId"` set to the catalog's `CATALOG_ID`, so they work on multi-catalog surfaces without a surface default. Pass `catalog_id=None` to omit it, for example on a surface whose `createSurface.catalogId` already names the catalog.
 - `CreateSurfaceMessage` allows direct bundling of initial `components` and `data_model`:
 
 ```python
@@ -151,6 +152,9 @@ Component classes inherit from `ComponentBuilderNode` and define the properties 
 
 ```python
 from typing import Annotated, Literal, Optional, Sequence
+
+from pydantic import Field
+
 from a2ui.builder.v0_9 import (
     OPEN_ENUM,
     AccessibilityAttributes,
@@ -170,7 +174,9 @@ class Button(ComponentBuilderNode):
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = None
     child: Child
-    variant: Optional[ButtonVariant] = "default"
+    variant: Optional[ButtonVariant] = Field(
+        default=None, json_schema_extra={"default": "default"}
+    )
     action: Action
 ```
 
@@ -178,29 +184,30 @@ Key characteristics:
 
 - `component`: Literal string constant matching the catalog component identifier.
 - Children: parameters annotated `Child` or `ChildList` accept nested `ComponentBuilderNode` instances, an external `ComponentRef`, or a `DynamicChildList` template. The annotation is what makes them resolve to ID references on the wire.
-- Properties: primitive properties accept static values, `DataBinding` instances, or `FunctionCall` objects.
+- Properties: primitive properties accept static values, `DataBinding` instances, or `FunctionCall` objects. Optional schema defaults stay `None` at runtime and are recorded in `json_schema_extra["default"]`, so unauthored defaults are omitted from wire payloads.
 - Fields use Python `snake_case` names with a `serialization_alias` where the wire name differs, so `validation_regexp` emits as `validationRegexp`.
 - On v1.0 builders, the component envelope fields keep their Python names (`catalog_id`, `accessibility`, `extensions`, `checks`) and serialize under the `@`-prefixed wire keys `@catalogId`, `@accessibility`, `@metadata` and `@checks`. Validation also accepts the bare keys of payloads written before the cutover.
 
 ### Function builder classes
 
-Catalogs define client-evaluated functions (such as formatters, validators, and logical operators). The code generator emits one class per function, each a `FunctionCall` subclass with typed arguments:
+Catalogs define client-evaluated functions (such as formatters, validators, and logical operators). The code generator emits one return-typed `FunctionCall` subclass per function (`StringFunctionCall`, `NumberFunctionCall`, `BooleanFunctionCall`, `ArrayFunctionCall`, `ObjectFunctionCall`, `VoidFunctionCall`, `AnyFunctionCall`, plus `ValidationResultFunctionCall` in v1.0) so static type checkers and Pydantic runtime validation catch mismatched return types:
 
 ```python
 from typing import Any
-from a2ui.builder.v0_9 import DataBinding, FunctionCall
 
-class OpenUrl(FunctionCall):
+from a2ui.builder.v1_0 import DynamicString, VoidFunctionCall
+
+class OpenUrl(VoidFunctionCall):
     r"""Invokes catalog function openUrl."""
 
-    def __init__(self, *, url: str, **kwargs: Any):
+    def __init__(self, *, url: DynamicString, **kwargs: Any):
         super().__init__(call="openUrl", args={"url": url}, **kwargs)
 ```
 
 An `Action` carries exactly one of a server event or a client function call, matching the spec's `oneOf`. Supplying both, or neither, raises a `ValidationError` at construction:
 
 ```python
-from a2ui.builder.v0_9 import Action, ActionEvent
+from a2ui.builder.v1_0 import Action, ActionEvent
 
 # Server event, with an optional context map.
 action = Action(event=ActionEvent(name="open_site", context={"target": "docs"}))
@@ -257,18 +264,18 @@ Because `MetricCard` inherits from `ComponentBuilderNode` and annotates `icon` a
 - No custom serialization code is required, or accepted: annotating the slot is the whole mechanism.
 - It passes validation when nested inside standard containers (`Card`, `Column`, `Row`).
 
-In A2UI v1.0 surfaces that mix multiple catalogs without a surface default `catalogId`, custom subclasses of `a2ui.builder.v1_0.ComponentBuilderNode` can set a default `catalog_id` directly on the class so every flattened instance emits `"@catalogId"` on the wire:
+In A2UI v1.0 surfaces that mix multiple catalogs without a surface default `catalogId`, custom subclasses of `a2ui.builder.v1_0.ComponentBuilderNode` bind their catalog with the `catalog_id=` class keyword, as generated builders do, so every flattened instance emits `"@catalogId"` on the wire (pass `catalog_id=None` on an instance to opt out):
 
 ```python
 from typing import Literal, Optional
+
 from a2ui.builder.v1_0 import Child, ComponentBuilderNode
 
 METRICS_CID = "https://example.com/catalogs/metrics/v1/catalog.json"
 
 
-class MetricCard(ComponentBuilderNode):
+class MetricCard(ComponentBuilderNode, catalog_id=METRICS_CID):
     component: Literal["MetricCard"] = "MetricCard"
-    catalog_id: str | None = METRICS_CID
     label: str
     value: str
     icon: Optional[Child] = None

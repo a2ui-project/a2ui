@@ -155,16 +155,17 @@ export class ExpressionParser {
   }
 
   /**
-   * Parses a single expression string into a DynamicValue.
+   * Parses a single expression string into a DynamicValue, or `null` for the
+   * literal `null` keyword.
    *
    * Unlike `parse()`, which handles mixed literal text and interpolations,
    * this assumes the entire string is a single expression (e.g., as found inside `${...}`).
    *
    * @param expr The expression string to parse.
    * @param depth The current recursion depth.
-   * @return The resolved DynamicValue.
+   * @return The resolved DynamicValue, or `null` for the literal `null` keyword.
    */
-  public parseExpression(expr: string, depth = 0): DynamicValue {
+  public parseExpression(expr: string, depth = 0): DynamicValue | null {
     expr = expr.trim();
     if (!expr) return '';
 
@@ -178,7 +179,7 @@ export class ExpressionParser {
     return result;
   }
 
-  private parseExpressionInternal(scanner: Scanner, depth: number): DynamicValue {
+  private parseExpressionInternal(scanner: Scanner, depth: number): DynamicValue | null {
     // Both recursive paths pass through here: interpolations nested inside an interpolation,
     // and function-call arguments that are themselves expressions. Checking here counts both.
     if (depth > ExpressionParser.MAX_DEPTH) {
@@ -203,7 +204,7 @@ export class ExpressionParser {
     }
     if (scanner.matchesKeyword('true')) return true;
     if (scanner.matchesKeyword('false')) return false;
-    if (scanner.matchesKeyword('null')) return '';
+    if (scanner.matchesKeyword('null')) return null;
 
     // 2. Identifiers (Function calls or Path starts)
     const token = this.scanPathOrIdentifier(scanner);

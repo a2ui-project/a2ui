@@ -26,18 +26,18 @@ A [decision model](../../concepts/glossary/#decision-model) answers a batch of t
 
 Every strategy is optional, yet they compose: delegate one decision on its own, or combine several, and each one you add takes one more decision from the LLM. Each has its own class in the package. When the decision model is not confident, the turn can fall back to Express, where the LLM writes the layout as it does without a decision model.
 
-| Decision            | The question                                             | SDK class                                  | What changes                                                                                          |
-| :------------------ | :------------------------------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------- |
-| Surface decision    | Does this turn need a screen at all?                     | `DecisionCascadeRouter`                    | On a text-only turn no surface is created and the catalog stays out of the prompt.                    |
-| Component selection | Which components does it need?                           | `DecisionCascadeRouter`                    | A smaller [catalog](../../concepts/catalogs/) goes into the prompt.                                   |
-| Template selection  | How is the screen laid out?                              | `DecisionCascadeRouter` and your templates | A template you registered is selected instead of a layout the LLM invents.                            |
-| Optional components | Which optional components appear?                        | `GatedTemplateEvaluator`                   | Components marked `a2ui_gate` or `a2ui_variant` in a template are kept or removed.                    |
-| Data binding        | Which value goes in which slot?                          | `ToolPointerBinder`                        | Each slot gets a path into the [data model](../../concepts/data-binding/). The LLM retypes no values. |
-| Composed            | Template selection, optional components and data binding | `DecisionFormat`                           | The LLM writes a small JSON block with no components in it.                                           |
+| Decision            | The question                         | SDK class                                  | What changes                                                                                                                                                          |
+| :------------------ | :----------------------------------- | :----------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Surface decision    | Does this turn need a screen at all? | `DecisionCascadeRouter`                    | On a text-only turn no surface is created and the catalog stays out of the prompt.                                                                                    |
+| Component selection | Which components does it need?       | `DecisionCascadeRouter`                    | A smaller [catalog](../../concepts/catalogs/) goes into the prompt.                                                                                                   |
+| Template selection  | How is the screen laid out?          | `DecisionCascadeRouter` and your templates | A template you registered is selected instead of a layout the LLM invents.                                                                                            |
+| Optional components | Which optional components appear?    | `GatedTemplateEvaluator`                   | Components marked `a2ui_gate` or `a2ui_variant` in a template are kept or removed.                                                                                    |
+| Data binding        | Which value goes in which slot?      | `ToolPointerBinder`                        | Each slot gets a path into the [data model](../../concepts/data-binding/). The LLM retypes no values.                                                                 |
+| Composed            | All five                             | `DecisionCascadeRouter` + `DecisionFormat` | The router makes decisions 1 and 2 before the LLM is called. `DecisionFormat` makes decisions 3 to 5 from a small JSON block the LLM writes with no components in it. |
 
-The content of the screen (the data, the labels and the actions) stays with the LLM in every setup.
+The content of the screen (the data, the labels and the actions) stays with the LLM in every setup. With a [macro](../macros/), the LLM can write only the parameters, such as an order ID, and your server code fetches the data and fills in the components.
 
-The diagram below shows the [Express](../../concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to stack one more strategy at a time: earlier steps stay checked and the strategy each step adds is shown in green. The order is only for the walkthrough; every strategy is optional and works on its own, so you can also select any decision by itself. The panels below the code say what changes and which class does it.
+The diagram below shows the [Express](../../concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to stack one more strategy at a time: earlier steps stay checked and the strategy each step adds is shown in green. The order is only for the walkthrough, so you can also select any decision by itself. The panel below the diagram says what changes and which class does it.
 
 <DecisionDelegation />
 
@@ -49,7 +49,7 @@ What each step of the diagram means:
 - **+ Template selection:** with templates registered, the router also asks `route:template`. The chosen template fixes the layout, so the LLM no longer arranges components.
 - **+ Optional components:** `GatedTemplateEvaluator` asks one yes-or-no question for each optional component of the template, such as the "Running late" line.
 - **+ Data binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
-- **`DecisionFormat`:** the LLM writes only a `DecisionBlock` with the content. `DecisionFormat` picks the template, its optional components and the bindings. By default it asks no pruning questions and does not act on the gate.
+- **`DecisionCascadeRouter` + `DecisionFormat`:** the router asks `gate:needs_ui` and the `prune:*` questions before the LLM is called. Pass it your templates so it can tell the turns a template fits from the rest. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs, or with the full catalog when pruning cannot narrow them. On the other turns the LLM writes only a `DecisionBlock` with the content, and `DecisionFormat` picks the template, its optional components and the bindings.
 
 The steps add the strategies in order only to show the full picture. At every step, a turn the decision model is not sure about can fall back to Express.
 
@@ -57,13 +57,13 @@ The steps add the strategies in order only to show the full picture. At every st
 
 Start from the situation you are in, and add a strategy for each row that applies. The strategies run at different moments of a turn.
 
-| Your situation                                                                                | Strategy                                                                                                                      | When it runs                                                  |
-| :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
-| The LLM writes screens, and you want it to skip turns that need none or read fewer components | [`DecisionCascadeRouter`](#route-turns-with-decisioncascaderouter)                                                            | Before the LLM is called                                      |
-| You have screen layouts you want reused instead of rewritten each turn                        | [`DecisionFormat`](#reuse-your-screen-layouts-with-decisionformat) (template selection, optional components and data binding) | After the LLM replies, in place of the LLM writing the layout |
-| Your agent answers only in plain text, and you want cards next to its replies                 | [`ProseSurfaceUpgrader`](#add-cards-to-a-plain-text-agent-with-prosesurfaceupgrader)                                          | After the agent's plain-text reply                            |
-| A form needs a check that takes judgment, such as "is this agenda about the launch?"          | [A decision predicate](#check-form-input-with-a-decision-predicate)                                                           | After the screen is shown, when the user edits a field        |
-| None of these: you want to ask your own questions                                             | [`ask()`](#connect-your-decision-model)                                                                                       | Whenever your code calls it                                   |
+| Your situation                                                                                | Strategy                                                                                                                       | When it runs                                                  |
+| :-------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
+| The LLM writes screens, and you want it to skip turns that need none or read fewer components | [`DecisionCascadeRouter`](#route-turns-with-decisioncascaderouter)                                                             | Before the LLM is called                                      |
+| You have screen layouts you want reused instead of rewritten each turn                        | [`DecisionFormat`](#reuse-your-screen-layouts-with-decisionformat) (decisions 3 to 5; add `DecisionCascadeRouter` for 1 and 2) | After the LLM replies, in place of the LLM writing the layout |
+| Your agent answers only in plain text, and you want cards next to its replies                 | [`ProseSurfaceUpgrader`](#add-cards-to-a-plain-text-agent-with-prosesurfaceupgrader)                                           | After the agent's plain-text reply                            |
+| A form needs a check that takes judgment, such as "is this agenda about the launch?"          | [A decision predicate](#check-form-input-with-a-decision-predicate)                                                            | After the screen is shown, when the user edits a field        |
+| None of these: you want to ask your own questions                                             | [`ask()`](#connect-your-decision-model)                                                                                        | Whenever your code calls it                                   |
 
 Decision models only choose among the templates, cards, fields and questions you described in advance, and those descriptions are all the decision model reads, so write them as carefully as a catalog. For open-ended requests that need a screen no template covers, keep Express, or keep the Express fallback on.
 
@@ -289,7 +289,7 @@ Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-exp
 
 `DecisionFormat` is an [inference format](../../concepts/inference-formats/). Under it the LLM no longer writes components. It writes a small JSON block, the `DecisionBlock`, with what to show and what the user can do. The decision model then picks a template, decides its optional components and binds the values. The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
 
-It does not run every strategy on every turn. It asks no pruning questions by default, because the LLM reads no catalog, and it does not act on the gate, because the LLM already chose to write a block. Each turn takes one path, described in [When the decision model is not sure](#when-the-decision-model-is-not-sure).
+It makes decisions 3 to 5: template selection, optional components and data binding. It leaves the first two to `DecisionCascadeRouter`. By default it asks no `prune:*` questions, because the LLM reads no catalog and the template brings its components, and it does not make the surface decision, because the LLM already chose to write a block. To delegate all five, call `DecisionCascadeRouter` with your templates (for example, `templates=BASIC_CATALOG_PRESET.templates`) before the LLM: leave the `DecisionFormat` prompt out of turns it routes to `CascadeTier.TEXT_ONLY`, use `DecisionFormat` on `CascadeTier.TEMPLATE`, and give the LLM `RouteDecision.catalogs` with Express on `CascadeTier.PRUNED_CATALOG` and `CascadeTier.FULL_CATALOG`. Each turn takes one path, described in [When the decision model is not sure](#when-the-decision-model-is-not-sure).
 
 <Tabs syncKey="sdk-lang">
 <TabItem label="Python">
@@ -629,7 +629,7 @@ Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) 
 
 ### Typeahead: build a screen while the user types
 
-[Typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) assembles a meeting card from what the user types, with no LLM call until it needs the Express fallback. It combines `DecisionCascadeRouter`, `ToolPointerBinder`, `GatedTemplateEvaluator` a decision predicate, and the Express fallback.
+[Typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) assembles a meeting card from what the user types, with no LLM call until it needs the Express fallback. It combines `DecisionCascadeRouter`, `ToolPointerBinder`, `GatedTemplateEvaluator`, a decision predicate and the Express fallback.
 
 <DemoVideo
   id="guides/decision-models/typeahead-demo"

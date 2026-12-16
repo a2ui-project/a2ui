@@ -72,8 +72,7 @@ Use the `functions` property to define a map of function schemas.
 
 ## 2. Make the functions available
 
-The `FunctionCall` definition refers to a [catalog-agnostic reference](a2ui_protocol.md#the-basic-catalog).
-In your catalog, you simply need to define the `anyFunction` reference:
+Each catalog exposes its declared functions through an `anyFunction` reference for catalog-level validation, while the wire `FunctionCall` schema validates calls against their resolved catalog (via `catalogId` or the surface default catalog):
 
 ```json
 {
@@ -85,20 +84,13 @@ In your catalog, you simply need to define the `anyFunction` reference:
 }
 ```
 
-If you want to incorporate functions defined in the [`catalogs/basic/catalog.json`],
-those can be added too:
+If you want to use functions from the Basic Catalog alongside your custom functions, do not use cross-catalog JSON Schema `$ref` links (such as `$ref: "catalogs/basic/catalog.json#/$defs/anyFunction"`), because catalog definitions must be self-contained and only local `#/...` references are permitted. Instead, register both the Basic Catalog and your custom catalog on the surface (multi-catalog composition) and specify `catalogId` on function calls that target a non-default catalog:
 
 ```json
 {
-  "$defs": {
-    "anyFunction": {
-      "oneOf": [
-        {"$ref": "#/functions/trim"},
-        {"$ref": "#/functions/getScreenResolution"},
-        {"$ref": "catalogs/basic/catalog.json#/$defs/anyFunction"}
-      ]
-    }
-  }
+  "@call": "trim",
+  "catalogId": "https://example.com/schemas/custom_catalog.json",
+  "args": {"value": {"@path": "/user/name"}}
 }
 ```
 

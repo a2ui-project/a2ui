@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import sys
 from typing import Any
+
 import pytest
 
 from a2ui.core.state import (
@@ -446,6 +448,119 @@ def test_data_model_set_allows_large_numeric_key_on_existing_dict():
     assert model.get("/map/10001") == "x"
 
 
+def _huge_numeric_segment() -> str:
+    return "9" * (sys.get_int_max_str_digits() + 1)
+
+
+@pytest.mark.parametrize(
+    ("initial", "path_template"),
+    [
+        ({"items": ["a"]}, "/items/{huge}"),
+        ({"items": []}, "/items/{huge}"),
+        ({}, "/newArray/{huge}"),
+        ({"items": ["a"]}, "/items/5/{huge}"),
+    ],
+)
+def test_data_model_huge_numeric_index_raises_data_error_on_set(
+    initial: dict[str, Any], path_template: str
+) -> None:
+    huge = _huge_numeric_segment()
+    path = path_template.format(huge=huge)
+    model = DataModel(initial)
+    notifications: list[Any] = []
+    model.subscribe("/", notifications.append)
+
+    with pytest.raises(A2uiDataError, match="exceeds maximum supported index"):
+        model.set(path, "x")
+
+    assert model.get("/") == initial
+    assert notifications == []
+
+
+def test_data_model_huge_numeric_index_safe_on_read_delete_and_subscribe() -> None:
+    huge = _huge_numeric_segment()
+
+    empty_model = DataModel({"items": []})
+    assert empty_model.get(f"/items/{huge}") is None
+    assert empty_model.has_path(f"/items/{huge}") is False
+    empty_model.delete(f"/items/{huge}")
+    assert empty_model.get("/items") == []
+
+    model = DataModel({"items": ["a"], "map": {}})
+    assert model.get(f"/items/{huge}") is None
+    assert model.has_path(f"/items/{huge}") is False
+    assert model.get("/items/0\n") is None
+    assert model.has_path("/items/0\n") is False
+    with pytest.raises(A2uiDataError, match="non-numeric segment"):
+        model.set("/items/0\n", "x")
+
+    model.delete(f"/items/{huge}")
+    model.set(f"/items/{huge}", None)
+    assert model.get("/items") == ["a"]
+
+    seen: list[Any] = []
+    sub = model.subscribe(f"/items/{huge}", seen.append)
+    assert sub.value is None
+    # Mutate ancestor path so both old_values and _trigger_cascade evaluate the watched path.
+    model.set("/items", ["a", "b"])
+    assert seen == []
+    sub.unsubscribe()
+
+    model.set(f"/map/{huge}", "ok")
+    assert model.has_path(f"/map/{huge}") is True
+    assert model.get(f"/map/{huge}") == "ok"
+
+
+def test_data_model_get_and_has_path_support_lists_larger_than_max_array_index() -> (
+    None
+):
+    items = [None] * 10_002
+    items[10_001] = "target"
+    model = DataModel({"items": items})
+
+    assert model.has_path("/items/10001") is True
+    assert model.get("/items/10001") == "target"
+    assert model.has_path("/items/10002") is False
+    assert model.get("/items/10002") is None
+
+
+def test_message_processor_update_data_model_huge_index_raises_data_error() -> None:
+    from a2ui.core import MessageProcessor
+
+    huge = _huge_numeric_segment()
+    path = f"/items/{huge}"
+    catalog = BasicCatalog("1.0")
+    processor = MessageProcessor([catalog])
+    processor.process_messages([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": catalog.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": "s1",
+                "path": "/items",
+                "value": ["a"],
+            },
+        },
+    ])
+
+    with pytest.raises(A2uiDataError, match="exceeds maximum supported index") as exc:
+        processor.process_messages([{
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": "s1",
+                "path": path,
+                "value": "x",
+            },
+        }])
+
+    assert exc.value.surface_id == "s1"
+    assert exc.value.path == path
+    assert processor.model.get_surface("s1").data_model.get("/items") == ["a"]
+
+
 def test_exception_hierarchy_normalization():
     from a2ui.core.exceptions import (
         A2uiError,
@@ -600,6 +715,37 @@ def test_surface_model_resolve_catalog_without_default():
         ),
     ):
         surface.resolve_catalog(None, subject="Function call 'f'")
+
+
+def test_surface_model_add_catalog_validation():
+    from a2ui.core.catalog import Catalog
+
+    cat1 = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    surface = SurfaceModel("s1", default_catalog=cat1, protocol_version="1.0")
+
+    late = Catalog(catalog_id="late", protocol_version="1.0", components=[])
+    surface.add_catalog(late)
+    assert surface.available_catalogs["late"] is late
+
+    # Re-adding the identical instance is a no-op.
+    surface.add_catalog(late)
+    surface.add_catalog(cat1)
+
+    # A different instance with an existing ID is rejected.
+    with pytest.raises(A2uiCatalogError, match="already has a different catalog"):
+        surface.add_catalog(
+            Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+        )
+    with pytest.raises(A2uiCatalogError, match="already has a different catalog"):
+        surface.add_catalog(
+            Catalog(catalog_id="late", protocol_version="1.0", components=[])
+        )
+
+    # An incompatible protocol version is rejected.
+    with pytest.raises(A2uiCatalogError, match="Protocol version mismatch"):
+        surface.add_catalog(
+            Catalog(catalog_id="old_v09", protocol_version="0.9", components=[])
+        )
 
 
 def test_surface_model_dispatch_warning_and_error():
@@ -1633,3 +1779,19 @@ def test_detect_cycles_and_validate_topology_default_to_root_when_config_root_id
     assert scm.detect_cycles(ValidationConfig()) == {"root"}
     scm.validate_topology(ValidationConfig())
     assert scm.validate_references(ValidationConfig()) == []
+
+
+def test_surface_model_add_catalog() -> None:
+    from a2ui.core import Catalog
+
+    default_cat = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    extra_cat = Catalog(catalog_id="extra", protocol_version="1.0", components=[])
+    surface = SurfaceModel("s1", default_cat)
+
+    with pytest.raises(A2uiCatalogError, match="Catalog not found: extra"):
+        surface.resolve_catalog("extra")
+
+    surface.add_catalog(extra_cat)
+
+    assert surface.available_catalogs["extra"] is extra_cat
+    assert surface.resolve_catalog("extra") is extra_cat
