@@ -214,7 +214,7 @@ export enum ProtocolVersion {
   V0_8 = 'v0.8',
   V0_9 = 'v0.9',
   V0_9_1 = 'v0.9.1',
-  V1_0 = 'v1.0',
+  V1_0 = '1.0', // v1.0+ wire version strings intentionally omit the leading 'v' prefix.
 }
 
 export class Catalog<
@@ -225,7 +225,10 @@ export class Catalog<
   readonly protocolVersion?: ProtocolVersion;
   readonly components: ReadonlyMap<string, TComponent>;
   readonly functions?: ReadonlyMap<string, TFunction>;
+  /** Pre-v1.0 only. Omitted on v1.0+ catalogs. */
   readonly themeSchema?: Schema;
+  /** Optional catalog-root 'metadata' container ('{ extensions }', v1.0+). */
+  readonly metadata?: A2uiMetadata;
 
   constructor(
     id: string,
@@ -233,6 +236,7 @@ export class Catalog<
     functions?: TFunction[],
     themeSchema?: Schema,
     protocolVersion?: ProtocolVersion,
+    metadata?: A2uiMetadata,
   );
 }
 ```
@@ -291,9 +295,9 @@ interface ComponentApi {
   readonly schema: Schema;
   /**
    * Static 'ComponentDefinition.metadata' from the catalog document (v1.0+), with every
-   * 'extensions' key validated as a UAX #31 identifier at load. Round-trips through
-   * 'Catalog.fromJson' and 'Catalog.toJson'. The catalog document root carries no
-   * 'metadata'; only component definitions do.
+   * 'extensions' key validated as a UAX #31 identifier at load (raising 'A2uiCatalogError').
+   * Round-trips through 'Catalog.fromJson' and 'Catalog.toJson'. Catalog roots may also
+   * carry a separate 'Catalog.metadata' container ('{ extensions }').
    */
   readonly metadata?: A2uiMetadata;
 }
@@ -311,8 +315,22 @@ Stateless definition representing a catalog function signature and executable bu
 ```typescript
 interface FunctionApi {
   readonly name: string;
-  readonly returnType: 'string' | 'number' | 'boolean' | 'array' | 'object' | 'any' | 'void';
+  readonly returnType:
+    | 'string'
+    | 'number'
+    | 'boolean'
+    | 'array'
+    | 'object'
+    | 'any'
+    | 'void'
+    | 'validationResult';
   readonly schema: Schema; // The expected arguments
+  readonly description?: string;
+  readonly allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
+  readonly requiresUserActivation?: boolean;
+  readonly deprecated?: boolean;
+  /** Serialized as `"x-deprecated-reason"` in `catalog_definition.json` (which enforces `unevaluatedProperties: false`). */
+  readonly deprecatedReason?: string;
 }
 
 /**
@@ -548,10 +566,10 @@ class MessageProcessor<T extends ComponentApi> {
   );
 
   /**
-   * Adds a catalog after construction. Surfaces created afterwards can use
-   * it, callRendererFunction resolves it, and getRendererCapabilities lists
-   * it. Surfaces created before the call keep the catalogs they were created
-   * with. Throws A2uiCatalogError for an id the processor already holds.
+   * Adds a catalog after construction. Both newly created surfaces and existing
+   * active surfaces whose protocol version is compatible with the added catalog
+   * can resolve it, callRendererFunction resolves it, and getRendererCapabilities
+   * lists it. Throws A2uiCatalogError for an id the processor already holds.
    */
   addCatalog(catalog: Catalog<T>): void;
 
@@ -617,7 +635,7 @@ When a surface is created with `sendDataModel: true`, the renderer is responsibl
 3.  The **Transport Layer** (e.g., A2A, MCP) calls `getRendererDataModel()` before sending any message to the agent.
 4.  If a non-empty data model map is returned, it is included in the transport's metadata field (e.g., `A2uiRendererDataModel` in A2A metadata).
 
-- **Surface Lifecycle**: It is an error to receive a `createSurface` message for a `surfaceId` that is already active; `surfaceId` must be globally unique per client session. The processor MUST throw an error or report a validation failure if this occurs.
+- **Surface Lifecycle**: It is an error (`A2uiIntegrityError`) to receive a `createSurface` message for a `surfaceId` that is already active; `surfaceId` must be unique among active surfaces and may be reused after `deleteSurface`. Deleting an unknown `surfaceId` is a no-op.
 - **Component Lifecycle**: If an `updateComponents` message provides an existing `id` but a _different_ `type`, the processor MUST remove the old component and create a fresh one to ensure framework renderers correctly reset their internal state. The same rule applies when the resolved `catalogId` changes for an existing `id`: the component is a different component even under the same type name, so it MUST be removed and re-added rather than mutated in place. Mutating the catalog reference in place leaves already-resolved nodes bound to the previous catalog's schemas.
 
 ##### `createSurface` operation ordering
@@ -647,7 +665,7 @@ export interface CapabilitiesOptions {
 }
 ```
 
-The returned `A2uiRendererCapabilities` map contains capability structures keyed by each protocol version specified in `versions` (e.g. `{"v0.9": {"supportedCatalogIds": [...]}, "v1.0": {"supportedCatalogIds": [...]}}`), strictly conforming to [`renderer_capabilities.json`](../../specification/v1_0/json/renderer_capabilities.json) where `supportedCatalogIds` is defined under the protocol version.
+The returned `A2uiRendererCapabilities` map contains capability structures keyed by each protocol version specified in `versions` (e.g. `{"v0.9": {"supportedCatalogIds": [...]}, "1.0": {"supportedCatalogIds": [...]}}`), strictly conforming to [`renderer_capabilities.json`](../../specification/v1_0/json/renderer_capabilities.json) where `supportedCatalogIds` is defined under the protocol version.
 
 #### Generating Renderer Capabilities and Schema Types
 
@@ -659,9 +677,9 @@ To dynamically generate the `A2uiRendererCapabilities` payload (specifically `in
 
 When `getRendererCapabilities()` converts internal schemas to generate `inlineCatalogs`:
 
-1. Components: Translate each component schema into a raw JSON Schema. Wrap it in the standard A2UI component envelope (`allOf` containing `ComponentCommon`).
+1. Components: Translate each component schema into a raw JSON Schema. For pre-v1.0 catalogs, wrap it in the standard component envelope (`allOf` containing `ComponentCommon`); for v1.0+ catalogs, emit the flat component schema directly without wrapping in `ComponentCommon`.
 2. Functions: Map each function in the catalog to a `FunctionDefinition` object, converting its argument schema to JSON Schema.
-3. Theme: Convert the catalog's theme schema into a JSON Schema representation.
+3. Theme & Metadata: For pre-v1.0 catalogs, convert the catalog's theme schema into a JSON Schema representation; for v1.0+ catalogs, omit `theme` and emit `metadata` when present.
 4. Reference Processing: For all generated schemas (components, functions, and themes), traverse the tree looking for descriptions starting with `REF:`. Strip the tag and replace the node with a valid JSON Schema `$ref` object.
 
 #### Internal Operations (`a2ui.core.processing.operations`)
@@ -693,6 +711,8 @@ export interface InternalCreateSurfaceOp {
   readonly catalogId?: string;
   /** v0.9 and later. */
   readonly sendDataModel?: boolean;
+  /** v1.0 and later. Optional surface-level metadata container ('{ extensions }'). */
+  readonly metadata?: A2uiMetadata;
 }
 
 export interface InternalUpdateComponentsOp {
@@ -719,6 +739,8 @@ export interface InternalCallRendererFunctionOp {
   readonly functionCallId: string;
   readonly call: string;
   readonly version: ProtocolVersion;
+  /** v1.0 and later. Optional target surface providing the DataContext for arg resolution. */
+  readonly surfaceId?: string;
   /** v1.0 and later. Overrides the surface's default catalog for this call. */
   readonly catalogId?: string;
   readonly args?: Record<string, unknown>;
@@ -827,7 +849,16 @@ A shared base class should implement `extractOperations` once, covering payload 
 
 #### Renderer vs. Agent Execution Patterns
 
-In a renderer, `MessageProcessor` receives incoming protocol messages and updates the local layout and data state. In an agent, it is an optional helper for checking model-generated messages against catalogs, verifying data paths, and preparing payloads for transmission. Both reach validation through it, because it is what holds every supported catalog and can therefore resolve the one each item belongs to:
+In a renderer, `MessageProcessor` receives incoming protocol messages and updates the local layout and data state. In an agent, it mirrors the surfaces the renderer holds, so that model-generated messages are checked against everything the renderer has already received before they are sent. Both reach validation through it, because it is what holds every supported catalog and can therefore resolve the one each item belongs to.
+
+An agent does not drive `MessageProcessor` directly. The [Agent SDK](a2ui_agent.blueprint.md)'s `RendererState` owns one, and adds what checking outbound messages needs on top of it: atomic application (a rejected message undoes what its call or transaction applied, from an undo log of what each message replaced), a tree check once a response is complete, and a lifetime the agent chooses (one state per chat turn, or one per canvas conversation). Core supplies the pieces it builds on:
+
+1. `processMessages` checks a message whole before it changes a surface, so a message it rejects leaves the surface as it was.
+2. The model accessors through which a state reverts what an applied message replaced: `SurfaceComponentsModel.get`, `addComponent`, `insertComponent` (to put a component back at its position) and `removeComponent`, `DataModel.get` and `set`, and `SurfaceGroupModel.addSurface`, with `deleteSurface` or a detach that keeps the surface object. `processMessages` updates a component in place when a message names an existing id with the same type and catalog, so a state records a copy of the previous properties. A state keeps a deleted surface, detached where the model can detach it without disposing of it, or else a copy of its components, theme and data model, and puts it back straight into the model with `addSurface`. It does not replay it through `processMessages`, whose checks could reject as one message a surface that many messages built. A state does not copy a surface each time a message is applied or a transaction opens.
+3. `validateTopology`, and `detectCycles`, which returns the components the root reaches, for the tree check.
+4. A `ValidationConfig` that defers the graph checks. Under a config that allows dangling references, and orphans or a missing root, a processor must check each `updateComponents` against the components it changes. It must not copy the surface's components or walk the whole surface for each message, so a surface that arrives in many small messages takes time in proportion to its size. The checks and the errors they raise are the same as for a whole-surface check: composition constraints, the root when it is required, and self-references, cycles and depth. A processor may fall back to a whole-surface check when what it recorded about the surface cannot show that an update passes, such as for the first update to a surface, after the surface was changed other than through `processMessages` (as a state's undo changes it), or when the update fails and the error the whole surface raises is wanted, as long as the fallback does not run for every message. Under any other config, a processor checks the whole surface.
+
+Applying a response message by message, as a stream does, therefore costs time in proportion to the response. `conformance/core/message_processor_scaling.yaml` times it.
 
 ```typescript
 // 1. Renderer Usage (Updates layout state and routes UI action events)
@@ -837,33 +868,27 @@ const rendererProcessor = new MessageProcessor({
 });
 rendererProcessor.processMessages(incomingMessagesFromAgent);
 
-// 2. Agent Usage (Optional helper: validates model output and prepares payloads)
-const agentProcessor = new MessageProcessor({
-  catalogs: [negotiatedCatalog], // Single negotiated catalog enforces catalog compliance
-  actionHandler: undefined, // Agent does not render DOM elements or handle clicks
-  // Phase-1 streaming config: rejects unknown elements, schema/composition errors,
-  // and cycles per message; run the phase-2 completeness-boundary check under
-  // Graph Validation once a payload or streamed response completes.
-  validationConfig: {
-    allowDanglingReferences: true,
-    allowMissingRoot: true,
-    allowOrphanComponents: true,
-    allowUnknownElements: false,
-  },
-});
-// Same entry point as the renderer: the processor is kept for the session, so
-// each payload is checked against the state the previous ones built.
-agentProcessor.processMessages(AgentToRendererMessage.parseAll(parsedModelPayload));
+// 2. Agent Usage (Agent SDK's RendererState drives a MessageProcessor internally)
+// Behind parseResponse and openStream, RendererState owns a MessageProcessor configured
+// with the negotiated catalogs, no actionHandler, and phase-1 streaming ValidationConfig
+// (allowing dangling references, missing root, and orphans; rejecting unknown elements,
+// schema/composition errors, and cycles per message), then runs the phase-2
+// completeness-boundary check under Graph Validation once a response or block completes.
+const stream = requestProcessor.openStream({state: conversationState});
+for (const chunk of llmChunks) {
+  send(stream.feed(chunk));
+}
+send(stream.close());
 ```
 
-| Execution Aspect              | Renderer                                                                                                                                                                                              | Agent                                                                                                                                                                                                                                                                                                                                                                                            |
-| :---------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Architectural Role**        | Processes inbound messages and updates surface state.                                                                                                                                                 | Optional helper for checking and converting outbound messages.                                                                                                                                                                                                                                                                                                                                   |
-| **`catalogs` Parameter**      | Passes all renderer-supported catalogs (`catalogs: [catA, catB]`), one validator built per catalog.                                                                                                   | Passes single negotiated catalog (`catalogs: [negotiatedCatalog]`).                                                                                                                                                                                                                                                                                                                              |
-| **Entry Point**               | `processMessages`: applies each message against the surface it joins; omitting `validationConfig` skips unknown-element rejection, and skips topology validation so surfaces can stream in any order. | `processMessages`: a `MessageProcessor` built without `validationConfig` likewise skips topology validation and unknown-element rejection; pass an explicit `ValidationConfig` (`STRICT_VALIDATION` for surfaces delivered whole in one message that never replace a parent's children, or the [two-phase streaming pattern](#graph-validation-runs-before-mutation-against-a-candidate-graph)). |
-| **`actionHandler` Parameter** | UI event callback (`actionHandler: onUiEvent`).                                                                                                                                                       | Omitted or `undefined` (`actionHandler: undefined`).                                                                                                                                                                                                                                                                                                                                             |
-| **Catalog Compliance**        | Matches `createSurface.catalogId`, component `@catalogId`, and function `catalogId` against renderer's supported list.                                                                                | Fails if model generates payload referencing un-negotiated catalog.                                                                                                                                                                                                                                                                                                                              |
-| **Primary Goal**              | Maintains live view models and routes user action events.                                                                                                                                             | Verifies model-generated payloads and data path references before sending.                                                                                                                                                                                                                                                                                                                       |
+| Execution Aspect              | Renderer                                                                                                                                                                                              | Agent                                                                                                                                                                                                                    |
+| :---------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Architectural Role**        | Processes inbound messages and updates surface state.                                                                                                                                                 | Mirrors the renderer's surfaces to check outbound messages, inside the Agent SDK's `RendererState`.                                                                                                                      |
+| **`catalogs` Parameter**      | Passes all renderer-supported catalogs (`catalogs: [catA, catB]`), one validator built per catalog.                                                                                                   | Passes the catalogs negotiated for the request.                                                                                                                                                                          |
+| **Entry Point**               | `processMessages`: applies each message against the surface it joins; omitting `validationConfig` skips unknown-element rejection, and skips topology validation so surfaces can stream in any order. | `parseResponse` or `openStream` on the Agent SDK's request processor. Behind them, `processMessages` with phase-1 streaming config (`allowUnknownElements: false`), then `validateTopology` once a response is complete. |
+| **`actionHandler` Parameter** | UI event callback (`actionHandler: onUiEvent`).                                                                                                                                                       | Omitted or `undefined` (`actionHandler: undefined`).                                                                                                                                                                     |
+| **Catalog Compliance**        | Matches `createSurface.catalogId`, component `@catalogId`, and function `catalogId` against renderer's supported list.                                                                                | Fails if model generates payload referencing un-negotiated catalog.                                                                                                                                                      |
+| **Primary Goal**              | Maintains live view models and routes user action events.                                                                                                                                             | Verifies model-generated payloads and data path references before sending.                                                                                                                                               |
 
 ---
 
@@ -937,7 +962,7 @@ To prevent malformed identifiers, injection vectors, and subtle rendering ambigu
 
 - **Start Characters**: Must satisfy `is_xid_start(c)` or equal `'_'` (Unicode ID_Start plus underscores).
 - **Continue Characters**: Must satisfy `is_xid_continue(c)` (alphanumerics, connector punctuation, combining marks).
-- Non-compliant identifiers must be rejected during envelope and catalog property validation with an `A2uiValidationError`.
+- Non-compliant identifiers must be rejected with `A2uiCatalogError` during catalog loading (including catalog-root and component-definition `metadata.extensions` keys) and with `A2uiValidationError` during message/payload validation.
 
 Implement both predicates with the platform's Unicode property regex rather than a hand-written character test. The usual ad hoc substitute, `isalnum()` plus underscore, is wrong in both directions: it admits characters UAX #31 excludes, and it rejects the combining marks and connector punctuation that XID_Continue allows. Hand-maintained code point ranges are no better, because they drift as the Unicode tables are revised and they drift independently in each SDK, which is how the same identifier comes to validate in one language and fail in another.
 
@@ -1022,34 +1047,34 @@ From v1.0 the optional component envelope mixins use reserved `@` keys at the ro
 
 The matrix below details the specific validation checks, their responsible component/method in `a2ui_core`, and the specific error class raised upon failure:
 
-| Validation Category      | Specific Validation Check                                                                            | Responsible Component / Implementation                                    | Raised Error Type                          |
-| :----------------------- | :--------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ | :----------------------------------------- |
-| **Protocol Envelope**    | Single update type per message (`createSurface`, `updateComponents`, etc.)                           | `AgentToRendererMessage.parseAll()` (static, no catalog needed)           | `A2uiValidationError`                      |
-| **Protocol Envelope**    | Valid `version` tag (`v0.8`, `v0.9`, `v1.0`) & required envelope keys                                | `AgentToRendererMessage.parseAll()` (static, no catalog needed)           | `A2uiValidationError`                      |
-| **Identifier Syntax**    | Component, property, and function names comply with UAX #31 identifier syntax                        | `PayloadValidator` (`common/uax31`)                                       | `A2uiValidationError`                      |
-| **Schema Referencing**   | In-memory `$ref` resolution against relative paths (`common_types.json`) without disk or network     | `PayloadValidator` (`referencing.Registry` / `Ajv`)                       | `A2uiValidationError`                      |
-| **Surface Lifecycle**    | Surface non-existence on `createSurface` (no duplicates)                                             | `MessageProcessor.processCreateSurface()` (`SurfaceGroupModel`)           | `A2uiIntegrityError`                       |
-| **Surface Lifecycle**    | Surface existence on `updateComponents`, `updateDataModel`, `deleteSurface`                          | `MessageProcessor.processUpdateComponents()` / `processUpdateDataModel()` | `A2uiIntegrityError`                       |
-| **Catalog Negotiation**  | `createSurface.catalogId`, component `@catalogId`, and function `catalogId` match negotiated catalog | `new MessageProcessor({ catalogs: [negotiatedCatalog] })`                 | `A2uiCatalogError`                         |
-| **Catalog Resolution**   | `createSurface.catalogId`, component `@catalogId`, and function `catalogId` exist in supported list  | `MessageProcessor.catalogFor()`                                           | `A2uiCatalogError`                         |
-| **Catalog Scope**        | Each item resolved to its own catalog: item's `@catalogId`/`catalogId`, else default, else error     | `MessageProcessor.processMessages()` / `SurfaceModel.resolveCatalog()`    | `A2uiCatalogError`                         |
-| **Catalog Scope**        | Component checked against the catalog it resolves to, not the whole supported set                    | `MessageProcessor.validatorFor(resolvedCatalog)`                          | `A2uiValidationError`                      |
-| **Catalog Scope**        | v1.0 nested function call checked against the catalog it resolves to (not the component's)           | `MessageProcessor` nested-call pass / `PayloadValidator`                  | `A2uiCatalogError` / `A2uiValidationError` |
-| **Component Keys**       | Required `id` and `component` (type name) on creation                                                | `PayloadValidator` (Zod envelope schema)                                  | `A2uiValidationError`                      |
-| **Component Properties** | Property schema validation against catalog definition                                                | `PayloadValidator.validateComponent()`                                    | `A2uiValidationError`                      |
-| **Function Arguments**   | Function call arguments validated against the catalog's function schema                              | `PayloadValidator.validateFunction()` / `RpcHandler`                      | `A2uiValidationError`                      |
-| **Theme / Properties**   | `Theme` / `surfaceProperties` validation against catalog schema (pre-v1.0 only)                      | `PayloadValidator.validateTheme()`                                        | `A2uiValidationError`                      |
-| **Graph Integrity**      | Duplicate component IDs within surface                                                               | `SurfaceComponentsModel.upsertComponent()`                                | `A2uiIntegrityError`                       |
-| **Graph Integrity**      | Missing root component (`id="root"`)                                                                 | `SurfaceComponentsModel.validateSurfaceCompleteness()`                    | `A2uiIntegrityError`                       |
-| **Graph Integrity**      | Dangling component references (pointers to missing IDs)                                              | `SurfaceComponentsModel.validateSurfaceCompleteness()`                    | `A2uiIntegrityError`                       |
-| **Graph Topology**       | Self-reference detection (`comp_id == ref_id`)                                                       | `SurfaceComponentsModel.detectCycles()`                                   | `A2uiRecursionError`                       |
-| **Graph Topology**       | Circular reference / cycle detection (DFS stack)                                                     | `SurfaceComponentsModel.detectCycles()`                                   | `A2uiRecursionError`                       |
-| **Graph Topology**       | Unreachable / orphan component detection                                                             | `SurfaceComponentsModel.validateSurfaceCompleteness()`                    | `A2uiIntegrityError`                       |
-| **Graph Topology**       | Composition constraints (`allowedParents` / `allowedChildren`)                                       | `SurfaceComponentsModel.validateComponentsUpdate()`                       | `A2uiValidationError`                      |
-| **State Invariant**      | Duplicate component ID against the live surface (mutation guard, not a validation pass)              | `SurfaceComponentsModel.addComponent()`                                   | `A2uiStateError`                           |
-| **Graph Topology**       | Component graph logical depth limit (>50)                                                            | `SurfaceComponentsModel.detectCycles()`                                   | `A2uiRecursionError`                       |
-| **Depth & Syntax**       | Per-message JSON nesting depth limit (>50, depth 0 per message), which also bounds call nesting      | `MessageProcessor.processMessages()` (`validateRecursionAndPaths()`)      | `A2uiRecursionError`                       |
-| **Depth & Syntax**       | JSON Pointer path syntax validation                                                                  | `MessageProcessor.processMessages()`                                      | `A2uiValidationError`                      |
+| Validation Category      | Specific Validation Check                                                                             | Responsible Component / Implementation                                    | Raised Error Type                          |
+| :----------------------- | :---------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ | :----------------------------------------- |
+| **Protocol Envelope**    | Single update type per message (`createSurface`, `updateComponents`, etc.)                            | `AgentToRendererMessage.parseAll()` (static, no catalog needed)           | `A2uiValidationError`                      |
+| **Protocol Envelope**    | Valid `version` tag (`v0.8`, `v0.9`, `1.0`) & required envelope keys                                  | `AgentToRendererMessage.parseAll()` (static, no catalog needed)           | `A2uiValidationError`                      |
+| **Identifier Syntax**    | Component, property, and function names comply with UAX #31 identifier syntax                         | `PayloadValidator` (`common/uax31`) / `Catalog` loader                    | `A2uiValidationError` / `A2uiCatalogError` |
+| **Schema Referencing**   | In-memory `$ref` resolution against relative paths (`common_types.json`) without disk or network      | `PayloadValidator` (`referencing.Registry` / `Ajv`)                       | `A2uiValidationError`                      |
+| **Surface Lifecycle**    | Surface non-existence on `createSurface` (no duplicates among active surfaces)                        | `MessageProcessor.processCreateSurface()` (`SurfaceGroupModel`)           | `A2uiIntegrityError`                       |
+| **Surface Lifecycle**    | Surface existence on `updateComponents` and `updateDataModel` (`deleteSurface` on unknown is a no-op) | `MessageProcessor.processUpdateComponents()` / `processUpdateDataModel()` | `A2uiIntegrityError`                       |
+| **Catalog Negotiation**  | `createSurface.catalogId`, component `@catalogId`, and function `catalogId` match negotiated catalog  | `new MessageProcessor({ catalogs: [negotiatedCatalog] })`                 | `A2uiCatalogError`                         |
+| **Catalog Resolution**   | `createSurface.catalogId`, component `@catalogId`, and function `catalogId` exist in supported list   | `MessageProcessor.catalogFor()`                                           | `A2uiCatalogError`                         |
+| **Catalog Scope**        | Each item resolved to its own catalog: item's `@catalogId`/`catalogId`, else default, else error      | `MessageProcessor.processMessages()` / `SurfaceModel.resolveCatalog()`    | `A2uiCatalogError`                         |
+| **Catalog Scope**        | Component checked against the catalog it resolves to, not the whole supported set                     | `MessageProcessor.validatorFor(resolvedCatalog)`                          | `A2uiValidationError`                      |
+| **Catalog Scope**        | v1.0 nested function call checked against the catalog it resolves to (not the component's)            | `MessageProcessor` nested-call pass / `PayloadValidator`                  | `A2uiCatalogError` / `A2uiValidationError` |
+| **Component Keys**       | Required `id` and `component` (type name) on creation                                                 | `PayloadValidator` (Zod envelope schema)                                  | `A2uiValidationError`                      |
+| **Component Properties** | Property schema validation against catalog definition                                                 | `PayloadValidator.validateComponent()`                                    | `A2uiValidationError`                      |
+| **Function Arguments**   | Function call arguments validated against the catalog's function schema                               | `PayloadValidator.validateFunction()` / `RpcHandler`                      | `A2uiValidationError`                      |
+| **Theme / Properties**   | `Theme` / `surfaceProperties` validation against catalog schema (pre-v1.0 only)                       | `PayloadValidator.validateTheme()`                                        | `A2uiValidationError`                      |
+| **Graph Integrity**      | Duplicate component IDs within surface                                                                | `SurfaceComponentsModel.upsertComponent()`                                | `A2uiIntegrityError`                       |
+| **Graph Integrity**      | Missing root component (`id="root"`)                                                                  | `SurfaceComponentsModel.validateSurfaceCompleteness()`                    | `A2uiIntegrityError`                       |
+| **Graph Integrity**      | Dangling component references (pointers to missing IDs)                                               | `SurfaceComponentsModel.validateSurfaceCompleteness()`                    | `A2uiIntegrityError`                       |
+| **Graph Topology**       | Self-reference detection (`comp_id == ref_id`)                                                        | `SurfaceComponentsModel.detectCycles()`                                   | `A2uiRecursionError`                       |
+| **Graph Topology**       | Circular reference / cycle detection (DFS stack)                                                      | `SurfaceComponentsModel.detectCycles()`                                   | `A2uiRecursionError`                       |
+| **Graph Topology**       | Unreachable / orphan component detection                                                              | `SurfaceComponentsModel.validateSurfaceCompleteness()`                    | `A2uiIntegrityError`                       |
+| **Graph Topology**       | Composition constraints (`allowedParents` / `allowedChildren`)                                        | `SurfaceComponentsModel.validateComponentsUpdate()`                       | `A2uiValidationError`                      |
+| **State Invariant**      | Duplicate component ID against the live surface (mutation guard, not a validation pass)               | `SurfaceComponentsModel.addComponent()`                                   | `A2uiStateError`                           |
+| **Graph Topology**       | Component graph logical depth limit (>50)                                                             | `SurfaceComponentsModel.detectCycles()`                                   | `A2uiRecursionError`                       |
+| **Depth & Syntax**       | Per-message JSON nesting depth limit (>50, depth 0 per message), which also bounds call nesting       | `MessageProcessor.processMessages()` (`validateRecursionAndPaths()`)      | `A2uiRecursionError`                       |
+| **Depth & Syntax**       | JSON Pointer path syntax validation                                                                   | `MessageProcessor.processMessages()`                                      | `A2uiValidationError`                      |
 
 ##### Per-Message Depth, Wrapper Bounds & `ValidationConfig` Gating
 
@@ -1162,7 +1187,7 @@ export class RpcHandler {
    - **The surface's agent function caller**: `SurfaceModel` holds an optional caller that sends a call to the agent and resolves with its result. `MessageProcessor` installs it on each v1.0 surface only when it has an outbound listener, and dispatches through `RpcHandler.callAgentFunction` with the processor's timeout. Without a listener there is no way to reach the agent, so calls keep failing locally rather than with `NO_LISTENER`.
    - **Resolved `catalogId`**: Every outbound `callFunction` names the catalog the call resolved to, also when the payload left `catalogId` out and relied on the surface default, so the agent never tracks surface defaults. `args` carries resolved values.
    - **Schema-only functions**: For a function the resolved catalog declares without an implementation, apply the same checks a local call gets before sending: refuse an `agentOnly` function and enforce `requiresUserActivation`, both as `EXPRESSION_ERROR`, then validate the arguments against the declared schema. A validation failure is an `EXPRESSION_ERROR` and nothing is sent. Send the result of the same full schema parse a local implementation's arguments get, with the schema's defaults applied, nested object defaults included, whether the catalog came from code or from a document. A function the catalog doesn't declare is sent with its resolved arguments as they are. A schema-only `rendererOnly` function routes: routing is a renderer-initiated call, which `rendererOnly` allows.
-   - **Pending value and errors**: The value is pending (the language's null or undefined) until `agentFunctionResponse` arrives. An agent error response or a timeout is always reported on the surface as `EXPRESSION_ERROR`, carrying the agent's message and the `functionCallId`, and the value stays null. A call that fails with `CANCELLED` (the surface was deleted or disposed, or its calls were cancelled) reports nothing. A check rule whose condition waits on the agent doesn't fail while it is pending, so the component isn't shown as invalid; when the call settles the rule is evaluated, and a failed call makes it invalid and notifies subscribers. Routing applies to every renderer call: property bindings, check rules, `functionCall` actions, and the `context` and `userMessage` of event actions.
+   - **Pending value and errors**: The value is pending (the language's null or undefined) until `agentFunctionResponse` arrives. An agent error response or a timeout is always reported on the surface's internal `onError` channel as `EXPRESSION_ERROR`, carrying the agent's message and (internally) the `functionCallId` for correlation (on the wire, `renderer_to_agent.json#error` enforces `surfaceId` XOR `functionCallId`), and the value stays null. A call that fails with `CANCELLED` (the surface was deleted or disposed, or its calls were cancelled) reports nothing. A check rule whose condition waits on the agent doesn't fail while it is pending, so the component isn't shown as invalid; when the call settles the rule is evaluated, and a failed call makes it invalid and notifies subscribers. Routing applies to every renderer call: property bindings, check rules, `functionCall` actions, and the `context` and `userMessage` of event actions.
    - **Nested arguments**: Settle asynchronous argument values before the call runs or is sent, as for local calls. A call whose argument is a pending agent result waits for it instead of running with a null argument. If a nested argument failed, the enclosing call does not run or send, and the failure is reported once rather than again for each enclosing call. Sibling arguments inside one function call, or one object or list, resolve concurrently, so their agent calls are all sent before any is answered. When one fails, the siblings not yet sent are aborted where possible, late failures are silent, and the enclosing call doesn't run. Event action entries are the exception: they resolve in order (see Event actions).
    - **Arguments must be JSON**: A call is sent only when its resolved arguments have a faithful JSON form: whatever the SDK's standard JSON encoder serializes faithfully, minus NaN and the infinities. Values the SDK injects itself, such as schema defaults, always pass. A value without one (NaN or an infinity in every language, and in JavaScript also a `Date`, function, symbol, bigint or other non-plain object) fails the call locally with `EXPRESSION_ERROR`, naming the function, and it is not sent, shared or cached. An object property whose value is absent (JavaScript `undefined`) is left out, as JSON does, so an optional argument bound to a missing path still works; an absent array element is an error.
    - **Event actions**: An event action's `context` entries resolve in declared order, then its `userMessage`, one at a time: an entry that calls the agent is awaited before the next one is evaluated. The first entry that fails stops resolution, so no later entry is evaluated and no later call is sent, and the action is not dispatched; the failure is reported once. Event actions are user-activated by default, and an explicit user activation setting applies to them as it does to `functionCall` actions. A `userMessage` that resolves to a value that is neither a string nor null is an `INVALID_ACTION` and nothing is dispatched, whether it resolved synchronously or after an agent call; one that resolves to null, such as a binding to a missing path, is absent and the action is dispatched without it. This check belongs to action resolution; the low-level dispatch never validates and leaves out a `userMessage` that isn't a non-empty string. A malformed context value, such as an object with an unknown `@` key, is an `EXPRESSION_ERROR` carrying `surfaceId` and the message "Action event context entry '<key>' is invalid: <reason>" ("Action event userMessage is invalid: <reason>" for `userMessage`), and the action isn't dispatched. The result is the same whether the entry comes first or after one that waited on the agent.
@@ -1284,6 +1309,8 @@ interface A2uiRendererAction {
   sourceComponentId: string;
   timestamp: string; // ISO 8601
   context: Record<string, any>;
+  /** Optional human-readable message resolved from 'action.event.userMessage'. */
+  userMessage?: string;
   /**
    * The catalog that owns the action's source component, when it differs from
    * the surface default. Without it an agent cannot tell apart two same-named
@@ -1536,8 +1563,7 @@ These rules apply to component properties and to function arguments whose schema
 | Other object or array      | `Boolean`   | `false`                                                                 |
 | `Any`                      | `String`    | Locale-neutral string representation                                    |
 | `null` / `undefined`       | `String`    | `""` (empty string)                                                     |
-| `null` / `undefined`       | `Number`    | `0`                                                                     |
-| `String` (numeric)         | `Number`    | Parsed numeric value or `0`                                             |
+| `Number`                   | `Number`    | Unchanged (invalid / non-numeric values are NOT coerced to `0`)         |
 
 ---
 
@@ -1676,6 +1702,6 @@ export class A2uiExpressionError extends A2uiError {
 
 See [Conformance README](../../conformance/README.md) for setup and schema definitions.
 
-`conformance/core/` covers this module.
+`conformance/core/` covers this module. `message_processor_scaling.yaml` times `processMessages` rather than checking what it returns: a surface that arrives in many small messages must take time in proportion to its size.
 
 - `conformance/core/agent_function_routing.yaml` covers renderer fallback routing: when a call routes, the resolved `catalogId`, schema-only functions, nested and failed arguments, arguments with no JSON form, sharing and caching, check rules (including pending ones), actions, event actions (order, the first failure, `userMessage`, and malformed context values), `agentOnly` functions, cancellation on `deleteSurface` and on a live surface, when a failed or cancelled call is sent again, template parts that never route, sibling arguments sent together, and refused calls in actions.

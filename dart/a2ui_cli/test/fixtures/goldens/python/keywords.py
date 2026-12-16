@@ -36,6 +36,9 @@ from a2ui.builder.v0_9 import (
     AccessibilityAttributes,
     Action,
     ActionEvent,
+    AnyFunctionCall,
+    ArrayFunctionCall,
+    BooleanFunctionCall,
     BuilderBaseModel,
     CheckRule,
     Child,
@@ -44,12 +47,27 @@ from a2ui.builder.v0_9 import (
     ComponentRef,
     ComponentTree,
     DataBinding,
+    DynamicArray,
+    DynamicBoolean,
     DynamicChildList,
+    DynamicNumber,
+    DynamicString,
+    DynamicStringList,
+    DynamicValue,
     FunctionCall,
     IdAllocator,
+    NonVoidFunctionCall,
+    NumberFunctionCall,
     OPEN_ENUM,
+    OPEN_ENUM_CONTEXT,
+    ObjectFunctionCall,
+    StringFunctionCall,
+    VoidFunctionCall,
     flatten_component_tree,
 )
+
+
+CATALOG_ID = "keywords_catalog"
 
 
 # =============================================================================
@@ -63,8 +81,17 @@ class KeywordItem(ComponentBuilderNode):
     component: Literal["KeywordItem"] = "KeywordItem"
     from_: str = Field(alias="from")
     class_: str = Field(alias="class")
-    def_: Optional[float] = Field(default=None, alias="def")
+    def_: Optional[int] = Field(default=None, alias="def")
     pass_: Optional[bool] = Field(default=None, alias="pass")
+
+
+# =============================================================================
+# Catalog Registry
+# =============================================================================
+
+CATALOG_COMPONENTS: dict[str, type[ComponentBuilderNode]] = {
+    "KeywordItem": KeywordItem,
+}
 
 
 # =============================================================================
@@ -72,10 +99,15 @@ class KeywordItem(ComponentBuilderNode):
 # =============================================================================
 
 __all__ = [
+    "CATALOG_ID",
+    "CATALOG_COMPONENTS",
     "KeywordItem",
     "AccessibilityAttributes",
     "Action",
     "ActionEvent",
+    "AnyFunctionCall",
+    "ArrayFunctionCall",
+    "BooleanFunctionCall",
     "BuilderBaseModel",
     "CheckRule",
     "Child",
@@ -84,8 +116,21 @@ __all__ = [
     "ComponentRef",
     "ComponentTree",
     "DataBinding",
+    "DynamicArray",
+    "DynamicBoolean",
     "DynamicChildList",
+    "DynamicNumber",
+    "DynamicString",
+    "DynamicStringList",
+    "DynamicValue",
     "FunctionCall",
     "IdAllocator",
+    "NonVoidFunctionCall",
+    "NumberFunctionCall",
+    "OPEN_ENUM",
+    "OPEN_ENUM_CONTEXT",
+    "ObjectFunctionCall",
+    "StringFunctionCall",
+    "VoidFunctionCall",
     "flatten_component_tree",
 ]

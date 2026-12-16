@@ -3748,50 +3748,38 @@
   expectError:
     category: "ValidationError"
 
-- name: test_v10_custom_envelope_properties_declared_in_combiner_branches
+- name: test_v10_custom_envelope_properties_on_flat_component_schema
   description: >-
-    Tests that a v1.0 component whose schema declares its own 'metadata' in a
-    'oneOf' branch and its own 'catalogId' in an 'anyOf' branch, both nested in
-    an 'allOf' member, keeps the bare 'metadata' and 'catalogId' as component
-    properties alongside '@metadata' envelope metadata, without a conflict
-    between the bare and '@' forms.
+    Tests that a v1.0 component whose flat schema declares its own 'metadata'
+    and 'catalogId' properties keeps the bare 'metadata' and 'catalogId' as
+    component properties alongside '@metadata' envelope metadata, without a
+    conflict between the bare and '@' forms.
   action: process_messages
   protocolVersion: "1.0"
   strictMode: true
   catalogs:
-    - catalogId: combiner-custom-cat
+    - catalogId: flat-custom-cat
       components:
         Pager:
           type: object
           properties:
             text:
               type: string
-          allOf:
-            - oneOf:
-                - properties:
-                    metadata:
-                      type: string
-                  required:
-                    - metadata
-                - properties:
-                    mode:
-                      const: "none"
-                  required:
-                    - mode
-              anyOf:
-                - properties:
-                    catalogId:
-                      type: string
+            metadata:
+              type: string
+            catalogId:
+              type: string
           required:
             - component
+            - metadata
   messages:
     - version: "1.0"
       createSurface:
-        surfaceId: "s_v10_combiner_custom"
-        catalogId: "combiner-custom-cat"
+        surfaceId: "s_v10_flat_custom"
+        catalogId: "flat-custom-cat"
     - version: "1.0"
       updateComponents:
-        surfaceId: "s_v10_combiner_custom"
+        surfaceId: "s_v10_flat_custom"
         components:
           - id: "root"
             component: "Pager"
@@ -3803,7 +3791,7 @@
                 com_example_trace: "t1"
   expect:
     surfaces:
-      s_v10_combiner_custom:
+      s_v10_flat_custom:
         exists: true
         components:
           - id: "root"

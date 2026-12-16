@@ -246,7 +246,7 @@ public struct ExpressionParser: Sendable {
       return .boolean(false)
     }
     if scanner.matchesKeyword("null") {
-      return .string("")
+      return .null
     }
 
     // 4. Identifiers / Paths / Function calls
