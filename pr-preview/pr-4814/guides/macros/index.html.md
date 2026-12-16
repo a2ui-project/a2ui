@@ -91,8 +91,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "### OS 87",
-          "variant": "body"
+          "text": "### OS 87"
         },
         {
           "component": "Text",
@@ -103,15 +102,12 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_3",
-          "text": {"@path": "/flight/status"},
-          "variant": "body"
+          "text": {"@path": "/flight/status"}
         },
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__text_1", "root__text_2", "root__text_3"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__text_2", "root__text_3"]
         },
         {
           "component": "Card",
@@ -146,8 +142,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "### OS 87",
-          "variant": "body"
+          "text": "### OS 87"
         },
         {
           "component": "Text",
@@ -158,15 +153,12 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_3",
-          "text": {"path": "/flight/status"},
-          "variant": "body"
+          "text": {"path": "/flight/status"}
         },
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__text_1", "root__text_2", "root__text_3"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__text_2", "root__text_3"]
         },
         {
           "component": "Card",
