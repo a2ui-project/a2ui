@@ -131,6 +131,20 @@ app.action(
 
 `@a2ui/embed` strips unsafe control and bidirectional formatting characters from `userMessage` and caps its UTF-8 byte length at 4 KiB by default (`maxUserMessageBytes` on `createA2uiApp` or per `app.action`, pass `null` to disable the cap). Constrain untrusted fields tightly in `argsSchema` (enums, regexes, length limits) when interpolating them into `userMessage`.
 
+### Host-authored Express
+
+Call `app.registerExpressTools(options)` when you want the host model to author A2UI Express directly without running a server-side LLM. It registers a plain-text guide tool (`get_a2ui_guide` by default) and an MCP App render tool (`render_a2ui` by default) that compiles Express into validated A2UI v1.0 messages:
+
+```ts
+app.registerExpressTools({
+  guideToolName: 'get_sales_ui_guide', // Optional (default: 'get_a2ui_guide')
+  renderToolName: 'render_sales_view', // Optional (default: 'render_a2ui')
+  allowSubmit: true, // Optional (default: false); registers built-in `submit` action
+});
+```
+
+`@a2ui/embed/mcp/server` also exports `loadCatalogsFromSchemaFile(source)` (accepting a file path, `file:` URL, or parsed catalog schema object) for server-authored `@a2ui/agent` handlers.
+
 ## App runtime
 
 The iframe runtime is bundled internally into the app HTML by `a2ui-embed build`. Inside the host's sandboxed iframe, it connects to the host with the [MCP Apps App SDK](https://github.com/modelcontextprotocol/ext-apps) and renders the A2UI payload of each tool result with the Lit renderer and the configured catalogs.
