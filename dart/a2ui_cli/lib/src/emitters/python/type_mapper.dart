@@ -15,6 +15,9 @@
 import '../../analyzer/types.dart';
 
 const pythonKeywords = {
+  'False',
+  'None',
+  'True',
   'and',
   'as',
   'assert',

@@ -427,8 +427,12 @@ class PythonEmitter {
 
   String _componentClass(AnalysedComponentApi comp) {
     final String compLiteral = _pyString(comp.name);
+    final bool isV1 = _isV1;
+    final classHeader = (isV1 && catalog.catalogId.isNotEmpty)
+        ? 'class ${comp.name}(ComponentBuilderNode, catalog_id=CATALOG_ID):'
+        : 'class ${comp.name}(ComponentBuilderNode):';
     final lines = <String>[
-      'class ${comp.name}(ComponentBuilderNode):',
+      classHeader,
       '    ${_docstring(comp.description ?? '${comp.name} component.')}',
       '',
       '    component: Literal[$compLiteral] = $compLiteral',
@@ -547,11 +551,17 @@ class PythonEmitter {
     };
     final result = <String, String>{};
     for (final String name in catalog.functions.keys) {
-      String className = capitalize(name);
+      // System functions such as `@index` keep their wire name in `call=`, but
+      // a Python class name cannot start with `@`, be empty, or be a keyword.
+      final String stripped = name.replaceFirst(RegExp(r'^@+'), '');
+      final String base = sanitizeIdent(
+        capitalize(stripped.isEmpty ? 'Function' : stripped),
+      );
+      var className = base;
       if (taken.contains(className)) className = '${className}Function';
       var suffix = 2;
       while (taken.contains(className)) {
-        className = '${capitalize(name)}Function$suffix';
+        className = '${base}Function$suffix';
         suffix++;
       }
       taken.add(className);
@@ -659,8 +669,13 @@ class PythonEmitter {
       A2uiReturnType.any => 'AnyFunctionCall',
     };
 
+    final classHeader =
+        (_isV1 && catalog.catalogId.isNotEmpty && !fn.name.startsWith('@'))
+        ? 'class $className($baseClass, catalog_id=CATALOG_ID):'
+        : 'class $className($baseClass):';
+
     final classLines = <String>[
-      'class $className($baseClass):',
+      classHeader,
       '    $doc',
       '',
       _wrapCall(
