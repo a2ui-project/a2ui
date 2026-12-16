@@ -15,7 +15,6 @@
  */
 
 import {Component} from '@angular/core';
-import {TestBed} from '@angular/core/testing';
 import {ComponentApi, MessageProcessor} from '@a2ui/web_core';
 import {isWebComponentImplementation} from '@a2ui/web_core/universal';
 import {A2uiText} from '@a2ui/web_core/v0_9/basic_catalog';
@@ -23,7 +22,6 @@ import {CommonSchemas} from '@a2ui/web_core/v1_0';
 import {isAngularComponentImplementation} from './is_angular_component_implementation';
 import {isAngularWcHostImplementation} from './to_web_component';
 import {AngularCatalog, createComponentImplementation} from './types';
-import {UniversalOnlyComponent} from './universal_only.component';
 import {BASIC_COMPONENTS} from '../v0_9/catalog/basic/basic-catalog';
 import {CatalogComponent} from '../core/catalog_component';
 import {z} from 'zod';
@@ -117,25 +115,25 @@ describe('createComponentImplementation', () => {
     ).toThrowMatching((e: {code?: string}) => e.code === 'UNALLOWED_CHILD');
   });
 
-  it('reuses the element of a WebComponentImplementation instead of wrapping the Angular component', () => {
-    class MockCustomWcElement extends HTMLElement {}
-    const wcApi = {
-      name: 'CustomWcItem',
-      schema: z.object({}),
-      tagName: 'a2ui-custom-wc-item',
-      element: MockCustomWcElement,
-    };
+  it('wraps the Angular component in AngularWcHost even when given a WebComponentImplementation API', () => {
+    @Component({
+      selector: 'test-wc-api-override-comp',
+      template: '',
+      standalone: true,
+    })
+    class TestWcApiOverrideComponent extends CatalogComponent<ComponentApi> {}
 
-    const impl = createComponentImplementation(wcApi, TestComponent);
+    const impl = createComponentImplementation(A2uiText, TestWcApiOverrideComponent);
 
-    expect(impl.name).toBe('CustomWcItem');
-    expect(impl.component).toBe(TestComponent);
+    expect(impl.name).toBe('Text');
+    expect(impl.component).toBe(TestWcApiOverrideComponent);
+    expect(isAngularWcHostImplementation(impl)).toBeTrue();
     if (!isWebComponentImplementation(impl)) {
       fail('expected a Web Component implementation');
       return;
     }
-    expect(impl.tagName).toBe('a2ui-custom-wc-item');
-    expect(impl.element).toBe(MockCustomWcElement);
+    expect(impl.tagName).toMatch(/^a2ui-ng-text/);
+    expect(impl.element).not.toBe(A2uiText.element);
   });
 });
 
@@ -164,7 +162,10 @@ describe('AngularCatalog & Catalog Types', () => {
       'Use it',
     );
     expect(catalog.protocolVersion).toBe('0.9');
-    expect(catalog.components.get('CustomTest')?.component).toBe(TestCustomComponent);
+    const customTest = catalog.components.get('CustomTest');
+    expect(isAngularComponentImplementation(customTest) && customTest.component).toBe(
+      TestCustomComponent,
+    );
     expect(catalog.themeSchema).toBe(themeSchema);
     expect(catalog.instructions).toBe('Use it');
 
@@ -192,13 +193,14 @@ describe('AngularCatalog & Catalog Types', () => {
     expect(catalog.components.size).toBe(1);
     const comp = catalog.components.get('CustomTest');
     expect(comp).toBeDefined();
-    expect(comp?.component).toBe(TestCustomComponent);
+    expect(isAngularComponentImplementation(comp) && comp.component).toBe(TestCustomComponent);
   });
 
-  it('gives Web Component entries the placeholder Angular component', () => {
+  it('keeps Web Component entries directly without adding a placeholder Angular component', () => {
     const catalog = new AngularCatalog('test-catalog', '0.9', [A2uiText]);
     const comp = catalog.components.get('Text');
-    expect(comp?.component).toBe(UniversalOnlyComponent);
+    expect(comp).toBe(A2uiText);
+    expect(isAngularComponentImplementation(comp)).toBeFalse();
     expect(isWebComponentImplementation(comp)).toBeTrue();
     expect(isWebComponentImplementation(comp) && comp.tagName).toBe(A2uiText.tagName);
     expect(isAngularWcHostImplementation(comp)).toBeFalse();
@@ -210,13 +212,12 @@ describe('AngularCatalog & Catalog Types', () => {
     expect(catalog.components.get('Text')).toBe(impl);
   });
 
-  it('exports BASIC_COMPONENTS with 18 universal AngularComponentImplementation entries', () => {
+  it('exports BASIC_COMPONENTS with 18 universal WebComponentImplementation entries', () => {
     expect(BASIC_COMPONENTS.length).toBe(18);
     const textComp = BASIC_COMPONENTS.find(c => c.name === 'Text');
-    expect(textComp).toBeDefined();
-    expect(textComp?.component).toBe(UniversalOnlyComponent);
+    expect(textComp).toBe(A2uiText);
     expect(isWebComponentImplementation(textComp)).toBeTrue();
-    expect(isWebComponentImplementation(textComp) && textComp.tagName).toBe(A2uiText.tagName);
+    expect(isAngularComponentImplementation(textComp)).toBeFalse();
   });
 
   it('preserves native Web Component fields on schema overrides of BASIC_COMPONENTS entries', () => {
@@ -227,7 +228,7 @@ describe('AngularCatalog & Catalog Types', () => {
 
     const registered = catalog.components.get('Text');
     expect(registered).toBe(schemaOverride);
-    expect(registered?.component).toBe(UniversalOnlyComponent);
+    expect(isAngularComponentImplementation(registered)).toBeFalse();
     expect(registered?.schema).toBe(customSchema);
     expect(isAngularWcHostImplementation(registered)).toBeFalse();
     if (!isWebComponentImplementation(registered)) {
@@ -313,10 +314,12 @@ describe('AngularCatalog & Catalog Types', () => {
 
     const registered = catalog.components.get('Text');
     expect(registered).toBe(entry);
-    expect(registered?.component).toBe(TestSpreadBasicOverrideComponent);
+    expect(isAngularComponentImplementation(registered) && registered.component).toBe(
+      TestSpreadBasicOverrideComponent,
+    );
     expect(isAngularWcHostImplementation(registered)).toBeTrue();
     expect(isAngularWcHostImplementation(baseText)).toBeFalse();
-    expect(baseText.component).toBe(UniversalOnlyComponent);
+    expect(isAngularComponentImplementation(baseText)).toBeFalse();
   });
 
   it('re-wraps frozen plain Angular overrides spreading a universal WebComponentImplementation', () => {
@@ -340,17 +343,5 @@ describe('AngularCatalog & Catalog Types', () => {
     }
     expect(registered.tagName).toMatch(/^a2ui-ng-/);
     expect(registered.element).not.toBe(A2uiText.element);
-  });
-
-  it('logs an error if UniversalOnlyComponent is ever instantiated directly', () => {
-    const errorSpy = spyOn(console, 'error');
-    const fixture = TestBed.createComponent(UniversalOnlyComponent);
-    fixture.componentRef.setInput('surfaceId', 'surf-1');
-    fixture.componentRef.setInput('componentId', 'comp-1');
-    fixture.detectChanges();
-
-    expect(errorSpy).toHaveBeenCalledWith(jasmine.stringContaining('comp-1'));
-    expect(fixture.nativeElement.textContent).toBe('');
-    fixture.destroy();
   });
 });

@@ -45,10 +45,13 @@ export {
   MarkdownRenderer,
   provideMarkdownRenderer,
   AngularCatalog,
+  type AngularCatalogComponent,
   type AngularComponentImplementation,
+  type AngularWebComponentImplementation,
+  type OnElementConnectedCallback,
   createComponentImplementation,
+  isAngularComponentImplementation,
   toWebComponent,
-  UniversalOnlyComponent,
   provideA2Ui,
 } from '@a2ui/angular';
 

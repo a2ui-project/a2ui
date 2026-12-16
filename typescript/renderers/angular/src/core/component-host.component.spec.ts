@@ -55,10 +55,9 @@ import {provideMarkdownRenderer} from './markdown';
 import {SurfaceComponent} from './surface.component';
 import {
   AngularCatalog,
-  type AngularComponentImplementation,
+  type AngularCatalogComponent,
   createComponentImplementation,
 } from '../catalog/types';
-import {UniversalOnlyComponent} from '../catalog/universal_only.component';
 import {initializeAngularReactivity} from './reactivity';
 import {ComponentBinder} from './component-binder.service';
 import {SurfaceNodeResolver} from './surface-node-resolver.service';
@@ -791,7 +790,6 @@ describe('ComponentHostComponent', () => {
       await settle();
 
       expect(testFixture.nativeElement.querySelector(A2uiText.tagName)).toBeTruthy();
-      expect(testFixture.debugElement.query(By.directive(UniversalOnlyComponent))).toBeNull();
       expect(testFixture.nativeElement.querySelector('a2ui-ng-testtype')).toBeFalsy();
       testFixture.destroy();
     });
@@ -1083,13 +1081,11 @@ describe('ComponentHostComponent', () => {
           `${element.localName}:${context.componentModel.id}:${injector.get(LOG_LABEL)}`,
         );
       };
-      const column: WebComponentImplementation &
-        Pick<AngularComponentImplementation, 'onElementConnected'> = {
+      const column: AngularCatalogComponent = {
         ...A2uiColumn,
         onElementConnected,
       };
-      const text: WebComponentImplementation &
-        Pick<AngularComponentImplementation, 'onElementConnected'> = {
+      const text: AngularCatalogComponent = {
         ...A2uiText,
         onElementConnected,
       };
@@ -1156,8 +1152,7 @@ describe('ComponentHostComponent', () => {
         @Input() dataContextPath?: string;
       }
       const onElementConnected = jasmine.createSpy('onElementConnected');
-      const text: WebComponentImplementation &
-        Pick<AngularComponentImplementation, 'onElementConnected'> = {
+      const text: AngularCatalogComponent = {
         ...A2uiText,
         onElementConnected,
       };
@@ -1225,8 +1220,7 @@ describe('ComponentHostComponent', () => {
     it('calls onElementConnected once for plain HTMLElement universal elements', async () => {
       class PlainElement extends HTMLElement {}
       const onElementConnected = jasmine.createSpy('onElementConnected');
-      const plain: WebComponentImplementation &
-        Pick<AngularComponentImplementation, 'onElementConnected'> = {
+      const plain: AngularCatalogComponent = {
         name: 'Plain',
         schema: z.object({}),
         tagName: 'test-hook-plain-element',

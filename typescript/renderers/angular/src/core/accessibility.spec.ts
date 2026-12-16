@@ -30,7 +30,7 @@ import {initializeAngularReactivity} from './reactivity';
 import {AngularWcHost} from '../catalog/angular_wc_host';
 import {
   AngularCatalog,
-  type AngularComponentImplementation,
+  type AngularCatalogComponent,
   createComponentImplementation,
 } from '../catalog/types';
 
@@ -72,7 +72,7 @@ function flush(fixture: ComponentFixture<unknown>) {
 }
 
 describe('host accessibility', () => {
-  let surface: SurfaceModel<AngularComponentImplementation>;
+  let surface: SurfaceModel<AngularCatalogComponent>;
 
   beforeEach(() => {
     TestBed.configureTestingModule({

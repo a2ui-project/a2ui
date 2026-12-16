@@ -40,7 +40,7 @@ describe('Angular package exports', () => {
       'AngularCatalog',
       'createComponentImplementation',
       'toWebComponent',
-      'UniversalOnlyComponent',
+      'isAngularComponentImplementation',
     ];
 
     for (const name of commonExports) {
