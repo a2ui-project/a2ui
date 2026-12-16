@@ -298,6 +298,7 @@
               {
                 "mark": {"type": "rule", "strokeDash": [6, 4], "color": "#EA4335"},
                 "encoding": {
+                  "x": null,
                   "y": {"datum": 200}
                 }
               }

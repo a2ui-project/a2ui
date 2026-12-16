@@ -22,6 +22,7 @@
  * bindings for `VegaChart` specs.
  */
 
+import embed, {type VisualizationSpec} from 'vega-embed';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 
 import {A2uiVegaChartElement} from '@a2ui/catalog-vegachart';
@@ -113,5 +114,21 @@ describe('the VegaChart sample payload', () => {
     >;
     expect(updatedSpec['description']).toBe('Updated annual revenue projection');
     expect(updatedSpec['mark']).toBe('line');
+  });
+
+  it('draws the latency SLO rule as a horizontal line', async () => {
+    await bootstrap(app);
+
+    const spec = app.surface!.dataModel.get('/charts/latency') as VisualizationSpec;
+    const chart = document.createElement('div');
+    const {finalize} = await embed(chart, spec, {renderer: 'svg', actions: false});
+    const rules = [...chart.querySelectorAll('.mark-rule.role-mark line')];
+    finalize();
+
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) {
+      expect(Number(rule.getAttribute('x2'))).not.toBe(0);
+      expect(Number(rule.getAttribute('y2'))).toBe(0);
+    }
   });
 });
