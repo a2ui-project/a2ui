@@ -210,7 +210,7 @@ function finalizePropertyZod(
  * @param arr Array schema, possibly wrapped in refinements, that already
  *   declares `.max(maxItems)`.
  * @param maxItems Maximum number of items the array may hold.
- * @returns Schema that fails fast on oversized arrays and otherwise parses as `arr`.
+ * @return Schema that fails fast on oversized arrays and otherwise parses as `arr`.
  */
 function rejectOversizedArray(arr: z.ZodTypeAny, maxItems: number): z.ZodTypeAny {
   return z.preprocess((val, ctx) => {
