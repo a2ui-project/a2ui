@@ -7,6 +7,7 @@
         {
           "component": "Text",
           "id": "feed_container__post_title",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": {
             "@path": "title"
           }
@@ -14,11 +15,13 @@
         {
           "component": "Card",
           "id": "feed_container__post_card",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "feed_container__post_title"
         },
         {
           "component": "Column",
           "id": "feed_container",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": {
             "path": "/feed/posts",
             "componentId": "feed_container__post_card"

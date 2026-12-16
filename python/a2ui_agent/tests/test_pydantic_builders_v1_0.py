@@ -66,6 +66,7 @@ from a2ui.builder.v1_0 import (
     Text,
     TextField,
     Video,
+    basic as basic_catalog,
     flatten_component_tree,
     set_surface_extensions,
 )
@@ -141,10 +142,65 @@ def test_v1_0_function_call_serialization() -> None:
 
     helper = FormatString(value="Hello ${/user/name}")
     assert isinstance(helper, FunctionCall)
-    assert helper.model_dump(by_alias=True, exclude_none=True) == {
+    assert FormatString.model_fields["catalog_id"].default == basic_catalog.CATALOG_ID
+    expected_stamped = {
         "@call": "formatString",
+        "catalogId": basic_catalog.CATALOG_ID,
         "args": {"value": "Hello ${/user/name}"},
     }
+    assert helper.model_dump(by_alias=True, exclude_none=True) == expected_stamped
+    assert helper.model_dump(by_alias=True, exclude_unset=True) == expected_stamped
+
+    class StampedStringFn(StringFunctionCall, catalog_id=basic_catalog.CATALOG_ID):
+        pass
+
+    validated = StampedStringFn.model_validate({
+        "@call": "formatString",
+        "args": {"value": "Hello ${/user/name}"},
+    })
+    assert validated.catalog_id == basic_catalog.CATALOG_ID
+    assert validated.model_dump(by_alias=True, exclude_none=True) == expected_stamped
+    assert validated.model_dump(by_alias=True, exclude_unset=True) == expected_stamped
+
+    for opt_out in (
+        FormatString(value="Hello", catalog_id=None),
+        FormatString(value="Hello", catalogId=None),
+    ):
+        assert opt_out.catalog_id is None
+        assert opt_out.model_dump(by_alias=True, exclude_none=True) == {
+            "@call": "formatString",
+            "args": {"value": "Hello"},
+        }
+        assert opt_out.model_dump(by_alias=True, exclude_unset=True) == {
+            "@call": "formatString",
+            "args": {"value": "Hello"},
+        }
+
+    for custom in (
+        FormatString(value="Hello", catalog_id="https://custom.org/cat.json"),
+        FormatString(value="Hello", catalogId="https://custom.org/cat.json"),
+    ):
+        assert custom.model_dump(by_alias=True, exclude_none=True) == {
+            "@call": "formatString",
+            "catalogId": "https://custom.org/cat.json",
+            "args": {"value": "Hello"},
+        }
+
+    # Opting out of catalogId still rejects other explicit nulls.
+    with pytest.raises(ValidationError):
+        StampedStringFn.model_validate(
+            {"@call": "formatString", "args": None, "catalogId": None}
+        )
+
+    # A subclass can reset an inherited stamp back to None.
+    class UnstampedFn(StampedStringFn, catalog_id=None):
+        pass
+
+    assert UnstampedFn.model_fields["catalog_id"].default is None
+    unstamped = UnstampedFn.model_validate(
+        {"@call": "formatString", "args": {"value": "x"}}
+    )
+    assert "catalogId" not in unstamped.model_dump(by_alias=True, exclude_none=True)
 
 
 def test_v1_0_action_event_and_function_call() -> None:
@@ -165,6 +221,7 @@ def test_v1_0_action_event_and_function_call() -> None:
     assert fn_dump == {
         "functionCall": {
             "@call": "openUrl",
+            "catalogId": basic_catalog.CATALOG_ID,
             "args": {"url": "https://a2ui.org"},
         }
     }
@@ -197,6 +254,7 @@ def test_v1_0_action_event_with_data_binding_context_and_message() -> None:
             "name": "select_item",
             "userMessage": {
                 "@call": "formatString",
+                "catalogId": basic_catalog.CATALOG_ID,
                 "args": {"value": "Selected item ${/selected/id}"},
             },
             "context": {
@@ -235,7 +293,15 @@ def test_v1_0_accessibility_attributes_attached_to_component() -> None:
 
 
 def test_v1_0_component_catalog_id_and_extensions() -> None:
-    """Verifies attaching catalog_id and extensions to component nodes."""
+    """Verifies default self-stamping catalog_id, opt-out, custom catalog_id, and extensions."""
+    default_text = Text(id="default_text", text="Self-stamped")
+    default_flat = flatten_component_tree(default_text)
+    assert default_flat[0]["@catalogId"] == basic_catalog.CATALOG_ID
+
+    opt_out_text = Text(id="opt_out_text", text="Unannotated", catalog_id=None)
+    opt_out_flat = flatten_component_tree(opt_out_text)
+    assert "@catalogId" not in opt_out_flat[0]
+
     text = Text(
         id="custom_text",
         text="Special",
@@ -365,12 +431,14 @@ def test_v1_0_components_specific_to_v1_0() -> None:
         {
             "condition": {
                 "@call": "required",
+                "catalogId": basic_catalog.CATALOG_ID,
                 "args": {"value": {"@path": "/username"}},
             }
         },
         {
             "condition": {
                 "@call": "length",
+                "catalogId": basic_catalog.CATALOG_ID,
                 "args": {"value": {"@path": "/username"}, "min": 3, "max": 20},
             },
             "message": "Username must be 3-20 characters",
@@ -427,6 +495,7 @@ def test_v1_0_standard_catalog_functions() -> None:
     assert fc_req.call == "required"
     assert fc_req.model_dump(by_alias=True, exclude_none=True) == {
         "@call": "required",
+        "catalogId": basic_catalog.CATALOG_ID,
         "args": {"value": {"@path": "/field"}},
     }
 
@@ -797,7 +866,11 @@ def test_v10_return_typed_function_calls_runtime_and_mypy():
     fmt_text = Text(text=FormatString(value="Hi"))
     assert fmt_text.text == FormatString(value="Hi")
     flat = flatten_component_tree(fmt_text)
-    assert flat[0]["text"] == {"@call": "formatString", "args": {"value": "Hi"}}
+    assert flat[0]["text"] == {
+        "@call": "formatString",
+        "catalogId": basic_catalog.CATALOG_ID,
+        "args": {"value": "Hi"},
+    }
     assert "_declared_return_type" not in flat[0]["text"]
 
     assert Text(text=FunctionCall(call="customStr")).text is not None
@@ -1214,3 +1287,299 @@ def test_v10_generated_builders_omit_unauthored_defaults_and_preserve_schema_met
     assert cs_false.model_dump(by_alias=True, exclude_none=True)["sendDataModel"] is (
         False
     )
+
+
+def test_v10_catalog_id_stamping_exclude_unset_mutation_inheritance_and_forward_refs():
+    """Verifies @catalogId/catalogId semantics across exclude_unset, copy, assignment, subclassing, and forward refs."""
+    from a2ui.builder.v1_0 import NumberFunctionCall, basic as basic_catalog
+
+    # 1. exclude_unset=True emits default @catalogId / catalogId, and omits when catalog_id=None.
+    t = Text(text="hi")
+    assert t.model_dump(by_alias=True, exclude_unset=True) == {
+        "@catalogId": basic_catalog.CATALOG_ID,
+        "text": "hi",
+    }
+    t_opt_out = Text(text="hi", catalog_id=None)
+    assert t_opt_out.model_dump(by_alias=True, exclude_unset=True) == {"text": "hi"}
+    assert "@catalogId" not in t_opt_out.model_dump(by_alias=True)
+
+    f = FormatString(value="hi")
+    assert f.model_dump(by_alias=True, exclude_unset=True) == {
+        "@call": "formatString",
+        "args": {"value": "hi"},
+        "catalogId": basic_catalog.CATALOG_ID,
+    }
+    f_opt_out = FormatString(value="hi", catalog_id=None)
+    assert f_opt_out.model_dump(by_alias=True, exclude_unset=True) == {
+        "@call": "formatString",
+        "args": {"value": "hi"},
+    }
+    assert "catalogId" not in f_opt_out.model_dump(by_alias=True)
+
+    # 2. model_copy(update={"catalog_id": None}) never emits null @catalogId / catalogId.
+    t_copied = t.model_copy(update={"catalog_id": None})
+    assert t_copied.catalog_id is None
+    assert t_copied.model_dump(by_alias=True, exclude_unset=True) == {"text": "hi"}
+    assert "@catalogId" not in t_copied.model_dump(by_alias=True, exclude_none=True)
+    assert "catalog_id" not in t_copied.model_dump(exclude_unset=True)
+
+    f_copied = f.model_copy(update={"catalog_id": None})
+    assert f_copied.catalog_id is None
+    assert f_copied.model_dump(by_alias=True, exclude_unset=True) == {
+        "@call": "formatString",
+        "args": {"value": "hi"},
+    }
+    assert "catalogId" not in f_copied.model_dump(by_alias=True, exclude_none=True)
+    assert "catalog_id" not in f_copied.model_dump(exclude_unset=True)
+
+    # 3. Assignment mutation (t.catalog_id = None, f.catalog_id = None) validates & strips cleanly.
+    t.catalog_id = None
+    assert "catalog_id" not in t.model_fields_set
+    assert t.model_dump(by_alias=True, exclude_unset=True) == {"text": "hi"}
+    f.catalog_id = None
+    assert "catalog_id" not in f.model_fields_set
+    assert f.model_dump(by_alias=True, exclude_unset=True) == {
+        "@call": "formatString",
+        "args": {"value": "hi"},
+    }
+    with pytest.raises(ValidationError):
+        f.args = {"value": OpenUrl(url="https://example.com")}
+
+    # 4. Custom subclass default inheritance (kwarg and field default) + catalog_id=None reset.
+    custom_cid = "https://example.com/catalogs/custom/v1/catalog.json"
+
+    class CustomNodeBase(ComponentBuilderNode):
+        component: Literal["CustomNodeBase"] = "CustomNodeBase"
+        catalog_id: str | None = custom_cid
+
+    class CustomNodeChild(CustomNodeBase):
+        title: str
+
+    class CustomNodeReset(CustomNodeChild, catalog_id=None):
+        pass
+
+    child = CustomNodeChild(title="ok")
+    assert child.catalog_id == custom_cid
+    assert child.model_dump(by_alias=True, exclude_unset=True)["@catalogId"] == (
+        custom_cid
+    )
+    reset = CustomNodeReset(title="ok")
+    assert reset.catalog_id is None
+    assert "@catalogId" not in reset.model_dump(by_alias=True, exclude_unset=True)
+
+    class CustomFnBase(StringFunctionCall):
+        catalog_id: str | None = custom_cid
+
+    class CustomFnChild(CustomFnBase):
+        pass
+
+    class CustomFnReset(CustomFnChild, catalog_id=None):
+        pass
+
+    fn_child = CustomFnChild(call="customFmt")
+    assert fn_child.catalog_id == custom_cid
+    assert fn_child.model_dump(by_alias=True, exclude_unset=True)["catalogId"] == (
+        custom_cid
+    )
+    fn_reset = CustomFnReset(call="customFmt")
+    assert fn_reset.catalog_id is None
+    assert "catalogId" not in fn_reset.model_dump(by_alias=True, exclude_unset=True)
+
+    # 5. Forward-ref _TypedFunctionCall subclass under `from __future__ import annotations`.
+    class ForwardRefFn(StringFunctionCall, catalog_id=custom_cid):
+        meta: _LaterDefinedMeta | None = None
+
+    class _LaterDefinedMeta(BaseModel):
+        tag: str
+
+    ForwardRefFn.model_rebuild(
+        _types_namespace={"_LaterDefinedMeta": _LaterDefinedMeta}
+    )
+    fwd = ForwardRefFn(call="fwd", meta=_LaterDefinedMeta(tag="ok"))
+    assert fwd.catalog_id == custom_cid
+    assert fwd.model_dump(by_alias=True, exclude_unset=True)["catalogId"] == custom_cid
+
+    # 6. Untyped FunctionCall and custom @-prefixed system functions are never self-stamped.
+    raw_fc = FunctionCall(call="untypedFn")
+    assert raw_fc.catalog_id is None
+    assert raw_fc.model_dump(by_alias=True, exclude_unset=True) == {
+        "@call": "untypedFn"
+    }
+
+    class CustomSystemIndex(NumberFunctionCall):
+
+        def __init__(self, **kwargs: Any):
+            super().__init__(call="@index", **kwargs)
+
+    sys_idx = CustomSystemIndex()
+    assert sys_idx.catalog_id is None
+    assert sys_idx.model_dump(by_alias=True, exclude_unset=True) == {"@call": "@index"}
+    assert "catalogId" not in sys_idx.model_dump(by_alias=True, exclude_none=True)
+
+    # 7. Nested model_copy(update={"catalog_id": None}) omits catalogId when embedded in parent models.
+    f_nested = FormatString(value="hi").model_copy(update={"catalog_id": None})
+    assert "catalog_id" not in f_nested.model_fields_set
+    assert Text(text=f_nested).model_dump(by_alias=True, exclude_unset=True)[
+        "text"
+    ] == {
+        "@call": "formatString",
+        "args": {"value": "hi"},
+    }
+    assert Action(function_call=f_nested).model_dump(by_alias=True, exclude_unset=True)[
+        "functionCall"
+    ] == {
+        "@call": "formatString",
+        "args": {"value": "hi"},
+    }
+
+    # 8. validate_assignment=True on zero-arg stamped & unstamped _TypedFunctionCall.
+    class ZeroArgStampedFn(StringFunctionCall, catalog_id=custom_cid):
+        pass
+
+    z = ZeroArgStampedFn(call="zero")
+    assert z.args is None
+    z.call = "other"
+    assert z.call == "other"
+    z.catalog_id = None
+    assert z.catalog_id is None
+    assert z.model_dump(by_alias=True, exclude_unset=True) == {"@call": "other"}
+    with pytest.raises(ValidationError):
+        z.args = None
+
+    s = StringFunctionCall(call="foo")
+    assert s.catalog_id is None
+    s.args = {"a": 2}
+    assert s.args == {"a": 2}
+    s.call = "bar"
+    assert s.call == "bar"
+    s.catalog_id = None
+    assert s.catalog_id is None
+    assert "catalogId" not in s.model_dump(by_alias=True, exclude_unset=True)
+    with pytest.raises(ValidationError):
+        s.args = None
+
+    f_strict = FormatString(value="hi")
+    with pytest.raises(ValidationError):
+        f_strict.args = None
+
+    # 9. Bare subclass catalog_id=None reset works even after inspecting parent __annotations__ / MagicMock(spec=...).
+    from unittest.mock import MagicMock
+
+    _ = MagicMock(spec=ComponentBuilderNode)
+    _ = ComponentBuilderNode.__annotations__
+    _ = CustomNodeBase.__annotations__
+
+    class BareNodeReset(Text, catalog_id=None):
+        pass
+
+    assert BareNodeReset.model_fields["catalog_id"].default is None
+    bare_node = BareNodeReset(text="plain")
+    assert bare_node.catalog_id is None
+    assert "@catalogId" not in bare_node.model_dump(by_alias=True, exclude_unset=True)
+
+    _ = MagicMock(spec=FormatString)
+    _ = FormatString.__annotations__
+
+    class BareFnReset(FormatString, catalog_id=None):
+        pass
+
+    assert BareFnReset.model_fields["catalog_id"].default is None
+    bare_fn = BareFnReset(value="plain")
+    assert bare_fn.catalog_id is None
+    assert "catalogId" not in bare_fn.model_dump(by_alias=True, exclude_unset=True)
+
+    # 10. Empty string catalog_id="" is rejected everywhere (instances, model_validate, assignment, class kwargs/defaults).
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        Text(text="hi", catalog_id="")
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        Text.model_validate({"component": "Text", "text": "hi", "@catalogId": ""})
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        FormatString(value="hi", catalog_id="")
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        StringFunctionCall.model_validate(
+            {"@call": "formatString", "args": {"value": "hi"}, "catalogId": ""}
+        )
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        FunctionCall(call="custom", catalog_id="")
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        FunctionCall.model_validate({"@call": "custom", "catalogId": ""})
+    t_assign = Text(text="hi")
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        t_assign.catalog_id = ""
+    f_assign = FormatString(value="hi")
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        f_assign.catalog_id = ""
+    raw_assign = FunctionCall(call="custom")
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        raw_assign.catalog_id = ""
+    with pytest.raises(ValueError, match="catalog_id must not be empty"):
+
+        class _BadNodeKwarg(ComponentBuilderNode, catalog_id=""):
+            component: Literal["_BadNodeKwarg"] = "_BadNodeKwarg"
+
+    with pytest.raises(ValueError, match="catalog_id must not be empty"):
+
+        class _BadNodeDefault(ComponentBuilderNode):
+            component: Literal["_BadNodeDefault"] = "_BadNodeDefault"
+            catalog_id: str | None = ""
+
+    with pytest.raises(ValueError, match="catalog_id must not be empty"):
+
+        class _BadFnKwarg(StringFunctionCall, catalog_id=""):
+            pass
+
+    with pytest.raises(ValueError, match="catalog_id must not be empty"):
+
+        class _BadFnDefault(StringFunctionCall):
+            catalog_id: str | None = ""
+
+    class _EmptyFactoryNode(ComponentBuilderNode):
+        component: Literal["_EmptyFactoryNode"] = "_EmptyFactoryNode"
+        catalog_id: str | None = Field(default_factory=lambda: "")
+
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        _EmptyFactoryNode()
+
+    class _EmptyFactoryFn(StringFunctionCall):
+        catalog_id: str | None = Field(default_factory=lambda: "")
+
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        _EmptyFactoryFn(call="fn")
+
+    # 11. Uniform catalog_id=None opt-out across ALL FunctionCall / _TypedFunctionCall classes (omitted on wire, never null).
+    from a2ui.core.schema.v1_0 import FunctionCall as CoreFunctionCall
+
+    for unstamped_call in (
+        FunctionCall(call="custom", catalog_id=None),
+        FunctionCall(call="@index", catalog_id=None),
+        StringFunctionCall(call="customStr", catalog_id=None),
+        CustomFnReset(call="resetFn", catalog_id=None),
+        CustomSystemIndex(catalog_id=None),
+    ):
+        assert isinstance(unstamped_call, CoreFunctionCall)
+        assert unstamped_call.catalog_id is None
+        assert "catalogId" not in unstamped_call.model_dump(
+            by_alias=True, exclude_none=True
+        )
+        assert "catalogId" not in unstamped_call.model_dump(
+            by_alias=True, exclude_unset=True
+        )
+        assert "catalogId" not in unstamped_call.model_dump(by_alias=True)
+
+    # Other explicit nulls (e.g. args=None) remain rejected on untyped FunctionCall too.
+    with pytest.raises(ValidationError):
+        FunctionCall(call="custom", args=None)
+    with pytest.raises(ValidationError):
+        FunctionCall(call="custom", catalog_id=None, args=None)
+
+    # Core schema FunctionCall instances still coerce cleanly into builder FunctionCall slots.
+    core_fc = CoreFunctionCall(call="coreCustom")
+    assert Text(text=core_fc).model_dump(by_alias=True, exclude_none=True)["text"] == {
+        "@call": "coreCustom"
+    }
+    assert Action(function_call=core_fc).model_dump(by_alias=True, exclude_none=True)[
+        "functionCall"
+    ] == {"@call": "coreCustom"}
+    # Core schema FunctionCall with empty catalogId is rejected on builder coercion.
+    with pytest.raises(ValidationError, match="catalog_id must not be empty"):
+        Text(text=CoreFunctionCall(call="coreBad", catalogId=""))

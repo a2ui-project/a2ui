@@ -7,12 +7,14 @@
         {
           "component": "Text",
           "id": "metric_1__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "CPU Usage",
           "variant": "caption"
         },
         {
           "component": "Text",
           "id": "metric_1__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": {
             "@path": "/system/cpu"
           },
@@ -21,11 +23,13 @@
         {
           "component": "Column",
           "id": "metric_1__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["metric_1__text_1", "metric_1__text_2"]
         },
         {
           "component": "Card",
           "id": "metric_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "metric_1__column_1"
         }
       ]

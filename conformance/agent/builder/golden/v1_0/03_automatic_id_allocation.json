@@ -7,21 +7,25 @@
         {
           "component": "Text",
           "id": "panel__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "First Item"
         },
         {
           "component": "Text",
           "id": "panel__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Second Item"
         },
         {
           "component": "Column",
           "id": "panel__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["panel__text_1", "panel__text_2"]
         },
         {
           "component": "Card",
           "id": "panel",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "panel__column_1"
         }
       ]

@@ -25,11 +25,13 @@
         {
           "component": "Text",
           "id": "p_cat_b__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Product: Widget"
         },
         {
           "component": "Card",
           "id": "p_cat_b",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "p_cat_b__text_1"
         }
       ]
@@ -50,6 +52,7 @@
         {
           "component": "Text",
           "id": "root__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Wrapped"
         },
         {
@@ -61,6 +64,7 @@
         {
           "component": "Card",
           "id": "root",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "root__brandbox_1"
         }
       ]
@@ -81,12 +85,14 @@
         {
           "component": "Text",
           "id": "root__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Inherited",
           "variant": "body"
         },
         {
           "component": "Text",
           "id": "root__innerbadgeinherited_1__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Inherited Badge: Inherited",
           "variant": "caption"
         },
@@ -99,11 +105,13 @@
         {
           "component": "Column",
           "id": "root__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["root__text_1", "root__innerbadgeinherited_1"]
         },
         {
           "component": "Card",
           "id": "root",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "root__column_1"
         }
       ]
