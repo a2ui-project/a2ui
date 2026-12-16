@@ -55,7 +55,7 @@ To include every specification version on `a2ui.org` **without duplicating Markd
 ## 4. Preserving Canonical Schema URLs & Deployment to `a2ui.org`
 
 1. **Canonical JSON Schema `$id` Hosting (`scripts/prepare-spec-assets.mjs`)**:
-    - Copies `specification/*` and `catalogs/{basic,mcp}/v1/{catalog.json,examples}` (plus `catalogs/mcp/catalog.json` for v0.9) into `docs/site/public/specification/` and flattens `<version>/json/*.json` to `<version>/*.json` before `astro build` runs, so `https://a2ui.org/specification/...` schema `$id` URLs resolve as static JSON.
+    - Copies `specification/*`, `catalogs/{basic,mcp}/v1/{catalog.json,examples}` (plus `catalogs/mcp/catalog.json` for v0.9), and `catalogs/{vegachart,foundation}/v1/catalog.json` into `docs/site/public/specification/` (staging Foundation at its declared `$id` path) and flattens `<version>/json/*.json` to `<version>/*.json` before `astro build` runs, so `https://a2ui.org/specification/...` schema `$id` URLs resolve as static JSON.
 2. **Release Asset Pipeline for Screenshots and Videos (`scripts/upload-doc-asset.mjs`)**:
     - Prevents binary bloat in Git commit history: raster screenshots (`.png`, `.jpg`, `.webp`) and videos must **never** be committed to `docs/site/src/assets/`.
     - Converts images to optimized `.webp` and assigns immutable, content-addressed filenames (`<namespace--name>.<sha256_8>.webp`).

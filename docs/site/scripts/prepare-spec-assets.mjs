@@ -25,6 +25,25 @@ const defaultRepoRoot = path.resolve(defaultSiteRoot, '../..');
 
 const SPEC_VERSION_DIR_RE = /^v\d+_\d+(?:_\d+)?$/;
 const SKIPPED_SPEC_VERSION_SUBDIRS = new Set(['docs', 'scripts', 'test']);
+const SPEC_ID_PREFIX = 'https://a2ui.org/specification/';
+
+function resolveCatalogPublishRelPath(catalogPath) {
+  const parsed = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+  const uri = typeof parsed.$id === 'string' ? parsed.$id : parsed.catalogId;
+  if (typeof uri !== 'string' || !uri.startsWith(SPEC_ID_PREFIX) || !uri.endsWith('.json')) {
+    throw new Error(
+      `[prepare-spec-assets] Catalog ${catalogPath} has unsupported $id/catalogId URI: ${uri}`,
+    );
+  }
+  const rel = uri.slice(SPEC_ID_PREFIX.length);
+  const normalized = path.posix.normalize(rel);
+  if (!normalized || normalized.startsWith('..') || path.posix.isAbsolute(normalized)) {
+    throw new Error(
+      `[prepare-spec-assets] Catalog ${catalogPath} resolved unsafe publish path: ${rel}`,
+    );
+  }
+  return normalized;
+}
 
 function copyRecursive(src, dest, {required = true} = {}) {
   if (!fs.existsSync(src)) {
@@ -139,7 +158,7 @@ export function prepareSpecAssets({
     }
   }
 
-  // Copy v1.0 basic, mcp, and vegachart catalogs under specification/v1_0/catalogs/
+  // Copy v1.0 basic, mcp, vegachart, and foundation catalogs under specification/v1_0/catalogs/
   const basicCatalogDest = path.join(specDest, 'v1_0/catalogs/basic');
   fs.mkdirSync(basicCatalogDest, {recursive: true});
   copyRecursive(
@@ -169,6 +188,14 @@ export function prepareSpecAssets({
     copyRecursive(vegaCatalogV1Src, path.join(vegaCatalogV1Dest, 'catalog.json'), {
       required: false,
     });
+  }
+
+  const foundationCatalogV1Src = path.join(repoRoot, 'catalogs/foundation/v1/catalog.json');
+  if (fs.existsSync(foundationCatalogV1Src)) {
+    const foundationRelPath = resolveCatalogPublishRelPath(foundationCatalogV1Src);
+    const foundationCatalogDest = path.join(specDest, foundationRelPath);
+    fs.mkdirSync(path.dirname(foundationCatalogDest), {recursive: true});
+    copyRecursive(foundationCatalogV1Src, foundationCatalogDest);
   }
 
   // Copy v0.9 / v0.9.1 basic and minimal catalogs so $id URIs resolve cleanly
