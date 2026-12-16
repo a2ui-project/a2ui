@@ -19,7 +19,7 @@ Most workflows run on `main` only when a merged pull request touches their paths
 uv run --no-project --with pyyaml==6.0.3 python3 .agents/skills/ci-workflows/scripts/check_workflows.py
 ```
 
-A new workflow file is checked unless it is listed in `EXEMPT` in that script, so a new test workflow has to follow the rules from its first pull request.
+A new workflow file is checked unless it is a reusable workflow, which only `workflow_call` triggers, or is listed in `EXEMPT` in that script. So a new test workflow has to follow the rules from its first pull request.
 
 ## 1. Triggers
 
@@ -45,7 +45,7 @@ A `schedule` event ignores the `paths` filters of the other triggers, so the who
 
 ## 2. Concurrency group
 
-If the workflow sets a concurrency group that can cancel runs, include `github.event_name` in the group key, so that a scheduled run has a group of its own. Otherwise a push to `main` cancels the nightly run in progress, and that night has no result:
+If the workflow sets a concurrency group, and the group can cancel runs or the workflow runs on `push`, include `github.event_name` in the group key, so that a scheduled run has a group of its own. Otherwise a push to `main` can cancel the nightly run, and that night has no result:
 
 ```yaml
 # A scheduled run has a group of its own, so that a push does not cancel it.
@@ -54,7 +54,7 @@ concurrency:
   cancel-in-progress: true
 ```
 
-The checker requires the event name when `cancel-in-progress` is `true` or an expression. With an expression such as `${{ github.event_name == 'pull_request' }}`, as in `flutter_packages_test.yml`, a push does not cancel a run in progress. But a group [keeps only one waiting run](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency), so in a group shared with pushes, the next push would cancel a scheduled run that waits for a push run to finish.
+The checker requires the event name when `cancel-in-progress` is `true` or an expression, and in every group of a workflow that runs on `push`, a plain string included. With an expression such as `${{ github.event_name == 'pull_request' }}`, as in `flutter_packages_test.yml`, a push does not cancel a run in progress. But a group [keeps only one waiting run](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency), so in a group shared with pushes, the next push would cancel a scheduled run that waits for a push run to finish, whatever `cancel-in-progress` says.
 
 ## 3. Path filters inside jobs
 
@@ -75,7 +75,7 @@ Add a `report-failure` job at the end of `jobs`:
 # issue. A manual run does not file one, and neither does a run in a fork.
 report-failure:
   needs: [<every job that no other job needs>]
-  if: failure() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
+  if: (failure() || contains(needs.*.result, 'cancelled')) && !cancelled() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
   runs-on: ubuntu-latest
   permissions:
     # Lets create_issue.sh find the last passing run.
@@ -93,19 +93,20 @@ report-failure:
 ```
 
 1. `needs` lists every job that no other job depends on. `failure()` is true when any job before it failed, so this covers the jobs those depend on. The checker names any job that `report-failure` does not wait for. Update `needs` when you add a job.
-2. [`scripts/create_issue.sh`](../../../scripts/create_issue.sh) titles the issue "`<name>` failed on main for commit `<sha>`" and lists the pull requests merged since the last passing run. While that issue is open, it adds each new failing run to it as a comment, so a break that lasts a week files one issue. Give each workflow a name of its own; the checker rejects a name that another workflow uses.
-3. The issue gets the `ci_failure` label. `create_issue.sh` creates the label when the repository does not have it.
-4. A manual run does not file an issue, since whoever started it is watching it.
-5. The job runs only in `a2ui-project/a2ui`. A fork with Actions enabled runs the schedule too, and its failures should not file issues in the fork.
+2. A job that reaches its `timeout-minutes` ends as cancelled, not failed, so `failure()` stays false. `contains(needs.*.result, 'cancelled')` catches it, and `!cancelled()` keeps a run that someone cancelled from filing an issue. `needs.*.result` covers only the jobs in `needs`: a job that times out before them leaves them skipped. So set `timeout-minutes` only on jobs that no other job needs, as the workflows here do. The checker cannot see this.
+3. [`scripts/create_issue.sh`](../../../scripts/create_issue.sh) titles the issue "`<name>` failed on main for commit `<sha>`" and lists the pull requests merged since the last passing run. While that issue is open, it adds each new failing run to it as a comment, so a break that lasts a week files one issue. Close the issue once the workflow passes again, so that a later, unrelated break files an issue of its own instead of commenting on the old one. Give each workflow a name of its own; the checker rejects a name that another workflow uses.
+4. The issue gets the `ci_failure` label. `create_issue.sh` creates the label when the repository does not have it.
+5. A manual run does not file an issue, since whoever started it is watching it.
+6. The job runs only in `a2ui-project/a2ui`. A fork with Actions enabled runs the schedule too, and its failures should not file issues in the fork.
 
 ## 5. Exempt workflows
 
 `EXEMPT` in `check_workflows.py` lists the workflows that need not follow rules 1, 3 and 4, each with the reason:
 
-1. `e2e_test.yml` and `run_evals.yml` run nightly and file their issues from a step in the test job, with the `e2e_drift` and `eval_failure` labels. `run_evals.yml` has no `workflow_dispatch` trigger, so it cannot be started by hand.
+1. `e2e_test.yml` and `run_evals.yml` run nightly and file their issues from a step in the test job, with the `e2e_drift` and `eval_failure` labels. `e2e_test.yml` files an issue only when a recording drifts; its other failures show up in the run history alone. `run_evals.yml` has no `workflow_dispatch` trigger, so it cannot be started by hand.
 2. `api_surface.yml`, `docs_site_preview.yml` and `pr_lint.yml` check a pull request against its base branch or build its preview, so a nightly run has nothing to check.
 3. The release, deployment, triage, comment and audit workflows do not test the code.
 
-Add a workflow to `EXEMPT` only when it does not test or validate the code, or when a nightly run of it on `main` has nothing to check, and write down why.
+Add a workflow to `EXEMPT` only when it does not test or validate the code, when a nightly run of it on `main` has nothing to check, or when it already runs nightly and files its own issues, and write down why.
 
 An `EXEMPT` workflow with a `schedule` trigger still has to follow rule 2, and no other workflow may run at one of its daily times.

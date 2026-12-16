@@ -139,11 +139,13 @@ if [ -n "$EXISTING_ISSUE" ]; then
 fi
 
 # `gh issue create` fails when the label does not exist, so create it first.
-# This needs the `issues: write` permission, as filing the issue does.
-if ! gh api "repos/$GITHUB_REPOSITORY/labels?per_page=100" --paginate --jq '.[].name' | grep -qxF "$LABEL_NAME"; then
-  echo "Creating the label '$LABEL_NAME'..."
-  gh label create "$LABEL_NAME" --description "Added to automated issues created by scripts/create_issue.sh."
-fi
+# This needs the `issues: write` permission, as filing the issue does. Without
+# `--force`, the command fails and changes nothing when the label exists, which
+# also covers two runs that create it at the same time. If the label is missing
+# and cannot be created, `gh issue create` below fails and says why.
+gh label create "$LABEL_NAME" --repo "$GITHUB_REPOSITORY" \
+  --description "Added to automated issues created by scripts/create_issue.sh." \
+  || echo "The label '$LABEL_NAME' exists already, or could not be created."
 
 echo "Creating issue..."
 gh issue create \

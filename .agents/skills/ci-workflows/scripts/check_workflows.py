@@ -20,8 +20,9 @@ run on a daily schedule, start on demand, keep pushes from cancelling its
 scheduled run, and file an issue when its scheduled run fails. A workflow that
 does not have to is listed in EXEMPT, with the reason. If an EXEMPT workflow
 has a schedule, its concurrency group is still checked, and no other workflow
-may take its daily times. The SKILL.md next to this directory describes each
-rule.
+may take its daily times. A reusable workflow, which only `workflow_call`
+triggers, runs as part of its callers and is not checked. The SKILL.md next to
+this directory describes each rule.
 
 Usage:
   python3 check_workflows.py [--workflows-dir DIR]
@@ -57,7 +58,10 @@ EXEMPT = {
     "docs_site_preview_deploy.yml": (
         "publishes and removes docs previews and is not a test"
     ),
-    "e2e_test.yml": "runs nightly and files its own issues with the e2e_drift label",
+    "e2e_test.yml": (
+        "runs nightly and files its own issues, for drift only, with the e2e_drift"
+        " label"
+    ),
     "pr_lint.yml": (
         "checks the title, labels and changed paths of a pull request, so a"
         " nightly run has nothing to check"
@@ -74,8 +78,12 @@ EXEMPT = {
 }
 
 REPORT_JOB = "report-failure"
+# A job that reaches its `timeout-minutes` ends as cancelled, so `failure()`
+# stays false; `contains(needs.*.result, 'cancelled')` catches it. `!cancelled()`
+# keeps a run that someone cancelled from filing an issue.
 REPORT_IF = (
-    "failure() && github.event_name == 'schedule'"
+    "(failure() || contains(needs.*.result, 'cancelled')) && !cancelled()"
+    " && github.event_name == 'schedule'"
     " && github.repository == 'a2ui-project/a2ui'"
 )
 REPORT_LABEL = "ci_failure"
@@ -136,13 +144,20 @@ def daily_time(cron: str) -> tuple[int, int] | None:
 def concurrency_error(workflow: dict[Any, Any]) -> str | None:
     """Returns the problem with the concurrency group of a scheduled workflow."""
     concurrency = workflow.get("concurrency")
-    # A group given as a plain string does not cancel runs in progress.
-    if not isinstance(concurrency, dict):
+    if concurrency is None:
         return None
-    # `true` cancels, and so can an expression, which is true for some events.
-    if concurrency.get("cancel-in-progress", False) is False:
+    if isinstance(concurrency, dict):
+        group = concurrency.get("group", "")
+        # `true` cancels, and so can an expression, which is true for some events.
+        cancels = concurrency.get("cancel-in-progress", False) is not False
+    else:
+        # A group given as a plain string does not cancel runs in progress.
+        group, cancels = concurrency, False
+    # A group keeps only one waiting run, so even without cancelling, the next
+    # push replaces a scheduled run that waits in a group that pushes share.
+    if not cancels and "push" not in triggers(workflow):
         return None
-    if "github.event_name" in str(concurrency.get("group", "")):
+    if "github.event_name" in str(group):
         return None
     return (
         "concurrency group does not include `github.event_name`, so a push can"
@@ -150,54 +165,53 @@ def concurrency_error(workflow: dict[Any, Any]) -> str | None:
     )
 
 
-def check_workflow(
-    workflow: dict[Any, Any],
-) -> tuple[list[str], tuple[int, int] | None]:
-    """Checks one workflow.
+def schedule_errors(on: dict[Any, Any]) -> tuple[list[str], tuple[int, int] | None]:
+    """Checks the `schedule` trigger.
 
     Returns:
-      The problems found, and the (minute, hour) of its daily schedule.
+      The problems found, and the (minute, hour) of the daily schedule.
     """
-    errors: list[str] = []
-    on = triggers(workflow)
-
-    time = None
     schedule = crons(on)
     if not schedule:
-        errors.append("has no `schedule` trigger")
-    elif len(schedule) != 1:
-        errors.append("has more than one `schedule` cron; run it once a day")
-    else:
-        time = daily_time(schedule[0])
-        if time is None:
-            errors.append(
-                f"cron {schedule[0]!r} must be `<minute> <hour> * * *`, with the"
-                " minute in 0-59 and the hour in 0-23, to run once a day"
-            )
-    if "workflow_dispatch" not in on:
-        errors.append("has no `workflow_dispatch` trigger")
+        return ["has no `schedule` trigger"], None
+    if len(schedule) != 1:
+        return ["has more than one `schedule` cron; run it once a day"], None
+    time = daily_time(schedule[0])
+    if time is None:
+        return [
+            f"cron {schedule[0]!r} must be `<minute> <hour> * * *`, with the"
+            " minute in 0-59 and the hour in 0-23, to run once a day"
+        ], None
+    return [], time
 
-    concurrency = concurrency_error(workflow)
-    if concurrency:
-        errors.append(concurrency)
 
-    jobs: dict[str, Any] = workflow.get("jobs") or {}
-    for job_name, job in jobs.items():
-        for step in job.get("steps", []):
-            if (
-                FILTER_ACTION in str(step.get("uses", ""))
-                and step.get("if") != FILTER_IF
-            ):
-                errors.append(
-                    f"job `{job_name}` runs {FILTER_ACTION.rstrip('@')} without"
-                    f" `if: {FILTER_IF}`, so a scheduled run filters on the last"
-                    " commit"
-                )
+def filter_errors(jobs: dict[str, Any]) -> list[str]:
+    """Checks that every path filter step is skipped outside push and PR events."""
+    return [
+        f"job `{job_name}` runs {FILTER_ACTION.rstrip('@')} without"
+        f" `if: {FILTER_IF}`, so a scheduled run filters on the last commit"
+        for job_name, job in jobs.items()
+        for step in job.get("steps", [])
+        if FILTER_ACTION in str(step.get("uses", "")) and step.get("if") != FILTER_IF
+    ]
 
+
+def issue_name(jobs: dict[str, Any]) -> str | None:
+    """Returns the name that the report job files issues as, or None."""
+    report = jobs.get(REPORT_JOB) or {}
+    for step in report.get("steps", []):
+        match = CREATE_ISSUE.search(str(step.get("run", "")))
+        if match:
+            return match.group(1)
+    return None
+
+
+def report_job_errors(jobs: dict[str, Any]) -> list[str]:
+    """Checks the job that files an issue when the scheduled run fails."""
     report = jobs.get(REPORT_JOB)
     if report is None:
-        errors.append(f"has no `{REPORT_JOB}` job")
-        return errors, time
+        return [f"has no `{REPORT_JOB}` job"]
+    errors: list[str] = []
     if report.get("if") != REPORT_IF:
         errors.append(f"job `{REPORT_JOB}` does not have `if: {REPORT_IF}`")
     needs = report.get("needs", [])
@@ -215,24 +229,69 @@ def check_workflow(
     ):
         if permissions.get(scope) != level:
             errors.append(f"job `{REPORT_JOB}` lacks `{scope}: {level}` permission")
-    if not any(
-        CREATE_ISSUE.search(str(step.get("run", "")))
-        for step in report.get("steps", [])
-    ):
+    if issue_name(jobs) is None:
         errors.append(
             f'job `{REPORT_JOB}` does not run ./scripts/create_issue.sh "<name>"'
             f' "{REPORT_LABEL}"'
         )
+    return errors
+
+
+def check_workflow(
+    workflow: dict[Any, Any],
+) -> tuple[list[str], tuple[int, int] | None]:
+    """Checks one workflow.
+
+    Returns:
+      The problems found, and the (minute, hour) of its daily schedule.
+    """
+    on = triggers(workflow)
+    errors, time = schedule_errors(on)
+    if "workflow_dispatch" not in on:
+        errors.append("has no `workflow_dispatch` trigger")
+    concurrency = concurrency_error(workflow)
+    if concurrency:
+        errors.append(concurrency)
+    jobs: dict[str, Any] = workflow.get("jobs") or {}
+    errors.extend(filter_errors(jobs))
+    errors.extend(report_job_errors(jobs))
     return errors, time
 
 
-def issue_name(workflow: dict[Any, Any]) -> str | None:
-    report = (workflow.get("jobs") or {}).get(REPORT_JOB) or {}
-    for step in report.get("steps", []):
-        match = CREATE_ISSUE.search(str(step.get("run", "")))
-        if match:
-            return match.group(1)
-    return None
+def time_error(
+    times: dict[tuple[int, int], str], time: tuple[int, int], file_name: str
+) -> str | None:
+    """Records that `file_name` runs daily at `time`.
+
+    Returns:
+      The problem, if another workflow already runs at that time.
+    """
+    other = times.setdefault(time, file_name)
+    if other == file_name:
+        return None
+    return (
+        f"{file_name}: runs at {time[1]:02d}:{time[0]:02d} UTC, as {other} does;"
+        " give each workflow a time of its own"
+    )
+
+
+def exempt_errors(
+    file_name: str, workflow: dict[Any, Any], times: dict[tuple[int, int], str]
+) -> list[str]:
+    """Checks a scheduled EXEMPT workflow, and records its daily times."""
+    schedule = crons(triggers(workflow))
+    if not schedule:
+        return []
+    errors: list[str] = []
+    concurrency = concurrency_error(workflow)
+    if concurrency:
+        errors.append(f"{file_name}: {concurrency}")
+    for cron in schedule:
+        time = daily_time(cron)
+        error = time_error(times, time, file_name) if time is not None else None
+        if error:
+            errors.append(error)
+    return errors
 
 
 def check_workflows(workflows_dir: str) -> list[str]:
@@ -247,37 +306,24 @@ def check_workflows(workflows_dir: str) -> list[str]:
     # the other workflows are checked.
     for file_name in sorted(file_names, key=lambda name: (name not in EXEMPT, name)):
         workflow = load_workflow(os.path.join(workflows_dir, file_name))
-        on = triggers(workflow)
-        if "workflow_call" in on:
+        if set(triggers(workflow)) == {"workflow_call"}:
             # A reusable workflow runs as part of the workflow that calls it.
             continue
         if file_name in EXEMPT:
-            schedule = crons(on)
-            concurrency = concurrency_error(workflow) if schedule else None
-            if concurrency:
-                errors.append(f"{file_name}: {concurrency}")
-            for cron in schedule:
-                exempt_time = daily_time(cron)
-                if exempt_time is not None:
-                    times.setdefault(exempt_time, file_name)
+            errors.extend(exempt_errors(file_name, workflow, times))
             continue
         file_errors, time = check_workflow(workflow)
         errors.extend(f"{file_name}: {error}" for error in file_errors)
-        if time is not None:
-            if time in times:
-                errors.append(
-                    f"{file_name}: runs at {time[1]:02d}:{time[0]:02d} UTC, as"
-                    f" {times[time]} does; give each workflow a time of its own"
-                )
-            times.setdefault(time, file_name)
-        name = issue_name(workflow)
-        if name:
-            if name in names:
-                errors.append(
-                    f"{file_name}: files issues as {name!r}, as {names[name]} does,"
-                    " so their failures would share one issue"
-                )
-            names.setdefault(name, file_name)
+        error = time_error(times, time, file_name) if time is not None else None
+        if error:
+            errors.append(error)
+        name = issue_name(workflow.get("jobs") or {})
+        other = names.setdefault(name, file_name) if name else None
+        if other not in (None, file_name):
+            errors.append(
+                f"{file_name}: files issues as {name!r}, as {other} does,"
+                " so their failures would share one issue"
+            )
     return errors
 
 

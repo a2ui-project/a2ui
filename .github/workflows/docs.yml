@@ -281,7 +281,7 @@ jobs:
   # issue. A manual run does not file one, and neither does a run in a fork.
   report-failure:
     needs: [build_and_deploy, notify_pruned_previews]
-    if: failure() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
+    if: (failure() || contains(needs.*.result, 'cancelled')) && !cancelled() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
     runs-on: ubuntu-latest
     permissions:
       # Lets create_issue.sh find the last passing run.

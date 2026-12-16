@@ -14,6 +14,8 @@
 
 """Unit tests for check_workflows.py."""
 
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -24,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_workflows import (
     DEFAULT_WORKFLOWS_DIR,
     check_workflows,
+    main,
 )
 
 VALID = """
@@ -65,7 +68,7 @@ jobs:
 
   report-failure:
     needs: [test, lint]
-    if: failure() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
+    if: (failure() || contains(needs.*.result, 'cancelled')) && !cancelled() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -92,14 +95,27 @@ concurrency:
 
 class CheckWorkflowsTest(unittest.TestCase):
 
+    def write(self, workflows_dir: str, **workflows: str) -> None:
+        """Saves the given workflows, keyed by file name without `.yml`."""
+        for name, content in workflows.items():
+            path = os.path.join(workflows_dir, f"{name}.yml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+
     def check(self, **workflows: str) -> list[str]:
         """Checks the given workflows, keyed by file name without `.yml`."""
         with tempfile.TemporaryDirectory() as workflows_dir:
-            for name, content in workflows.items():
-                path = os.path.join(workflows_dir, f"{name}.yml")
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(content)
+            self.write(workflows_dir, **workflows)
             return check_workflows(workflows_dir)
+
+    def run_main(self, **workflows: str) -> tuple[int, str]:
+        """Runs main() on the given workflows, and returns its exit code and output."""
+        with tempfile.TemporaryDirectory() as workflows_dir:
+            self.write(workflows_dir, **workflows)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = main(["--workflows-dir", workflows_dir])
+        return code, output.getvalue()
 
     def assert_one_error(self, content: str, expected: str) -> None:
         errors = self.check(example=content)
@@ -120,6 +136,11 @@ class CheckWorkflowsTest(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("example.yml: runs at 02:15 UTC, as e2e_test.yml", errors[0])
 
+    def test_exempt_workflows_at_the_same_time_fail(self) -> None:
+        errors = self.check(e2e_test=EXEMPT_AT_0215, run_evals=EXEMPT_AT_0215)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("run_evals.yml: runs at 02:15 UTC, as e2e_test.yml", errors[0])
+
     def test_exempt_scheduled_workflow_without_event_name_fails(self) -> None:
         content = EXEMPT_AT_0215 + CANCELLING_GROUP
         errors = self.check(e2e_test=content)
@@ -133,9 +154,20 @@ class CheckWorkflowsTest(unittest.TestCase):
     def test_reusable_workflow_is_skipped(self) -> None:
         self.assertEqual(self.check(reusable="on: workflow_call\njobs: {}\n"), [])
 
+    def test_reusable_workflow_with_other_triggers_is_checked(self) -> None:
+        content = VALID.replace("  workflow_dispatch:\n", "  workflow_call:\n")
+        self.assert_one_error(content, "has no `workflow_dispatch` trigger")
+
     def test_missing_schedule_fails(self) -> None:
         content = VALID.replace('  schedule:\n    - cron: "15 2 * * *"\n', "")
         self.assert_one_error(content, "has no `schedule` trigger")
+
+    def test_two_crons_fail(self) -> None:
+        content = VALID.replace(
+            '    - cron: "15 2 * * *"\n',
+            '    - cron: "15 2 * * *"\n    - cron: "15 14 * * *"\n',
+        )
+        self.assert_one_error(content, "has more than one `schedule` cron")
 
     def test_hourly_cron_fails(self) -> None:
         content = VALID.replace('"15 2 * * *"', '"15 * * * *"')
@@ -164,10 +196,28 @@ class CheckWorkflowsTest(unittest.TestCase):
         )
         self.assert_one_error(content, "does not include `github.event_name`")
 
-    def test_concurrency_without_cancel_in_progress_passes(self) -> None:
+    def test_push_concurrency_without_cancel_in_progress_needs_event_name(
+        self,
+    ) -> None:
+        # The next push would replace a scheduled run waiting in the group.
         content = VALID.replace("-${{ github.event_name }}", "").replace(
             "cancel-in-progress: true", "cancel-in-progress: false"
         )
+        self.assert_one_error(content, "does not include `github.event_name`")
+
+    def test_push_concurrency_given_as_string_needs_event_name(self) -> None:
+        start, end = VALID.index("concurrency:"), VALID.index("jobs:")
+        group = "concurrency: ${{ github.workflow }}-${{ github.ref_name }}\n\n"
+        content = VALID[:start] + group + VALID[end:]
+        self.assert_one_error(content, "does not include `github.event_name`")
+
+    def test_concurrency_without_cancel_in_progress_or_push_passes(self) -> None:
+        content = (
+            VALID.replace("-${{ github.event_name }}", "")
+            .replace("cancel-in-progress: true", "cancel-in-progress: false")
+            .replace('  push:\n    branches: [main]\n    paths: ["example/**"]\n', "")
+        )
+        self.assertNotIn("push:", content)
         self.assertEqual(self.check(example=content), [])
 
     def test_workflow_without_concurrency_passes(self) -> None:
@@ -188,20 +238,29 @@ class CheckWorkflowsTest(unittest.TestCase):
         self.assert_one_error(content, "has no `report-failure` job")
 
     def test_report_job_on_push_fails(self) -> None:
-        content = VALID.replace(
-            "failure() && github.event_name == 'schedule'", "failure()"
-        )
-        self.assert_one_error(content, "does not have `if: failure()")
+        content = VALID.replace(" && github.event_name == 'schedule'", "")
+        self.assert_one_error(content, "does not have `if: (failure()")
 
     def test_report_job_without_repository_check_fails(self) -> None:
         content = VALID.replace(" && github.repository == 'a2ui-project/a2ui'", "")
-        self.assert_one_error(content, "does not have `if: failure()")
+        self.assert_one_error(content, "does not have `if: (failure()")
+
+    def test_report_job_missing_timed_out_jobs_fails(self) -> None:
+        content = VALID.replace(
+            "(failure() || contains(needs.*.result, 'cancelled')) && !cancelled()",
+            "failure()",
+        )
+        self.assert_one_error(content, "does not have `if: (failure()")
 
     def test_report_job_waits_for_ancestors(self) -> None:
         # `changes` is needed by `test`, so waiting for `test` covers it.
         self.assertEqual(self.check(example=VALID), [])
         content = VALID.replace("needs: [test, lint]", "needs: test")
         self.assert_one_error(content, "does not wait for: lint")
+
+    def test_report_job_without_actions_permission_fails(self) -> None:
+        content = VALID.replace("      actions: read\n", "")
+        self.assert_one_error(content, "lacks `actions: read` permission")
 
     def test_report_job_without_contents_permission_fails(self) -> None:
         content = VALID.replace("      contents: read\n", "")
@@ -229,6 +288,20 @@ class CheckWorkflowsTest(unittest.TestCase):
         errors = self.check(example=VALID, other=other)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("as example.yml does", errors[0])
+
+    def test_main_passes_valid_workflows(self) -> None:
+        code, output = self.run_main(example=VALID)
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("::error::", output)
+
+    def test_main_reports_problems(self) -> None:
+        code, output = self.run_main(
+            example=VALID.replace("  workflow_dispatch:\n", "")
+        )
+        self.assertEqual(code, 1, output)
+        self.assertIn(
+            "::error::example.yml: has no `workflow_dispatch` trigger", output
+        )
 
 
 if __name__ == "__main__":
