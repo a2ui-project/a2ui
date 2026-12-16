@@ -992,8 +992,20 @@ function analyzeWork(
       let totalWork = 0;
       let prefixBacktrack = 1;
       let boundedChoices = 1;
+      let inUnitRun = false;
       for (let i = 0; i < len; i++) {
         const est = analyzeWork(node.items[i], itemFollows[i], itemLookaheads[i]);
+        const isUnit = est.work === 1 && est.backtrack === 1 && est.boundedChoices === 1;
+        if (isUnit) {
+          // Literal/anchor runs fail in O(1) amortized work per backtrack state and do not add
+          // a new asymptotic factor on top of the work already counted for `prefixBacktrack`.
+          if (!inUnitRun) {
+            totalWork = satAdd(totalWork, 1, MAX_BACKTRACK_WORK);
+            inUnitRun = true;
+          }
+          continue;
+        }
+        inUnitRun = false;
         totalWork = satAdd(
           totalWork,
           satMul(prefixBacktrack, est.work, MAX_BACKTRACK_WORK),
@@ -1040,9 +1052,10 @@ function analyzeWork(
           : satMul(Math.min(node.max, n), childEst.work, MAX_BACKTRACK_WORK);
       const span = node.min < node.max ? Math.min(node.max - node.min + 1, n) : 1;
       const quantBacktrack = canBacktrackToSuffix ? span : 1;
+      const backtrack = satMul(bodyBacktrack, quantBacktrack, MAX_BACKTRACK_WORK);
       return {
-        work: bodyWork,
-        backtrack: satMul(bodyBacktrack, quantBacktrack, MAX_BACKTRACK_WORK),
+        work: Math.max(bodyWork, backtrack),
+        backtrack,
         boundedChoices: satMul(bodyBounded, quantBacktrack, MAX_BOUNDED_CHOICES),
       };
     }
@@ -1241,8 +1254,7 @@ function trailingLargeBoundedChars(node: RegexNode): readonly CodePointRange[] {
 function concatHasAdjacentOverlap(items: readonly RegexNode[]): boolean {
   for (let i = 0; i < items.length; i++) {
     const xTrailUnbounded = trailingUnboundedChars(items[i]);
-    const xTrailLargeBounded =
-      xTrailUnbounded.length === 0 ? trailingLargeBoundedChars(items[i]) : [];
+    const xTrailLargeBounded = trailingLargeBoundedChars(items[i]);
     if (xTrailUnbounded.length === 0 && xTrailLargeBounded.length === 0) continue;
     for (let j = i + 1; j < items.length; j++) {
       const yLeadUnbounded = leadingUnboundedChars(items[j]);
@@ -1254,7 +1266,12 @@ function concatHasAdjacentOverlap(items: readonly RegexNode[]): boolean {
         if (yLeadLargeBounded.length > 0 && rangesOverlap(xTrailUnbounded, yLeadLargeBounded)) {
           return true;
         }
-      } else if (yLeadUnbounded.length > 0 && rangesOverlap(xTrailLargeBounded, yLeadUnbounded)) {
+      }
+      if (
+        xTrailLargeBounded.length > 0 &&
+        yLeadUnbounded.length > 0 &&
+        rangesOverlap(xTrailLargeBounded, yLeadUnbounded)
+      ) {
         return true;
       }
       if (!nullable(items[j])) break;

@@ -329,6 +329,9 @@ describe('regex_subset', () => {
       '^a+(a{1,4096})?b$',
       '^a+a{1,4096}b$',
       '^a{1,4096}a+b$',
+      '^(?:x+|a{1,4096})a+b$',
+      '^(?:a{1,4096}x*)a+b$',
+      '^(?:x+|a{1,4096})(?:y+|a+)b$',
       // Chained overlapping unbounded quantifiers (O(n^3)+ polynomial blowup), including trailing
       // unbounded quantifiers that backtrack when `$` or a disjoint suffix fails.
       '^.*a.*a.*a.*b$',
@@ -394,6 +397,14 @@ describe('regex_subset', () => {
       'a+(?:a(?:a{0,100}){0})b',
       '^.{1,4096}\\.pdf$',
       '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$',
+      '.*abcd',
+      'foo.*bar',
+      '^.*foo.*bar$',
+      '^.*@.*\\.com$',
+      '^https?:\\/\\/.*\\/.*\\.pdf$',
+      '^https?:\\/\\/[a-zA-Z0-9.-]+\\.[a-zA-Z0-9.-]+\\.com$',
+      '^(?=.*foo.*bar).*$',
+      '^(?=.*a.*b)(?=.*c.*d).*$',
       '^\\+?[0-9]{1,3}[-.\\s]?\\(?[0-9]{3}\\)?[-.\\s]?[0-9]{3}[-.\\s]?[0-9]{4}$',
       '^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d)(?=.*[@$!%*?&]).{8,}$',
     ];
