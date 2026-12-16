@@ -4,7 +4,7 @@ description: "Author new A2UI v1.0 JSON payloads for the A2UI Foundation Catalog
 metadata:
   "catalog_id": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json"
   "protocol_version": "1.0"
-  "generated_by": "scripts/generate_catalog_skills.py"
+  "generated_by": "tools/catalog_skills/generate_catalog_skills.py"
 ---
 
 # A2UI Foundation Catalog (v1.0.0-alpha.9) — Dev-Time Authoring and Migration Skill
@@ -27,7 +27,7 @@ Follow these rules whenever you author payloads from scratch:
 3. **Component tree and ordering:** Every newly created surface must define a component with `"id": "root"` (never use `"component": "Surface"`, which is reserved). Put `"root"` first in `components`, and list every parent component before the child components it references. When a component wraps or anchors another via a `ComponentId` property (such as `child` or `trigger`), place the wrapper in the enclosing container's `children` list and declare the wrapper before the component it references.
 4. **Component IDs and integrity:** Component IDs (and every `ComponentId` reference in fields such as `children`, `child`, `trigger`, `actions`, and template `componentId`) must be valid UAX #31 identifiers: letters, digits, and underscores, not starting with a digit (`header_row` and `submitBtn` are valid; `header-row`, `1st_item`, and `card.1` are rejected). Every component in a surface creation payload must be reachable from `root`, with no dangling references and no cycles.
 5. **Flat component properties only:** Put `id`, `component`, declared properties from this catalog, and optional protocol envelope keys (`@catalogId`, `@accessibility`, `@metadata`, plus `@checks` only on `Checkable` components) directly on the component object. Never include undeclared properties; the catalog JSON Schema leaves `additionalProperties` open on component objects for forward compatibility, so unvalidated extra properties will silently pass basic schema checks while being ignored or rejected by strict renderers.
-6. **Dynamic values, bindings, and functions:** Dynamic properties accept either a literal value, a data binding `{"@path": "/pointer"}`, or a function call `{"@call": "fnName", "args": {...}}`. Plain objects inside `DynamicValue` cannot use unescaped single-`@` keys; escape a literal leading `@` by doubling it (`"@@key"` -> `"@key"`). `${...}` interpolation works only inside `formatString.args.value` (when `formatString` is declared in the catalog), not inside plain string properties or other functions' string arguments (wrap an argument in `formatString` if it needs interpolation). Inside `${...}`, call functions by bare name with named arguments (for example `${formatNumber(value:${/count})}`), never `${@call(...)}`, never nest `${...}` inside another `${...}` expression, and do not invent `+` operators. Prefer structured JSON `{"@call": "..."}` objects for function calls and nested compositions whenever a property or argument accepts a dynamic value.
+6. **Dynamic values, bindings, and functions:** Dynamic properties accept either a literal value, a data binding `{"@path": "/pointer"}`, or a function call `{"@call": "fnName", "args": {...}}`. Plain objects inside `DynamicValue` cannot use unescaped single-`@` keys; escape a literal leading `@` by doubling it (`"@@key"` -> `"@key"`). `${...}` interpolation works only inside `formatString.args.value` (when `formatString` is declared in the catalog), not inside plain string properties or other functions' string arguments (wrap an argument in `formatString` if it needs interpolation). Inside `${...}`, call functions by bare name with named arguments (for example `${formatNumber(value:${/count})}`), never `${@call(...)}`; nested `${...}` wrappers are valid inside `formatString` for explicit bindings and chained function calls (for example `${upper(${now()})}`), and do not invent `+` operators. Prefer structured JSON `{"@call": "..."}` objects for function calls and nested compositions whenever a property or argument accepts a dynamic value.
 7. **Child lists, templates, and literal arrays:** Only properties typed `ChildList` accept a static array of component IDs (`["item_a", "item_b"]`) or a dynamic template (`{"componentId": "row_tpl", "path": "/items"}` — note bare `path`, not `@path`). Properties typed as a plain array (`[{...}]` without `ChildList` or `| DataBinding` in the Components table) require a literal JSON array; never pass a `ChildList` template or a `{"@path": ...}` binding to them. To render repeated UI from a `dataModel` array, attach a `ChildList` template to a container whose property is typed `ChildList`. Inside a template, relative paths (`{"@path": "title"}`) resolve against each item, and `{"@call": "@index"}` (with optional `args.offset`) is valid only inside a template.
 8. **Data updates:** In `updateDataModel`, `path` is a bare JSON Pointer string (omit or set `"/"` for the root data model), and `value` is required (set `"value": null` to delete the key at `path`).
 9. **Actions and user activation:** `Action` properties take either `{"event": {"name": "...", "context": {...}}}` (with optional `userMessage` in v1.0) or `{"functionCall": {"@call": "...", "args": {...}}}`. Functions with `requiresUserActivation: true` may only be invoked from an `Action` `functionCall`, never from reactive component properties or `callRendererFunction`.
@@ -139,6 +139,8 @@ Invoke functions as `{"@call": "<name>", "args": {...}}`. Functions marked `User
 | `equals` | `a`, `b` | None | `boolean` |  |
 | `compare` | `a`, `b`, `op` | None | `boolean` |  |
 | `select` | `condition`, `then`, `else` | None | `any` |  |
+
+> **Note (`validationResult`):** Functions returning `validationResult` evaluate to `{valid: boolean, message?: string, code?: string, severity?: "error" | "warning" | "info"}` (defined in `catalog_definition.json`). Renderers automatically coerce `validationResult` inside `@checks.condition` (where `CheckRule.message` overrides `result.message` on a function call) and to `result.valid` when passed into `DynamicBoolean` properties or boolean combinators (`and`, `or`, `not`).
 
 ### Shared definitions and tokens
 
@@ -273,22 +275,35 @@ Python example (including an extra strict check for undeclared component propert
 
 ```python
 import json
+from pathlib import Path
 from a2ui.agent import InMemoryCatalogProvider, validate_payload
 
-catalog_doc = json.load(open('catalog.json'))  # or extracted from this skill
-payload = json.load(open('payload.json'))
+catalog_doc = json.loads(Path('catalog.json').read_text(encoding='utf-8'))
+payload = json.loads(Path('payload.json').read_text(encoding='utf-8'))
 catalog = InMemoryCatalogProvider(catalog_doc).load()
 validate_payload([catalog], payload)
 
 # Optional strict check: reject properties not declared on each component.
-envelope = {'id', 'component', '@catalogId', '@accessibility', '@metadata'}
+envelope = {'@accessibility', '@catalogId', '@metadata', 'component', 'id'}
+
+def declared_keys(schema):
+    keys = set(envelope)
+    stack = [schema]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        keys.update(node.get('properties', ()))
+        if str(node.get('$ref', '')).endswith('/Checkable'):
+            keys.add('@checks')
+        stack.extend(node.get('allOf') or ())
+    return keys
+
 for msg in payload:
     for key in ('createSurface', 'updateComponents'):
         for comp in (msg.get(key) or {}).get('components') or []:
             spec = catalog_doc['components'][comp['component']]
-            allowed = envelope | set(spec.get('properties', {}))
-            if any('Checkable' in s.get('$ref', '') for s in spec.get('allOf', [])):
-                allowed.add('@checks')
+            allowed = declared_keys(spec)
             extra = set(comp) - allowed
             assert not extra, f"{comp['id']} ({comp['component']}): extra keys {sorted(extra)}"
 ```
@@ -299,7 +314,7 @@ If an A2UI SDK is not available in your language, extract the three JSON objects
 
 1. **Message envelope check:** Register `common_types.json` by its `$id`, then validate each message object in the payload array against `agent_to_renderer.json`.
 2. **Catalog component and function checks:** Because `agent_to_renderer.json` is catalog-agnostic, also validate:
-   - Every component object in `createSurface.components` and `updateComponents.components` against `catalog.json#/$defs/anyComponent` (with `common_types.json` registered; note that `catalog.json` uses relative `common_types.json#/$defs/...` references, so either register `common_types.json` at the URI resolved relative to `catalog.json`'s `$id` or alias `catalog.json`'s `$id` into the same base URL as `common_types.json`). Allow only `id`, `@catalogId`, `@accessibility`, `@metadata` (plus `@checks` on `Checkable` components) in addition to that component's declared `properties`, and reject undeclared keys.
+   - Every component object in `createSurface.components` and `updateComponents.components` against `catalog.json#/$defs/anyComponent` (with `common_types.json` registered; note that `catalog.json` uses relative `common_types.json#/$defs/...` references, so either register `common_types.json` at the URI resolved relative to `catalog.json`'s `$id` or alias `catalog.json`'s `$id` into the same base URL as `common_types.json`). Allow only `id`, `@catalogId`, `@accessibility`, `@metadata` (plus `@checks` on `Checkable` components) in addition to that component's declared `properties` (including those inside `allOf` branches), and reject undeclared keys.
    - Every function call object (`{"@call": ...}`) whose `@call` is not `"@index"` against `catalog.json#/$defs/anyFunction`.
 3. **Structural checks beyond JSON Schema:** Verify that:
    - Every created surface defines a component with `"id": "root"` and lists parents before children (with `"root"` first).
@@ -310,7 +325,7 @@ If an A2UI SDK is not available in your language, extract the three JSON objects
 
 ## Authoritative JSON schemas
 
-The exact protocol envelope schema, pruned common types schema, and catalog schema below are generated directly from the A2UI Agent SDK (`DirectJsonFormat` / `schema_to_prompt`) and are the final authority for every property, enum, and constraint.
+The exact protocol envelope schema, pruned common types schema, and catalog schema below are generated directly from the A2UI Agent SDK (`DirectJsonFormat` / `SkillGenerator`) and are the final authority for every property, enum, and constraint.
 
 <!-- prettier-ignore-start -->
 ---BEGIN A2UI JSON SCHEMA---

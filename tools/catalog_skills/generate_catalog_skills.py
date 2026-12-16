@@ -16,19 +16,25 @@
 """Generates freestanding dev-time A2UI JSON catalog skills from catalog schemas.
 
 Each generated skill uses the A2UI Python Agent SDK (`FileSystemCatalogProvider`,
-`DirectJsonFormat`, `SkillGenerator`, `Skill`, `SkillSet`, `schema_to_prompt`,
-and `validate_payload`) to bundle the authoritative protocol and catalog JSON
-schemas with dev-time authoring, adaptation/migration, and validation guidance.
+`DirectJsonFormat`, `SkillGenerator`, `Skill`, `SkillSet`, and `validate_payload`)
+to bundle the authoritative protocol and catalog JSON schemas with dev-time
+authoring, adaptation/migration, and validation guidance.
+
+By default, each catalog skill is written inside its catalog directory under
+`<catalog-dir>/skills/<skill-name>/SKILL.md` (for example,
+`catalogs/foundation/v1/skills/a2ui-foundation/SKILL.md`), keeping external
+partner-facing skills next to their `catalog.json` rather than in the repo's
+top-level `skills/` directory.
 
 Usage:
-    # Regenerate all checked-in catalog skills declared in scripts/catalog_skills.json:
-    uv run python scripts/generate_catalog_skills.py
+    # Regenerate all checked-in catalog skills declared in tools/catalog_skills/catalog_skills.json:
+    uv run --package a2ui-agent-sdk python tools/catalog_skills/generate_catalog_skills.py
 
     # Check that checked-in catalog skills match the current schemas (used in CI):
-    uv run python scripts/generate_catalog_skills.py --check
+    uv run --package a2ui-agent-sdk python tools/catalog_skills/generate_catalog_skills.py --check
 
     # Generate a freestanding skill for any catalog JSON file:
-    uv run python scripts/generate_catalog_skills.py \\
+    uv run --package a2ui-agent-sdk python tools/catalog_skills/generate_catalog_skills.py \\
         --catalog catalogs/basic/v1/catalog.json \\
         --output-dir /tmp/my_skills
 """
@@ -53,13 +59,16 @@ from a2ui.agent import (
     validate_payload,
 )
 from a2ui.core import CatalogApi
-from a2ui.inference_formats.direct_json import schema_to_prompt
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_MANIFEST_PATH = Path(__file__).resolve().parent / "catalog_skills.json"
-DEFAULT_OUTPUT_DIR = REPO_ROOT / "skills"
-REGENERATE_COMMAND = "uv run python scripts/generate_catalog_skills.py"
+REGENERATE_COMMAND = (
+    "uv run --package a2ui-agent-sdk python"
+    " tools/catalog_skills/generate_catalog_skills.py"
+)
 MAX_DIFF_LINES = 80
+_SCHEMA_BLOCK_START = "---BEGIN A2UI JSON SCHEMA---"
+_SCHEMA_BLOCK_END = "---END A2UI JSON SCHEMA---"
 
 _V1_ENVELOPE_KEYS = frozenset({
     "id",
@@ -92,6 +101,15 @@ class CatalogSkillSpec:
 def _is_v1_or_later(protocol_version: str) -> bool:
     parts = [int(p) for p in protocol_version.lstrip("v").split(".") if p.isdigit()]
     return bool(parts) and parts[0] >= 1
+
+
+def _wire_version(protocol_version: str) -> str:
+    bare = protocol_version.lstrip("v")
+    return bare if _is_v1_or_later(protocol_version) else f"v{bare}"
+
+
+def _display_version(protocol_version: str) -> str:
+    return f"v{protocol_version.lstrip('v')}"
 
 
 def _strip_ref_name(ref: str) -> str:
@@ -259,18 +277,24 @@ def _render_components_table(catalog_doc: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _render_functions_table(catalog_doc: Mapping[str, Any]) -> str:
+def _render_functions_table(
+    catalog_doc: Mapping[str, Any], *, is_v1: bool = True
+) -> str:
     functions = catalog_doc.get("functions")
     if not isinstance(functions, Mapping) or not functions:
         return ""
+
+    call_key = "@call" if is_v1 else "call"
+    checks_key = "@checks" if is_v1 else "checks"
+    has_validation_result = False
 
     lines = [
         "### Functions",
         "",
         (
-            'Invoke functions as `{"@call": "<name>", "args": {...}}`. Functions marked'
-            " `User action only` have `requiresUserActivation: true` and must only"
-            " appear inside an `Action` `functionCall`."
+            f'Invoke functions as `{{"{call_key}": "<name>", "args": {{...}}}}`.'
+            " Functions marked `User action only` have `requiresUserActivation: true`"
+            " and must only appear inside an `Action` `functionCall`."
         ),
         "",
         "| Function | Required args | Optional args | Return | Notes |",
@@ -296,6 +320,8 @@ def _render_functions_table(catalog_doc: Mapping[str, Any]) -> str:
         opt_keys = [k for k in arg_props if k not in arg_req]
         opt_cell = ", ".join(f"`{k}`" for k in opt_keys) if opt_keys else "None"
         ret = str(fn_schema.get("returnType", "any"))
+        if ret == "validationResult":
+            has_validation_result = True
 
         notes: list[str] = []
         if fn_schema.get("requiresUserActivation"):
@@ -324,6 +350,20 @@ def _render_functions_table(catalog_doc: Mapping[str, Any]) -> str:
             f" | `{_escape_md_cell(ret)}`"
             f" | {_escape_md_cell(notes_cell)} |"
         )
+    if has_validation_result:
+        lines.extend([
+            "",
+            (
+                "> **Note (`validationResult`):** Functions returning"
+                " `validationResult` evaluate to `{valid: boolean, message?: string,"
+                ' code?: string, severity?: "error" | "warning" | "info"}` (defined'
+                " in `catalog_definition.json`). Renderers automatically coerce"
+                f" `validationResult` inside `{checks_key}.condition` (where"
+                " `CheckRule.message` overrides `result.message` on a function call)"
+                " and to `result.valid` when passed into `DynamicBoolean` properties"
+                " or boolean combinators (`and`, `or`, `not`)."
+            ),
+        ])
     return "\n".join(lines)
 
 
@@ -517,9 +557,7 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
         return []
 
     is_v1 = _is_v1_or_later(catalog.protocol_version)
-    version_value = (
-        catalog.protocol_version if is_v1 else f"v{catalog.protocol_version}"
-    )
+    version_value = _wire_version(catalog.protocol_version)
     path_key = "@path" if is_v1 else "path"
     call_key = "@call" if is_v1 else "call"
     checks_key = "@checks" if is_v1 else "checks"
@@ -618,9 +656,9 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
             text_node["text"] = {path_key: "/user/name"}
             data_model["user"] = {"name": "Alex"}
         if "textStyle" in text_props:
-            ts_enum = (defs.get("TypographyToken") or {}).get("enum") or []
-            if ts_enum:
-                text_node["textStyle"] = ts_enum[0]
+            text_node["textStyle"] = _sample_value_for_schema(
+                text_props["textStyle"], defs, prop_name="textStyle"
+            )
         children_ids.append("heading_text")
         child_nodes.append(text_node)
 
@@ -649,7 +687,9 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
                 data_model.setdefault("form", {})["email"] = ""
         if "placeholder" in in_props:
             input_node["placeholder"] = "name@example.com"
-        if "required" in functions and "value" in input_node:
+        if "required" in functions and input_node.get("value") == {
+            path_key: "/form/email"
+        }:
             input_node[checks_key] = [{
                 "condition": {
                     call_key: "required",
@@ -761,14 +801,21 @@ def _synthesize_examples(catalog: CatalogApi) -> list[tuple[str, list[dict[str, 
         raise ValueError("; ".join(strict_errors))
     examples.append(("Complete surface with data binding and action", example_1))
 
-    # Build Example 2: incremental update sequence (updateDataModel + updateComponents).
-    if data_model:
+    # Build Example 2: incremental update sequence (updateDataModel).
+    update_target: tuple[str, Any] | None = None
+    if isinstance(data_model.get("user"), Mapping) and "name" in data_model["user"]:
+        update_target = ("/user/name", "Jordan")
+    elif isinstance(data_model.get("form"), Mapping) and "email" in data_model["form"]:
+        update_target = ("/form/email", "alex@example.com")
+
+    if update_target is not None:
+        target_path, target_value = update_target
         example_2: list[dict[str, Any]] = [{
             "version": version_value,
             "updateDataModel": {
                 "surfaceId": "main",
-                "path": "/user/name",
-                "value": "Jordan",
+                "path": target_path,
+                "value": target_value,
             },
         }]
         validate_payload(
@@ -824,9 +871,30 @@ def _render_examples_section(
     return "\n".join(blocks).rstrip()
 
 
+def _extract_schema_inner(text: str) -> str:
+    """Extracts the body inside a `---BEGIN/END A2UI JSON SCHEMA---` block."""
+    start = text.index(_SCHEMA_BLOCK_START) + len(_SCHEMA_BLOCK_START)
+    end = text.index(_SCHEMA_BLOCK_END, start)
+    return text[start:end].strip()
+
+
+def _combine_schema_blocks(base_rules: str, catalog_instructions: str) -> str:
+    """Combines protocol and catalog schema blocks into one authoritative block."""
+    protocol_inner = _extract_schema_inner(base_rules)
+    catalog_inner = _extract_schema_inner(catalog_instructions)
+    return (
+        f"{_SCHEMA_BLOCK_START}\n\n"
+        f"{protocol_inner}\n\n"
+        f"{catalog_inner}\n\n"
+        f"{_SCHEMA_BLOCK_END}"
+    )
+
+
 def _build_skill_content(
     catalog: CatalogApi,
     examples: Sequence[tuple[str, list[dict[str, Any]]]],
+    *,
+    schema_block: str,
 ) -> str:
     """Builds the freestanding dev-time Markdown content for a catalog skill."""
     catalog_doc = catalog.to_json()
@@ -834,7 +902,7 @@ def _build_skill_content(
     description = str(catalog_doc.get("description") or "").strip()
     protocol_version = catalog.protocol_version
     is_v1 = _is_v1_or_later(protocol_version)
-    version_wire = protocol_version if is_v1 else f"v{protocol_version}"
+    version_wire = _wire_version(protocol_version)
     path_key = "@path" if is_v1 else "path"
     call_key = "@call" if is_v1 else "call"
     checks_key = "@checks" if is_v1 else "checks"
@@ -845,8 +913,6 @@ def _build_skill_content(
     defs_count = len(
         [k for k in catalog_doc.get("$defs") or {} if k not in _EXCLUDED_DEFS]
     )
-
-    schema_block = schema_to_prompt([catalog])
 
     sections: list[str] = []
 
@@ -960,8 +1026,10 @@ def _build_skill_content(
         " properties or other functions' string arguments (wrap an argument in"
         " `formatString` if it needs interpolation). Inside `${...}`, call functions"
         " by bare name with named arguments (for example"
-        " `${formatNumber(value:${/count})}`), never `${@call(...)}`, never nest"
-        " `${...}` inside another `${...}` expression, and do not invent `+`"
+        " `${formatNumber(value:${/count})}`), never `${@call(...)}`; nested"
+        " `${...}` wrappers are valid inside `formatString` for explicit bindings"
+        " and chained function calls (for example `${upper(${now()})}`), and do not"
+        " invent `+`"
         f' operators. Prefer structured JSON `{{"{call_key}": "..."}}` objects for'
         " function calls and nested compositions whenever a property or argument"
         " accepts a dynamic value.",
@@ -1009,7 +1077,8 @@ def _build_skill_content(
             " (such as the Basic catalog or a custom catalog), apply both passes below."
         ),
         "",
-        "### Pass 1: Upgrade protocol wire format to v" + protocol_version,
+        "### Pass 1: Upgrade protocol wire format to "
+        + _display_version(protocol_version),
         "",
         "| Source construct | Required target form (`" + version_wire + "`) |",
         "| --- | --- |",
@@ -1142,7 +1211,7 @@ def _build_skill_content(
     comp_table = _render_components_table(catalog_doc)
     if comp_table:
         ref_parts.append(comp_table)
-    fn_table = _render_functions_table(catalog_doc)
+    fn_table = _render_functions_table(catalog_doc, is_v1=is_v1)
     if fn_table:
         ref_parts.append(fn_table)
     defs_section = _render_shared_defs(catalog_doc)
@@ -1152,6 +1221,24 @@ def _build_skill_content(
     if examples_section:
         ref_parts.append(examples_section)
     sections.append("\n\n".join(ref_parts))
+
+    envelope_keys = sorted(_V1_ENVELOPE_KEYS if is_v1 else _V0_9_ENVELOPE_KEYS)
+    envelope_set_literal = "{" + ", ".join(repr(k) for k in envelope_keys) + "}"
+    option_b_envelope_prose = (
+        "`id`, `@catalogId`, `@accessibility`, `@metadata` (plus `@checks` on"
+        " `Checkable` components)"
+        if is_v1
+        else "`id`, `accessibility` (plus `checks` on `Checkable` components)"
+    )
+    option_b_fn_prose = (
+        'Every function call object (`{"@call": ...}`) whose `@call` is not'
+        ' `"@index"` against `catalog.json#/$defs/anyFunction`.'
+        if is_v1
+        else (
+            'Every function call object (`{"call": ...}`) against'
+            " `catalog.json#/$defs/anyFunction`."
+        )
+    )
 
     # 5. Dev-time validation
     validation_lines = [
@@ -1194,25 +1281,35 @@ def _build_skill_content(
         "",
         "```python",
         "import json",
+        "from pathlib import Path",
         "from a2ui.agent import InMemoryCatalogProvider, validate_payload",
         "",
-        "catalog_doc = json.load(open('catalog.json'))  # or extracted from this skill",
-        "payload = json.load(open('payload.json'))",
+        "catalog_doc = json.loads(Path('catalog.json').read_text(encoding='utf-8'))",
+        "payload = json.loads(Path('payload.json').read_text(encoding='utf-8'))",
         "catalog = InMemoryCatalogProvider(catalog_doc).load()",
         "validate_payload([catalog], payload)",
         "",
         "# Optional strict check: reject properties not declared on each component.",
-        "envelope = {'id', 'component', '@catalogId', '@accessibility', '@metadata'}",
+        f"envelope = {envelope_set_literal}",
+        "",
+        "def declared_keys(schema):",
+        "    keys = set(envelope)",
+        "    stack = [schema]",
+        "    while stack:",
+        "        node = stack.pop()",
+        "        if not isinstance(node, dict):",
+        "            continue",
+        "        keys.update(node.get('properties', ()))",
+        "        if str(node.get('$ref', '')).endswith('/Checkable'):",
+        f"            keys.add({checks_key!r})",
+        "        stack.extend(node.get('allOf') or ())",
+        "    return keys",
+        "",
         "for msg in payload:",
         "    for key in ('createSurface', 'updateComponents'):",
         "        for comp in (msg.get(key) or {}).get('components') or []:",
         "            spec = catalog_doc['components'][comp['component']]",
-        "            allowed = envelope | set(spec.get('properties', {}))",
-        (
-            "            if any('Checkable' in s.get('$ref', '') for s in"
-            " spec.get('allOf', [])):"
-        ),
-        "                allowed.add('@checks')",
+        "            allowed = declared_keys(spec)",
         "            extra = set(comp) - allowed",
         (
             "            assert not extra, f\"{comp['id']} ({comp['component']}): extra"
@@ -1250,14 +1347,11 @@ def _build_skill_content(
             " relative `common_types.json#/$defs/...` references, so either register"
             " `common_types.json` at the URI resolved relative to `catalog.json`'s"
             " `$id` or alias `catalog.json`'s `$id` into the same base URL as"
-            " `common_types.json`). Allow only `id`, `@catalogId`, `@accessibility`,"
-            " `@metadata` (plus `@checks` on `Checkable` components) in addition to"
-            " that component's declared `properties`, and reject undeclared keys."
+            f" `common_types.json`). Allow only {option_b_envelope_prose} in addition"
+            " to that component's declared `properties` (including those inside `allOf`"
+            " branches), and reject undeclared keys."
         ),
-        (
-            '   - Every function call object (`{"@call": ...}`) whose `@call` is not'
-            ' `"@index"` against `catalog.json#/$defs/anyFunction`.'
-        ),
+        f"   - {option_b_fn_prose}",
         "3. **Structural checks beyond JSON Schema:** Verify that:",
         (
             '   - Every created surface defines a component with `"id": "root"` and'
@@ -1283,14 +1377,14 @@ def _build_skill_content(
     ]
     sections.append("\n".join(validation_lines))
 
-    # 6. Authoritative Inlined JSON Schemas (from a2ui.inference_formats.direct_json)
+    # 6. Authoritative Inlined JSON Schemas (from a2ui.agent DirectJsonFormat / SkillGenerator)
     schema_lines = [
         "## Authoritative JSON schemas",
         "",
         (
             "The exact protocol envelope schema, pruned common types schema, and"
             " catalog schema below are generated directly from the A2UI Agent SDK"
-            " (`DirectJsonFormat` / `schema_to_prompt`) and are the final authority for"
+            " (`DirectJsonFormat` / `SkillGenerator`) and are the final authority for"
             " every property, enum, and constraint."
         ),
         "",
@@ -1313,8 +1407,8 @@ def generate_catalog_skill(spec: CatalogSkillSpec) -> Skill:
         protocol_version=spec.protocol_version,
     ).load()
 
-    # Use DirectJsonFormat + SkillGenerator from the A2UI Agent SDK to derive default
-    # skill naming/metadata and construct the Skill package.
+    # Use DirectJsonFormat + SkillGenerator from the public a2ui.agent facade to derive
+    # default skill naming and assemble the authoritative protocol + catalog schema block.
     fmt = DirectJsonFormat([catalog])
     skill_gen = SkillGenerator(fmt)
     base_skill = skill_gen.generate_catalog_skill(
@@ -1323,13 +1417,17 @@ def generate_catalog_skill(spec: CatalogSkillSpec) -> Skill:
         description=spec.description,
         include_examples=False,
     )
+    schema_block = _combine_schema_blocks(
+        fmt.prompt_generator.generate_base_rules(),
+        base_skill.content,
+    )
 
     catalog_doc = catalog.to_json()
     title = str(catalog_doc.get("title") or base_skill.name)
     description = spec.description or (
-        f"Author new A2UI v{catalog.protocol_version} JSON payloads for {title} and"
-        " adapt or migrate existing A2UI payloads from older protocol versions or"
-        " other catalogs at development time."
+        f"Author new A2UI {_display_version(catalog.protocol_version)} JSON payloads"
+        f" for {title} and adapt or migrate existing A2UI payloads from older protocol"
+        " versions or other catalogs at development time."
     )
 
     if spec.example_paths:
@@ -1337,7 +1435,7 @@ def generate_catalog_skill(spec: CatalogSkillSpec) -> Skill:
     else:
         examples = _synthesize_examples(catalog)
 
-    content = _build_skill_content(catalog, examples)
+    content = _build_skill_content(catalog, examples, schema_block=schema_block)
 
     return Skill(
         name=base_skill.name,
@@ -1346,7 +1444,7 @@ def generate_catalog_skill(spec: CatalogSkillSpec) -> Skill:
         metadata={
             "catalog_id": catalog.catalog_id,
             "protocol_version": catalog.protocol_version,
-            "generated_by": "scripts/generate_catalog_skills.py",
+            "generated_by": "tools/catalog_skills/generate_catalog_skills.py",
         },
         filename=f"{base_skill.name}/SKILL.md",
     )
@@ -1383,10 +1481,25 @@ def load_manifest(
     return specs
 
 
+def resolve_skill_export_dir(
+    spec: CatalogSkillSpec,
+    output_dir: Path | None = None,
+) -> Path:
+    """Returns the skills root directory where `spec` is exported by default.
+
+    Unless overridden by `output_dir`, skills live inside their catalog directory
+    under `<catalog-dir>/skills/` (so partner-facing catalog skills stay next to
+    `catalog.json` rather than in the repo's top-level `skills/` directory).
+    """
+    if output_dir is not None:
+        return output_dir
+    return spec.catalog_path.parent / "skills"
+
+
 def check_or_write_skills(
     specs: Sequence[CatalogSkillSpec],
     *,
-    output_dir: Path,
+    output_dir: Path | None = None,
     check: bool,
 ) -> list[str]:
     """Generates skills for `specs` and either writes them or verifies they are up to date.
@@ -1394,13 +1507,17 @@ def check_or_write_skills(
     Returns a list of human-readable drift messages (empty when all checked files match).
     """
     drifts: list[str] = []
-    export_set = SkillSet()
+    export_sets: dict[Path, SkillSet] = {}
     custom_outputs: list[tuple[Path, str]] = []
 
     for spec in specs:
         skill = generate_catalog_skill(spec)
         expected = skill.to_markdown()
-        target_path = spec.output_path or (output_dir / skill.filename)
+        if spec.output_path is not None:
+            target_path = spec.output_path
+        else:
+            export_root = resolve_skill_export_dir(spec, output_dir)
+            target_path = export_root / skill.filename
 
         if check:
             if not target_path.is_file():
@@ -1427,11 +1544,13 @@ def check_or_write_skills(
             if spec.output_path is not None:
                 custom_outputs.append((target_path, expected))
             else:
-                export_set.add(skill)
+                export_root = resolve_skill_export_dir(spec, output_dir)
+                export_sets.setdefault(export_root, SkillSet()).add(skill)
 
     if not check:
-        if len(export_set) > 0:
-            export_set.export_to_directory(str(output_dir))
+        for export_root, export_set in export_sets.items():
+            if len(export_set) > 0:
+                export_set.export_to_directory(str(export_root))
         for path, text in custom_outputs:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
@@ -1491,8 +1610,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=DEFAULT_OUTPUT_DIR,
-        help="Root directory where <skill-name>/SKILL.md packages are written.",
+        default=None,
+        help=(
+            "Optional root directory override where <skill-name>/SKILL.md packages"
+            " are written (defaults to <catalog-dir>/skills/ next to each"
+            " catalog.json)."
+        ),
     )
     parser.add_argument(
         "--only",
@@ -1550,7 +1673,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"All {len(specs)} catalog skill(s) are up to date.")
         return 0
 
-    print(f"Generated {len(specs)} catalog skill(s) in {args.output_dir}.")
+    if args.output_dir is not None:
+        print(f"Generated {len(specs)} catalog skill(s) in {args.output_dir}.")
+    else:
+        destinations = ", ".join(
+            str(s.output_path or resolve_skill_export_dir(s)) for s in specs
+        )
+        print(f"Generated {len(specs)} catalog skill(s) in {destinations}.")
     return 0
 
 
