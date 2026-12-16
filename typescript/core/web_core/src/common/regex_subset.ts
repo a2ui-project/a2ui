@@ -79,6 +79,8 @@ const MAX_CODE_POINT = 0x10ffff;
 const MAX_QUANTIFIER_BOUND = 65535;
 /** Maximum allowed repetition count on a zero-width body (e.g. `(?:){N}`). */
 const MAX_ZERO_WIDTH_REPEAT = 16;
+/** Literal/anchor run length charged as a single unit before scaling with `prefixBacktrack`. */
+const UNIT_LITERAL_RUN_CHUNK = 16;
 /** Maximum variable span (`max - min`) allowed on a bounded repeat adjacent to an overlapping unbounded repeat. */
 const MAX_ADJACENT_BOUNDED_SPAN = 64;
 /** Maximum cumulative bounded-only backtracking choice factor (catches e.g. `a?` repeated 13+ times). */
@@ -992,20 +994,22 @@ function analyzeWork(
       let totalWork = 0;
       let prefixBacktrack = 1;
       let boundedChoices = 1;
-      let inUnitRun = false;
+      let unitRunLen = 0;
+      const flushUnitRun = () => {
+        if (unitRunLen === 0) return;
+        const chunks = Math.floor(unitRunLen / UNIT_LITERAL_RUN_CHUNK);
+        const runWork = chunks > 0 ? satMul(prefixBacktrack, chunks, MAX_BACKTRACK_WORK) : 1;
+        totalWork = satAdd(totalWork, runWork, MAX_BACKTRACK_WORK);
+        unitRunLen = 0;
+      };
       for (let i = 0; i < len; i++) {
-        const est = analyzeWork(node.items[i], itemFollows[i], itemLookaheads[i]);
-        const isUnit = est.work === 1 && est.backtrack === 1 && est.boundedChoices === 1;
-        if (isUnit) {
-          // Literal/anchor runs fail in O(1) amortized work per backtrack state and do not add
-          // a new asymptotic factor on top of the work already counted for `prefixBacktrack`.
-          if (!inUnitRun) {
-            totalWork = satAdd(totalWork, 1, MAX_BACKTRACK_WORK);
-            inUnitRun = true;
-          }
+        const item = node.items[i];
+        if (item.kind === 'charSet' || item.kind === 'anchor' || item.kind === 'empty') {
+          unitRunLen++;
           continue;
         }
-        inUnitRun = false;
+        flushUnitRun();
+        const est = analyzeWork(item, itemFollows[i], itemLookaheads[i]);
         totalWork = satAdd(
           totalWork,
           satMul(prefixBacktrack, est.work, MAX_BACKTRACK_WORK),
@@ -1014,6 +1018,7 @@ function analyzeWork(
         prefixBacktrack = satMul(prefixBacktrack, est.backtrack, MAX_BACKTRACK_WORK);
         boundedChoices = satMul(boundedChoices, est.boundedChoices, MAX_BOUNDED_CHOICES);
       }
+      flushUnitRun();
       return {
         work: Math.max(1, totalWork),
         backtrack: prefixBacktrack,

@@ -365,9 +365,16 @@ describe('regex_subset', () => {
       '^.*(?=[a-z]+a[a-z]+c)a$',
       '^.*(?=.*a.*\\d)a$',
       '^.*a.*(?=a{1,2000}a{1,2000}b)a$',
-      // Chained optional / ambiguous sequential terms and large overlapping bounded runs.
+      // Chained optional / ambiguous sequential terms, unrolled suffix runs, and large overlapping
+      // bounded runs.
       `^${'a?'.repeat(25)}${'a'.repeat(25)}$`,
       `^${'(a|.)'.repeat(22)}b$`,
+      `^.*a.*${'(a|b)'.repeat(45)}$`,
+      `.*${'(a|b)'.repeat(45)}$`,
+      `^.*a.*${'(?:a|b)'.repeat(30)}$`,
+      `^.*a.*${'(?=a)'.repeat(45)}$`,
+      `^.*a.*${'a'.repeat(240)}$`,
+      `.*${'a'.repeat(240)}$`,
       '^a{1,2000}a{1,2000}a{1,2000}b$',
       '^a{1,100}a{1,100}a{1,100}b$',
     ];
