@@ -4,7 +4,7 @@
 
 Activate this subskill when:
 
-- Authoring, refactoring, or reviewing any Python file (`*.py`) across `python/`, `eval/`, `samples/agent/`, `tools/`, or `scripts/`.
+- Authoring, refactoring, or reviewing any Python file (`*.py`) across `python/`, `eval/`, `samples/`, `tools/`, or `scripts/`.
 - Adding or modifying Pydantic v2 models, validators, exceptions, or imports.
 - Running local Python formatting, type checking, unit tests, or build checks.
 

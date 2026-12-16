@@ -38,7 +38,7 @@ permissions:
 env:
   RENDERERS_INC: "--include 'typescript/**'"
   TOOLS_INC: "--include 'tools/**'"
-  SAMPLES_INC: "--include 'samples/client/**' --include 'samples/agent/node/**' --include 'samples/vegachart/**' --include 'samples/simple_chat/**'"
+  SAMPLES_INC: "--include 'samples/simple_chat/**'"
 
 jobs:
   changes:
@@ -89,9 +89,6 @@ jobs:
               - '.github/workflows/web_ci.yml'
               - '.github/actions/setup-node/**'
             samples:
-              - 'samples/client/**'
-              - 'samples/agent/node/**'
-              - 'samples/vegachart/**'
               - 'samples/simple_chat/**'
               - 'package.json'
               - 'yarn.lock'
