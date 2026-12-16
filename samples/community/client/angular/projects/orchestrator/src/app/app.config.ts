@@ -31,6 +31,7 @@ import {provideCharts, withDefaultRegisterables} from 'ng2-charts';
 import {DEMO_CATALOG} from '../a2ui-catalog/catalog';
 import {A2aServiceImpl} from '../services/a2a-service-impl';
 import {routes} from './app.routes';
+import {BasicCatalogBase} from '@a2ui/angular/v0_9';
 import {provideMarkdownRenderer} from '@a2ui/angular';
 import {renderMarkdown} from '@a2ui/markdown-it';
 
@@ -44,7 +45,12 @@ export const appConfig: ApplicationConfig = {
     provideMarkdownRenderer(renderMarkdown),
     configureChatCanvasFeatures(
       usingA2aService(A2aServiceImpl),
-      usingA2uiRenderers(DEMO_CATALOG),
+      usingA2uiRenderers(
+        DEMO_CATALOG,
+        new BasicCatalogBase({
+          id: 'https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json',
+        }),
+      ),
       usingDefaultSanitizerMarkdownRenderer(),
     ),
   ],
