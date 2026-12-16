@@ -77,6 +77,14 @@ export class RegexSyntaxError extends Error {
 const SURROGATE_RANGE: CodePointRange = {start: 0xd800, end: 0xdfff};
 const MAX_CODE_POINT = 0x10ffff;
 const MAX_QUANTIFIER_BOUND = 65535;
+/** Maximum allowed repetition count on a zero-width body (e.g. `(?:){N}`). */
+const MAX_ZERO_WIDTH_REPEAT = 16;
+/** Maximum variable span (`max - min`) allowed on a bounded repeat adjacent to an overlapping unbounded repeat. */
+const MAX_ADJACENT_BOUNDED_SPAN = 64;
+/** Maximum overlapping unbounded quantifiers allowed in a single concatenation (prevents O(n^3)+ polynomial blowup). */
+const MAX_OVERLAPPING_UNBOUNDED_IN_CONCAT = 2;
+/** Maximum cumulative backtracking choice factor across bounded quantifiers and ambiguous alternations. */
+const MAX_BACKTRACK_CHOICES = MAX_REGEX_VALUE_CODE_POINTS;
 
 const DIGIT_RANGES: readonly CodePointRange[] = [{start: 0x30, end: 0x39}];
 const WORD_RANGES: readonly CodePointRange[] = [
@@ -243,6 +251,7 @@ function toCodePoints(pattern: string): number[] {
 
 class Scanner {
   private pos = 0;
+  lookaheadDepth = 0;
   constructor(private readonly cps: readonly number[]) {}
 
   eof(): boolean {
@@ -519,13 +528,27 @@ function parseGroup(s: Scanner): RegexNode {
   if (modifier !== 0x3a && modifier !== 0x3d && modifier !== 0x21) {
     throw new RegexSyntaxError('Unsupported group extension', true);
   }
+  if (modifier === 0x3a) {
+    s.next();
+    const body = parseDisjunction(s);
+    if (!s.eat(0x29)) {
+      throw new RegexSyntaxError('Unclosed group', false);
+    }
+    return {kind: 'group', capturing: false, child: body};
+  }
+  if (s.lookaheadDepth > 0) {
+    throw new RegexSyntaxError('Nested lookahead is not supported', true);
+  }
   s.next();
-  const body = parseDisjunction(s);
+  s.lookaheadDepth++;
+  let body: RegexNode;
+  try {
+    body = parseDisjunction(s);
+  } finally {
+    s.lookaheadDepth--;
+  }
   if (!s.eat(0x29)) {
     throw new RegexSyntaxError('Unclosed group', false);
-  }
-  if (modifier === 0x3a) {
-    return {kind: 'group', capturing: false, child: body};
   }
   return {kind: 'lookahead', negated: modifier === 0x21, child: body};
 }
@@ -686,6 +709,57 @@ export function hasUnbounded(node: RegexNode): boolean {
   }
 }
 
+function satAdd(a: number, b: number): number {
+  const sum = a + b;
+  return sum > MAX_BACKTRACK_CHOICES ? MAX_BACKTRACK_CHOICES + 1 : sum;
+}
+
+function satMul(a: number, b: number): number {
+  if (a === 0 || b === 0) return 0;
+  if (a > MAX_BACKTRACK_CHOICES || b > MAX_BACKTRACK_CHOICES) {
+    return MAX_BACKTRACK_CHOICES + 1;
+  }
+  const prod = a * b;
+  return prod > MAX_BACKTRACK_CHOICES ? MAX_BACKTRACK_CHOICES + 1 : prod;
+}
+
+function satPow(base: number, exp: number): number {
+  if (base <= 1 || exp <= 0) return 1;
+  let result = 1;
+  let factor = base;
+  let power = exp;
+  while (power > 0) {
+    if ((power & 1) !== 0) {
+      result = satMul(result, factor);
+      if (result > MAX_BACKTRACK_CHOICES) return result;
+    }
+    power >>>= 1;
+    if (power > 0) {
+      factor = satMul(factor, factor);
+    }
+  }
+  return result;
+}
+
+function hasNestedLookahead(node: RegexNode, insideLookahead: boolean): boolean {
+  switch (node.kind) {
+    case 'empty':
+    case 'charSet':
+    case 'anchor':
+      return false;
+    case 'group':
+    case 'repeat':
+      return hasNestedLookahead(node.child, insideLookahead);
+    case 'lookahead':
+      if (insideLookahead) return true;
+      return hasNestedLookahead(node.child, true);
+    case 'concat':
+      return node.items.some(item => hasNestedLookahead(item, insideLookahead));
+    case 'alt':
+      return node.branches.some(branch => hasNestedLookahead(branch, insideLookahead));
+  }
+}
+
 function hasNestedQuantifier(node: RegexNode): boolean {
   switch (node.kind) {
     case 'empty':
@@ -695,11 +769,25 @@ function hasNestedQuantifier(node: RegexNode): boolean {
     case 'group':
     case 'lookahead':
       return hasNestedQuantifier(node.child);
-    case 'repeat':
-      if ((node.max === null || node.max > 1) && hasUnbounded(node.child)) {
+    case 'repeat': {
+      if (node.max !== null && node.max <= 1) {
+        return hasNestedQuantifier(node.child);
+      }
+      if (hasUnbounded(node.child)) {
+        return true;
+      }
+      const inner = unwrap(node.child);
+      const innerFirst = first(inner);
+      // A repeated nullable body that can consume characters (e.g. `(a?){1000}` or `(a?)+`)
+      // lets the matcher partition characters across iterations exponentially.
+      if (nullable(inner) && innerFirst.length > 0) {
+        return true;
+      }
+      if (innerFirst.length === 0 && (node.max === null || node.max > MAX_ZERO_WIDTH_REPEAT)) {
         return true;
       }
       return hasNestedQuantifier(node.child);
+    }
     case 'concat':
       return node.items.some(hasNestedQuantifier);
     case 'alt':
@@ -717,7 +805,7 @@ function branchesOverlap(branches: readonly RegexNode[]): boolean {
   return false;
 }
 
-function hasOverlappingAlternation(node: RegexNode): boolean {
+function hasOverlappingAlternation(node: RegexNode, insideRepeat: boolean): boolean {
   switch (node.kind) {
     case 'empty':
     case 'charSet':
@@ -725,29 +813,303 @@ function hasOverlappingAlternation(node: RegexNode): boolean {
       return false;
     case 'group':
     case 'lookahead':
-      return hasOverlappingAlternation(node.child);
+      return hasOverlappingAlternation(node.child, insideRepeat);
     case 'repeat': {
-      const inner = unwrap(node.child);
-      if (node.max === null && inner.kind === 'alt' && branchesOverlap(inner.branches)) {
-        return true;
-      }
-      return hasOverlappingAlternation(node.child);
+      const repeatsMultiple = node.max === null || node.max > 1;
+      return hasOverlappingAlternation(node.child, insideRepeat || repeatsMultiple);
     }
     case 'concat':
-      return node.items.some(hasOverlappingAlternation);
+      return node.items.some(item => hasOverlappingAlternation(item, insideRepeat));
     case 'alt':
-      return node.branches.some(hasOverlappingAlternation);
+      if (insideRepeat && branchesOverlap(node.branches)) {
+        return true;
+      }
+      return node.branches.some(branch => hasOverlappingAlternation(branch, insideRepeat));
+  }
+}
+
+/**
+ * Estimates the worst-case backtracking choice multiplier for `node` given `follow` (the code
+ * points that may immediately follow `node`), saturated at `MAX_BACKTRACK_CHOICES + 1`.
+ */
+function backtrackChoices(node: RegexNode, follow: readonly CodePointRange[]): number {
+  switch (node.kind) {
+    case 'empty':
+    case 'anchor':
+    case 'charSet':
+      return 1;
+    case 'group':
+      return backtrackChoices(node.child, follow);
+    case 'lookahead':
+      return backtrackChoices(node.child, []);
+    case 'alt': {
+      const branchChoices = node.branches.map(b => backtrackChoices(b, follow));
+      let nullableCount = 0;
+      for (const b of node.branches) {
+        if (nullable(b)) nullableCount++;
+      }
+      const ambiguous =
+        branchesOverlap(node.branches) ||
+        nullableCount > 1 ||
+        (nullableCount > 0 && rangesOverlap(first(node), follow));
+      if (ambiguous) {
+        let sum = 0;
+        for (const c of branchChoices) {
+          sum = satAdd(sum, c);
+        }
+        return sum;
+      }
+      return Math.max(1, ...branchChoices);
+    }
+    case 'concat': {
+      let product = 1;
+      let suffixFirst: readonly CodePointRange[] = [];
+      let suffixNullable = true;
+      for (let i = node.items.length - 1; i >= 0; i--) {
+        const item = node.items[i];
+        const itemFollow = suffixNullable
+          ? normalizeRanges([...suffixFirst, ...follow])
+          : suffixFirst;
+        product = satMul(product, backtrackChoices(item, itemFollow));
+        if (product > MAX_BACKTRACK_CHOICES) return product;
+        if (nullable(item)) {
+          suffixFirst = normalizeRanges([...first(item), ...suffixFirst]);
+        } else {
+          suffixFirst = first(item);
+          suffixNullable = false;
+        }
+      }
+      return product;
+    }
+    case 'repeat': {
+      if (node.max === 0) return 1;
+      const repeatsMultiple = node.max === null || node.max > 1;
+      const childFollow = repeatsMultiple
+        ? normalizeRanges([...first(node.child), ...follow])
+        : follow;
+      const childChoices = backtrackChoices(node.child, childFollow);
+      if (node.max === null) {
+        return childChoices > 1 ? MAX_BACKTRACK_CHOICES + 1 : 1;
+      }
+      const bodyChoices = satPow(childChoices, node.max);
+      if (bodyChoices > MAX_BACKTRACK_CHOICES) return bodyChoices;
+      const quantChoices =
+        node.min < node.max && rangesOverlap(chars(node.child), follow)
+          ? node.max - node.min + 1
+          : 1;
+      return satMul(bodyChoices, quantChoices);
+    }
+  }
+}
+
+/**
+ * Returns true if any `repeat` node with `max === null` or `max > 1` amplifies backtracking
+ * choices inside its body beyond `MAX_BACKTRACK_CHOICES` (e.g. `(a{1,2})+` or `(a{1,2}){30}`).
+ */
+function hasAmbiguousRepeat(node: RegexNode, follow: readonly CodePointRange[]): boolean {
+  switch (node.kind) {
+    case 'empty':
+    case 'charSet':
+    case 'anchor':
+      return false;
+    case 'group':
+      return hasAmbiguousRepeat(node.child, follow);
+    case 'lookahead':
+      return hasAmbiguousRepeat(node.child, []);
+    case 'alt':
+      return node.branches.some(b => hasAmbiguousRepeat(b, follow));
+    case 'concat': {
+      let suffixFirst: readonly CodePointRange[] = [];
+      let suffixNullable = true;
+      for (let i = node.items.length - 1; i >= 0; i--) {
+        const item = node.items[i];
+        const itemFollow = suffixNullable
+          ? normalizeRanges([...suffixFirst, ...follow])
+          : suffixFirst;
+        if (hasAmbiguousRepeat(item, itemFollow)) return true;
+        if (nullable(item)) {
+          suffixFirst = normalizeRanges([...first(item), ...suffixFirst]);
+        } else {
+          suffixFirst = first(item);
+          suffixNullable = false;
+        }
+      }
+      return false;
+    }
+    case 'repeat': {
+      const repeatsMultiple = node.max === null || node.max > 1;
+      const childFollow = repeatsMultiple
+        ? normalizeRanges([...first(node.child), ...follow])
+        : follow;
+      if (repeatsMultiple) {
+        const childChoices = backtrackChoices(node.child, childFollow);
+        if (node.max === null) {
+          if (childChoices > 1) return true;
+        } else if (satPow(childChoices, node.max) > MAX_BACKTRACK_CHOICES) {
+          return true;
+        }
+      }
+      return hasAmbiguousRepeat(node.child, childFollow);
+    }
+  }
+}
+
+/**
+ * Returns the code points of any unbounded quantifier that can match at the start of `node`
+ * (preceded only by nullable items).
+ */
+function leadingUnboundedChars(node: RegexNode): readonly CodePointRange[] {
+  switch (node.kind) {
+    case 'empty':
+    case 'charSet':
+    case 'anchor':
+    case 'lookahead':
+      return [];
+    case 'group':
+      return leadingUnboundedChars(node.child);
+    case 'repeat':
+      if (node.max === 0) return [];
+      return node.max === null ? chars(node.child) : leadingUnboundedChars(node.child);
+    case 'alt':
+      return normalizeRanges(node.branches.flatMap(leadingUnboundedChars));
+    case 'concat': {
+      const acc: CodePointRange[] = [];
+      for (const item of node.items) {
+        acc.push(...leadingUnboundedChars(item));
+        if (!nullable(item)) break;
+      }
+      return normalizeRanges(acc);
+    }
+  }
+}
+
+/**
+ * Returns the code points of any unbounded quantifier that can match at the end of `node`
+ * (followed only by nullable items).
+ */
+function trailingUnboundedChars(node: RegexNode): readonly CodePointRange[] {
+  switch (node.kind) {
+    case 'empty':
+    case 'charSet':
+    case 'anchor':
+    case 'lookahead':
+      return [];
+    case 'group':
+      return trailingUnboundedChars(node.child);
+    case 'repeat':
+      if (node.max === 0) return [];
+      return node.max === null ? chars(node.child) : trailingUnboundedChars(node.child);
+    case 'alt':
+      return normalizeRanges(node.branches.flatMap(trailingUnboundedChars));
+    case 'concat': {
+      const acc: CodePointRange[] = [];
+      for (let i = node.items.length - 1; i >= 0; i--) {
+        acc.push(...trailingUnboundedChars(node.items[i]));
+        if (!nullable(node.items[i])) break;
+      }
+      return normalizeRanges(acc);
+    }
+  }
+}
+
+/** Returns the largest variable repetition span (`max - min`) reachable in `node` outside lookaheads. */
+function maxBoundedRepeatSpan(node: RegexNode): number {
+  switch (node.kind) {
+    case 'empty':
+    case 'charSet':
+    case 'anchor':
+    case 'lookahead':
+      return 0;
+    case 'group':
+      return maxBoundedRepeatSpan(node.child);
+    case 'repeat': {
+      const own = node.max !== null ? node.max - node.min : 0;
+      return Math.max(own, maxBoundedRepeatSpan(node.child));
+    }
+    case 'concat':
+      return node.items.reduce((m, item) => Math.max(m, maxBoundedRepeatSpan(item)), 0);
+    case 'alt':
+      return node.branches.reduce((m, branch) => Math.max(m, maxBoundedRepeatSpan(branch)), 0);
+  }
+}
+
+/**
+ * Counts overlapping unbounded quantifiers along the worst path through `node` (including through
+ * grouped concats such as `(?:.*a)(?:.*a)(?:.*a)b`), saturating above
+ * `MAX_OVERLAPPING_UNBOUNDED_IN_CONCAT`. Lookahead bodies are checked independently.
+ */
+function overlappingUnboundedCount(node: RegexNode, follow: readonly CodePointRange[]): number {
+  const limit = MAX_OVERLAPPING_UNBOUNDED_IN_CONCAT + 1;
+  switch (node.kind) {
+    case 'empty':
+    case 'charSet':
+    case 'anchor':
+      return 0;
+    case 'group':
+      return overlappingUnboundedCount(node.child, follow);
+    case 'lookahead':
+      return overlappingUnboundedCount(node.child, []) > MAX_OVERLAPPING_UNBOUNDED_IN_CONCAT
+        ? limit
+        : 0;
+    case 'alt':
+      return node.branches.reduce(
+        (m, branch) => Math.max(m, overlappingUnboundedCount(branch, follow)),
+        0,
+      );
+    case 'repeat': {
+      if (node.max === 0) return 0;
+      if (node.max === null) {
+        const inner = overlappingUnboundedCount(node.child, follow);
+        const self = rangesOverlap(chars(node.child), follow) ? 1 : 0;
+        return Math.min(limit, inner + self);
+      }
+      const childFollow =
+        node.max > 1 ? normalizeRanges([...first(node.child), ...follow]) : follow;
+      const inner = overlappingUnboundedCount(node.child, childFollow);
+      return inner === 0 ? 0 : Math.min(limit, inner * node.max);
+    }
+    case 'concat': {
+      let total = 0;
+      let suffixFirst: readonly CodePointRange[] = [];
+      let suffixNullable = true;
+      for (let i = node.items.length - 1; i >= 0; i--) {
+        const item = node.items[i];
+        const itemFollow = suffixNullable
+          ? normalizeRanges([...suffixFirst, ...follow])
+          : suffixFirst;
+        total = Math.min(limit, total + overlappingUnboundedCount(item, itemFollow));
+        if (total > MAX_OVERLAPPING_UNBOUNDED_IN_CONCAT) return total;
+        if (nullable(item)) {
+          suffixFirst = normalizeRanges([...first(item), ...suffixFirst]);
+        } else {
+          suffixFirst = first(item);
+          suffixNullable = false;
+        }
+      }
+      return total;
+    }
   }
 }
 
 function concatHasAdjacentOverlap(items: readonly RegexNode[]): boolean {
   for (let i = 0; i < items.length; i++) {
-    const ux = unwrap(items[i]);
-    if (ux.kind !== 'repeat' || ux.max !== null) continue;
-    const xChars = chars(ux.child);
+    const xTrailUnbounded = trailingUnboundedChars(items[i]);
+    const xLargeSpan =
+      xTrailUnbounded.length === 0 && maxBoundedRepeatSpan(items[i]) > MAX_ADJACENT_BOUNDED_SPAN;
+    if (xTrailUnbounded.length === 0 && !xLargeSpan) continue;
+    const xChars = xTrailUnbounded.length > 0 ? xTrailUnbounded : chars(items[i]);
     for (let j = i + 1; j < items.length; j++) {
-      const uy = unwrap(items[j]);
-      if (uy.kind === 'repeat' && uy.max === null && rangesOverlap(xChars, chars(uy.child))) {
+      const yLeadUnbounded = leadingUnboundedChars(items[j]);
+      const yLargeSpan =
+        yLeadUnbounded.length === 0 && maxBoundedRepeatSpan(items[j]) > MAX_ADJACENT_BOUNDED_SPAN;
+      if (xTrailUnbounded.length > 0) {
+        if (yLeadUnbounded.length > 0 && rangesOverlap(xChars, yLeadUnbounded)) {
+          return true;
+        }
+        if (yLargeSpan && rangesOverlap(xChars, chars(items[j]))) {
+          return true;
+        }
+      } else if (yLeadUnbounded.length > 0 && rangesOverlap(xChars, yLeadUnbounded)) {
         return true;
       }
       if (!nullable(items[j])) break;
@@ -773,18 +1135,28 @@ function hasAdjacentOverlap(node: RegexNode): boolean {
   }
 }
 
-/** Checks the 4 static safety rules on a parsed `RegexNode` AST. Returns `null` if safe. */
+/** Checks the static safety rules on a parsed `RegexNode` AST. Returns `null` if safe. */
 export function checkRegexSafety(pattern: string, tree: RegexNode): RegexRejection | null {
   if (countCodePoints(pattern) > MAX_REGEX_PATTERN_CODE_POINTS) {
     return 'PATTERN_TOO_LONG';
   }
+  if (hasNestedLookahead(tree, false)) {
+    return 'UNSUPPORTED_SYNTAX';
+  }
   if (hasNestedQuantifier(tree)) {
     return 'NESTED_QUANTIFIER';
   }
-  if (hasOverlappingAlternation(tree)) {
+  if (hasOverlappingAlternation(tree, false)) {
     return 'OVERLAPPING_ALTERNATION';
   }
-  if (hasAdjacentOverlap(tree)) {
+  if (hasAmbiguousRepeat(tree, [])) {
+    return 'NESTED_QUANTIFIER';
+  }
+  if (
+    hasAdjacentOverlap(tree) ||
+    overlappingUnboundedCount(tree, []) > MAX_OVERLAPPING_UNBOUNDED_IN_CONCAT ||
+    backtrackChoices(tree, []) > MAX_BACKTRACK_CHOICES
+  ) {
     return 'ADJACENT_OVERLAP';
   }
   return null;
