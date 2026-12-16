@@ -1999,16 +1999,30 @@ public final class MessageProcessor: ObservableObject {
   fileprivate func forwardAction(_ action: ResolvedAction, from surfaceID: String) {
     actionHandler?.handle(action: action, from: surfaceID)
     if case .event(let name, let context, let userMessage) = action.identity {
+      let surface = surfaceGroupModel[surfaceID]
       let version =
-        surfaceGroupModel[surfaceID]?.protocolVersion
+        surface?.protocolVersion
         ?? registeredCatalogs.first?.a2uiProtocolVersion
         ?? .v10
+      let sourceCatalogID: String?
+      let compCatalogID =
+        action.sourceCatalogID
+        ?? action.sourceComponentID.flatMap { surface?.componentsModel.get($0)?.catalogID }
+      if let compCatalogID,
+        !compCatalogID.isEmpty,
+        compCatalogID != surface?.defaultCatalogID
+      {
+        sourceCatalogID = compCatalogID
+      } else {
+        sourceCatalogID = nil
+      }
       let rendererAction = RendererAction(
         name: name,
         surfaceID: surfaceID,
         sourceComponentID: action.sourceComponentID ?? "",
         timestamp: ISO8601DateFormatter().string(from: Date()),
         context: context ?? [:],
+        catalogID: sourceCatalogID,
         userMessage: userMessage,
         metadata: action.metadata,
         version: version

@@ -6,20 +6,6 @@
   // Configurations to run commands via VS Code UI in 'Run and Debug' panel.
   "configurations": [
     {
-      "name": "restaurant finder, Lit renderer",
-      "type": "node-terminal",
-      "request": "launch",
-      "command": "yarn workspace @a2ui/shell dev",
-      "cwd": "${workspaceFolder}"
-    },
-    {
-      "name": "restaurant finder, Flutter renderer",
-      "type": "dart",
-      "request": "launch",
-      "program": "lib/main.dart",
-      "cwd": "${workspaceFolder}/samples/client/flutter/restaurant_finder/app"
-    },
-    {
       // Runs on the device selected in VS Code's status bar: macOS or Chrome.
       // The web app cannot read the environment or run gh, so the custom tool
       // passes the GitHub token in a --dart-define. macOS finds it itself.
@@ -107,16 +93,6 @@
       "request": "launch",
       "command": "yarn workspace @a2ui-samples/simple-chat-renderer start",
       "cwd": "${workspaceFolder}"
-    },
-    {
-      "name": "restaurant finder, Python agent",
-      "type": "node-terminal",
-      "request": "launch",
-      "command": "uv run .",
-      "cwd": "${workspaceFolder}/samples/agent/adk/restaurant_finder",
-      "env": {
-        "GEMINI_API_KEY": "${env:GEMINI_API_KEY}"
-      }
     },
     {
       "name": "fix licenses",
