@@ -1042,7 +1042,7 @@
             "required": ["catalog", "valid"],
             "properties": {
               "description": {"type": "string"},
-              "catalog": {"type": "object"},
+              "catalog": {"$ref": "#/$defs/Catalog"},
               "valid": {
                 "type": "boolean",
                 "description": "True if loading the catalog succeeds, false if catalog loading rejects it for an invalid or unsupported x-a2ui-url-context annotation."
@@ -1089,7 +1089,7 @@
         },
         "theme": {
           "type": "object",
-          "description": "Optional resolved surface theme properties to check (for v0.9/v0.9.1 or catalogs declaring a theme schema). Only named keys are checked; an expected null matches an absent key or null value."
+          "description": "Optional resolved theme properties to check, for a v0.9 or v0.9.1 surface whose catalog declares a theme schema (v1.0 surfaces have no theme). Only named keys are checked; an expected null matches an absent key or null value."
         },
         "warnings": {
           "type": "array",

@@ -50,7 +50,8 @@
             },
             "url": {
               "$ref": "common_types.json#/$defs/DynamicString",
-              "description": "The URL of the image to display."
+              "description": "The URL of the image to display.",
+              "x-a2ui-url-context": "media"
             },
             "fit": {
               "type": "string",
@@ -187,7 +188,8 @@
             },
             "url": {
               "$ref": "common_types.json#/$defs/DynamicString",
-              "description": "The URL of the video to display."
+              "description": "The URL of the video to display.",
+              "x-a2ui-url-context": "media"
             }
           },
           "required": ["component", "url"]
@@ -212,7 +214,8 @@
             },
             "url": {
               "$ref": "common_types.json#/$defs/DynamicString",
-              "description": "The URL of the audio to be played."
+              "description": "The URL of the audio to be played.",
+              "x-a2ui-url-context": "media"
             },
             "description": {
               "description": "A description of the audio, such as a title or summary.",
@@ -851,7 +854,8 @@
               "const": "WebFrame"
             },
             "url": {
-              "type": "string"
+              "type": "string",
+              "x-a2ui-url-context": "embed"
             },
             "html": {
               "type": "string"
@@ -897,7 +901,8 @@
         "iconUrl": {
           "type": "string",
           "format": "uri",
-          "description": "A URL for an image that identifies the agent or tool associated with the surface."
+          "description": "A URL for an image that identifies the agent or tool associated with the surface.",
+          "x-a2ui-url-context": "media"
         },
         "agentDisplayName": {
           "type": "string",

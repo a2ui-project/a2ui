@@ -38,6 +38,9 @@
     - url: "HTTPS://CDN.EXAMPLE.COM/a.png"
       context: media
       expect: "HTTPS://CDN.EXAMPLE.COM/a.png"
+    - url: "https://cdn.example.com:0/a.png"
+      context: media
+      expect: "https://cdn.example.com:0/a.png"
     - url: "data:image/png;base64,iVBORw0KGgo="
       context: media
       expect: "data:image/png;base64,iVBORw0KGgo="
@@ -240,6 +243,12 @@
     - url: "https://cdn.example.com/a.png\x7f"
       context: media
       expect: null
+    - url: "https://cdn.example.com/a\u200b.png"
+      context: media
+      expect: null
+    - url: "https://cdn.example.com/\u202ea.png"
+      context: media
+      expect: null
     - url: ""
       context: media
       expect: null
@@ -273,12 +282,6 @@
     - url: "https://cdn.example.com\\@evil.example/a.png"
       context: media
       expect: null
-    - url: "https://user@example.com:8443/a?b#c"
-      context: navigation
-      expect: null
-    - url: "https://user:secret@10.0.0.255:8080/page"
-      context: navigation
-      expect: null
     - url: "/\\evil.example/a.png"
       context: media
       expect: null
@@ -291,6 +294,35 @@
     - url: "//evil.example/page"
       context: navigation
       expect: null
+
+- name: baseline_rejects_userinfo
+  features: [F-CORE-47]
+  description: >-
+    An http(s) URL with userinfo (an @ in the authority) is blocked, whatever the
+    host after it is.
+  action: url_policy_check
+  policy: {type: permissive}
+  steps:
+    - url: "https://user@example.com:8443/a?b#c"
+      context: navigation
+      expect: null
+    - url: "https://user:secret@10.0.0.255:8080/page"
+      context: navigation
+      expect: null
+    - url: "https://good.example@evil.example/a.png"
+      context: media
+      expect: null
+
+- name: baseline_rejects_malformed_hosts_and_ports
+  features: [F-CORE-47]
+  description: >-
+    An http(s) URL is blocked when its port is empty, has a leading zero or is above
+    65535, when its host has a malformed percent-escape, a forbidden host character
+    (written literally or percent-encoded), or an empty label, and when a bracketed
+    IPv6 literal is invalid, zoned or percent-encoded.
+  action: url_policy_check
+  policy: {type: permissive}
+  steps:
     - url: "https://cdn.example.com:0443/a.png"
       context: media
       expect: null
@@ -333,6 +365,40 @@
     - url: "https://example.com../a.png"
       context: media
       expect: null
+    - url: "https://cdn.example.com%40evil.example/a.png"
+      context: media
+      expect: null
+    - url: "https://evil.example%23.cdn.example.com/a.png"
+      context: media
+      expect: null
+    - url: "https://evil.example%3F.cdn.example.com/a.png"
+      context: media
+      expect: null
+    - url: "https://a%3Ab.example.com/a.png"
+      context: media
+      expect: null
+    - url: "https://a%25b.example.com/a.png"
+      context: media
+      expect: null
+    - url: "https://a%5Cb.example.com/a.png"
+      context: media
+      expect: null
+    - url: "https://ex>ample.com/a.png"
+      context: media
+      expect: null
+    - url: "https://ex^ample.com/a.png"
+      context: media
+      expect: null
+
+- name: baseline_scheme_detection
+  features: [F-CORE-47]
+  description: >-
+    A scheme is letters, digits, +, - or . starting with a letter and followed by a
+    colon. A path whose first segment only looks like one after ./ is relative; a:b
+    has the unknown scheme a and is blocked.
+  action: url_policy_check
+  policy: {type: permissive}
+  steps:
     - url: "./a:b.png"
       context: media
       expect: "./a:b.png"
@@ -382,6 +448,9 @@
       context: media
       expect: null
     - url: "https://foo.0x10/a.png"
+      context: media
+      expect: null
+    - url: "https://foo.0X10/a.png"
       context: media
       expect: null
     - url: "https://example.123/page"
@@ -464,6 +533,9 @@
       context: navigation
       expect: null
     - url: "mailto:help@example.com"
+      context: media
+      expect: null
+    - url: "tel:+1-555-0100"
       context: media
       expect: null
     - url: "tel:+1-555-0100"
@@ -678,6 +750,12 @@
     - url: "https://example.com.evil.com/x.png"
       context: media
       expect: null
+    - url: "https://evil.example%23.example.com/x.png"
+      context: media
+      expect: null
+    - url: "https://evil.example%40a.example.com/x.png"
+      context: media
+      expect: null
 
 - name: allowlist_entries_with_ports
   features: [F-CORE-47]
@@ -716,6 +794,45 @@
       context: media
       expect: null
     - url: "https://secure.example.com:8443/a.png"
+      context: media
+      expect: null
+
+- name: allowlist_entry_forms_match_case_wildcard_ports_and_ip_ports
+  features: [F-CORE-47]
+  description: >-
+    An entry written in mixed case matches a lowercase host. A wildcard entry with
+    a port matches subdomains on that port only, and IPv4 and bracketed IPv6
+    entries with a port match that address on that port only.
+  action: url_policy_check
+  policy:
+    type: allowlist
+    media: ["CDN.Example.com", "*.example.org:8443", "[::1]:8443", "127.0.0.1:8080"]
+  steps:
+    - url: "https://cdn.example.com/a.png"
+      context: media
+      expect: "https://cdn.example.com/a.png"
+    - url: "https://a.example.org:8443/a.png"
+      context: media
+      expect: "https://a.example.org:8443/a.png"
+    - url: "https://a.example.org/a.png"
+      context: media
+      expect: null
+    - url: "https://example.org:8443/a.png"
+      context: media
+      expect: null
+    - url: "https://[::1]:8443/a.png"
+      context: media
+      expect: "https://[::1]:8443/a.png"
+    - url: "https://[0:0::1]:8443/a.png"
+      context: media
+      expect: "https://[0:0::1]:8443/a.png"
+    - url: "https://[::1]/a.png"
+      context: media
+      expect: null
+    - url: "https://127.0.0.1:8080/a.png"
+      context: media
+      expect: "https://127.0.0.1:8080/a.png"
+    - url: "https://127.0.0.1/a.png"
       context: media
       expect: null
 
@@ -942,6 +1059,55 @@
       context: media
       expect: null
 
+- name: allowlist_rewrite_relative_output_passes_where_relative_urls_are_opted_in
+  features: [F-CORE-47]
+  description: >-
+    A rewrite may return a relative URL. The baseline checks it like any other
+    relative URL: it passes in media and navigation when allowRelative names them,
+    and never in embed.
+  action: url_policy_check
+  policy:
+    type: allowlist
+    media: [cdn.example.com]
+    navigation: [example.com]
+    embed: [apps.example.com]
+    allowRelative: [media, navigation]
+    rewrite:
+      media: {prefix: "/proxy?u="}
+      navigation: {prefix: "/proxy?u="}
+      embed: {prefix: "/proxy?u="}
+  steps:
+    - url: "https://cdn.example.com/a.png"
+      context: media
+      expect: "/proxy?u=https%3A%2F%2Fcdn.example.com%2Fa.png"
+    - url: "https://example.com/page"
+      context: navigation
+      expect: "/proxy?u=https%3A%2F%2Fexample.com%2Fpage"
+    - url: "https://apps.example.com/app"
+      context: embed
+      expect: null
+
+- name: allowlist_rewrite_relative_output_blocked_without_opt_in
+  features: [F-CORE-47]
+  description: >-
+    Without allowRelative, a relative rewrite output is blocked in navigation and
+    in embed even though the original URL's host is on the list.
+  action: url_policy_check
+  policy:
+    type: allowlist
+    navigation: [example.com]
+    embed: [apps.example.com]
+    rewrite:
+      navigation: {prefix: "/proxy?u="}
+      embed: {prefix: "/proxy?u="}
+  steps:
+    - url: "https://example.com/page"
+      context: navigation
+      expect: null
+    - url: "https://apps.example.com/app"
+      context: embed
+      expect: null
+
 # ==============================================================================
 # url_policy_resolution: URL props resolved through a surface
 # ==============================================================================
@@ -1000,9 +1166,10 @@
 - name: resolution_v09_basic_catalog_media_and_theme_icon_url
   features: [F-CORE-47]
   description: >-
-    On a v0.9 surface, the basic catalog's Image.url and createSurface.theme.iconUrl
-    go through the policy as media. A blocked theme.iconUrl is omitted from the
-    resolved theme without rejecting createSurface and emits a local-only URL_BLOCKED warning.
+    On a v0.9 surface, the basic catalog's Image.url, Video.url, AudioPlayer.url and
+    createSurface.theme.iconUrl go through the policy as media. A blocked theme.iconUrl
+    is omitted from the resolved theme without rejecting createSurface and emits a
+    local-only URL_BLOCKED warning.
   action: url_policy_resolution
   protocolVersion: "v0.9"
   catalogPaths: ["catalogs/basic/v0_9/catalog.json"]
@@ -1021,13 +1188,17 @@
       updateComponents:
         surfaceId: main
         components:
-          - {id: root, component: Column, children: [allowed, blocked]}
+          - {id: root, component: Column, children: [allowed, blocked, video, audio]}
           - {id: allowed, component: Image, url: "https://cdn.example.com/a.png"}
           - {id: blocked, component: Image, url: "https://evil.example/a.png?secret=2"}
+          - {id: video, component: Video, url: "https://evil.example/v.mp4"}
+          - {id: audio, component: AudioPlayer, url: "https://cdn.example.com/a.mp3"}
   expect:
     components:
       allowed: {url: "https://cdn.example.com/a.png"}
       blocked: {url: null}
+      video: {url: null}
+      audio: {url: "https://cdn.example.com/a.mp3"}
     theme:
       iconUrl: null
       agentDisplayName: Demo
@@ -1035,15 +1206,69 @@
       - {
           code: URL_BLOCKED,
           surfaceId: main,
-          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png))[\\s\\S]*https://evil\\.example",
+          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png|v\\.mp4|a\\.mp3))[\\s\\S]*https://evil\\.example",
         }
       - {
           code: URL_BLOCKED,
           surfaceId: main,
-          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png))[\\s\\S]*https://evil\\.example",
+          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png|v\\.mp4|a\\.mp3))[\\s\\S]*https://evil\\.example",
+        }
+      - {
+          code: URL_BLOCKED,
+          surfaceId: main,
+          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png|v\\.mp4|a\\.mp3))[\\s\\S]*https://evil\\.example",
         }
 
-- name: resolution_permissive_default_runs_the_baseline
+- name: resolution_v091_basic_catalog_media_and_allowed_theme_icon_url
+  features: [F-CORE-47]
+  description: >-
+    On a v0.9.1 surface, the basic catalog's Image.url, Video.url and AudioPlayer.url
+    go through the policy as media. An allowed theme.iconUrl stays in the resolved
+    theme unchanged and emits no warning: the two warnings are for the two blocked
+    components.
+  action: url_policy_resolution
+  protocolVersion: "v0.9.1"
+  catalogPaths: ["catalogs/basic/v0_9_1/catalog.json"]
+  policy:
+    type: allowlist
+    media: [cdn.example.com]
+  messages:
+    - version: "v0.9.1"
+      createSurface:
+        surfaceId: main
+        catalogId: "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+        theme:
+          iconUrl: "https://cdn.example.com/icon.png"
+          agentDisplayName: Demo
+    - version: "v0.9.1"
+      updateComponents:
+        surfaceId: main
+        components:
+          - {id: root, component: Column, children: [image, video, audio]}
+          - {id: image, component: Image, url: "https://evil.example/a.png?secret=1"}
+          - {id: video, component: Video, url: "https://cdn.example.com/v.mp4"}
+          - {id: audio, component: AudioPlayer, url: "https://evil.example/a.mp3"}
+  expect:
+    components:
+      image: {url: null}
+      video: {url: "https://cdn.example.com/v.mp4"}
+      audio: {url: null}
+    theme:
+      iconUrl: "https://cdn.example.com/icon.png"
+      agentDisplayName: Demo
+    warnings:
+      - {
+          code: URL_BLOCKED,
+          surfaceId: main,
+          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png|v\\.mp4|a\\.mp3))[\\s\\S]*https://evil\\.example",
+        }
+      - {
+          code: URL_BLOCKED,
+          surfaceId: main,
+          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png|v\\.mp4|a\\.mp3))[\\s\\S]*https://evil\\.example",
+        }
+
+- name: resolution_permissive_policy_runs_the_baseline
   features: [F-CORE-47]
   description: >-
     The permissive policy allows any host but still blocks what the baseline blocks.
@@ -1155,7 +1380,8 @@
     Props a custom catalog marks with x-a2ui-url-context go through the policy in
     their context, including props nested in arrays of objects and each item of a
     marked list, also when the list is data-bound. Props marked none and unmarked
-    props are left alone.
+    props are left alone. When one prop combines several marks, the strictest wins
+    (embed over navigation over media, any of them over none) whatever their order.
   action: url_policy_resolution
   protocolVersion: "1.0"
   catalogs:
@@ -1205,6 +1431,21 @@
                 - $ref: "common_types.json#/$defs/DynamicString"
                   x-a2ui-url-context: media
                 - x-a2ui-url-context: embed
+            navigationOverMediaUrl:
+              allOf:
+                - $ref: "common_types.json#/$defs/DynamicString"
+                  x-a2ui-url-context: media
+                - x-a2ui-url-context: navigation
+            navigationOverMediaUrlReversed:
+              allOf:
+                - x-a2ui-url-context: navigation
+                - $ref: "common_types.json#/$defs/DynamicString"
+                  x-a2ui-url-context: media
+            explicitOverNoneUrl:
+              allOf:
+                - $ref: "common_types.json#/$defs/DynamicString"
+                  x-a2ui-url-context: media
+                - x-a2ui-url-context: none
             anyOfUrl:
               anyOf:
                 - type: string
@@ -1250,6 +1491,12 @@
               items:
                 type: string
                 x-a2ui-url-context: embed
+            strictEmbedListMirrored:
+              type: array
+              x-a2ui-url-context: embed
+              items:
+                type: string
+                x-a2ui-url-context: media
           required: [component]
   policy:
     type: allowlist
@@ -1278,6 +1525,9 @@
             embedUrl: "https://evil.example/embed"
             urlLabel: "javascript:alert(1)"
             strictCombinedUrl: "https://cdn.example.com/only-media.png"
+            navigationOverMediaUrl: "https://shop.example.com/p/9"
+            navigationOverMediaUrlReversed: "https://shop.example.com/p/9"
+            explicitOverNoneUrl: "https://evil.example/x.png"
             anyOfUrl: 42
             mixedSlides: [null, "https://attacker.example/x.png", "https://cdn.example.com/ok.png"]
             tree:
@@ -1295,6 +1545,9 @@
             strictEmbedList:
               - "https://apps.example.com/ok"
               - "https://cdn.example.com/only-media.png"
+            strictEmbedListMirrored:
+              - "https://apps.example.com/ok"
+              - "https://cdn.example.com/only-media.png"
   expect:
     components:
       root:
@@ -1305,6 +1558,9 @@
         slides: ["https://cdn.example.com/s1.png"]
         urlLabel: "javascript:alert(1)"
         strictCombinedUrl: null
+        navigationOverMediaUrl: "https://shop.example.com/p/9"
+        navigationOverMediaUrlReversed: "https://shop.example.com/p/9"
+        explicitOverNoneUrl: null
         anyOfUrl: 42
         mixedSlides: [null, "https://cdn.example.com/ok.png"]
         tree:
@@ -1322,6 +1578,7 @@
           good: "https://cdn.example.com/m1.png"
           bad: null
         strictEmbedList: ["https://apps.example.com/ok"]
+        strictEmbedListMirrored: ["https://apps.example.com/ok"]
 
 - name: resolution_rewritten_url_is_checked_once
   features: [F-CORE-47]
@@ -1438,7 +1695,7 @@
         openedUrls: ["https://go.example.com/?u=https%3A%2F%2Fshop.example.com%2Fp%2F123"]
         errors: []
 
-- name: resolution_open_url_runs_the_baseline_under_the_default_policy
+- name: resolution_open_url_runs_the_baseline_under_the_permissive_policy
   features: [F-CORE-47]
   description: >-
     With the permissive policy, openUrl still blocks URLs the baseline rejects for
@@ -1530,9 +1787,11 @@
   features: [F-CORE-47]
   description: >-
     Catalog loading accepts valid x-a2ui-url-context values (media, navigation,
-    embed, none) and rejects unknown/non-string values as well as non-none marks
-    under unsupported schema keywords (patternProperties, unevaluatedProperties,
-    prefixItems).
+    embed, none) and rejects unknown/non-string values, non-none marks under
+    unsupported schema keywords (patternProperties, unevaluatedProperties,
+    prefixItems, if/then, not, contains, dependentSchemas) or function args, and
+    non-none marks on schemas whose declared type can never yield a string or a
+    list of strings. Unmarked and none-marked schemas under those keywords load.
   action: url_policy_catalog
   protocolVersion: "1.0"
   steps:
@@ -1730,6 +1989,115 @@
               component: {const: Card}
               flag: {type: boolean, x-a2ui-url-context: media}
             required: [component]
+    - description: Valid catalog with none-marked and unmarked schemas under unsupported keywords
+      valid: true
+      catalog:
+        catalogId: "https://example.com/catalogs/url_none_under_keywords/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              extras:
+                type: object
+                patternProperties:
+                  "^label_": {type: string, x-a2ui-url-context: none}
+                unevaluatedProperties: {type: string, x-a2ui-url-context: none}
+              open:
+                type: object
+                unevaluatedProperties: {type: string}
+              pair:
+                type: array
+                prefixItems:
+                  - {type: string, x-a2ui-url-context: none}
+            required: [component]
+    - description: Valid catalog with a marked array whose items are nullable strings
+      valid: true
+      catalog:
+        catalogId: "https://example.com/catalogs/url_array_nullable_items/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              urls:
+                type: array
+                x-a2ui-url-context: media
+                items: {type: [string, "null"]}
+            required: [component]
+    - description: Rejects mark under unsupported not keyword
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_not/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              extra:
+                not: {type: string, x-a2ui-url-context: media}
+            required: [component]
+    - description: Rejects mark under unsupported contains keyword
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_contains/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              list:
+                type: array
+                contains: {type: string, x-a2ui-url-context: media}
+            required: [component]
+    - description: Rejects mark under unsupported dependentSchemas keyword
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_dependent_schemas/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              extras:
+                type: object
+                dependentSchemas:
+                  kind:
+                    properties:
+                      url: {type: string, x-a2ui-url-context: media}
+            required: [component]
+    - description: Rejects non-none mark on an array whose items are numbers
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_array_number_items/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              counts:
+                type: array
+                x-a2ui-url-context: media
+                items: {type: number}
+            required: [component]
+    - description: Rejects non-none mark on a type array without string or array
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_on_number_or_boolean/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              value: {type: [number, boolean], x-a2ui-url-context: media}
+            required: [component]
 
 # ==============================================================================
 # url_redact: the redacted form URL_BLOCKED warnings carry
@@ -1812,6 +2180,18 @@
       expect: "javascript:"
     - url: "mailto:SECRET@example.com"
       expect: "mailto:"
+    - url: "tel:+1555SECRET"
+      expect: "tel:"
+    - url: "FILE:///etc/SECRET"
+      expect: "file:"
+    - url: "blob:https://cdn.example.com/SECRET"
+      expect: "blob:"
+    - url: "ftp://files.example.com/SECRET"
+      expect: "ftp:"
+    - url: "vbscript:msgbox(SECRET)"
+      expect: "vbscript:"
+    - url: "intent://SECRET/#Intent;scheme=zxing;end"
+      expect: "other:"
     - url: "sk-live-SECRET:rest"
       expect: "other:"
     - url: "/path?x=SECRET"

@@ -2,6 +2,10 @@
 
 _Status: Draft_
 
+_Author: Nan Yu_
+
+_Created: 2026-11-10_
+
 _Tracking issue: [#4045](https://github.com/a2ui-project/a2ui/issues/4045)_
 
 ## Problem
@@ -34,7 +38,7 @@ The allowed values are `media`, `navigation`, `embed`, and `none`. Catalog loadi
 The keyword is part of how catalogs are written, not part of the messages an agent sends:
 
 1. The catalog author sets it once per URL property. Each SDK provides schema helpers so authors don't write the keyword by hand.
-2. Agents never send it, and their payloads don't change.
+2. Agents never send it, and their payloads don't change. Agents can see it, though: it appears in the inline catalogs a renderer sends in its capabilities and in prompts that embed the catalog schema (such as the Direct JSON inference format). Agents and models must ignore the keyword and never emit it in a message.
 3. Standard JSON Schema Draft 2020-12 validators ignore unknown extension keywords (strict-mode validators such as Ajv strict mode require registering `x-a2ui-url-context` as an allowed annotation keyword), so an SDK that doesn't know the keyword still accepts the catalog. It just doesn't apply the policy to that property.
 
 **Never silently ignore invariant:** every `x-a2ui-url-context` annotation anywhere in a catalog must either be enforced at runtime or rejected loudly at catalog load time. Specifically, `x-a2ui-url-context` is supported on:
@@ -43,7 +47,7 @@ The keyword is part of how catalogs are written, not part of the messages an age
 - nested `properties`, `items`, `additionalProperties` maps, `allOf`/`oneOf`/`anyOf` branches (including container-level `oneOf` unions combining an array or object schema that contains URL-marked items or properties with `DataBinding` or `FunctionCall`), and local `#/$defs/` `$ref` targets, and
 - catalog `theme` properties (such as `$defs.theme.properties.iconUrl` in v0.9/v0.9.1).
 
-Non-string resolved values (such as a number or object in a union with a marked string) are left unchanged, while every direct string element inside a marked string-list or mixed array (such as `[null, "https://attacker.example"]`) is checked (nested arrays are checked recursively only when their nested `items` schema is itself marked); components accepting a marked string property must ignore non-string values rather than coercing them to strings. Catalog loading permits non-`none` marks on schemas whose declared `type` is `"string"`, `"array"` (unless `items` declares a non-string type), or a `type` array containing `"string"` or `"array"` (such as `["string", "null"]`), and rejects non-`none` marks placed directly on any other declared `type` (such as `"object"`, `"number"`, `"boolean"`, or `["number", "boolean"]`). Placement checks run after local `#/$defs/` `$ref` resolution: any non-`none` mark (inline or reached through a local `$ref`) under any other JSON Schema keyword or placement (including `patternProperties`, `unevaluatedProperties`, `prefixItems`, `if`/`then`/`else`, `not`, `contains`, `dependentSchemas`, marks inside another document referenced via an external `$ref` — a mark written directly beside a `$ref` in the catalog itself is supported — or function `args`) is rejected at catalog load time.
+Non-string resolved values (such as a number or object in a union with a marked string) are left unchanged, while every direct string element inside a marked string-list or mixed array (such as `[null, "https://attacker.example"]`) is checked (nested arrays are checked recursively only when their nested `items` schema is itself marked); components accepting a marked string property must ignore non-string values rather than coercing them to strings. Catalog loading permits non-`none` marks on schemas whose declared `type` is `"string"`, `"array"`, or a `type` array containing `"string"` or `"array"` (such as `["string", "null"]`), and rejects non-`none` marks placed directly on any other declared `type` (such as `"object"`, `"number"`, `"boolean"`, or `["number", "boolean"]`). A marked `type: "array"` schema is also rejected when its `items` schema declares a `type` that is neither `"string"` nor a `type` array containing `"string"` (`items: {"type": "number"}` is rejected, `items: {"type": ["string", "null"]}` is accepted); for an array of arrays, mark the nested `items` schema instead. Placement checks run after local `#/$defs/` `$ref` resolution: any non-`none` mark (inline or reached through a local `$ref`) under any other JSON Schema keyword or placement (including `patternProperties`, `unevaluatedProperties`, `prefixItems`, `if`/`then`/`else`, `not`, `contains`, `dependentSchemas`, marks inside another document referenced via an external `$ref` — a mark written directly beside a `$ref` in the catalog itself is supported — or function `args`) is rejected at catalog load time.
 
 The published basic catalogs carry `"x-a2ui-url-context": "media"` directly on `Image.url`, `Video.url`, `AudioPlayer.url`, `Video.posterUrl` (v1), and `$defs.theme.properties.iconUrl` (v0.9/v0.9.1), so composed custom catalogs reusing basic components inherit URL enforcement automatically without hardcoded fallback tables.
 
@@ -100,7 +104,7 @@ The allowlist policy adds a host list per context, defaults to HTTPS-only and fa
 
 **Custom `UrlSecurityPolicy` contract:** Hosts may also supply a custom `UrlSecurityPolicy` implementation (for example, wrapping `AllowlistUrlSecurityPolicy`). Every SDK enforces the policy through a central `applyUrlSecurityPolicy` wrapper that:
 
-1. Runs the built-in baseline first (reading any optional `allowedMediaDataTypes` and `allowRelative` opt-ins from the policy, and rejecting or ignoring `"embed"` in `allowRelative` and any malformed `allowedMediaDataTypes` entries so a custom policy can never widen the baseline),
+1. Runs the built-in baseline first (reading any optional `allowedMediaDataTypes` and `allowRelative` opt-ins from the policy; as with the built-in policies, a policy whose `allowRelative` contains `"embed"` or whose `allowedMediaDataTypes` contains a malformed entry is rejected when the message processor is created, so a custom policy can never widen the baseline),
 2. Calls the policy's sanitize method and treats a thrown exception or non-string / absent return as blocked, and
 3. Re-runs the built-in baseline on the returned URL whenever it differs from the input, guaranteeing a custom policy can never widen the baseline.
 
@@ -114,7 +118,7 @@ The order for every URL is: baseline, then the policy (host check, then rewrite)
 4. A URL is checked once. When both an array schema and its `items` schema carry `x-a2ui-url-context`, the resolver merges them via the tie-break order (`embed` > `navigation` > `media` > `none`) so each string element is checked once. A value the resolver already checked isn't checked again by component code, so a rewritten URL that points at a proxy doesn't need the proxy's host on the list.
 5. After the user-activation check passes, `openUrl` checks its resolved string URL in the `navigation` context before calling the host's open-URL handler (missing or non-string values fail as invalid arguments). A blocked URL fails with the error code `URL_BLOCKED` and never reaches the host's open-URL handler. The handler only sees allowed URLs and is for presentation, such as a confirmation dialog, not for security decisions.
 6. Components and functions that build a URL themselves, such as a Markdown renderer or a chart that loads data, call the policy through the context object they already receive.
-7. When `createSurface` supplies a `theme` object (such as in v0.9/v0.9.1 or any catalog declaring a `theme` schema), properties marked with `x-a2ui-url-context` (for example `$defs.theme.properties.iconUrl` marked `media`) are checked against the policy before the surface exposes `theme`. A blocked theme URL property is omitted from the resolved `theme` (it does not reject `createSurface`) and emits a local-only `URL_BLOCKED` warning.
+7. When a v0.9 or v0.9.1 `createSurface` supplies a `theme` object and the surface's catalog declares a `theme` schema, properties marked with `x-a2ui-url-context` (for example `$defs.theme.properties.iconUrl` marked `media`) are checked against the policy before the surface exposes `theme`. A blocked theme URL property is omitted from the resolved `theme` (it does not reject `createSurface`) and emits a local-only `URL_BLOCKED` warning. v1.0 surfaces have no `theme`, so this step does not apply to them.
 
 ## Reporting blocked URLs
 
@@ -128,14 +132,14 @@ Userinfo, path, query, fragment, and `data:` payloads never appear in a report. 
 
 ## Compatibility and rollout
 
-The default permissive policy runs the built-in baseline, which tightens legacy behaviors (including behaviors currently prescribed in `catalogs/basic/{v1,v0_9,v0_9_1}/basic_catalog_implementation_guide.md` and accepted by prior media sanitizers):
+The default permissive policy runs the built-in baseline, which tightens legacy behaviors (behaviors that `catalogs/basic/{v1,v0_9,v0_9_1}/basic_catalog_implementation_guide.md` prescribed before this proposal, and others that the SDK media sanitizers accepted):
 
 - Leading/trailing whitespace and unencoded spaces, control characters, backslashes, and userinfo are blocked rather than trimmed or passed through.
 - `data:` URLs are limited to safe `image/*` (excluding `image/svg+xml`), `audio/*`, and `video/*` in `media` unless opted in via `allowedMediaDataTypes`.
 - Non-ASCII hosts must be Punycode-encoded (ASCII), shorthand numeric hosts (`127.1`) are blocked, and empty or leading-zero ports (except `:0`) are blocked.
 - Relative `openUrl` URLs are blocked unless opted in via `allowRelative: ["navigation"]` (and `mailto:`/`tel:` are now allowed by baseline in `navigation`).
 
-Hosts using strict JSON Schema validators (such as Ajv strict mode) should register `x-a2ui-url-context` as an allowed annotation keyword. Updating `catalogs/basic/{v1,v0_9,v0_9_1}/basic_catalog_implementation_guide.md` and annotating remaining team-maintained catalogs (such as `catalogs/foundation/v1/catalog.json`) and sample catalogs are tracked as follow-up PRs under #4045.
+Hosts using strict JSON Schema validators (such as Ajv strict mode) should register `x-a2ui-url-context` as an allowed annotation keyword. The three basic catalog implementation guides now follow this proposal for URL validation; they describe the rules the SDKs enforce once the policy implementation lands. The sample catalogs in this repository that copy the basic media components carry the same `x-a2ui-url-context` marks, except copies of externally published catalogs. `catalogs/foundation/v1/catalog.json` is not marked yet, which is tracked under #4045, so the Foundation catalog's `Image.url` is not checked until then. Any other catalog needs its own marks: a URL property without a mark is not checked.
 
 ## Out of scope
 

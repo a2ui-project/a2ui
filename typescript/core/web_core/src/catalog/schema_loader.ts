@@ -157,11 +157,29 @@ function attachUrlContext<T extends z.ZodTypeAny>(
   propSchema: Record<string, unknown>,
 ): T {
   const incoming = propSchema[URL_CONTEXT_KEYWORD];
-  // Non-string values are rejected by raw catalog JSON validation before Zod loading.
+  // A non-string value is ignored here, so the schema carries no mark for it.
+  // Rejecting it (and unknown strings) at load time arrives with the URL
+  // security policy implementation (#4104).
   if (typeof incoming !== 'string') return schema;
   const existing = readSpecUrlContext(schema._def, false);
   const merged = mergeUrlContext(existing, incoming);
   return merged !== undefined ? spec(schema, {keywords: {[URL_CONTEXT_KEYWORD]: merged}}) : schema;
+}
+
+/**
+ * Copies a URL mark found under a wrapper (`optional`, `default`, a
+ * preprocess) onto the schema itself, so that the schema of every property
+ * carries its mark at the same depth.
+ */
+function hoistUrlContext<T extends z.ZodTypeAny>(schema: T): T {
+  const context = readSpecUrlContext(schema._def, false);
+  if (
+    context === undefined ||
+    getSpecAnnotation(schema)?.keywords?.[URL_CONTEXT_KEYWORD] === context
+  ) {
+    return schema;
+  }
+  return spec(schema, {keywords: {[URL_CONTEXT_KEYWORD]: context}});
 }
 
 function describePreservingSpec<T extends z.ZodTypeAny>(schema: T, description: string): T {
@@ -701,7 +719,9 @@ function convertPropertiesToShape(
       // A property with a `default` already accepts a missing value, and
       // `optional()` would skip the default. Leaving it unwrapped applies the
       // default on parse, as a `.default()` in a catalog defined in code does.
-      shape[propName] = zodField instanceof z.ZodDefault ? zodField : zodField.optional();
+      shape[propName] = hoistUrlContext(
+        zodField instanceof z.ZodDefault ? zodField : zodField.optional(),
+      );
       continue;
     }
     if (zodField.safeParse(undefined).success) {
@@ -715,15 +735,9 @@ function convertPropertiesToShape(
         return value;
       }, zodField);
       const existing = getSpecAnnotation(zodField);
-      const innerUrlCtx = readSpecUrlContext(zodField._def, false);
-      const nextAnnotation = existing
-        ? existing
-        : innerUrlCtx !== undefined
-          ? {keywords: {[URL_CONTEXT_KEYWORD]: innerUrlCtx}}
-          : undefined;
-      shape[propName] = nextAnnotation ? spec(wrapped, nextAnnotation) : wrapped;
+      shape[propName] = hoistUrlContext(existing ? spec(wrapped, existing) : wrapped);
     } else {
-      shape[propName] = zodField;
+      shape[propName] = hoistUrlContext(zodField);
     }
   }
   for (const [propName, propSchema] of Object.entries(properties)) {

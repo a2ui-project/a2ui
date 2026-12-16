@@ -2237,4 +2237,152 @@ describe('x-a2ui-url-context annotation preservation', () => {
     assert.strictEqual(specShapedProps.wrappedDeprecated['x-a2ui-url-context'], 'embed');
     assert.strictEqual(specShapedProps.wrappedDeprecated.deprecated, true);
   });
+
+  it('rejects a non-string x-a2ui-url-context in spec() and specDef() and keeps the valid mark', () => {
+    const markedMedia = spec(z.string(), {keywords: {'x-a2ui-url-context': 'media'}});
+    for (const invalid of [true, 123, null, ['media']]) {
+      assert.throws(
+        () => spec(markedMedia, {keywords: {'x-a2ui-url-context': invalid}}),
+        A2uiCatalogError,
+      );
+      assert.throws(
+        () => spec(z.string(), {keywords: {'x-a2ui-url-context': invalid}}),
+        A2uiCatalogError,
+      );
+      assert.throws(
+        () => specDef('InvalidUrlDef', markedMedia, {keywords: {'x-a2ui-url-context': invalid}}),
+        A2uiCatalogError,
+      );
+    }
+    // An unknown string is kept, so that loading the document can reject it.
+    const unknown = spec(z.string(), {keywords: {'x-a2ui-url-context': 'iframe'}});
+    assert.strictEqual(getSpecAnnotation(unknown)?.keywords?.['x-a2ui-url-context'], 'iframe');
+
+    // The schema a rejected call was given still serializes its mark, in a
+    // component with mixins and in one without.
+    const shape = {url: markedMedia};
+    const cat = new Catalog('https://example.com/catalogs/url-invalid/v1/catalog.json', '1.0', [
+      {name: 'PlainBox', schema: z.object(shape)},
+      {name: 'SpecBox', schema: spec(z.object(shape), {mixins: []})},
+    ]);
+    for (const doc of [cat.toJson(), cat.validationSchema]) {
+      const components = doc.components as Record<string, any>;
+      assert.strictEqual(components.PlainBox.properties.url['x-a2ui-url-context'], 'media');
+      assert.strictEqual(components.SpecBox.properties.url['x-a2ui-url-context'], 'media');
+    }
+  });
+
+  it('writes the mark of an optional array item on the item only', () => {
+    const markedMedia = spec(z.string(), {keywords: {'x-a2ui-url-context': 'media'}});
+    const cat = new Catalog('https://example.com/catalogs/url-items/v1/catalog.json', '1.0', [
+      {name: 'Gallery', schema: z.object({urls: z.array(markedMedia.optional())})},
+    ]);
+    for (const doc of [cat.toJson(), cat.validationSchema]) {
+      const items = (doc.components as Record<string, any>).Gallery.properties.urls.items;
+      assert.strictEqual(items['x-a2ui-url-context'], undefined);
+      assert.deepStrictEqual(items.anyOf, [
+        {not: {}},
+        {type: 'string', 'x-a2ui-url-context': 'media'},
+      ]);
+    }
+  });
+
+  it('carries the mark on the schema of a loaded property, optional or required, and on items and recursive defs', () => {
+    const doc = {
+      catalogId: 'https://example.com/catalogs/url-ctx-loader-depth/v1/catalog.json',
+      protocolVersion: '1.0',
+      $defs: {
+        UrlRef: {type: 'string', 'x-a2ui-url-context': 'media'},
+        Tree: {
+          type: 'object',
+          properties: {
+            iconUrl: {type: 'string', 'x-a2ui-url-context': 'media'},
+            children: {type: 'array', items: {$ref: '#/$defs/Tree'}},
+          },
+        },
+      },
+      components: {
+        Card: {
+          type: 'object',
+          properties: {
+            component: {const: 'Card'},
+            optionalUrl: {type: 'string', 'x-a2ui-url-context': 'media'},
+            requiredUrl: {type: 'string', 'x-a2ui-url-context': 'media'},
+            optionalRef: {$ref: '#/$defs/UrlRef', description: 'Optional ref'},
+            optionalUnion: {
+              oneOf: [{type: 'string'}, {type: 'null'}],
+              'x-a2ui-url-context': 'navigation',
+            },
+            defaultUrl: {
+              type: 'string',
+              default: 'https://example.com/a.png',
+              'x-a2ui-url-context': 'media',
+            },
+            requiredDefaultRef: {
+              allOf: [{$ref: '#/$defs/UrlRef'}],
+              default: 'https://example.com/a.png',
+            },
+            slides: {type: 'array', items: {type: 'string', 'x-a2ui-url-context': 'media'}},
+            refSlides: {type: 'array', items: {$ref: '#/$defs/UrlRef'}},
+            tree: {$ref: '#/$defs/Tree'},
+            label: {type: 'string'},
+          },
+          required: ['component', 'requiredUrl', 'requiredDefaultRef'],
+        },
+      },
+    };
+    const loaded = Catalog.fromJson(doc, '1.0');
+    const shape = (loaded.components.get('Card')!.schema as z.AnyZodObject).shape;
+    const mark = (schema: z.ZodTypeAny) =>
+      getSpecAnnotation(schema)?.keywords?.['x-a2ui-url-context'];
+
+    assert.strictEqual(mark(shape.optionalUrl), 'media');
+    assert.strictEqual(mark(shape.requiredUrl), 'media');
+    assert.strictEqual(mark(shape.optionalRef), 'media');
+    assert.strictEqual(mark(shape.optionalUnion), 'navigation');
+    assert.strictEqual(mark(shape.defaultUrl), 'media');
+    assert.strictEqual(mark(shape.requiredDefaultRef), 'media');
+    assert.strictEqual(mark(shape.label), undefined);
+
+    // A mark on `items` stays on the item, not on the array.
+    for (const name of ['slides', 'refSlides']) {
+      const array = (shape[name] as z.ZodOptional<z.ZodArray<z.ZodTypeAny>>).unwrap();
+      assert.strictEqual(mark(shape[name]), undefined);
+      assert.strictEqual(mark(array), undefined);
+      assert.strictEqual(mark(array.element), 'media');
+    }
+
+    // A recursive definition keeps the mark at every level.
+    const tree = (shape.tree as z.ZodOptional<z.AnyZodObject>).unwrap();
+    assert.strictEqual(mark(tree.shape.iconUrl), 'media');
+    const children = (tree.shape.children as z.ZodOptional<z.ZodArray<z.ZodTypeAny>>).unwrap();
+    const child = (children.element as z.ZodLazy<z.AnyZodObject>).schema;
+    assert.strictEqual(mark(child.shape.iconUrl), 'media');
+
+    // Hoisting the mark does not change what the properties accept.
+    const schema = loaded.components.get('Card')!.schema;
+    const valid = {requiredUrl: 'https://example.com/a.png', requiredDefaultRef: 'x'};
+    assert.strictEqual(schema.safeParse(valid).success, true);
+    assert.strictEqual(schema.safeParse({...valid, optionalUrl: 5}).success, false);
+    assert.strictEqual(schema.safeParse({requiredDefaultRef: 'x'}).success, false);
+    assert.strictEqual(schema.safeParse({requiredUrl: 'x'}).success, false);
+    assert.strictEqual(
+      (schema.parse(valid) as Record<string, unknown>).defaultUrl,
+      'https://example.com/a.png',
+    );
+  });
+
+  it('carries the marks of the v0.9 basic catalog in the inline catalog of the renderer capabilities', () => {
+    const capabilities = new MessageProcessor([v09BasicCatalog]).getClientCapabilities({
+      versions: ['v0.9'],
+      includeInlineCatalogs: true,
+    }) as Record<string, any>;
+    const inline = capabilities['v0.9'].inlineCatalogs[0];
+    for (const name of ['Image', 'Video', 'AudioPlayer']) {
+      const properties = inline.components[name].allOf[1].properties;
+      assert.strictEqual(properties.url['x-a2ui-url-context'], 'media', name);
+    }
+    assert.strictEqual(inline.theme.iconUrl['x-a2ui-url-context'], 'media');
+    assert.strictEqual(inline.theme.agentDisplayName['x-a2ui-url-context'], undefined);
+  });
 });

@@ -182,6 +182,55 @@ void main() {
         }
       },
     );
+
+    test('keeps a \$ref site context that repeats the \$defs target', () {
+      final Map<String, Object?> document = {
+        'catalogId': 'https://example.com/url-context-same-value',
+        'protocolVersion': '1.0',
+        r'$defs': {
+          'MediaUrl': {'type': 'string', 'x-a2ui-url-context': 'media'},
+        },
+        'components': {
+          'Thumb': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Thumb'},
+              'url': {
+                r'$ref': r'#/$defs/MediaUrl',
+                'x-a2ui-url-context': 'media',
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      };
+      final CatalogApi catalog = Catalog.fromJson(document);
+      const expectedUrl = {
+        r'$ref': r'#/$defs/MediaUrl',
+        'x-a2ui-url-context': 'media',
+      };
+
+      final loadedProps =
+          catalog.components['Thumb']!.schema.value['properties']!
+              as Map<String, Object?>;
+      expect(loadedProps['url'], expectedUrl);
+
+      for (final Map<String, Object?> doc in [
+        catalog.toJson(),
+        catalog.validationSchema,
+      ]) {
+        final defs = doc[r'$defs']! as Map<String, Object?>;
+        expect(defs['MediaUrl'], {
+          'type': 'string',
+          'x-a2ui-url-context': 'media',
+        });
+        final props =
+            ((doc['components']! as Map<String, Object?>)['Thumb']!
+                    as Map<String, Object?>)['properties']!
+                as Map<String, Object?>;
+        expect(props['url'], expectedUrl);
+      }
+    });
   });
 
   group('Catalog.commonTypesSchema', () {

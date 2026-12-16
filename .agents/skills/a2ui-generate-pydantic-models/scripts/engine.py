@@ -248,7 +248,13 @@ class PydanticCodegen:
 
     def with_published_keywords(self, mapped: str, node: Any) -> str:
         """Wraps a mapped type in `Annotated[..., SchemaKeywords(...)]` when
-        spec fidelity is enabled and `node` carries published keywords."""
+        spec fidelity is enabled and `node` carries published keywords.
+
+        The keywords are published on the schema of the wrapped type. For the
+        single member of a one-item `allOf`, that is the property itself: the
+        generated model writes `{"x-a2ui-url-context": ...}` on the property
+        rather than inside `allOf[0]`. The same context applies either way.
+        """
         published = (
             {k: node[k] for k in _PUBLISHED_KEYWORDS if k in node}
             if self.spec_fidelity and isinstance(node, dict)

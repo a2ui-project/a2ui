@@ -17,6 +17,8 @@
 import {z} from 'zod';
 import type {PostProcessCallback} from 'zod-to-json-schema';
 
+import {A2uiCatalogError} from '../errors.js';
+
 /** The catalog JSON Schema keyword that marks a property as a URL. */
 export const URL_CONTEXT_KEYWORD = 'x-a2ui-url-context';
 
@@ -123,6 +125,21 @@ function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
   return copy;
 }
 
+/**
+ * Rejects an `x-a2ui-url-context` that is not a string. Such a value can't
+ * name a context, and every serializer would otherwise write a different
+ * result for it (or no mark at all), leaving a URL property unmarked.
+ */
+function assertUrlContextIsString(keywords: JsonSchemaObject | undefined): void {
+  if (!keywords || !Object.hasOwn(keywords, URL_CONTEXT_KEYWORD)) return;
+  const value = keywords[URL_CONTEXT_KEYWORD];
+  if (typeof value !== 'string') {
+    throw new A2uiCatalogError(
+      `'${URL_CONTEXT_KEYWORD}' must be a string, got ${value === null ? 'null' : typeof value}.`,
+    );
+  }
+}
+
 export function mergeSpecKeywords(
   prev: JsonSchemaObject | undefined,
   next: JsonSchemaObject | undefined,
@@ -154,7 +171,7 @@ export function mergeSpecKeywords(
  *
  * When layered over an existing annotation or wrapper, `x-a2ui-url-context`
  * merges by precedence (`embed > navigation > media > none`, preserving unknown
- * or non-string values for load-time rejection).
+ * values for load-time rejection).
  *
  * Note: calling `.describe()` on a `spec()`-annotated schema returns a plain
  * unannotated copy (stripping `mixins` as well as `keywords`, including
@@ -164,8 +181,11 @@ export function mergeSpecKeywords(
  * @param schema The schema to annotate.
  * @param annotation What the document writes about it.
  * @return An annotated copy of `schema`.
+ * @throws {A2uiCatalogError} If `annotation.keywords` has an
+ *     `x-a2ui-url-context` that is not a string.
  */
 export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotation): T {
+  assertUrlContextIsString(annotation.keywords);
   const prev = annotations.get(schema);
   const copy = cloneSchema(schema, schema.description);
   const inheritedUrlCtx =
@@ -197,12 +217,15 @@ export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotati
  * @param schema The definition's model.
  * @param annotation Anything else the document writes about the model.
  * @return An annotated copy of `schema`.
+ * @throws {A2uiCatalogError} If `annotation.keywords` has an
+ *     `x-a2ui-url-context` that is not a string.
  */
 export function specDef<T extends z.ZodTypeAny>(
   name: string,
   schema: T,
   annotation: Omit<SpecAnnotation, 'defName' | 'defModel' | 'mixins'> = {},
 ): T {
+  assertUrlContextIsString(annotation.keywords);
   const prev = annotations.get(schema);
   const inheritedUrlCtx =
     annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false) : undefined;
@@ -283,6 +306,28 @@ export function readSpecUrlContext(def: unknown, unwrapCollapsedUnions = true): 
   return best;
 }
 
+function ownUrlContext(def: unknown): string | undefined {
+  const raw = getSpecAnnotation(def)?.keywords?.[URL_CONTEXT_KEYWORD];
+  return typeof raw === 'string' ? raw : undefined;
+}
+
+function isOptionalAnyOf(schemaObj: Record<string, unknown>, def: unknown): boolean {
+  if ((def as {typeName?: unknown}).typeName !== 'ZodOptional') return false;
+  const anyOf = schemaObj.anyOf;
+  if (!Array.isArray(anyOf) || anyOf.length !== 2) return false;
+  const first: unknown = anyOf[0];
+  if (typeof first !== 'object' || first === null) return false;
+  const keys = Object.keys(first);
+  const not: unknown = (first as Record<string, unknown>).not;
+  return (
+    keys.length === 1 &&
+    keys[0] === 'not' &&
+    typeof not === 'object' &&
+    not !== null &&
+    Object.keys(not).length === 0
+  );
+}
+
 /**
  * `zod-to-json-schema` `postProcess` callback that writes `x-a2ui-url-context`
  * from `spec()` / `specDef()` annotations onto the serialized JSON Schema node.
@@ -295,7 +340,13 @@ export const specUrlContextPostProcess: PostProcessCallback = (jsonSchema, def) 
       typeof schemaObj[URL_CONTEXT_KEYWORD] === 'string'
         ? (schemaObj[URL_CONTEXT_KEYWORD] as string)
         : undefined;
-    const merged = mergeUrlContext(existing, readSpecUrlContext(def, isCollapsed));
+    // Outside an object's properties, an optional schema is written as
+    // `anyOf: [{not: {}}, inner]`. The inner node already carries its mark, so
+    // only a mark set on the optional schema itself belongs on the `anyOf`.
+    const own = isOptionalAnyOf(schemaObj, def)
+      ? ownUrlContext(def)
+      : readSpecUrlContext(def, isCollapsed);
+    const merged = mergeUrlContext(existing, own);
     if (merged !== undefined) {
       schemaObj[URL_CONTEXT_KEYWORD] = merged;
     }

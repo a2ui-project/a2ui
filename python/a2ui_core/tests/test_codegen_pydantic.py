@@ -1766,3 +1766,40 @@ def test_generate_basic_catalog_styles_imports_helpers_for_nested_url_context():
     assert "from ...schema._json_schema import SchemaKeywords" in generated
     assert 'SchemaKeywords({"x-a2ui-url-context": "media"})' in generated
     ast.parse(generated)
+
+
+def test_compile_union_def_preserves_url_context_on_members():
+    """Union defs keep x-a2ui-url-context on their members in both modes."""
+    expected = (
+        'MediaOrFlag = Annotated[str, SchemaKeywords({"x-a2ui-url-context": "media"})]'
+        " | bool\n"
+    )
+
+    strict = engine.PydanticCodegen("v1.0")
+    strict.strict = True
+    strict.spec_fidelity = True
+    code = strict.compile_union_def(
+        "MediaOrFlag",
+        {
+            "oneOf": [
+                {"type": "string", "x-a2ui-url-context": "media"},
+                {"type": "boolean"},
+            ]
+        },
+    )
+    assert code == expected
+    assert "SchemaKeywords" in strict.used_helpers
+
+    lenient = engine.PydanticCodegen("v1.0")
+    lenient.spec_fidelity = True
+    code = lenient.compile_union_def(
+        "MediaOrFlag",
+        {
+            "anyOf": [
+                {"allOf": [{"type": "string", "x-a2ui-url-context": "media"}]},
+                {"type": "boolean"},
+            ]
+        },
+    )
+    assert code == expected
+    assert "SchemaKeywords" in lenient.used_helpers
