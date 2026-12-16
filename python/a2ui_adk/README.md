@@ -57,7 +57,14 @@ Available with the `a2a` extra:
   convert ADK events and GenAI parts into A2A parts with A2UI data, using the
   request's `A2uiRequestProcessor`. `A2uiEventConverter` gets the processor
   from its `a2ui_processor` argument, such as `A2uiProcessorStore.get`. Pass
-  it to ADK's `A2aAgentExecutor`.
+  it to ADK's `A2aAgentExecutor`. For stateless services (such as multi-replica
+  deployments or persisted session replay) that emit incremental updates
+  without keeping a `RendererState` in memory, pass
+  `assume_unknown_surfaces=True` to either converter so each conversion call or
+  stream checks against a fresh
+  `RendererState(..., assume_unknown_surfaces=True)`. Passing it when the
+  resolved processor already has a bound `RendererState` raises `ValueError`;
+  pass `assume_unknown_surfaces` to `RendererState` instead.
 - `a2ui_rpc_callback` (also in `a2ui.adk.a2a`) returns a
   `before_agent_callback` that answers the renderer's A2UI v1.0
   `callAgentFunction` messages without running the agent. When the request

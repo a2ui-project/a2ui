@@ -470,6 +470,60 @@ struct MessageProcessorTests {
     }
   }
 
+  @Test func addCatalogPropagatesToEarlierCompatibleSurfacesAndSkipsIncompatibleVersions() throws {
+    let textSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let cat1 = AnyCatalog(
+      id: "cat1",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: textSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [cat1])
+
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat1"
+          }
+        }
+        """))
+
+    let late = AnyCatalog(
+      id: "late",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Gauge", schema: textSchema)]
+    )
+    let oldV09 = AnyCatalog(
+      id: "old_v09",
+      protocolVersion: .v09,
+      components: [AnyComponentAPI(name: "Legacy", schema: textSchema)]
+    )
+    try processor.addCatalog(late)
+    try processor.addCatalog(oldV09)
+
+    let surface = try #require(processor.surfaceGroupModel.surfacesMap["s1"])
+    #expect(surface.catalogs["late"] != nil)
+    #expect(surface.catalogs["old_v09"] == nil)
+
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "updateComponents": {
+            "surfaceId": "s1",
+            "components": [
+              { "id": "root", "component": "Gauge", "@catalogId": "late" }
+            ]
+          }
+        }
+        """))
+    #expect(surface.componentsModel.get("root") != nil)
+  }
+
   // MARK: - getRendererCapabilities
 
   @Test func getRendererCapabilitiesReturnsSupportedCatalogIDs() throws {
@@ -561,6 +615,34 @@ struct MessageProcessorTests {
     _ = try processor.getRendererCapabilities(
       options: MessageProcessor.CapabilitiesOptions(protocolVersion: .v10)
     )
+  }
+
+  @Test func getRendererCapabilitiesRejectsInvalidV10CatalogMetadata() throws {
+    let schema = try Schema(instance: "{\"type\": \"object\"}")
+    for invalidMetadata: [String: JSONValue] in [
+      ["displayName": .string("Legacy")],
+      ["extensions": .object(["com.acme.dotted": .boolean(true)])],
+    ] {
+      let catalog = Catalog(
+        id: "cat-bad-metadata",
+        protocolVersion: .v10,
+        components: [AnyComponentAPI(name: "Text", schema: schema)],
+        metadata: invalidMetadata
+      )
+      let processor = MessageProcessor(catalogs: [catalog])
+      #expect(throws: A2UICatalogError.self) {
+        _ = try processor.getRendererCapabilities(
+          options: MessageProcessor.CapabilitiesOptions(
+            protocolVersion: .v10,
+            includeInlineCatalogs: true
+          )
+        )
+      }
+      // Without inline catalogs nothing is advertised, so nothing is checked.
+      _ = try processor.getRendererCapabilities(
+        options: MessageProcessor.CapabilitiesOptions(protocolVersion: .v10)
+      )
+    }
   }
 
   @Test func getRendererCapabilitiesGeneratesFunctionsAndThemeSchema() throws {
@@ -984,6 +1066,41 @@ struct MessageProcessorTests {
       "metadata": .object(["category": .string("layout"), "icon": .string("card")]),
     ])
     #expect(card == expectedCard)
+  }
+
+  @Test func v10InlineCatalogEmitsRootMetadata() throws {
+    let catalog = Catalog(
+      id: "urn:a2ui:test:root-metadata",
+      protocolVersion: .v10,
+      components: [
+        AnyComponentAPI(
+          name: "Box",
+          schema: try Schema(instance: #"{"type": "object"}"#)
+        )
+      ],
+      metadata: [
+        "extensions": .object([
+          "com_acme_vendor": .string("acme")
+        ])
+      ]
+    )
+    let processor = MessageProcessor(catalogs: [catalog])
+    let capabilities = try processor.getRendererCapabilities(
+      options: MessageProcessor.CapabilitiesOptions(
+        protocolVersion: .v10,
+        includeInlineCatalogs: true
+      )
+    )
+
+    let inlineCatalog = try #require(
+      capabilities["1.0"]?["inlineCatalogs"]?.arrayValue?.first
+    )
+    let expectedMetadata: JSONValue = .object([
+      "extensions": .object([
+        "com_acme_vendor": .string("acme")
+      ])
+    ])
+    #expect(inlineCatalog["metadata"] == expectedMetadata)
   }
 
   // MARK: - RPC DataContext, Outbound Transport & Lifecycle

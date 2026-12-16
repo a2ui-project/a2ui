@@ -38,6 +38,8 @@ members = [
   "samples/agent/adk/custom-components-example",
   "samples/agent/adk/decision_playground",
   "samples/agent/adk/restaurant_finder",
+  "samples/simple_chat/a2ui/python_angular/agent",
+  "samples/simple_chat/a2ui/python_angular/text_only/server",
   "samples/community/agent/adk/mcp-apps-in-a2ui-sample",
   "samples/community/agent/adk/mcp_app_proxy",
   "samples/community/agent/adk/file_upload_summarizer",
@@ -50,6 +52,7 @@ members = [
   "samples/community/macros",
   "python/catalogs/mcp",
   "tools/build_catalog",
+  "tools/decision_adapters",
 ]
 
 [dependency-groups]
@@ -85,7 +88,10 @@ testpaths = [
     "samples/community/agent/adk/file_upload_summarizer/tests",
     "samples/community/agent/adk/personalized_learning/tests",
     "samples/community/mcp/a2ui-over-mcp-recipe/tests",
+    "samples/simple_chat/a2ui/python_angular/agent/tests",
+    "samples/simple_chat/a2ui/python_angular/text_only/server/tests",
     "tools/build_catalog/tests",
+    "tools/decision_adapters/tests",
 ]
 norecursedirs = [
     ".*",
@@ -112,6 +118,7 @@ a2ui-agent-sdk = { workspace = true }
 a2ui-a2a = { workspace = true }
 a2ui-adk = { workspace = true }
 a2ui-agent-experimental = { workspace = true }
+a2ui-decision-adapters = { workspace = true }
 
 [tool.pyink]
 unstable = true
@@ -138,7 +145,7 @@ pyink-annotation-pragmas = [
 strict = true
 explicit_package_bases = true
 namespace_packages = true
-mypy_path = "python/a2ui_core/src:python/a2ui_agent/src:python/a2ui_a2a/src:python/a2ui_adk/src:python/a2ui_agent_experimental/src:blueprints:eval:eval/bin"
+mypy_path = "python/a2ui_core/src:python/a2ui_agent/src:python/a2ui_a2a/src:python/a2ui_adk/src:python/a2ui_agent_experimental/src:tools/decision_adapters/src:blueprints:eval:eval/bin"
 exclude = [
     "^python/a2ui_core/tests/",
     "^python/a2ui_agent/tests/",
@@ -150,7 +157,8 @@ exclude = [
     "^eval/",
     "^python/a2ui_agent/src/a2ui/inference_formats/express/generated/",
     "^samples/",
-    "^tools/",
+    "^tools/(build_catalog|composer)/",
+    "^tools/decision_adapters/tests/",
     "^docs/",
     "^scripts/",
     "^specification/",

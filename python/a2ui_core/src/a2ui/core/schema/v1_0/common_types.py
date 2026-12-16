@@ -33,7 +33,6 @@ from .._json_schema import (
     SPEC_TITLE_KEY,
     OpenObject,
     SchemaKeywords,
-    catalog_functions,
     def_ref,
     is_identifier_key,
 )
@@ -81,7 +80,7 @@ class FunctionCommon(SpecBaseModel):
 
 
 class FunctionCall(SpecBaseModel):
-    """Invokes a named function, combining common function properties with the catalog function definition."""
+    """Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog."""
 
     model_config = ConfigDict(
         json_schema_extra=SchemaKeywords(
@@ -89,9 +88,30 @@ class FunctionCall(SpecBaseModel):
                 "type": "object",
                 "allOf": [
                     def_ref("FunctionCommon"),
-                    {"oneOf": [catalog_functions(), def_ref("IndexSystemFunction")]},
+                    {
+                        "oneOf": [
+                            def_ref("IndexSystemFunction"),
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "@call": {"type": "string", "pattern": "^[^@]"},
+                                    "catalogId": {"type": "string"},
+                                    "args": {
+                                        "type": "object",
+                                        "description": (
+                                            "Arguments passed to the function,"
+                                            " validated against the resolved catalog's"
+                                            " function schema when declared."
+                                        ),
+                                        "additionalProperties": True,
+                                    },
+                                },
+                                "required": ["@call"],
+                                "additionalProperties": False,
+                            },
+                        ]
+                    },
                 ],
-                "unevaluatedProperties": False,
             },
             spec_only=True,
             replace=True,
@@ -313,7 +333,12 @@ class CheckRule(SpecBaseModel):
         ),
     )
     message: str | None = Field(
-        default=None, description="Optional fallback error message."
+        default=None,
+        description=(
+            "Optional error message. Overrides the default message returned by a"
+            " condition function call; used as a fallback when a @path-bound"
+            " ValidationResult omits message."
+        ),
     )
 
 
@@ -413,7 +438,11 @@ class FunctionResponse(SpecBaseModel):
         description="The unique ID matching the initiating function call.",
     )
     value: Any | None = Field(
-        default=None, description="The return value of the function."
+        default=None,
+        description=(
+            "The return value of the function. For functions with returnType 'void',"
+            " set value to null."
+        ),
     )
     error: FunctionResponseError | None = Field(
         default=None,

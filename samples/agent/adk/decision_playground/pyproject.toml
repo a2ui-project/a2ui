@@ -27,6 +27,7 @@ dependencies = [
     "a2ui-a2a",
     "a2ui-agent-experimental",
     "a2ui-agent-sdk",
+    "a2ui-decision-adapters",
     "httpx>=0.27.0",
     "uvicorn>=0.40.0",
 ]
@@ -49,3 +50,4 @@ default = true
 a2ui-a2a = { workspace = true }
 a2ui-agent-experimental = { workspace = true }
 a2ui-agent-sdk = { workspace = true }
+a2ui-decision-adapters = { workspace = true }

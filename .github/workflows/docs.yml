@@ -18,8 +18,11 @@
 # On a pull request that touches docs sources, it runs a build-only check to
 # catch errors without publishing. On a push to `main`, it builds `docs/site`
 # (which stages `specification/` and `catalogs/` schemas, `CNAME`, `.nojekyll`,
-# and `llms.txt` into `docs/site/dist/`) and deploys to GitHub Pages via
-# `ghp-import`. Runs only on the upstream `a2ui-project/a2ui` repository.
+# and `llms.txt` into `docs/site/dist/`), prunes closed and stale PR preview
+# directories from the preserved `/pr-preview/` tree, and publishes a single
+# commit to `gh-pages` via `ghp-import` so main deploys do not race with
+# `docs_site_preview_deploy.yml`. Runs only on the upstream `a2ui-project/a2ui`
+# repository.
 name: Docs
 
 on:
@@ -28,7 +31,10 @@ on:
       - main
     paths:
       - ".github/workflows/docs.yml"
+      - ".github/workflows/docs_site_preview.yml"
+      - ".github/workflows/docs_site_preview_deploy.yml"
       - ".github/actions/setup-python/**"
+      - "scripts/docs_site_preview.mjs"
       - "requirements-docs.txt"
       - "pyproject.toml"
       - "lychee.toml"
@@ -40,10 +46,14 @@ on:
       - main
 
 # Shared `gh-pages-deploy` group on main-branch pushes coordinates with
-# `docs_site_preview_deploy.yml` so `gh-pages` updates never race.
+# `docs_site_preview_deploy.yml` (`workflow_run`, `schedule`, `workflow_dispatch`)
+# so `gh-pages` updates never race.
 concurrency:
   group: ${{ github.event_name == 'push' && 'gh-pages-deploy' || format('{0}-{1}', github.workflow, github.ref_name || github.ref) }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions:
+  contents: read
 
 jobs:
   changes:
@@ -84,10 +94,16 @@ jobs:
     needs: changes
     if: github.repository == 'a2ui-project/a2ui' && (github.event_name == 'push' || needs.changes.outputs.docs == 'true')
     runs-on: ubuntu-latest
-    # Requires write access to publish built documentation to gh-pages branch
+    # Requires contents: write to publish built documentation to gh-pages branch
+    # and pull-requests: read to prune closed/stale PR previews before pushing.
     permissions:
       contents: write
       actions: read
+      pull-requests: read
+    outputs:
+      closed_prs: ${{ steps.prune_previews.outputs.closed_prs }}
+      stale_prs: ${{ steps.prune_previews.outputs.stale_prs }}
+      has_removed: ${{ steps.prune_previews.outputs.has_removed }}
     env:
       # Root package.json declares yarn as packageManager; allow standalone npm in docs/site.
       COREPACK_ENABLE_STRICT: "0"
@@ -165,7 +181,7 @@ jobs:
           # Authenticated GitHub API requests avoid rate limits on github.com links.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Deploy development version from main branch
+      - name: Build main site and extract existing PR previews
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           npm --prefix docs/site run build
@@ -174,6 +190,78 @@ jobs:
           if git fetch origin gh-pages && git rev-parse --verify origin/gh-pages:pr-preview >/dev/null 2>&1; then
             git archive origin/gh-pages pr-preview | tar -x -C docs/site/dist
           fi
+
+      - name: Prune closed and stale PR previews before deploy
+        id: prune_previews
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SITE_DIST_DIR: ${{ github.workspace }}/docs/site/dist
+        with:
+          script: |
+            const path = require('path');
+            const { pathToFileURL } = require('url');
+
+            const modulePath = path.resolve('./scripts/docs_site_preview.mjs');
+            const { reconcileMainSitePreviews } = await import(
+              pathToFileURL(modulePath).href
+            );
+
+            const result = await reconcileMainSitePreviews({
+              github,
+              context,
+              siteDir: process.env.SITE_DIST_DIR,
+            });
+            core.setOutput('closed_prs', JSON.stringify(result.closedRemovedPrNumbers));
+            core.setOutput('stale_prs', JSON.stringify(result.staleRemovedPrNumbers));
+            core.setOutput('has_removed', String(result.removedPrNumbers.length > 0));
+
+      - name: Deploy development version from main branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
           uv run ghp-import --no-jekyll --push \
             --message "Deployed $(git rev-parse --short HEAD) from docs/site" \
             docs/site/dist
+
+  notify_pruned_previews:
+    needs: build_and_deploy
+    if: >-
+      github.repository == 'a2ui-project/a2ui' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      needs.build_and_deploy.outputs.has_removed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout trusted preview script from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Update comments on pruned PR previews
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CLOSED_PRS: ${{ needs.build_and_deploy.outputs.closed_prs }}
+          STALE_PRS: ${{ needs.build_and_deploy.outputs.stale_prs }}
+        with:
+          script: |
+            const path = require('path');
+            const { pathToFileURL } = require('url');
+
+            const modulePath = path.resolve('./scripts/docs_site_preview.mjs');
+            const { notifyRemovedPreviews } = await import(
+              pathToFileURL(modulePath).href
+            );
+
+            await notifyRemovedPreviews({
+              github,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              closedRemovedPrNumbers: JSON.parse(process.env.CLOSED_PRS || '[]'),
+              staleRemovedPrNumbers: JSON.parse(process.env.STALE_PRS || '[]'),
+            });

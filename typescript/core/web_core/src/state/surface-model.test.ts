@@ -624,4 +624,29 @@ describe('SurfaceModel', () => {
       );
     });
   });
+
+  describe('addCatalog', () => {
+    it('adds a compatible catalog, allows re-adding the same instance, and rejects conflicts', () => {
+      const cat1 = new Catalog('cat1', '1.0', [], []);
+      const surface = new SurfaceModel('s1', cat1);
+
+      const late = new Catalog('late', '1.0', [], []);
+      surface.addCatalog(late);
+      assert.strictEqual(surface.availableCatalogs.get('late'), late);
+
+      // Re-adding the identical instance is a no-op.
+      surface.addCatalog(late);
+      surface.addCatalog(cat1);
+
+      // A different instance with an existing ID is rejected.
+      assert.throws(() => surface.addCatalog(new Catalog('cat1', '1.0', [], [])), A2uiCatalogError);
+      assert.throws(() => surface.addCatalog(new Catalog('late', '1.0', [], [])), A2uiCatalogError);
+
+      // An incompatible protocol version is rejected.
+      assert.throws(
+        () => surface.addCatalog(new Catalog('old_v09', '0.9', [], [])),
+        A2uiCatalogError,
+      );
+    });
+  });
 });
