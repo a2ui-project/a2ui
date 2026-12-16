@@ -1704,3 +1704,33 @@ def test_schema_keywords_on_ref_does_not_mutate_shared_defs():
     url_prop = cat.to_json()["components"]["MediaCard"]["properties"]["url"]
     assert url_prop["$ref"] == "#/$defs/BaseUrl"
     assert url_prop["x-a2ui-url-context"] == "media"
+
+
+def test_generate_basic_catalog_components_preserves_leaf_def_url_context():
+    """Custom leaf $defs entries keep x-a2ui-url-context in generated components.py."""
+    import catalog_generators
+
+    catalog_doc = {
+        "catalogId": "https://example.com/catalogs/leaf-def-url/v1/catalog.json",
+        "protocolVersion": "1.0",
+        "$defs": {
+            "MediaUrl": {
+                "type": "string",
+                "x-a2ui-url-context": "media",
+            }
+        },
+        "components": {
+            "Banner": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Banner"},
+                    "url": {"$ref": "#/$defs/MediaUrl"},
+                },
+                "required": ["component", "url"],
+            }
+        },
+    }
+    generated = catalog_generators.generate_basic_catalog_components(
+        "v1.0", catalog_doc, common_data={"$defs": {}}
+    )
+    assert 'SchemaKeywords({"x-a2ui-url-context": "media"})' in generated

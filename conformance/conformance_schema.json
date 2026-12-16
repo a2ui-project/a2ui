@@ -904,7 +904,7 @@
     "UrlHostList": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "Allowed hosts for one context. An entry is a hostname (compared on any port), host:port, or *.example.com (subdomains at any depth, not the apex). Omitting a context defaults to [] (fail-closed for http(s) and relative URLs)."
+      "description": "Allowed hosts for one context. An entry is a hostname (compared on any port), host:port, *.example.com (subdomains at any depth, not the apex), a dotted-decimal IPv4 address, or a bracketed IPv6 literal. Omitting a context defaults to [] (fail-closed for http(s) and relative URLs)."
     },
     "UrlSecurityPolicyConfig": {
       "type": "object",
@@ -1084,7 +1084,7 @@
       "properties": {
         "components": {
           "type": "object",
-          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null on an object property matches an absent key or a null value.",
+          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null on an object property (recursively inside nested objects and arrays) matches an absent key or a null value.",
           "additionalProperties": {"type": "object"}
         },
         "theme": {
@@ -1113,7 +1113,7 @@
       "properties": {
         "components": {
           "type": "object",
-          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null on an object property matches an absent key or a null value.",
+          "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null on an object property (recursively inside nested objects and arrays) matches an absent key or a null value.",
           "additionalProperties": {"type": "object"}
         },
         "openedUrls": {

@@ -89,6 +89,9 @@
     - url: "data:image/png;charset=utf-8#frag,x"
       context: media
       expect: null
+    - url: "data:image/png#foo,x"
+      context: media
+      expect: null
     - url: "data:image/a/b,x"
       context: media
       expect: null
@@ -459,9 +462,6 @@
       expect: null
     - url: "data:image/png;base64,iVBORw0KGgo="
       context: navigation
-      expect: null
-    - url: "data:image/png#foo,x"
-      context: media
       expect: null
     - url: "mailto:help@example.com"
       context: media
@@ -1615,6 +1615,42 @@
                 prefixItems:
                   - {type: string, x-a2ui-url-context: media}
             required: [component]
+    - description: Rejects mark under unsupported if/then keyword
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_if_then/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              url: {type: string}
+            if:
+              properties:
+                component: {const: Card}
+            then:
+              properties:
+                url: {type: string, x-a2ui-url-context: media}
+            required: [component]
+    - description: Rejects mark under function args
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_fn_args/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+            required: [component]
+        functions:
+          fetchData:
+            returnType: string
+            args:
+              type: object
+              properties:
+                url: {type: string, x-a2ui-url-context: media}
 
 # ==============================================================================
 # url_redact: the redacted form URL_BLOCKED warnings carry
@@ -1681,6 +1717,8 @@
     - url: "data:image/png;charset=SECRET,x"
       expect: "data:image/png"
     - url: "data:image/svg+xml#SECRET,x"
+      expect: "data:"
+    - url: "data:image/png;base64,a\nb"
       expect: "data:"
     - url: "data:,SECRET"
       expect: "data:"
