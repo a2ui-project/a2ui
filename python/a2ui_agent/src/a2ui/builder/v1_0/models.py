@@ -23,8 +23,10 @@ enforcement, and provides ``ComponentBuilderNode``, ``Action``, and
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import copy
+import inspect
+import sys
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -40,12 +42,16 @@ from pydantic import (
     ConfigDict,
     Field,
     PydanticUndefinedAnnotation,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
     StrictBool,
     StrictFloat,
     StrictInt,
     StrictStr,
     ValidationInfo,
     field_serializer,
+    field_validator,
+    model_serializer,
     model_validator,
 )
 from typing_extensions import Self
@@ -89,6 +95,43 @@ def _catalog_id_validation_alias() -> AliasChoices:
     return AliasChoices("@catalogId", "catalogId")
 
 
+def _defines_own_catalog_id(cls: type[Any]) -> bool:
+    if "catalog_id" in cls.__dict__:
+        return True
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        own_annotations = annotationlib.get_annotations(
+            cls, format=annotationlib.Format.FORWARDREF
+        )
+    else:
+        own_annotations = inspect.get_annotations(cls)
+    return "catalog_id" in own_annotations
+
+
+def _catalog_id_dump_key(model_cls: type[Any], by_alias: bool) -> str:
+    if not by_alias:
+        return "catalog_id"
+    cat_field = model_cls.model_fields.get("catalog_id")
+    if cat_field is None:
+        return "catalog_id"
+    return cat_field.serialization_alias or cat_field.alias or "catalog_id"
+
+
+def _validate_non_empty_catalog_id(value: str | None) -> str | None:
+    if value == "":
+        raise ValueError("catalog_id must not be empty.")
+    return value
+
+
+def _validate_default_catalog_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError("catalog_id must not be empty.")
+    return value
+
+
 class ComponentBuilderNode(CoreComponentBuilderNode):
     """Base class for A2UI Protocol v1.0 component builders with envelope attributes.
 
@@ -129,7 +172,7 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
     ) -> None:
         super().__init_subclass__(**kwargs)
         if catalog_id is not _UNSET_CATALOG_ID:
-            cls._default_catalog_id = catalog_id
+            cls._default_catalog_id = _validate_default_catalog_id(catalog_id)
 
     @classmethod
     def __pydantic_init_subclass__(
@@ -140,7 +183,7 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
     ) -> None:
         super().__pydantic_init_subclass__(**kwargs)
         if catalog_id is not _UNSET_CATALOG_ID:
-            cls._default_catalog_id = catalog_id
+            cls._default_catalog_id = _validate_default_catalog_id(catalog_id)
 
         custom_wire_aliases = {
             f.alias or f.serialization_alias
@@ -156,10 +199,13 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
             new_field = copy.copy(cat_field)
             cat_changed = False
 
+            defines_own_field = _defines_own_catalog_id(cls)
+            if defines_own_field and isinstance(new_field.default, str):
+                _validate_default_catalog_id(new_field.default)
+            if defines_own_field and catalog_id is _UNSET_CATALOG_ID:
+                if isinstance(new_field.default, str) or new_field.default is None:
+                    cls._default_catalog_id = new_field.default
             inherited_cid = cls._default_catalog_id
-            defines_own_field = (
-                "catalog_id" in cls.__dict__ or "catalog_id" in cls.__annotations__
-            )
             if not defines_own_field and new_field.default != inherited_cid:
                 new_field.default = inherited_cid
                 cat_changed = True
@@ -220,6 +266,51 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
                 cls.model_rebuild(force=True, raise_errors=True)
             except PydanticUndefinedAnnotation:
                 cls.model_rebuild(force=True, raise_errors=False)
+
+    @field_validator("catalog_id")
+    @classmethod
+    def _reject_empty_catalog_id(cls, value: str | None) -> str | None:
+        return _validate_non_empty_catalog_id(value)
+
+    @model_validator(mode="after")
+    def _sync_catalog_id_fields_set(self) -> Self:
+        _validate_non_empty_catalog_id(self.catalog_id)
+        cat_field = type(self).model_fields.get("catalog_id")
+        default_cid = cat_field.default if cat_field is not None else None
+        if (
+            isinstance(default_cid, str)
+            and "catalog_id" not in self.model_fields_set
+            and self.catalog_id == default_cid
+        ):
+            self.model_fields_set.add("catalog_id")
+        elif self.catalog_id is None:
+            self.model_fields_set.discard("catalog_id")
+        return self
+
+    def model_copy(
+        self,
+        *,
+        update: Mapping[str, Any] | None = None,
+        deep: bool = False,
+    ) -> Self:
+        copied = super().model_copy(update=update, deep=deep)
+        if copied.catalog_id is None:
+            copied.model_fields_set.discard("catalog_id")
+        return copied
+
+    # Omit return annotation so Pydantic preserves each subclass's serialization JSON schema.
+    @model_serializer(mode="wrap")
+    def _preserve_required_none(  # type: ignore[no-untyped-def]
+        self,
+        handler: SerializerFunctionWrapHandler,
+        info: SerializationInfo,
+    ):
+        data: dict[str, Any] = super()._preserve_required_none(handler, info)
+        if self.catalog_id is None:
+            key = _catalog_id_dump_key(type(self), info.by_alias)
+            if key in data and data[key] is None:
+                data.pop(key, None)
+        return data
 
     @field_serializer("extensions")
     def _serialize_extensions(
@@ -316,17 +407,30 @@ if TYPE_CHECKING:
         args: dict[str, Any] | None = None
         catalog_id: str | None = None
 
-    class StringFunctionCall(FunctionCall[StringReturn]):
+    class _TypedFunctionCall(FunctionCall[_ReturnT]):
+        """Static base mirroring runtime declarative ``catalog_id=`` stamping."""
+
+        _default_catalog_id: ClassVar[str | None] = None
+
+        def __init_subclass__(
+            cls,
+            *,
+            catalog_id: str | None = _UNSET_CATALOG_ID,
+            **kwargs: Any,
+        ) -> None:
+            ...
+
+    class StringFunctionCall(_TypedFunctionCall[StringReturn]):
         """A catalog FunctionCall returning a string value."""
 
         _declared_return_type: ClassVar[str | None] = "string"
 
-    class NumberFunctionCall(FunctionCall[NumberReturn]):
+    class NumberFunctionCall(_TypedFunctionCall[NumberReturn]):
         """A catalog FunctionCall returning a numeric value."""
 
         _declared_return_type: ClassVar[str | None] = "number"
 
-    class BooleanFunctionCall(FunctionCall[BooleanReturn]):
+    class BooleanFunctionCall(_TypedFunctionCall[BooleanReturn]):
         """A catalog FunctionCall returning a boolean value."""
 
         _declared_return_type: ClassVar[str | None] = "boolean"
@@ -336,22 +440,22 @@ if TYPE_CHECKING:
 
         _declared_return_type: ClassVar[str | None] = "validationResult"
 
-    class ArrayFunctionCall(FunctionCall[ArrayReturn]):
+    class ArrayFunctionCall(_TypedFunctionCall[ArrayReturn]):
         """A catalog FunctionCall returning an array value."""
 
         _declared_return_type: ClassVar[str | None] = "array"
 
-    class ObjectFunctionCall(FunctionCall[ObjectReturn]):
+    class ObjectFunctionCall(_TypedFunctionCall[ObjectReturn]):
         """A catalog FunctionCall returning an object value."""
 
         _declared_return_type: ClassVar[str | None] = "object"
 
-    class VoidFunctionCall(FunctionCall[VoidReturn]):
+    class VoidFunctionCall(_TypedFunctionCall[VoidReturn]):
         """A catalog FunctionCall with no return value (side-effect actions only)."""
 
         _declared_return_type: ClassVar[str | None] = "void"
 
-    class AnyFunctionCall(FunctionCall[Any]):
+    class AnyFunctionCall(_TypedFunctionCall[Any]):
         """A catalog FunctionCall returning an arbitrary dynamic value."""
 
         _declared_return_type: ClassVar[str | None] = "any"
@@ -364,18 +468,140 @@ if TYPE_CHECKING:
     _AnyFn: TypeAlias = FunctionCall[Any]
 
 else:
-    FunctionCall = _CoreFunctionCall
 
-    class _TypedFunctionCall(_CoreFunctionCall):
-        """Runtime base enforcing ``__init__`` Dynamic* argument types on generated function calls."""
+    class FunctionCall(_CoreFunctionCall):
+        """A2UI v1.0 builder FunctionCall allowing ``catalog_id=None`` opt-out and rejecting empty ``catalog_id=""``."""
+
+        model_config = ConfigDict(validate_assignment=True)
+
+        @model_validator(mode="before")
+        @classmethod
+        def _reject_explicit_nulls(cls, data: Any, info: ValidationInfo) -> Any:
+            data = coerce_core_model(cls, _CoreFunctionCall, data)
+            if not isinstance(data, dict):
+                return super()._reject_explicit_nulls(data)
+            check_data = (
+                {info.field_name: data[info.field_name]}
+                if info.field_name is not None and info.field_name in data
+                else data
+            )
+            filtered = {
+                k: v
+                for k, v in check_data.items()
+                if not (k in ("catalog_id", "catalogId") and v is None)
+            }
+            if len(filtered) != len(check_data):
+                super()._reject_explicit_nulls(filtered)
+                return data
+            super()._reject_explicit_nulls(check_data)
+            return data
+
+        @field_validator("catalog_id")
+        @classmethod
+        def _reject_empty_catalog_id(cls, value: str | None) -> str | None:
+            return _validate_non_empty_catalog_id(value)
+
+        @model_validator(mode="after")
+        def _sync_catalog_id_fields_set(self) -> Self:
+            _validate_non_empty_catalog_id(self.catalog_id)
+            if self.catalog_id is None:
+                self.model_fields_set.discard("catalog_id")
+            return self
+
+        def model_copy(
+            self,
+            *,
+            update: Mapping[str, Any] | None = None,
+            deep: bool = False,
+        ) -> Self:
+            copied = super().model_copy(update=update, deep=deep)
+            if copied.catalog_id is None:
+                copied.model_fields_set.discard("catalog_id")
+            return copied
+
+        # Omit return annotation so Pydantic preserves each subclass's serialization JSON schema.
+        @model_serializer(mode="wrap")
+        def _strip_none_catalog_id(  # type: ignore[no-untyped-def]
+            self,
+            handler: SerializerFunctionWrapHandler,
+            info: SerializationInfo,
+        ):
+            data: dict[str, Any] = handler(self)
+            if self.catalog_id is None:
+                key = _catalog_id_dump_key(type(self), info.by_alias)
+                if key in data and data[key] is None:
+                    data.pop(key, None)
+            return data
+
+    class _TypedFunctionCall(FunctionCall):
+        """Runtime base supporting declarative ``catalog_id=`` stamping and ``__init__`` Dynamic* arg validation."""
+
+        _default_catalog_id: ClassVar[str | None] = None
+
+        def __init_subclass__(
+            cls,
+            *,
+            catalog_id: str | None = _UNSET_CATALOG_ID,
+            **kwargs: Any,
+        ) -> None:
+            super().__init_subclass__(**kwargs)
+            if catalog_id is not _UNSET_CATALOG_ID:
+                cls._default_catalog_id = _validate_default_catalog_id(catalog_id)
 
         @classmethod
-        def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        def __pydantic_init_subclass__(
+            cls,
+            *,
+            catalog_id: str | None = _UNSET_CATALOG_ID,
+            **kwargs: Any,
+        ) -> None:
             super().__pydantic_init_subclass__(**kwargs)
+            if catalog_id is not _UNSET_CATALOG_ID:
+                cls._default_catalog_id = _validate_default_catalog_id(catalog_id)
+            cat_field = cls.model_fields.get("catalog_id")
+            if cat_field is not None:
+                new_field = copy.copy(cat_field)
+                cat_changed = False
+                defines_own = _defines_own_catalog_id(cls)
+                if defines_own and isinstance(new_field.default, str):
+                    _validate_default_catalog_id(new_field.default)
+                if defines_own and catalog_id is _UNSET_CATALOG_ID:
+                    if isinstance(new_field.default, str) or new_field.default is None:
+                        cls._default_catalog_id = new_field.default
+                inherited = cls._default_catalog_id
+                if not defines_own and new_field.default != inherited:
+                    new_field.default = inherited
+                    cat_changed = True
+                if (
+                    new_field.alias is None
+                    and new_field.serialization_alias is None
+                    and new_field.validation_alias is None
+                ):
+                    new_field.alias = "catalogId"
+                    new_field.validation_alias = "catalogId"
+                    new_field.serialization_alias = "catalogId"
+                    cat_changed = True
+                if cat_changed:
+                    cls.model_fields["catalog_id"] = new_field
+                    try:
+                        cls.model_rebuild(force=True, raise_errors=True)
+                    except PydanticUndefinedAnnotation:
+                        cls.model_rebuild(force=True, raise_errors=False)
             precompile_arg_adapters(cls)
 
         @model_validator(mode="after")
         def _validate_declared_args(self, info: ValidationInfo) -> Self:
+            _validate_non_empty_catalog_id(self.catalog_id)
+            cat_field = type(self).model_fields.get("catalog_id")
+            default_cid = cat_field.default if cat_field is not None else None
+            if (
+                isinstance(default_cid, str)
+                and "catalog_id" not in self.model_fields_set
+                and self.catalog_id == default_cid
+            ):
+                self.model_fields_set.add("catalog_id")
+            elif self.catalog_id is None:
+                self.model_fields_set.discard("catalog_id")
             return validate_typed_function_args(self, info.context)
 
     class StringFunctionCall(_TypedFunctionCall):

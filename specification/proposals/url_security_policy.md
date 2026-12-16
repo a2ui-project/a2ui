@@ -139,7 +139,7 @@ The default permissive policy runs the built-in baseline, which tightens legacy 
 - Non-ASCII hosts must be Punycode-encoded (ASCII), shorthand numeric hosts (`127.1`) are blocked, and empty or leading-zero ports (except `:0`) are blocked.
 - Relative `openUrl` URLs are blocked unless opted in via `allowRelative: ["navigation"]` (and `mailto:`/`tel:` are now allowed by baseline in `navigation`).
 
-Hosts using strict JSON Schema validators (such as Ajv strict mode) should register `x-a2ui-url-context` as an allowed annotation keyword. The three basic catalog implementation guides now follow this proposal for URL validation; they describe the rules the SDKs enforce once the policy implementation lands. The sample catalogs in this repository that copy the basic media components carry the same `x-a2ui-url-context` marks, except copies of externally published catalogs. `catalogs/foundation/v1/catalog.json` is not marked yet, which is tracked under #4045, so the Foundation catalog's `Image.url` is not checked until then. Any other catalog needs its own marks: a URL property without a mark is not checked.
+Hosts using strict JSON Schema validators (such as Ajv strict mode) should register `x-a2ui-url-context` as an allowed annotation keyword. The three basic catalog implementation guides now follow this proposal for URL validation; they describe the rules the SDKs enforce once the policy implementation lands. `catalogs/foundation/v1/catalog.json` is not marked yet, which is tracked under #4045, so the Foundation catalog's `Image.url` is not checked until then. Any other catalog needs its own marks: a URL property without a mark is not checked.
 
 ## Out of scope
 

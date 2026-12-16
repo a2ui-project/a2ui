@@ -375,6 +375,7 @@ class SurfaceModel<T extends ComponentApi> {
     Map<String, dynamic> payload,
     String sourceComponentId, {
     Map<String, Object?>? metadata,
+    String? sourceCatalogId,
   }) async {
     validateMetadata(metadata);
     final Map<String, dynamic> event;
@@ -432,7 +433,14 @@ class SurfaceModel<T extends ComponentApi> {
       context = const <String, dynamic>{};
     }
 
-    final Object? catalogId = event['catalogId'] ?? payload['catalogId'];
+    final String? compCatalogId =
+        sourceCatalogId ?? componentsModel.get(sourceComponentId)?.catalog;
+    final String? catalogId =
+        compCatalogId != null &&
+            compCatalogId.isNotEmpty &&
+            compCatalogId != defaultCatalog?.id
+        ? compCatalogId
+        : null;
     final action = A2uiRendererAction(
       name: name,
       surfaceId: id,
@@ -442,7 +450,7 @@ class SurfaceModel<T extends ComponentApi> {
       userMessage: event['userMessage'] is String
           ? event['userMessage'] as String
           : null,
-      catalogId: catalogId is String && catalogId.isNotEmpty ? catalogId : null,
+      catalogId: catalogId,
       metadata: clonedMetadata,
     );
     _onAction.emit(action);

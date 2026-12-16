@@ -2371,24 +2371,29 @@ void main() {
                 'name': 'submit',
                 'context': {'count': 1},
                 'userMessage': 'Submitted form',
-                'catalogId': v10Catalog.id,
               },
             },
             'btn-10',
             metadata: {
               'extensions': {'traceId': 't-1'},
             },
+            sourceCatalogId: 'cat-v10-other',
           );
       await processor.model.getSurface('s-09')!.dispatchAction({
         'event': {'name': 'cancel', 'context': <String, Object?>{}},
       }, 'btn-09');
-      await processor.model.getSurface('s-091')!.dispatchAction({
-        'event': {
-          'name': 'retry',
-          'context': {'attempt': 2},
-          'catalogId': v09Catalog.id,
-        },
-      }, 'btn-091');
+      await processor.model
+          .getSurface('s-091')!
+          .dispatchAction(
+            {
+              'event': {
+                'name': 'retry',
+                'context': {'attempt': 2},
+              },
+            },
+            'btn-091',
+            sourceCatalogId: 'cat-v09-other',
+          );
 
       expect(onActionCalls, hasLength(3));
       expect(modelActionCalls, hasLength(3));
@@ -2406,7 +2411,7 @@ void main() {
           'timestamp': first.action.timestamp.toUtc().toIso8601String(),
           'context': {'count': 1},
           'userMessage': 'Submitted form',
-          'catalogId': v10Catalog.id,
+          'catalogId': 'cat-v10-other',
           'metadata': {
             'extensions': {'traceId': 't-1'},
           },
@@ -2438,7 +2443,7 @@ void main() {
           'sourceComponentId': 'btn-091',
           'timestamp': third.action.timestamp.toUtc().toIso8601String(),
           'context': {'attempt': 2},
-          'catalogId': v09Catalog.id,
+          'catalogId': 'cat-v09-other',
         },
       });
     });
