@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-import {EnvironmentProviders, Inject, Injectable, InjectionToken, Optional} from '@angular/core';
-import {provideA2Ui, type RendererConfiguration} from './core/a2ui-renderer.service';
+import {Inject, Injectable, InjectionToken, Optional} from '@angular/core';
 import {
   AngularCatalog,
   type AngularComponentImplementation,
@@ -164,16 +163,4 @@ export class BasicCatalog extends BasicCatalogBase {
   constructor(@Optional() @Inject(BASIC_CATALOG_OPTIONS) options?: BasicCatalogOptions) {
     super(options ?? {});
   }
-}
-
-/**
- * Provides the A2UI v1.0 renderer configuration.
- *
- * @param configOrFactory The configuration or a factory function that returns the configuration.
- * @return The providers for the A2UI renderer.
- */
-export function provideA2UI(
-  configOrFactory: RendererConfiguration | (() => RendererConfiguration),
-): EnvironmentProviders {
-  return provideA2Ui(configOrFactory);
 }

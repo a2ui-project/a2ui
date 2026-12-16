@@ -15,15 +15,9 @@
  */
 
 import {TestBed} from '@angular/core/testing';
-import {
-  BasicCatalog,
-  BasicCatalogBase,
-  BASIC_COMPONENTS,
-  BASIC_FUNCTIONS,
-  provideA2UI,
-} from './basic-catalog';
+import {BasicCatalog, BasicCatalogBase, BASIC_COMPONENTS, BASIC_FUNCTIONS} from './basic-catalog';
 import {UniversalOnlyComponent} from './catalog/universal_only.component';
-import {A2uiRendererService} from './core/a2ui-renderer.service';
+import {A2uiRendererService, provideA2UI} from './core/a2ui-renderer.service';
 import {SurfaceComponent} from './core/surface.component';
 import {isWebComponentImplementation} from '@a2ui/web_core/v1_0';
 

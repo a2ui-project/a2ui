@@ -31,14 +31,14 @@ import type {A2uiWebComponentElement} from '@a2ui/web_core/universal';
 import {A2uiClientMessageSchema, CommonSchemas} from '@a2ui/web_core/v0_9';
 import {RendererToAgentMessageSchema} from '@a2ui/web_core/v1_0';
 import {z} from 'zod';
-import {BasicCatalogBase, provideA2UI} from './basic-catalog';
+import {BasicCatalogBase} from './basic-catalog';
 import {
   AngularCatalog,
   type AngularComponentImplementation,
   type AnyDuringSchemaAlignment,
   createComponentImplementation,
 } from './catalog/types';
-import {A2uiRendererService} from './core/a2ui-renderer.service';
+import {A2uiRendererService, provideA2UI} from './core/a2ui-renderer.service';
 import {CatalogComponent} from './core/catalog_component';
 import {SurfaceComponent} from './core/surface.component';
 import {BasicCatalogBase as V09BasicCatalogBase} from './v0_9';

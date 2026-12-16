@@ -19,6 +19,7 @@ export {
   A2UI_RENDERER_CONFIG,
   A2uiRendererService,
   provideA2Ui,
+  provideA2UI,
   type RendererConfiguration,
 } from './core/a2ui-renderer.service';
 export {ComponentHostComponent, type ComponentKey} from './core/component-host.component';
@@ -47,7 +48,7 @@ export {
 export {toWebComponent} from './catalog/to_web_component';
 export {UniversalOnlyComponent} from './catalog/universal_only.component';
 
-// Providers and v1.0 BasicCatalog
+// v1.0 BasicCatalog
 export {
   BASIC_CATALOG_OPTIONS,
   BASIC_COMPONENTS,
@@ -55,5 +56,4 @@ export {
   BasicCatalog,
   BasicCatalogBase,
   type BasicCatalogOptions,
-  provideA2UI,
 } from './basic-catalog';
