@@ -62,6 +62,18 @@ with `curl -s -o /dev/null -w '%{http_code}' <url>`. Then post the file with
 `gh issue create --body-file`, `gh pr edit --body-file` or
 `gh api ... -F body=@<file>`.
 
+Label every issue that reports a problem found during the run `P2` and
+`agent-detected-friction`:
+
+```bash
+gh issue create --label P2 --label agent-detected-friction --title <title> --body-file <file>
+```
+
+When an open issue already describes the problem, don't file a duplicate: add
+the labels to it with
+`gh issue edit <number> --add-label P2 --add-label agent-detected-friction`,
+and link it from the PR like the new ones.
+
 ## Videos
 
 Record a video of each refreshed app with the
