@@ -144,9 +144,9 @@ class RendererState:
     Rolling back costs what the undone messages changed, not the size of the
     surfaces they touched. The state keeps an undo log: each applied message
     records what it replaced (the components it added or replaced, with a
-    copy of the properties of a component updated in place, and the data
-    model value at its path), and so does each change to the state's own
-    bookkeeping. A deleted surface is recorded whole and restored straight
+    copy of the properties and metadata of a component updated in place, and
+    the data model value at its path), and so does each change to the state's
+    own bookkeeping. A deleted surface is recorded whole and restored straight
     into the model. Components come back in their order, which checks such
     as `allowedParents` read. An `apply` or transaction is a position in the
     log, and a failed one reverts the log to its position, finishing even if
@@ -703,13 +703,13 @@ class RendererState:
 
         The core updates a component in place when the update keeps its type
         and catalog, so the record holds a copy of the component's previous
-        properties, not the object the update changes. An update that changes
-        the type or catalog removes the component and adds the new one at the
-        end, as a renderer does. The order matters to checks that read it
-        (`allowedParents` takes a component's last parent in that order), so
-        the record also holds the position of each component the update may
-        replace. Finding it costs time in proportion to the surface, but only
-        for such an update.
+        properties and metadata, not the object the update changes. An update
+        that changes the type or catalog removes the component and adds the
+        new one at the end, as a renderer does. The order matters to checks
+        that read it (`allowedParents` takes a component's last parent in that
+        order), so the record also holds the position of each component the
+        update may replace. Finding it costs time in proportion to the
+        surface, but only for such an update.
         """
         model = self._processor.model
         surface_id = op.surface_id
@@ -717,7 +717,10 @@ class RendererState:
         if surface is None:
             return lambda: None
         components_model = surface.components_model
-        previous: dict[str, tuple[ComponentModel | None, dict[str, Any] | None]] = {}
+        previous: dict[
+            str,
+            tuple[ComponentModel | None, dict[str, Any] | None, dict[str, Any] | None],
+        ] = {}
         replaced: list[str] = []
         for comp in op.components:
             comp_id = comp.get("id") if isinstance(comp, Mapping) else None
@@ -725,11 +728,13 @@ class RendererState:
                 continue
             existing = components_model.get(comp_id)
             properties = None
+            metadata = None
             if existing is not None:
                 properties = copy.deepcopy(existing.properties)
+                metadata = existing.metadata
                 if _may_replace(surface, existing, comp):
                     replaced.append(comp_id)
-            previous[comp_id] = (existing, properties)
+            previous[comp_id] = (existing, properties, metadata)
         positions: dict[str, int] = {}
         if replaced:
             wanted = set(replaced)
@@ -745,12 +750,13 @@ class RendererState:
                 return
             components_model = surface.components_model
             restored: list[tuple[int, ComponentModel]] = []
-            for comp_id, (existing, properties) in previous.items():
+            for comp_id, (existing, properties, metadata) in previous.items():
                 current = components_model.get(comp_id)
                 if existing is None:
                     components_model.remove_component(comp_id)
                 elif current is not None and _same_kind(current, existing):
                     current.properties = cast(dict[str, Any], properties)
+                    current.metadata = metadata
                 else:
                     # The update replaced the component with one of another
                     # type or catalog, and the core disposed of the old one.
@@ -758,7 +764,11 @@ class RendererState:
                     restored.append((
                         positions.get(comp_id, sys.maxsize),
                         ComponentModel(
-                            comp_id, existing.type, existing.catalog, properties
+                            comp_id,
+                            existing.type,
+                            existing.catalog,
+                            properties,
+                            metadata=metadata,
                         ),
                     ))
             # The other components kept their order, so putting each one back
@@ -1530,10 +1540,10 @@ def _as_validation_error() -> Iterator[None]:
 def _surface_restorer(surface: SurfaceModel) -> Callable[[], SurfaceModel]:
     """Returns how to build a surface again as it now stands.
 
-    The properties, the theme and the data model are copied, since deleting
-    the surface disposes of it. The data model root is restored whatever it
-    is, including a falsy one such as `[]` or `0`. Nothing is checked again:
-    the processor accepted all of it when it arrived.
+    The properties, the metadata, the theme and the data model are copied,
+    since deleting the surface disposes of it. The data model root is restored
+    whatever it is, including a falsy one such as `[]` or `0`. Nothing is
+    checked again: the processor accepted all of it when it arrived.
     """
     surface_id = surface.id
     default_catalog = surface.default_catalog
@@ -1542,8 +1552,9 @@ def _surface_restorer(surface: SurfaceModel) -> Callable[[], SurfaceModel]:
     send_data_model = surface.send_data_model
     root_id = surface.root_id
     protocol_version = surface.protocol_version
+    metadata = surface.metadata
     components = [
-        (c.id, c.type, c.catalog, copy.deepcopy(c.properties))
+        (c.id, c.type, c.catalog, copy.deepcopy(c.properties), c.metadata)
         for c in surface.components_model.values
     ]
     data = copy.deepcopy(surface.data_model.get("/"))
@@ -1557,11 +1568,18 @@ def _surface_restorer(surface: SurfaceModel) -> Callable[[], SurfaceModel]:
             send_data_model=send_data_model,
             root_id=root_id,
             protocol_version=protocol_version,
+            metadata=metadata,
         )
         restored.data_model.set("/", data)
-        for comp_id, comp_type, catalog, properties in components:
+        for comp_id, comp_type, catalog, properties, comp_metadata in components:
             restored.components_model.add_component(
-                ComponentModel(comp_id, comp_type, catalog, properties)
+                ComponentModel(
+                    comp_id,
+                    comp_type,
+                    catalog,
+                    properties,
+                    metadata=comp_metadata,
+                )
             )
         return restored
 
