@@ -50,6 +50,7 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 - [How to Define a Catalog](https://a2ui.org/guides/defining-a-catalog/) ([Markdown](https://a2ui.org/guides/defining-a-catalog.md))
 - [Using Macros](https://a2ui.org/guides/macros/) ([Markdown](https://a2ui.org/guides/macros.md))
 - [How to Extend the A2UI Agent SDK](https://a2ui.org/guides/extending-the-agent-sdk/) ([Markdown](https://a2ui.org/guides/extending-the-agent-sdk.md))
+- [How to Use Decision Models with A2UI (experimental, Python)](https://a2ui.org/guides/decision-models/) ([Markdown](https://a2ui.org/guides/decision-models.md))
 - [MCP Overview](https://a2ui.org/guides/mcp-overview/) ([Markdown](https://a2ui.org/guides/mcp-overview.md))
 - [Call MCP Tools from A2UI](https://a2ui.org/guides/mcp-catalog/) ([Markdown](https://a2ui.org/guides/mcp-catalog.md))
 - [Serve A2UI Layouts from an MCP Server](https://a2ui.org/guides/a2ui-over-mcp/) ([Markdown](https://a2ui.org/guides/a2ui-over-mcp.md))
@@ -71,6 +72,7 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 ## Ecosystem & Optional
 
 - [Roadmap](https://a2ui.org/roadmap/) ([Markdown](https://a2ui.org/roadmap.md))
+- [Agent SDK Extensions](https://a2ui.org/ecosystem/extensions/) ([Markdown](https://a2ui.org/ecosystem/extensions.md))
 - [Community Projects (including Lynx, Svelte, Vue, Compose Multiplatform, and Go)](https://a2ui.org/ecosystem/renderers/) ([Markdown](https://a2ui.org/ecosystem/renderers.md))
 - [Get Help & Agent Skills](https://a2ui.org/get-help/)
 - [Full Documentation Corpus (llms-full.txt)](https://a2ui.org/llms-full.txt)
@@ -1203,7 +1205,18 @@ An A2UI catalog defines the UI components, the functions that populate data or h
 
 In the diagram below, the renderer advertises the catalogs it supports through `supportedCatalogIds`, and the agent selects a default catalog for a surface by setting `catalogId` in `createSurface`. The shared catalog document has three sections: components such as `FlightStatusCard` and `Column`, functions such as `formatCurrency` and `saveBoardingPass`, and Markdown `instructions` that the agent SDK adds to the LLM system prompt.
 
-<CatalogAnatomy />
+```mermaid
+flowchart TD
+  Renderer["Renderer"] -- "supportedCatalogIds" --> Agent["Agent"]
+  Agent -- "createSurface.catalogId" --> Renderer
+  subgraph Catalog["Catalog (https://example.com/catalogs/travel/v1/catalog.json)"]
+    Components["components: FlightStatusCard, Column, Text, Button, TextField"]
+    Functions["functions: formatCurrency (rendererOnly), saveBoardingPass (agentOnly)"]
+    Instructions["instructions: Markdown guidance added to LLM system prompt"]
+  end
+  Agent --> Catalog
+  Renderer --> Catalog
+```
 
 ## Catalogs
 
@@ -1861,8 +1874,6 @@ Components reference locations inside the data model using [RFC 6901 JSON Pointe
 
 The following diagram shows how a surface data model and component bindings produce a rendered UI. On the left, the surface data model stores reservation state in JSON, and component definitions bind to paths such as `/reservation/destination` and `/reservation/guestEmail`. On the right, an application window renders the resulting interface: a heading displaying the destination, an editable text field bound two-way to the guest email, and a confirmation button.
 
-<DataBindingAnatomy />
-
 ---
 
 ## Populating the data model
@@ -2080,8 +2091,6 @@ The following example populates a `/guests` list in the data model and renders e
 ```
 
 The following diagram shows how the `/guests` array and the `guestRow` template expand into a rendered list UI. On the left, the `/guests` array holds two objects and `guestRow` binds its text to the local path `"name"`. On the right, an application window renders two list items resolved from `/guests/0/name` and `/guests/1/name`.
-
-<CollectionScopeDiagram />
 
 ---
 
@@ -2478,6 +2487,14 @@ The agent populates or mutates the data model inline in `createSurface` (v1.0) o
 
 See [Data Model and Data Binding](/concepts/data-binding/) and [Data model updates: synchronization and convergence](/specification/v1.0-a2ui/#data-model-updates-synchronization-and-convergence) in the protocol specification.
 
+### Decision model
+
+A model that answers a batch of typed questions (yes or no, pick one option, score a value) in one call and returns a probability with each answer, instead of generating text token by token.
+
+The experimental `a2ui-agent-experimental` package uses decision models to make the layout decisions an LLM otherwise makes while writing a screen.
+
+See [How to Use Decision Models with A2UI](/guides/decision-models/).
+
 ## E
 
 ### Envelope schema
@@ -2674,8 +2691,6 @@ An inference format defines the structured notation that a language model reads 
 
 In the diagram below, `A2uiRequestProcessor` coordinates three server-side stages. First, `PromptGenerator` turns the negotiated [catalog](/concepts/catalogs/) schemas, `instructions`, and few-shot `examples` into a format-specific prompt snippet. Next, the model writes UI blocks inside sentinel tags (`<a2ui>...</a2ui>` for Express or `<a2ui-json>...</a2ui-json>` for Direct JSON) alongside conversational prose. Finally, `Parser` or `ResponseStream` heals streaming chunks, compiles each block into wire JSON, and validates every message against `RendererState`.
 
-<InferencePipeline />
-
 ## Wire protocol vs. generation formats
 
 Standard JSON is well suited as a wire protocol between an agent server and a client renderer: it is self-describing, language-independent, and validated directly by JSON Schema. Asking a language model to emit raw wire JSON token by token, however, carries avoidable costs:
@@ -2693,6 +2708,8 @@ Inference formats separate what is best for the model to generate from what is b
 | Custom      | Format-defined               | TypeScript, Python, Dart           | Any domain-specific grammar or model-tailored notation implemented against the SDK's `InferenceFormatFactory` contract. |
 
 Not every A2UI agent uses free-form model generation. Regulated or deterministic workflows can also construct wire messages directly in server code (driven by a classifier, state machine, or [macro](/guides/macros/)) and send the resulting JSON to the renderer without an LLM compilation step.
+
+An extension package can add a format of its own. `DecisionFormat` in the experimental `a2ui-agent-experimental` package is one: the model writes a compact block that says what to show, and a decision model picks the layout. See [How to Use Decision Models with A2UI](/guides/decision-models/).
 
 ## Express vs. wire JSON
 
@@ -2969,39 +2986,7 @@ Alongside explicit A2UI messages, implementations can use [metadata](#metadata) 
 
 Agent-to-renderer messages construct surfaces, update component hierarchies and reactive data models, clean up surfaces, invoke client-side functions, and return results for agent-side function calls. Each wire message in either direction is a JSON object with a `"version"` field (`"1.0"` in v1.0, or `"v0.9"` / `"v0.9.1"` in v0.9.1) and a single message key.
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json',
-      title: 'v1.0 Agent-to-Renderer Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json',
-      title: 'v0.9.1 Server-to-Client Message Schema',
-    },
-  ]}
-/>
-
 ### createSurface
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#CreateSurfaceMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/CreateSurfaceMessage',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json#CreateSurfaceMessage',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json/$defs/CreateSurfaceMessage',
-    },
-  ]}
-/>
 
 The `createSurface` message allocates a new UI surface identified by `surfaceId`. The `surfaceId` must be globally unique within the rendering context (the `MessageProcessor` instance on the renderer), which is typically a conversation. Creating a surface implicitly instantiates the reserved [`Surface`](/specification/v1.0/schemas/#common_types.json/$defs/Surface) container component with `child: "root"`. In v1.0, `createSurface` can also include optional surface-level custom extensions under `metadata.extensions` ([`Extensions`](/specification/v1.0/schemas/#common_types.json/$defs/Extensions)).
 
@@ -3081,21 +3066,6 @@ Creating a `"flight_search"` surface:
 ---
 
 ### updateComponents
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#UpdateComponentsMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateComponentsMessage',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json#UpdateComponentsMessage',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json/$defs/UpdateComponentsMessage',
-    },
-  ]}
-/>
 
 The `updateComponents` message adds or replaces component definitions in an existing surface. Relationships between components are expressed by ID references in a flat adjacency list rather than nested JSON trees, and one component in the surface must have `id: "root"`. In v1.0, individual component definitions in `components` can also carry optional component-level extensions via `@metadata.extensions` ([`ComponentCommon`](/specification/v1.0/schemas/#common_types.json/$defs/ComponentCommon)).
 
@@ -3201,21 +3171,6 @@ Populating a surface with a `Column`, header `Text`, and interactive `Button`:
 
 ### updateDataModel
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#UpdateDataModelMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json#UpdateDataModelMessage',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json/$defs/UpdateDataModelMessage',
-    },
-  ]}
-/>
-
 The `updateDataModel` message updates the surface data model at a targeted location using an [RFC 6901 JSON Pointer](https://datatracker.ietf.org/doc/html/rfc6901), allowing the agent to refresh bound values without resending component definitions.
 
 #### Properties
@@ -3299,21 +3254,6 @@ Deleting `/selectedFlight` in v0.9.1 by omitting `value`:
 
 ### deleteSurface
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#DeleteSurfaceMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/DeleteSurfaceMessage',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json#DeleteSurfaceMessage',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json/$defs/DeleteSurfaceMessage',
-    },
-  ]}
-/>
-
 The `deleteSurface` message instructs the renderer to unmount the surface identified by `surfaceId` and release its component tree and data model state.
 
 #### Properties
@@ -3352,16 +3292,6 @@ Deleting the `"flight_search"` surface:
 
 ### callRendererFunction (v1.0 only)
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#CallRendererFunctionMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/CallRendererFunctionMessage',
-    },
-  ]}
-/>
-
 The `callRendererFunction` message is an agent-initiated remote procedure call (RPC) that directs the renderer to execute a catalog function registered on the client (for example, reading device timezone or screen dimensions). Only catalog functions declaring `allowedCallers` as `"agentOnly"` or `"rendererOrAgent"` may be called by the agent.
 
 > **Note**
@@ -3399,16 +3329,6 @@ Calling a client-side `getDeviceTimezone` function on the renderer:
 
 ### agentFunctionResponse (v1.0 only)
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json#AgentFunctionResponseMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/AgentFunctionResponseMessage',
-    },
-  ]}
-/>
-
 The `agentFunctionResponse` message returns the execution result or structured error for a preceding [`callAgentFunction`](#callagentfunction-v10-only) message sent by the renderer.
 
 #### Properties
@@ -3443,39 +3363,7 @@ Returning baggage allowance data for an agent function call:
 
 Renderer-to-agent messages report user interactions, invoke remote functions on the agent, and return results from agent-initiated client function calls.
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json',
-      title: 'v1.0 Renderer-to-Agent Event Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json',
-      title: 'v0.9.1 Client-to-Server Event Schema',
-    },
-  ]}
-/>
-
 ### action
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json#action',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json/properties/action',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json#action',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json/properties/action',
-    },
-  ]}
-/>
 
 The `action` message notifies the agent that the user triggered an event action on an interactive component (such as clicking a `Button` configured with `action.event`). Before dispatching the message, the renderer resolves any data bindings inside `action.event.context` and `action.event.userMessage` against the local data model. In v1.0, `action` can also include optional renderer-side custom extensions under `metadata.extensions` ([`Extensions`](/specification/v1.0/schemas/#common_types.json/$defs/Extensions)).
 
@@ -3536,16 +3424,6 @@ Reporting a `"select_flight"` button action with resolved context:
 
 ### callAgentFunction (v1.0 only)
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json#callAgentFunction',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json/properties/callAgentFunction',
-    },
-  ]}
-/>
-
 The `callAgentFunction` message is a renderer-initiated RPC requesting that the agent execute a function remotely (for example, checking live baggage rules or verifying a backend identifier).
 
 #### Properties
@@ -3582,16 +3460,6 @@ Invoking `getBaggageAllowance` on the agent from the renderer:
 
 ### rendererFunctionResponse (v1.0 only)
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json#rendererFunctionResponse',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json/properties/rendererFunctionResponse',
-    },
-  ]}
-/>
-
 The `rendererFunctionResponse` message delivers the renderer's return value or structured execution error for a preceding [`callRendererFunction`](#callrendererfunction-v10-only) message.
 
 #### Properties
@@ -3622,31 +3490,6 @@ Returning the device timezone for a preceding `callRendererFunction` call:
 ---
 
 ### Metadata
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_capabilities.json',
-      href: '/specification/v1.0/schemas/#renderer_capabilities.json',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_capabilities.json',
-      href: '/specification/v0.9.1/schemas/#client_capabilities.json',
-    },
-    {
-      version: 'v1.0',
-      label: 'renderer_data_model.json',
-      href: '/specification/v1.0/schemas/#renderer_data_model.json',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_data_model.json',
-      href: '/specification/v0.9.1/schemas/#client_data_model.json',
-    },
-  ]}
-/>
 
 Transport metadata lets the renderer attach A2UI context to outgoing requests sent for other purposes (such as user text prompts in A2A or request metadata in MCP), flowing from the renderer to the agent.
 
@@ -5948,23 +5791,6 @@ Stream<AgentToRendererMessage> runTurn(
 
 The stream compiles the model's output into standard A2UI wire messages (`agent_to_renderer.json` in `v1.0`, `server_to_client.json` in `v0.9.1`). In `v1.0`, `createSurface` embeds initial `components` and `dataModel` directly and binds dynamic values with `{"@path": "..."}`, whereas `v0.9.1` sends separate `updateComponents` and `updateDataModel` envelopes and binds paths with `{"path": "..."}`:
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json',
-      title: 'v1.0 Agent-to-Renderer Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json',
-      title: 'v0.9.1 Server-to-Client Message Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -6131,23 +5957,6 @@ Stream<AgentToRendererMessage> handleRendererMessage(
 <summary>Wire format: inbound action message</summary>
 
 When the user clicks **Confirm order**, the client resolves `context` bindings against its local [data model](/concepts/glossary/#data-model) and sends the `action` message below (`"version": "1.0"` in `v1.0`, `"version": "v0.9"` in `v0.9.1`). `RendererToAgentMessageProcessor` processes `v1.0` envelopes; agents serving `v0.9.1` clients pass the `action` payload directly to the turn runner:
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json',
-      title: 'v1.0 Renderer-to-Agent Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json',
-      title: 'v0.9.1 Client-to-Server Message Schema',
-    },
-  ]}
-/>
 
 #### v1.0
 
@@ -6547,23 +6356,6 @@ def prepare_negotiated_turn(
 
 Client renderers attach their supported [capabilities](/concepts/glossary/#capabilities) in transport [metadata](/concepts/messages/#metadata) (`a2uiRendererCapabilities` under `"1.0"` in `v1.0`, or `a2uiClientCapabilities` under `"v0.9.1"` in `v0.9.1`; clients should also include a `"v0.9"` entry alongside `"v0.9.1"` when talking to agents that read only `"v0.9"`, such as `@a2ui/agent` and Dart `readRendererCapabilities`, or those agents will not find any capabilities):
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_capabilities.json',
-      href: '/specification/v1.0/schemas/#renderer_capabilities.json',
-      title: 'v1.0 Renderer Capabilities Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_capabilities.json',
-      href: '/specification/v0.9.1/schemas/#client_capabilities.json',
-      title: 'v0.9.1 Client Capabilities Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -6703,23 +6495,6 @@ final rendererMessages = RendererToAgentMessageProcessor(
 <summary>Wire format: callAgentFunction and agentFunctionResponse</summary>
 
 When the client invokes an agent-hosted function in `v1.0`, it sends [`callAgentFunction`](/concepts/messages/#callagentfunction-v10-only) and awaits the correlated [`agentFunctionResponse`](/concepts/messages/#agentfunctionresponse-v10-only):
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'callAgentFunction',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json/properties/callAgentFunction',
-      title: 'v1.0 Call Agent Function Schema',
-    },
-    {
-      version: 'v1.0',
-      label: 'AgentFunctionResponseMessage',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json/$defs/AgentFunctionResponseMessage',
-      title: 'v1.0 Agent Function Response Schema',
-    },
-  ]}
-/>
 
 ```json
 {
@@ -6886,23 +6661,6 @@ Map<String, Object?> readSyncedSurfaceData(
 <summary>Wire format: synchronized data-model metadata</summary>
 
 Below is an inbound [`action`](/concepts/messages/#action) request accompanied by synchronized data-model metadata (`a2uiRendererDataModel` in `v1.0`, `a2uiClientDataModel` in `v0.9.1`):
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_data_model.json',
-      href: '/specification/v1.0/schemas/#renderer_data_model.json',
-      title: 'v1.0 Renderer Data Model Metadata Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_data_model.json',
-      href: '/specification/v0.9.1/schemas/#client_data_model.json',
-      title: 'v0.9.1 Client Data Model Metadata Schema',
-    },
-  ]}
-/>
 
 #### v1.0
 
@@ -8740,23 +8498,6 @@ private fun sendOverTransport(message: Map<String, Any?>) {
 
 Agents send [`createSurface`](/concepts/messages/#createsurface) followed by incremental [`updateComponents`](/concepts/messages/#updatecomponents) and [`updateDataModel`](/concepts/messages/#updatedatamodel) messages, and remove finished surfaces with [`deleteSurface`](/concepts/messages/#deletesurface):
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'agent_to_renderer.json',
-      href: '/specification/v1.0/schemas/#agent_to_renderer.json',
-      title: 'v1.0 Agent-to-Renderer Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'server_to_client.json',
-      href: '/specification/v0.9.1/schemas/#server_to_client.json',
-      title: 'v0.9.1 Server-to-Client Message Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -8847,23 +8588,6 @@ Agents send [`createSurface`](/concepts/messages/#createsurface) followed by inc
 <summary>Wire format: outbound action message</summary>
 
 When the user clicks **Confirm order**, `MessageProcessor` resolves `context` bindings against the surface `DataModel` and passes the `action` message to `sendToAgent`:
-
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json',
-      title: 'v1.0 Renderer-to-Agent Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json',
-      title: 'v0.9.1 Client-to-Server Message Schema',
-    },
-  ]}
-/>
 
 #### v1.0
 
@@ -9255,23 +8979,6 @@ fun buildCapabilitiesMetadata(): Map<String, Map<String, Any?>> {
 
 `buildCapabilitiesMetadata()` produces the transport metadata envelope below (`"1.0"` in `v1.0`; in `v0.9.1`, the schema requires `"v0.9.1"` with an optional `"v0.9"` entry for dual-version compatibility, though Jetpack Compose `1.0.0-alpha02` above emits only `"v0.9"`):
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_capabilities.json',
-      href: '/specification/v1.0/schemas/#renderer_capabilities.json',
-      title: 'v1.0 Renderer Capabilities Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_capabilities.json',
-      href: '/specification/v0.9.1/schemas/#client_capabilities.json',
-      title: 'v0.9.1 Client Capabilities Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -9387,35 +9094,6 @@ val metadata = buildMap<String, Any?> {
 
 When the user triggers an action on a `"sendDataModel": true` surface, attaching `buildDataModelMetadata()` alongside `message` produces the transport envelope below:
 
-<SchemaChips
-  items={[
-    {
-      version: 'v1.0',
-      label: 'renderer_to_agent.json',
-      href: '/specification/v1.0/schemas/#renderer_to_agent.json',
-      title: 'v1.0 Renderer-to-Agent Message Schema',
-    },
-    {
-      version: 'v1.0',
-      label: 'renderer_data_model.json',
-      href: '/specification/v1.0/schemas/#renderer_data_model.json',
-      title: 'v1.0 Renderer Data Model Metadata Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_to_server.json',
-      href: '/specification/v0.9.1/schemas/#client_to_server.json',
-      title: 'v0.9.1 Client-to-Server Message Schema',
-    },
-    {
-      version: 'v0.9.1',
-      label: 'client_data_model.json',
-      href: '/specification/v0.9.1/schemas/#client_data_model.json',
-      title: 'v0.9.1 Client Data Model Metadata Schema',
-    },
-  ]}
-/>
-
 #### v1.0
 
 ```json
@@ -9477,6 +9155,687 @@ When the user triggers an action on a `"sendDataModel": true` surface, attaching
 ```
 
 </details>
+
+---
+
+# How to Use Decision Models with A2UI
+
+> Delegate the layout decisions an LLM makes while writing a screen to a decision model, one at a time or all together, with the experimental a2ui-agent-experimental package.
+
+Canonical URL: https://a2ui.org/guides/decision-models/
+
+When an LLM writes a screen, it makes five decisions on the way: whether to show a screen, which components to use, how to lay them out, which optional components to include, and which value goes in which slot. All five happen inside one generation, so you cannot time, test or replace any one of them.
+
+A [decision model](/concepts/glossary/#decision-model) answers a batch of typed questions (yes or no, pick one, score this) in one short call and returns a probability with each answer. The [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/) package turns each of the five decisions into such a question, so you can delegate any of them to a decision model and leave the rest with the LLM.
+
+> **Note**
+  Everything in `a2ui-agent-experimental` can change or be removed in any release. It is a Python
+  package; the TypeScript and Dart Agent SDKs have no decision-model support yet. `DecisionFormat`,
+  `ToolPointerBinder`, `GatedTemplateEvaluator` and `ProseSurfaceUpgrader` accept only v1.0 catalogs
+  and raise an error for earlier versions, and the predicate agent functions answer v1.0
+  `callAgentFunction` calls. `DecisionCascadeRouter` also accepts v0.9 and v0.9.1 catalogs. The A2UI
+  messages the package produces are standard messages, so renderers need no changes.
+
+## Decisions you can delegate
+
+Every strategy is optional, yet they compose: delegate one decision on its own, or combine several, and each one you add takes one more decision from the LLM. Each has its own class in the package. When the decision model is not confident, the turn can fall back to Express, where the LLM writes the layout as it does without a decision model.
+
+| Decision            | The question                         | SDK class                                  | What changes                                                                                                                                                          |
+| :------------------ | :----------------------------------- | :----------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Surface decision    | Does this turn need a screen at all? | `DecisionCascadeRouter`                    | On a text-only turn no surface is created and the catalog stays out of the prompt.                                                                                    |
+| Component selection | Which components does it need?       | `DecisionCascadeRouter`                    | A smaller [catalog](/concepts/catalogs/) goes into the prompt.                                                                                                   |
+| Template selection  | How is the screen laid out?          | `DecisionCascadeRouter` and your templates | A template you registered is selected instead of a layout the LLM invents.                                                                                            |
+| Optional components | Which optional components appear?    | `GatedTemplateEvaluator`                   | Components marked `a2ui_gate` or `a2ui_variant` in a template are kept or removed.                                                                                    |
+| Data binding        | Which value goes in which slot?      | `ToolPointerBinder`                        | Each slot gets a path into the [data model](/concepts/data-binding/). The LLM retypes no values.                                                                 |
+| Composed            | All five                             | `DecisionCascadeRouter` + `DecisionFormat` | The router makes decisions 1 and 2 before the LLM is called. `DecisionFormat` makes decisions 3 to 5 from a small JSON block the LLM writes with no components in it. |
+
+The content of the screen (the data, the labels and the actions) stays with the LLM in every setup. With a [macro](/guides/macros/), the LLM can write only the parameters, such as an order ID, and your server code fetches the data and fills in the components.
+
+The diagram below shows the [Express](/concepts/inference-formats/) block an LLM writes for "Where is my order A-1042?", with each token marked by the decision behind it. Step through it to stack one more strategy at a time: earlier steps stay checked and the strategy each step adds is shown in green. The order is only for the walkthrough, so you can also select any decision by itself. The panel below the diagram says what changes and which class does it.
+
+```mermaid
+flowchart LR
+  llm(["LLM writes the screen"]) --> msgs["Standard A2UI v1.0 messages"]
+  subgraph five["Five decisions inside that generation, each optional"]
+    gate["Surface decision: gate:needs_ui"]
+    prune["Component selection: prune:*"]
+    template["Template selection: route:template"]
+    parts["Optional components: gate:component"]
+    bind["Data binding: bind:target:slot"]
+  end
+  llm --- five
+  router(["DecisionCascadeRouter"]) -.->|"any of"| gate & prune & template
+  gte(["GatedTemplateEvaluator"]) -.-> parts
+  tpb(["ToolPointerBinder"]) -.-> bind
+  df(["DecisionFormat: after the LLM replies, one path per turn"]) -.-> template & parts & bind
+  all(["All five: DecisionCascadeRouter before the LLM for gate:needs_ui and prune:*, plus DecisionFormat after it"]) -.-> router & df
+```
+
+What each step of the diagram means:
+
+- **Express only:** the LLM reads all 18 Basic catalog components and writes the whole Express block. All five decisions are made inside that one generation.
+- **+ Surface decision:** `DecisionCascadeRouter` first asks `gate:needs_ui`. If the turn needs no screen, the LLM answers in text and never reads the catalog.
+- **+ Component selection:** the router also asks one `prune:*` question per component, so the LLM reads only the components this request needs (4 of 18 here).
+- **+ Template selection:** with templates registered, the router also asks `route:template`. The chosen template fixes the layout, so the LLM no longer arranges components.
+- **+ Optional components:** `GatedTemplateEvaluator` asks one yes-or-no question for each optional component of the template, such as the "Running late" line.
+- **+ Data binding:** `ToolPointerBinder` decides which field of the tool result fills each slot, so the LLM does not retype the values.
+- **`DecisionCascadeRouter` + `DecisionFormat`:** the router asks `gate:needs_ui` and the `prune:*` questions before the LLM is called. Pass it your templates so it can tell the turns a template fits from the rest. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs, or with the full catalog when pruning cannot narrow them. On the other turns the LLM writes only a `DecisionBlock` with the content, and `DecisionFormat` picks the template, its optional components and the bindings.
+
+The steps add the strategies in order only to show the full picture. At every step, a turn the decision model is not sure about can fall back to Express.
+
+## Combine the strategies you need
+
+Start from the situation you are in, and add a strategy for each row that applies. The strategies run at different moments of a turn.
+
+| Your situation                                                                                | Strategy                                                                                                                       | When it runs                                                  |
+| :-------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------ |
+| The LLM writes screens, and you want it to skip turns that need none or read fewer components | [`DecisionCascadeRouter`](#route-turns-with-decisioncascaderouter)                                                             | Before the LLM is called                                      |
+| You have screen layouts you want reused instead of rewritten each turn                        | [`DecisionFormat`](#reuse-your-screen-layouts-with-decisionformat) (decisions 3 to 5; add `DecisionCascadeRouter` for 1 and 2) | After the LLM replies, in place of the LLM writing the layout |
+| Your agent answers only in plain text, and you want cards next to its replies                 | [`ProseSurfaceUpgrader`](#add-cards-to-a-plain-text-agent-with-prosesurfaceupgrader)                                           | After the agent's plain-text reply                            |
+| A form needs a check that takes judgment, such as "is this agenda about the launch?"          | [A decision predicate](#check-form-input-with-a-decision-predicate)                                                            | After the screen is shown, when the user edits a field        |
+| None of these: you want to ask your own questions                                             | [`ask()`](#connect-your-decision-model)                                                                                        | Whenever your code calls it                                   |
+
+Decision models only choose among the templates, cards, fields and questions you described in advance, and those descriptions are all the decision model reads, so write them as carefully as a catalog. For open-ended requests that need a screen no template covers, keep Express, or keep the Express fallback on.
+
+The sequence below places each strategy in one turn. Every `opt` block is optional: a turn runs only the strategies you added.
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Agent as Agent server
+    participant Model as Decision model
+    participant LLM
+    participant Renderer
+    User->>Agent: Request
+    opt DecisionCascadeRouter
+        Agent->>Model: Needs a screen? Which template? Which components?
+        Model-->>Agent: Tier and the catalogs to prompt with
+    end
+    Agent->>LLM: Prompt
+    LLM-->>Agent: Reply: text, Express or a DecisionBlock
+    opt DecisionFormat, when the reply is a DecisionBlock
+        Agent->>Model: Which template? Which optional components? Which value in each slot?
+        Model-->>Agent: Answers with probabilities
+    end
+    opt ProseSurfaceUpgrader, when the reply is plain text
+        Agent->>Model: Does the reply hold a record? Which card fits?
+        Model-->>Agent: A card, or abstain
+    end
+    Agent->>Renderer: Text and A2UI messages
+    opt Decision predicate, when the user edits a field
+        User->>Renderer: Types a value
+        Renderer->>Agent: callAgentFunction with the value
+        Agent->>Model: One yes-or-no question
+        Model-->>Agent: P(yes)
+        Agent-->>Renderer: agentFunctionResponse: true, false or an error
+    end
+```
+
+## Install the package
+
+#### Python
+
+```bash
+pip install a2ui-agent-experimental
+```
+
+The package depends only on `a2ui-core` and `a2ui-agent-sdk`. Its entry points emit a `UserWarning` when used. Set `A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS=1` to silence it.
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+## Connect your decision model
+
+Every strategy needs a decision model: something that takes a batch of questions and returns a probability for each possible answer. The examples on this page run offline on a mock decision model. To use a real one, you write a small function that sends each batch to your decision model service. Both are shown below, each asking two questions in one call.
+
+#### Python
+
+`ask()` sends one batch and returns one answer per question. `MockDecisionModel` answers on a keyword heuristic, which is enough to wire your code and tests:
+
+```python
+import asyncio
+
+from a2ui.experimental.decision import MockDecisionModel, ask, choice, yes_no
+
+async def main() -> None:
+    answers = await ask(
+        MockDecisionModel(),
+        "Where is my order A-1042?",
+        needs_screen=yes_no("Does this request need a screen?"),
+        card=choice(
+            "Which card fits the request?",
+            ["order_details", "flight_status", "refund_form"],
+        ),
+    )
+    print("needs_screen:", round(answers["needs_screen"].yes, 2))
+    print("card:", answers["card"].top())
+
+asyncio.run(main())
+```
+
+```text title="Output"
+needs_screen: 0.5
+card: ('order_details', 0.9482491478153083)
+```
+
+The mock has no opinion on the yes-or-no question, which is why it reports 0.5.
+
+A real decision model is any async callable that takes a `DecisionBatch` and returns one `DecisionAnswer` per question. The package ships no network client, so you write the call to your model service. For each question, send its `prompt` and its `candidates()` (`yes` and `no` for a yes-or-no question, the options plus `none` for a choice), then wrap the probabilities you get back with `answer_from_distribution()`, which normalizes them for each question kind:
+
+```python
+import asyncio
+from collections.abc import Sequence
+
+from a2ui.experimental.decision import (
+    DecisionAnswer,
+    DecisionBatch,
+    DecisionDistribution,
+    answer_from_distribution,
+    ask,
+    choice,
+    yes_no,
+)
+
+async def score_candidates(
+    request: str | None, prompt: str, candidates: Sequence[str]
+) -> dict[str, float]:
+    # Replace this with a call to your decision model service.
+    return {candidate: 1 / len(candidates) for candidate in candidates}
+
+async def my_decision_model(batch: DecisionBatch) -> list[DecisionAnswer]:
+    scores = await asyncio.gather(
+        *(score_candidates(batch.state, q.prompt, q.candidates()) for q in batch.questions)
+    )
+    return [
+        answer_from_distribution(question, DecisionDistribution(probabilities))
+        for question, probabilities in zip(batch.questions, scores)
+    ]
+
+async def main() -> None:
+    answers = await ask(
+        my_decision_model,
+        "Where is my order A-1042?",
+        needs_screen=yes_no("Does this request need a screen?"),
+        card=choice("Which card fits the request?", ["order_details", "refund_form"]),
+    )
+    print("needs_screen:", answers["needs_screen"].yes)
+    print("card:", answers["card"].top())
+
+asyncio.run(main())
+```
+
+```text title="Output"
+needs_screen: 0.5
+card: ('order_details', 0.3333333333333333)
+```
+
+The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`. Pass `my_decision_model` anywhere this page passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question.
+
+The A2UI repository has HTTP adapters for Google's `gemini-decision-1` and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service.
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+## Route turns with DecisionCascadeRouter
+
+The router runs before the LLM and asks one batch of questions: does this turn need a screen, which tier fits it, which registered template fits it (when you register templates), and which components it needs. It returns the tier and the catalogs to prompt with. The LLM still writes the screen in Express, with less to read. On a text-only turn it reads no catalog at all. If no template is a confident match, the router returns a catalog tier instead, so the LLM writes the layout as it would without a decision model.
+
+#### Python
+
+```python
+import asyncio
+
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.experimental.decision import MockDecisionModel
+from a2ui.experimental.decision.cascade import DecisionCascadeRouter
+
+async def main() -> None:
+    model = MockDecisionModel()
+    router = DecisionCascadeRouter(model)
+    decision = await router.route(
+        "Show a form to edit my shipping address", [BasicCatalog("v1.0")]
+    )
+    print(decision.tier.value, len(model.batches[-1].questions))
+
+asyncio.run(main())
+```
+
+```text title="Output"
+pruned_catalog 20
+```
+
+For the Basic catalog this batch has 20 questions (`gate:needs_ui`, `route:tier` and 18 `prune:*` questions; this example registers no templates, so there is no `route:template` question) and goes out in one call.
+
+- `decision.tier` is one of `text_only`, `template`, `pruned_catalog`, `full_catalog` or `sandbox_app`, and `decision.catalogs` holds the catalogs to prompt with.
+- If no template reaches `template_min_confidence` (0.70 by default), the router returns the next-ranked catalog tier.
+- Pass `latency_budget_ms` to `route()` when a turn has a deadline, such as a voice session.
+- To skip pruning, for example with a small catalog, set `config=CascadeConfig(max_questions=...)` below the batch size. The router leaves out the `prune:*` questions and returns `full_catalog` instead of `pruned_catalog`.
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+## Reuse your screen layouts with DecisionFormat
+
+`DecisionFormat` is an [inference format](/concepts/inference-formats/). Under it the LLM no longer writes components. It writes a small JSON block, the `DecisionBlock`, with what to show and what the user can do. The decision model then picks a template, decides its optional components and binds the values. The prompt rules that teach the LLM the block contain no catalog schema, so the prompt stays the same size however many components you have.
+
+It makes decisions 3 to 5: template selection, optional components and data binding. It leaves the first two to `DecisionCascadeRouter`. By default it asks no `prune:*` questions, because the LLM reads no catalog and the template brings its components, and it does not make the surface decision, because the LLM already chose to write a block. To delegate all five, call `DecisionCascadeRouter` with your templates (for example, `templates=BASIC_CATALOG_PRESET.templates`) before the LLM: leave the `DecisionFormat` prompt out of turns it routes to `CascadeTier.TEXT_ONLY`, use `DecisionFormat` on `CascadeTier.TEMPLATE`, and give the LLM `RouteDecision.catalogs` with Express on `CascadeTier.PRUNED_CATALOG` and `CascadeTier.FULL_CATALOG`. Each turn takes one path, described in [When the decision model is not sure](#when-the-decision-model-is-not-sure).
+
+#### Python
+
+```python
+import asyncio
+
+from a2ui.agent import A2uiPart, TextPart, to_message_dicts
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.experimental.decision import MockDecisionModel
+from a2ui.experimental.decision.format import DecisionFormat
+from a2ui.experimental.decision.presets import BASIC_CATALOG_PRESET
+
+# What the LLM writes under DecisionFormat.
+LLM_REPLY = """Here is your order.
+<a2ui>
+{
+  "surfaceId": "order",
+  "intent": "Show the status of one order and let the user track it.",
+  "title": "Order A-1042",
+  "payload": {"order": {"id": "A-1042", "status": "Delayed", "eta": "Dec 14"}},
+  "actions": {"track": "Track package"}
+}
+</a2ui>"""
+
+async def main() -> None:
+    # Scripted answers stand in for a confident decision model.
+    # Replace the mock with your decision model.
+    model = MockDecisionModel(
+        scripted_answers={
+            "route:tier": ("template", 0.9),
+            "route:template": ("detail", 0.9),
+            "fit:preset_sufficient": 0.9,
+        }
+    )
+    fmt = DecisionFormat(
+        [BasicCatalog("v1.0")],
+        model,
+        presets=[BASIC_CATALOG_PRESET],
+    )
+    system_prompt = fmt.prompt_generator.generate()  # Add this to your LLM call.
+    parts = await fmt.create_parser().parse_response_async(LLM_REPLY)
+    for part in parts:
+        if isinstance(part, TextPart):
+            print("text:", part.text.strip())
+        elif isinstance(part, A2uiPart):
+            for message in to_message_dicts(part.a2ui):
+                print("message:", next(k for k in message if k != "version"))
+
+asyncio.run(main())
+```
+
+```text title="Output"
+text: Here is your order.
+message: createSurface
+message: updateComponents
+message: updateDataModel
+```
+
+The scripted answers pick the `detail` template with confidence above every threshold, so the block takes two decision calls and renders that template without falling back. With unscripted answers, the mock is not sure about any template, and the turn takes one of the other paths described in [When the decision model is not sure](#when-the-decision-model-is-not-sure).
+
+- `BASIC_CATALOG_PRESET` supplies layouts for the [Basic catalog](/specification/v1.0-basic-catalog-implementation-guide/). For your own catalog, pass your own `presets`, `templates` or `macros`. Without any, `DecisionFormat` binds the payload directly onto catalog components.
+- `default_cascade_config()` sets `max_questions=2` and `needs_ui_threshold=0.0`. Pass your own `cascade_config` in `DecisionFormatConfig` to prune the catalogs handed to `fallback_fn`.
+- `SynthesisResult.tier` reports which path a turn took. Switch paths off in `DecisionFormatConfig` with `enable_direct_catalog_binding`, `enable_cache` and `fallback_to_express`, and set the thresholds there too.
+- For the Express fallback, the block carries a `fallbackDsl` field (compiled because `fallback_to_express` is on by default), or you pass `fallback_fn`. The default prompt rules do not ask the LLM for `fallbackDsl`, so add it to your prompt if you want that path. With neither, a turn whose template the decision model is not sure about still renders the closest template and sets `SynthesisResult.degraded`. If no path produces a surface, parsing raises `A2uiCompilationError`.
+
+> **Note**
+  `A2uiRequestProcessor.parse_response()` calls the parser synchronously, which raises
+  `RuntimeError` inside a running event loop such as ADK, A2A or FastAPI. In those, take the parser
+  from `fmt.create_parser()` and await `parse_response_async()` as shown above.
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+### When the decision model is not sure
+
+For each `DecisionBlock`, `DecisionFormat` takes one path and makes at most two decision calls:
+
+1. A block that sets `delete` removes the surface, with no decision call.
+2. If the payload has the same shape as the last turn on this surface, and that turn was a confident template match, the cached layout is reused: only `updateDataModel` is sent, with no decision call.
+3. With presets or templates registered, call 1 routes the turn: which template fits, and whether it covers the request. Then:
+   - **A template fits:** call 2 answers its optional components and slot bindings.
+   - **The request needs components no preset covers:** call 2 binds the payload directly onto catalog components.
+   - **No template is a confident match:** the turn falls back (step 5). If you configured no fallback, call 2 still fills the closest template, and the result is marked degraded.
+4. With no presets or templates, one decision call binds the payload directly onto catalog components. If that fails, the turn falls back.
+5. The fallback compiles the block's `fallbackDsl` Express snippet if it has one, or else calls a fallback generator you supply, usually the LLM. With neither, no surface is produced and the call raises an error.
+
+```mermaid
+flowchart TD
+    block["DecisionBlock from the LLM"] --> del{"delete set?"}
+    del -- yes --> D["deleteSurface<br/>no decision call"]
+    del -- no --> cache{"Same payload shape as the last<br/>confident template turn?"}
+    cache -- yes --> C["cached: updateDataModel only<br/>no decision call"]
+    cache -- no --> reg{"Presets or templates<br/>registered?"}
+    reg -- yes --> c1["Call 1: route the turn<br/>and pick a template"]
+    c1 -- "a template fits" --> c2["Call 2: optional components<br/>and slot bindings"]
+    c2 --> T["template"]
+    c1 -- "needs components<br/>no preset covers" --> bind
+    c1 -- "not a confident match" --> fb{"Fallback<br/>configured?"}
+    fb -- no --> deg["Call 2 on the closest template<br/>template, marked degraded"]
+    fb -- yes --> fall
+    reg -- no --> bind["Bind the payload onto<br/>catalog components<br/>(one decision call)"]
+    bind -- bound --> DB["direct_binding"]
+    bind -- failed --> fall{"Fallback"}
+    fall -- "block has fallbackDsl" --> X["fallback_dsl:<br/>Express compiles the snippet"]
+    fall -- "fallback generator" --> F["fallback_full_catalog or<br/>fallback_pruned_catalog"]
+    fall -- neither --> E["Error: no surface"]
+```
+
+Every answer carries a probability, and each step has a threshold. The result reports which path ran:
+
+| Path                                               | What ran                                                                                        | Messages                                               |
+| :------------------------------------------------- | :---------------------------------------------------------------------------------------------- | :----------------------------------------------------- |
+| `template`                                         | A preset or template was selected and bound. Marked degraded when it was not a confident match. | `createSurface`, `updateComponents`, `updateDataModel` |
+| `direct_binding`                                   | The payload was bound directly onto catalog components.                                         | `createSurface`, `updateComponents`, `updateDataModel` |
+| `cached`                                           | The payload had the same shape as the last confident turn, so only the data was sent.           | `updateDataModel`                                      |
+| `fallback_dsl`                                     | The block's `fallbackDsl` Express snippet was compiled.                                         | `createSurface` with the components inline             |
+| `fallback_full_catalog`, `fallback_pruned_catalog` | Your fallback generator wrote the screen, usually by calling the LLM.                           | Whatever your generator returns                        |
+| `delete`                                           | The block removed the surface.                                                                  | `deleteSurface`                                        |
+
+A turn that falls back costs the same as an Express turn. The decision path does not have to cover every request to be worth adding.
+
+## Add cards to a plain-text agent with ProseSurfaceUpgrader
+
+The upgrader runs after an agent that only writes plain text has replied, so the agent's prompt does not change. One decision call asks two questions: does the reply hold concrete record values (`gate:has_structured_content`), and which registered card template fits (`select:template`)? An extractor then copies each field the template needs out of the reply. If any check fails, the upgrader abstains and the user sees the text alone. It never invents a value: every required field must appear in the reply.
+
+The diagram shows the three outcomes. The probabilities are illustrative; the reasons are the ones the package returns.
+
+```mermaid
+flowchart LR
+  reply(["LLM reply in plain text"]) --> batch
+  subgraph batch["One DecisionBatch"]
+    g["gate:has_structured_content >= gate_threshold"] --> s["select:template >= min_template_confidence"]
+  end
+  s --> ex["FieldExtractor fills each TypedFieldSpec"]
+  ex -->|"all required fields grounded"| card["ProseUpgradeResult.messages: a companion surface"]
+  g -->|"below threshold"| none["abstained=True, prose only"]
+  s -->|"none or low confidence"| none
+  ex -->|"missing, truncated or ungrounded"| none
+```
+
+What each outcome in the diagram means:
+
+- **Surface created:** both questions pass and the template is `order_details`. The extractor finds `/orderId`, `/status` and `/estimatedDelivery` in the reply. The result holds `createSurface` and `updateDataModel` messages, and the user sees a card under the text.
+- **Abstained at the gate:** the reply is general guidance with no record values. The gate answer is below the threshold, so the upgrader abstains with the reason `structured-content gate 0.040 below gate_threshold 0.500`. The extractor never runs.
+- **Abstained on a missing field:** both questions pass, but the reply never gives the order number, which the template requires. The upgrader abstains with `missing field '/orderId'`.
+
+#### Python
+
+Register a `ProseTemplateSpec` for each card: an Express surface plus a `TypedFieldSpec` for each value it shows. Then pass each reply to `upgrade()`:
+
+```python
+import asyncio
+
+from a2ui.agent import to_message_dicts
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.experimental.decision import ExpressSurfaceSpec, MockDecisionModel
+from a2ui.experimental.decision.prose import (
+    DeterministicMockExtractor,
+    FieldType,
+    ProseSurfaceUpgrader,
+    ProseTemplateSpec,
+    TypedFieldSpec,
+)
+
+ORDER_CARD = ProseTemplateSpec(
+    id="order_details",
+    description="The status of one order: its number, status and delivery date.",
+    surface=ExpressSurfaceSpec(
+        id="order_details",
+        description="Order status card",
+        dsl="root = Card(Column([Text($/orderId), Text($/status), Text($/estimatedDelivery)]))",
+    ),
+    fields=(
+        TypedFieldSpec("/orderId", FieldType.TEXT, "The order number"),
+        TypedFieldSpec("/status", FieldType.TEXT, "The order status"),
+        TypedFieldSpec("/estimatedDelivery", FieldType.TEXT, "The delivery date"),
+    ),
+)
+
+async def main() -> None:
+    upgrader = ProseSurfaceUpgrader(
+        # Replace both mocks with your decision model and field extractor.
+        MockDecisionModel(
+            scripted_answers={
+                "gate:has_structured_content": 0.93,
+                "select:template": ("order_details", 0.88),
+            }
+        ),
+        DeterministicMockExtractor(
+            {"/orderId": "A-1042", "/status": "shipped", "/estimatedDelivery": "Dec 14"}
+        ),
+        transport_catalogs=[BasicCatalog("v1.0")],
+        templates=[ORDER_CARD],
+    )
+    # The plain-text reply your agent already sends.
+    reply = "Your order A-1042 shipped on Dec 9 and should arrive on Dec 14."
+    result = await upgrader.upgrade(reply, surface_id="order")
+    print("abstained:", result.abstained)
+    print("template:", result.template_id)
+    print("data:", dict(result.extracted_data))
+    for message in to_message_dicts(result.messages):
+        print("message:", next(k for k in message if k != "version"))
+
+asyncio.run(main())
+```
+
+```text title="Output"
+abstained: False
+template: order_details
+data: {'orderId': 'A-1042', 'status': 'shipped', 'estimatedDelivery': 'Dec 14'}
+message: createSurface
+message: updateDataModel
+```
+
+- Send `result.messages` to the renderer next to the text reply. When `result.abstained` is true, `result.reason` says which check stopped it, and there are no messages.
+- For a real extractor, `StructuredOutputExtractor` wraps any async structured-output call `(prompt, response_schema, timeout_seconds) -> dict`, so you can use the LLM client you already have.
+- `gate_threshold` (0.5) and `min_template_confidence` (0.65) are constructor arguments. `ExtractionThresholds` sets how confident and grounded each field must be.
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+See it running in the [Card Dealer sample](#card-dealer-add-cards-to-a-plain-text-agent).
+
+## Check form input with a decision predicate
+
+Some form checks need judgment, such as "is this meeting agenda about the product launch?" A decision predicate answers one such yes-or-no question on the agent. The component declares a [check](/concepts/actions-and-functions/) that calls a function by name. The renderer has no local implementation, so it sends a `callAgentFunction` message with the field's value, and the agent answers with `agentFunctionResponse`: `true`, `false` or an error. The question text stays on your server, and a per-session rate limit stops a busy form from running up your model bill.
+
+The diagram shows the three possible responses. The probabilities are illustrative; the message shapes, error codes and texts are the protocol's and the package's own.
+
+```mermaid
+sequenceDiagram
+  participant R as Renderer
+  participant A as Agent: AgentFunction agenda_on_topic
+  participant D as Decision model
+  R->>A: callAgentFunction {"@call": "agenda_on_topic", args: {value}}
+  A->>A: max_input_length, SessionRateLimiter(session_id)
+  alt within quota
+    A->>D: DecisionBatch(state=value, one yes-or-no question)
+    D-->>A: P(yes)
+    A-->>R: agentFunctionResponse {value: P(yes) >= 0.5}
+  else over quota
+    A-->>R: agentFunctionResponse {error: RATE_LIMITED}
+  end
+```
+
+What each response in the diagram means:
+
+- **`value: true`:** the renderer sends `callAgentFunction` for `agenda_on_topic` with the field's value. The agent checks the length and the session's rate limit, asks `predicate:agenda_on_topic`, and replies with `value: true`. The check passes.
+- **`value: false`:** the same call for an off-topic agenda gets `value: false`. The field shows the check's message, and a button with the same check is disabled.
+- **`RATE_LIMITED` error:** the session has made more calls than the limit allows (10 per minute by default), so the agent refuses the call before the decision model runs.
+
+#### Python
+
+Describe each predicate with a `NamedPredicateSpec`, turn the specs into agent functions with `build_predicate_agent_functions`, attach them to your catalog, and serve calls through `RendererToAgentMessageProcessor`:
+
+```python
+import asyncio
+import json
+
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.experimental.decision import MockDecisionModel
+from a2ui.experimental.decision.rpc import (
+    NamedPredicateSpec,
+    SessionRateLimiter,
+    build_predicate_agent_functions,
+)
+from a2ui.rpc import RendererToAgentMessageProcessor
+
+AGENDA_ON_TOPIC = NamedPredicateSpec(
+    name="agenda_on_topic",
+    question_prompt="Is this meeting agenda about the product launch?",
+)
+rate_limiter = SessionRateLimiter()  # Share one limiter across requests.
+
+async def main() -> None:
+    functions = build_predicate_agent_functions(
+        # Replace the mock with your decision model.
+        MockDecisionModel(scripted_answers={"predicate:agenda_on_topic": 0.91}),
+        [AGENDA_ON_TOPIC],
+        session_id="session-123",  # The verified session of this request.
+        rate_limiter=rate_limiter,
+    )
+    catalog = BasicCatalog("v1.0").copy_with(agent_functions=functions)
+    processor = RendererToAgentMessageProcessor([catalog])
+
+    # What the renderer sends when the field's check runs.
+    message = {
+        "version": "1.0",
+        "callAgentFunction": {
+            "surfaceId": "meeting",
+            "functionCallId": "chk_7",
+            "callFunction": {
+                "@call": "agenda_on_topic",
+                "catalogId": catalog.catalog_id,
+                "args": {"value": "Launch review: timeline, owners, go or no-go"},
+            },
+        },
+    }
+    result = await processor.process_message(message)
+    for reply in result.replies:
+        print(json.dumps(reply.model_dump(by_alias=True, exclude_unset=True)))
+
+asyncio.run(main())
+```
+
+```text title="Output"
+{"version": "1.0", "agentFunctionResponse": {"functionCallId": "chk_7", "value": true}}
+```
+
+- The answer is `true` when P(yes) is at least 0.5.
+- Key the rate limiter on the verified session of the request, never on a `surfaceId` from the renderer. `SessionRateLimiter` allows 10 calls per 60 seconds by default. A refused call returns the error code `RATE_LIMITED`, and a decision model failure returns `EXECUTION_ERROR` with a fixed message, so no details leak.
+- The function's schema accepts only a string `value`. If a surface you validate binds the check's argument with `{"@path": ...}`, declare the function with a schema that also accepts a path, as the Typeahead sample does.
+
+#### TypeScript
+
+Decision models are not available in the TypeScript Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+#### Dart
+
+Decision models are not available in the Dart Agent SDK yet. The `a2ui-agent-experimental` package is Python only.
+
+See it running in the [Typeahead sample](#typeahead-build-a-screen-while-the-user-types).
+
+## Run the samples
+
+Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. The recordings below were captured on `gemini-decision-1`. The trace panel on the right of each recording lists every decision call with its question id and probability.
+
+### Typeahead: build a screen while the user types
+
+[Typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) assembles a meeting card from what the user types, with no LLM call until it needs the Express fallback. It combines `DecisionCascadeRouter`, `ToolPointerBinder`, `GatedTemplateEvaluator`, a decision predicate and the Express fallback.
+
+What happens in the recording:
+
+1. **`Schedule a meeting`:** the router answers `gate:needs_ui` yes and `route:template` with the `meeting` template, so the card appears with empty fields.
+2. **`…with Priya Tuesday at 3pm for 30 min on video`:** the template is locked, so later keystrokes skip the router. `ToolPointerBinder` fills each slot (`bind:…:who`, `…:day`, `…:time`, `…:length`) and `GatedTemplateEvaluator` answers `gate:video_row` yes, which shows the video row.
+3. **Agenda `Team offsite ideas`, then `Launch checklist review`:** the `TextField` check calls `agenda_on_topic` on the server. The first agenda gets `false` and keeps **Send invite** disabled. The second gets `true` and enables it.
+4. **`What is the baggage fee?`:** the router answers `gate:needs_ui` no. The card is removed and the reply stays text.
+5. **`Split a $120 dinner bill between 4 friends`:** no template fits, so the router keeps 10 of the 18 Basic catalog components (`prune:*`). An LLM then writes the screen in Express with that smaller catalog.
+
+Where each strategy is in the code:
+
+| Strategy                                                               | File                                                                                                                              |
+| :--------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| Router, templates and the predicate definition                         | [`server/surfaces.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/surfaces.py)                       |
+| `DecisionCascadeRouter`, `ToolPointerBinder`, `GatedTemplateEvaluator` | [`server/pipeline.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/pipeline.py)                       |
+| `build_predicate_agent_functions` and the function endpoint            | [`server/rpc_validation.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/rpc_validation.py)           |
+| Express fallback                                                       | [`server/fallback.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/fallback.py)                       |
+| Lit client and trace panel                                             | [`client/src/typeahead-shell.ts`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/client/src/typeahead-shell.ts) |
+
+### Card Dealer: add cards to a plain-text agent
+
+[Card Dealer](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer) keeps an existing chat agent's prompt unchanged and runs `ProseSurfaceUpgrader` after each reply.
+
+What happens in the recording:
+
+1. **Live Chat, `Where is my order ORD-8492?`:** the agent replies in text. `gate:has_structured_content` passes, `select:template` picks `order_details`, and the extractor grounds each field in the reply, so an order card appears under the text.
+2. **Live Chat, `How should I debug high CPU on Linux?`:** the reply is advice, not a record. The gate answer is below `gate_threshold`, so `upgrade()` abstains and the reply stays text.
+3. **Direct Prose:** pasted replies go through the same upgrader. An order reply gets the `order_details` card, and a ski resort reply gets the `resort_status` card.
+
+Where each part is in the code:
+
+| Part                                                       | File                                                                                                              |
+| :--------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| `ProseSurfaceUpgrader` setup and the call after each reply | [`server/upgrader.py`](https://github.com/a2ui-project/labs/blob/main/samples/card-dealer/server/upgrader.py)     |
+| `ProseTemplateSpec` and `TypedFieldSpec` for each card     | [`server/templates.py`](https://github.com/a2ui-project/labs/blob/main/samples/card-dealer/server/templates.py)   |
+| `FieldExtractor` implementations                           | [`server/extractors.py`](https://github.com/a2ui-project/labs/blob/main/samples/card-dealer/server/extractors.py) |
+| The unmodified plain-text agent                            | [`server/chat_agent.py`](https://github.com/a2ui-project/labs/blob/main/samples/card-dealer/server/chat_agent.py) |
+
+Each sample's README lists its prerequisites, the `./run.sh` launcher and the inputs used in the recording.
+
+### Decision playground
+
+The [decision playground](https://github.com/a2ui-project/a2ui/tree/main/samples/agent/adk/decision_playground) in the A2UI repository runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
+
+## Latency and evaluation
+
+The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of five questions, over 30 batches per model:
+
+| Decision model      | Median | 95th percentile |
+| :------------------ | -----: | --------------: |
+| Jev (`jev-1.14.0`)  | 113 ms |          221 ms |
+| `gemini-decision-1` | 428 ms |          803 ms |
+
+These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network.
+
+The [A2UI evaluation framework](https://github.com/a2ui-project/a2ui/tree/main/eval) also has a `decision` strategy that runs `DecisionFormat` on the project's datasets next to Express, for maintainers comparing the two formats.
+
+## Related pages
+
+- [Inference Formats](/concepts/inference-formats/) explains how a format turns model output into A2UI messages.
+- [How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/) documents the extension points this package is built on.
+- [Agent SDK Extensions](/ecosystem/extensions/) lists this package and other extensions.
 
 ---
 
@@ -11334,6 +11693,8 @@ Canonical URL: https://a2ui.org/guides/extending-the-agent-sdk/
 
 Extend the A2UI [Agent SDK](/concepts/sdks/#agent-sdk) through public, framework-agnostic interfaces to add new [inference formats](/concepts/inference-formats/), transform catalogs, load catalogs from custom backends, or publish standalone extension packages without importing private SDK internals.
 
+Published extensions are listed on [Agent SDK Extensions](/ecosystem/extensions/). The first one, `a2ui-agent-experimental`, uses these extension points to build screens with decision models; see [How to Use Decision Models with A2UI](/guides/decision-models/).
+
 ## Extension points at a glance
 
 | Goal                                                   | Public interface                                                                                                                                                                                       | Scope                    |
@@ -11788,6 +12149,10 @@ dependencies = [
 ]
 ```
 
+## List your extension
+
+When your package is published, add it to [Agent SDK Extensions](/ecosystem/extensions/#list-your-extension) so other developers can find it.
+
 ---
 
 # Using Macros
@@ -11883,8 +12248,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "### OS 87",
-          "variant": "body"
+          "text": "### OS 87"
         },
         {
           "component": "Text",
@@ -11895,15 +12259,12 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_3",
-          "text": {"@path": "/flight/status"},
-          "variant": "body"
+          "text": {"@path": "/flight/status"}
         },
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__text_1", "root__text_2", "root__text_3"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__text_2", "root__text_3"]
         },
         {
           "component": "Card",
@@ -11938,8 +12299,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "### OS 87",
-          "variant": "body"
+          "text": "### OS 87"
         },
         {
           "component": "Text",
@@ -11950,15 +12310,12 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_3",
-          "text": {"path": "/flight/status"},
-          "variant": "body"
+          "text": {"path": "/flight/status"}
         },
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__text_1", "root__text_2", "root__text_3"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__text_2", "root__text_3"]
         },
         {
           "component": "Card",
@@ -13170,7 +13527,7 @@ The major differences between version 1.0 and 0.9 (including 0.9.1) are:
 
 - **Bidirectional Function Calls**: Supports explicit, typed function invocation messages (`callRendererFunction`, `callAgentFunction`, `rendererFunctionResponse`, and `agentFunctionResponse`) verified against runtime catalog definitions.
 - **Single-Message UI Instantiation**: Allows initial component trees and data models to be embedded directly within `createSurface`, enabling complete UI composition in a single payload.
-- **Decoupled Branding**: Removes rigid theme properties (removing hardcoded brand colors) to defer visual styling entirely to the target framework's native theme. A v1.0 `createSurface` that carries `theme` is invalid.
+- **Decoupled Branding**: Removes rigid theme properties (removing hardcoded brand colors) to defer visual styling entirely to the target framework's native theme. A v1.0 `createSurface` that carries `theme` is invalid in strict validation mode (where renderers reject unrecognized properties and schema violations); in relaxed mode (where renderers accept forward-compatible payloads and ignore unknown fields), renderers drop the unrecognized `theme` property without error.
 - **Enhanced Catalog Schemas**: Refactors function definitions into object maps for direct O(1) lookups and supports standard JSON Schema metadata fields (`$schema`, `$id`) on inline catalogs.
 - **Strict Identifier & Context Standards**: Enforces Unicode (UAX #31) naming rules across all catalog entities and reserves the `@` namespace for universal system context evaluations (such as `@index`).
 
@@ -13259,7 +13616,7 @@ A2UI v1.0 is defined by three interacting JSON schemas.
 
 The [`common_types.json`] schema defines reusable primitives used throughout the protocol.
 
-- **`DynamicString` / `DynamicNumber` / `DynamicBoolean` / `DynamicStringList`**: The core of the data binding system. Any property that can be bound to data is defined as a `Dynamic*` type. It accepts either a literal value, a `DataBinding` (`{"@path": "..."}` using [JSON Pointer]), or a `FunctionCall` (`{"@call": "...", "args": {...}}`). When a `DynamicBoolean` resolves to a `ValidationResult` object (an object with a boolean `valid` property), it is coerced to `result.valid`; strings, numbers, `null`, objects, and arrays are coerced as defined under [`DynamicBoolean` and `CheckRule` Coercion](#dynamicboolean-and-checkrule-coercion).
+- **`DynamicString` / `DynamicNumber` / `DynamicBoolean` / `DynamicStringList`**: The core of the data binding system. Any property that can be bound to data is defined as a `Dynamic*` type. It accepts either a literal value, a `DataBinding` (`{"@path": "..."}` using [JSON Pointer]), or a `FunctionCall` (`{"@call": "...", "args": {...}}`). When a `DynamicString` resolves to a non-string value other than `null`, booleans coerce to `"true"` or `"false"`, numbers format using ECMAScript `Number.prototype.toString` rules, and plain objects and arrays serialize as compact JSON. When a `DynamicBoolean` resolves to a `ValidationResult` object (an object with a boolean `valid` property), it is coerced to `result.valid`; strings, numbers, `null`, objects, and arrays are coerced as defined under [`DynamicBoolean` and `CheckRule` Coercion](#dynamicboolean-and-checkrule-coercion).
 - **`ChildList`**: Defines how containers hold children. It supports:
   - `array`: A static array of `ComponentId` component references.
   - `object`: A template for generating children from a list in the data model (requires a template `componentId` and a JSON Pointer `path` string; note that `path` here is a plain string property on the template object, not a `DataBinding` `{"@path": "..."}` object).
@@ -13277,14 +13634,14 @@ The [`catalogs/basic/catalog.json`] schema contains the definitions for all spec
 
 **Swappable Catalogs & Validation:**
 
-The [`agent_to_renderer.json`] envelope schema is designed to be catalog-agnostic. Within its `Component` definition (referenced by `ComponentsList`), it validates base properties against `common_types.json#/$defs/ComponentCommon` and references components using a placeholder filename: `catalog.json` (specifically `$ref: "catalog.json#/$defs/anyComponent"`).
+The [`agent_to_renderer.json`] and [`common_types.json`] wire schemas are catalog-agnostic and validate the message envelope only. Within `agent_to_renderer.json`, `Component` validates base properties against `common_types.json#/$defs/ComponentCommon` and requires a non-`"Surface"` `component` discriminator, while `common_types.json#/$defs/FunctionCall` validates the call envelope (`@index` or a non-`@`-prefixed `@call` with optional `catalogId` and `args`).
 
-To validate A2UI messages:
+To validate catalog components and functions in A2UI messages:
 
-1.  **Basic Catalog**: Map `catalog.json` to `catalogs/basic/catalog.json`.
-2.  **Renderer Catalog**: Map `catalog.json` to your own catalog file (e.g., `my_company_catalog.json`).
+1.  **Multi-Catalog Renderers**: Resolve each component against its catalog (via `@catalogId` or the surface default `catalogId`) and each function call against its catalog (via `catalogId` or the surface default `catalogId`), then validate against that catalog's `$defs/anyComponent` or `$defs/anyFunction` (or individual component and function schemas).
+2.  **Single-Catalog Validators**: Compose a catalog's `$defs/anyComponent` (such as `catalogs/basic/catalog.json` or your own `my_company_catalog.json`) onto `Component` and its `$defs/anyFunction` onto `FunctionCall` when validating payloads for a single catalog.
 
-This indirection allows the same core envelope schema to be used with any compliant component catalog without modification.
+This separation allows the same core wire schemas to validate messages across single- and multi-catalog surfaces without modification.
 
 Defining your own catalog allows you to restrict the agent to using exactly the components and visual language that exist in your application. To use your own catalog, simply include it in the prompt in place of the basic catalog. It should have the same form as the basic catalog and use common elements in the [`common_types.json`] schema.
 
@@ -13309,13 +13666,13 @@ The envelope defines several message types, and every message streamed by the ag
 
 This message signals the renderer to create a new surface and begin rendering it. A surface must be created before any `updateComponents` or `updateDataModel` messages can be sent to it. While typically achieved by the agent sending a `createSurface` message, an agent may skip this if it knows of a preexisting surface that it has permission to modify. Once a surface is created, its `surfaceId` and default `catalogId` (if provided) are fixed; to reconfigure them, the surface must be deleted and recreated.
 
-It is a state integrity error (`code: "INTEGRITY_ERROR"`) to try to create a surface with a `surfaceId` that already exists without first deleting it via `deleteSurface`; `surfaceId` must be globally unique for the renderer's lifetime. Orchestrators with subagents are empowered to manage surface IDs as needed to prevent conflicts (e.g., prefixing the subagent's name to the `surfaceId` or requiring subagents to use UUIDs).
+It is a state integrity error (`code: "INTEGRITY_ERROR"`) to try to create a surface with a `surfaceId` that is already active without first deleting it via `deleteSurface`. A `surfaceId` MUST be unique among currently active surfaces, and MAY be reused after the previous surface with that ID has been deleted via `deleteSurface`. Orchestrators with subagents are empowered to manage surface IDs as needed to prevent conflicts (e.g., prefixing the subagent's name to the `surfaceId` or requiring subagents to use UUIDs).
 
 The `createSurface` message implicitly instantiates the canonical `Surface` container component (`common_types.json#/$defs/Surface`). The `Surface` component always has `"child": "root"` and cannot be modified using `updateComponents`. To render the component tree, one of the components sent to the surface MUST have `"id": "root"`, which mounts as the child of `Surface`.
 
 **Properties:**
 
-- `surfaceId` (string, required): The unique identifier for the UI surface to be rendered. This must be globally unique for the renderer's lifetime.
+- `surfaceId` (string, required): The unique identifier for the UI surface to be rendered. This must be unique among currently active surfaces and may be reused after `deleteSurface`.
 - `catalogId` (string, optional): A string that uniquely identifies the default catalog (components and functions) used for this surface. Note that `catalogId` is a string identifier, not a resolvable URI; while it is conventionally formatted as a URI (e.g., `https://mycompany.com/1.0/somecatalog`) to avoid naming collisions across organizations, it does not need to point to any deployed resource or downloadable file. Components and function calls on this surface that do not explicitly specify their own `@catalogId` (for components) or `catalogId` (for function calls) will use this surface-level default `catalogId`.
 - `sendDataModel` (boolean, optional): If true, the renderer will send the full data model of this surface in the metadata of every message sent to the agent (via the Transport's metadata mechanism). This ensures the surface owner receives the full current state of the UI alongside the user's action or query. Defaults to false.
 - `components` (array, optional): A list containing UI components for the surface, allowing the renderer to build and populate the UI tree immediately on surface creation. Conforms to the `ComponentsList` schema.
@@ -13358,7 +13715,7 @@ This message provides a flat list of UI components to add or update within a spe
 
 **Properties:**
 
-- `surfaceId` (string, required): The unique identifier for the UI surface to be updated. This must be globally unique for the renderer's lifetime.
+- `surfaceId` (string, required): The unique identifier for the UI surface to be updated. This must match an active surface ID.
 - `components` (array, required): A list of component objects. The components are provided as a flat list, and their relationships are defined by ID references in an adjacency list.
 
 **Example:**
@@ -13395,7 +13752,7 @@ This message is used to send or update the data that populates the UI components
 
 **Properties:**
 
-- `surfaceId` (string, required): The unique identifier for the UI surface this data model update applies to. This must be globally unique for the renderer's lifetime.
+- `surfaceId` (string, required): The unique identifier for the UI surface this data model update applies to. This must match an active surface ID.
 - `path` (string, optional): A JSON Pointer to the location in the data model to update. Defaults to `/`.
 - `value` (any, required): The new value for the specified path. To delete the key/value at `path`, set `value` explicitly to `null`.
 
@@ -13414,11 +13771,11 @@ This message is used to send or update the data that populates the UI components
 
 ### `deleteSurface`
 
-This message instructs the renderer to remove a surface and all its associated components and data from the UI.
+This message instructs the renderer to remove a surface and all its associated components and data from the UI. Deleting an unknown or already-deleted `surfaceId` is a no-op and MUST NOT emit an error. After a surface is deleted, its `surfaceId` may be reused in a subsequent `createSurface` message.
 
 **Properties:**
 
-- `surfaceId` (string, required): The unique identifier for the UI surface to be deleted. This must be globally unique for the renderer's lifetime.
+- `surfaceId` (string, required): The unique identifier for the UI surface to be deleted.
 
 **Example:**
 
@@ -13458,9 +13815,9 @@ This message is sent by the agent to execute a function registered on the render
 Execution boundary verification (`"rendererOnly"`, `"agentOnly"`, or `"rendererOrAgent"`) and user activation checks (`requiresUserActivation`) are enforced at runtime by the renderer application:
 
 - When a renderer receives a `callRendererFunction` message, it determines the function's execution boundary (`allowedCallers`) and activation policy (`requiresUserActivation`) at runtime from the active catalog definition.
-- If the requested function is configured in the catalog as `"rendererOnly"`, requires an active user gesture (`requiresUserActivation: true`) when none is present, fails argument schema validation, or is not registered at all, the renderer MUST immediately reject the call and return a `rendererFunctionResponse` message containing an `error` object with `code: "INVALID_FUNCTION_CALL"`. The renderer MUST also reject the call with `code: "INVALID_FUNCTION_CALL"` if any nested `@call` or `${...}` template function evaluated while resolving `callFunction.args` or executing the requested function is configured as `"rendererOnly"` or requires an active user gesture (`requiresUserActivation: true`) when none is present. Static `@call` objects nested in `callFunction.args` MUST be checked before any argument expression executes (failing closed with `code: "EXECUTION_ERROR"` if argument nesting exceeds the renderer's maximum evaluation depth), whereas `${...}` template expressions and values read via `@path` check these boundaries when evaluated.
-- Note that `catalog_definition.json` requires functions declaring `requiresUserActivation: true` (such as `openUrl`) to set `allowedCallers: "rendererOnly"`, preventing agent-initiated remote invocation. Within the renderer, functions with `requiresUserActivation: true` MUST only execute when triggered by an active user gesture (such as a component `Action`). If referenced in a passive property binding or `CheckRule.condition`, the renderer MUST block execution and report a local evaluation error (`code: "EXPRESSION_ERROR"`).
-- Functions marked as `"agentOnly"` or `"rendererOrAgent"` are authorized for agent invocation via `callRendererFunction` (as the outer `callFunction` target, as nested `@call` objects inside `callFunction.args`, and in `${...}` template expressions evaluated during the request). Functions configured as `"agentOnly"` CANNOT be bound to UI component properties or executed by renderer UI actions; they are restricted exclusively to agent-initiated `callRendererFunction` execution.
+- If the requested function is configured in the catalog as `"rendererOnly"`, fails argument schema validation, or is not registered at all, the renderer MUST immediately reject the call and return a `rendererFunctionResponse` message containing an `error` object with `code: "INVALID_FUNCTION_CALL"`. The renderer MUST also reject the call with `code: "INVALID_FUNCTION_CALL"` if any nested `@call` or `${...}` template function evaluated while resolving `callFunction.args` or executing the requested function is configured as `"rendererOnly"`. Static `@call` objects nested in `callFunction.args` MUST be checked before any argument expression executes (failing closed with `code: "EXECUTION_ERROR"` if argument nesting exceeds the renderer's maximum evaluation depth, default `50` for general structural/data-model traversal and `100` for nested expression evaluation), whereas `${...}` template expressions and values read via `@path` check these boundaries when evaluated.
+- Note that `catalog_definition.json` requires functions declaring `requiresUserActivation: true` (such as `openUrl`) to set `allowedCallers: "rendererOnly"`, which prevents agent-initiated remote invocation via `callRendererFunction` (any catalog declaring `requiresUserActivation: true` with `allowedCallers` other than `"rendererOnly"` is rejected at catalog load time). Within the renderer, functions with `requiresUserActivation: true` MUST only execute when triggered by an active user gesture (such as a component `Action`). If referenced in a passive property binding or `CheckRule.condition`, the renderer MUST block execution and report a local evaluation error (`code: "EXPRESSION_ERROR"`).
+- Functions marked as `"agentOnly"` or `"rendererOrAgent"` are authorized for agent invocation via `callRendererFunction` (as the outer `callFunction` target, as nested `@call` objects inside `callFunction.args`, and in `${...}` template expressions evaluated during the request). Functions configured as `"agentOnly"` CANNOT be bound to UI component properties, `CheckRule.condition` expressions, or renderer UI actions; renderers enforce this both at message validation time (`code: "VALIDATION_FAILED"`) for static references and at runtime (`code: "EXPRESSION_ERROR"`) for dynamic references such as `${...}` interpolations or values resolved via `@path`.
 
 **Example:**
 
@@ -13517,7 +13874,7 @@ This message is streamed by the agent to return the execution result or error of
 
 - `agentFunctionResponse` (object, required):
   - `functionCallId` (string, required): The unique invocation ID matching the initiating `callAgentFunction` call.
-  - `value` (any, optional): The returned execution value of the function call.
+  - `value` (any, optional): The returned execution value of the function call. Functions whose `returnType` is `"void"` MUST return `"value": null` on success so the response satisfies the `value`-or-`error` contract.
   - `error` (object, optional): An error object containing `code` (string) and `message` (string) describing execution failure.
 
 The payload MUST include either `value` or `error`.
@@ -13644,7 +14001,7 @@ This structure is designed to be both flexible and strictly validated. Component
 
 #### Mixable catalogs and component resolution logic
 
-Renderers can support components and functions from multiple catalogs simultaneously within a single surface (mixable catalogs). When a renderer advertises `supportedCatalogIds` in its capabilities, components from any of those catalogs can be combined in the same UI tree. The set of available catalogs for a surface includes both `supportedCatalogIds` and the `catalogId` of any inline catalog declared in `inlineCatalogs` (when supported by the agent). All catalog IDs specified at the component (`@catalogId`) and function-call (`catalogId`) levels and at the surface-level (`catalogId`) must refer to catalogs which use the same A2UI specification version.
+Renderers can support components and functions from multiple catalogs simultaneously within a single surface (mixable catalogs). When a renderer advertises `supportedCatalogIds` in its capabilities, components from any of those catalogs can be combined in the same UI tree. The set of available catalogs for a surface includes both `supportedCatalogIds` and the `catalogId` of any inline catalog declared in `inlineCatalogs` (when supported by the agent). When a renderer registers an additional catalog dynamically (for example via `addCatalog`), that catalog also becomes available to all currently active surfaces whose protocol version is compatible with the newly registered catalog. All catalog IDs specified at the component (`@catalogId`) and function-call (`catalogId`) levels and at the surface-level (`catalogId`) must refer to catalogs which use the same A2UI specification version.
 
 When resolving a component (or function call), the renderer evaluates catalog identity using the following strict resolution order:
 
@@ -13663,7 +14020,7 @@ JSON Schema cannot tell which component properties hold visible text labels or a
 
 **Catalog and renderer implementations MUST:**
 
-- **Plumb Accessibility Attributes**: Map all relevant A2UI `AccessibilityAttributes` (`label`, `description`, `live`, `hidden` under `@accessibility`) to the underlying UI framework's accessibility APIs (e.g., WAI-ARIA `aria-label`, `aria-describedby`, `aria-live`, and `aria-hidden` for web renderers; `Semantics` properties for Flutter; `AccessibilityNodeInfo` / `accessibilityLabel` for Android and iOS renderers).
+- **Plumb Accessibility Attributes**: Map all relevant A2UI `AccessibilityAttributes` (`label`, `description`, `live`, `hidden` under `@accessibility`) to the underlying UI framework's accessibility APIs (e.g., WAI-ARIA `aria-label`, `aria-description` or `aria-describedby`, `aria-live`, and `aria-hidden` for web renderers; `Semantics` properties for Flutter; `AccessibilityNodeInfo` / `accessibilityLabel` for Android and iOS renderers).
 - **Infer Default Semantics**: Use component types and non-accessibility properties (such as visible titles or text labels) to configure accessibility defaults automatically. When explicit `AccessibilityAttributes` (e.g., `label` or `description`) are provided, they MUST override inferred visual defaults. For example, a button component with a title of `"Submit"` and an explicit `@accessibility.label` of `"Send Form"` must be announced by assistive technologies as `"Send Form"`.
 
 ### The component catalog
@@ -13708,9 +14065,9 @@ To ensure catalog schemas can be translated reliably into alternative, LLM-frien
 
 1. **Strict Top-Level vs. `$defs` Boundary:**
    - **Top-Level components and functions:** All component and function schemas MUST be declared directly under the top-level keys `"components"` and `"functions"` respectively.
-   - **External References inside `$defs`:** Any definition referenced externally (e.g., from the envelope schema `agent_to_renderer.json` or `common_types.json`) MUST reside inside the `"$defs"` object at the catalog root. This strictly includes:
-     - `anyComponent`: Referenced as `catalog.json#/$defs/anyComponent`.
-     - `anyFunction`: Referenced as `catalog.json#/$defs/anyFunction`.
+   - **Catalog Union Definitions inside `$defs`:** Union definitions composed by renderers and single-catalog validators alongside the wire schemas (`agent_to_renderer.json` and `common_types.json`) MUST reside inside the `"$defs"` object at the catalog root. This strictly includes:
+     - `anyComponent`: Union of the catalog's top-level component definitions (`#/$defs/anyComponent`).
+     - `anyFunction`: Union of the catalog's top-level function definitions (`#/$defs/anyFunction`).
 2. **Catalog-Scoped Leaf `$defs`:**
    - Custom leaf definitions (such as design system tokens, value unions, or shared object option schemas) MAY be declared under `"$defs"` at the catalog root alongside `anyComponent` and `anyFunction`.
    - Component schemas MUST NOT be defined inside `"$defs"` (including inside `allOf` wrappers); all UI components must be declared at the top level under `"components"`.
@@ -13860,11 +14217,10 @@ Below is an annotated, fully compliant `catalog.json` schema template (written i
         },
       },
       "required": ["@call", "args"],
-      "unevaluatedProperties": false,
     },
   },
 
-  // $defs contains external references (anyComponent, anyFunction) and optional leaf definitions.
+  // $defs contains catalog union definitions (anyComponent, anyFunction) and optional leaf definitions.
   // Custom component definitions inside $defs are strictly prohibited.
   "$defs": {
     "anyComponent": {
@@ -14053,6 +14409,7 @@ Data bindings in A2UI are defined using **JSON Pointers** ([RFC 6901]). How a po
 By default, all components operate in the **Root Scope**.
 
 - Paths starting with `/` (e.g., `/user/profile/name`) are **Absolute Paths**. They always resolve from the root of the Data Model, regardless of where the component is nested in the UI tree.
+- **Path normalization**: Renderers normalize JSON Pointers by collapsing consecutive slashes (e.g., `//user//name` -> `/user/name`), stripping trailing slashes on non-root paths (e.g., `/user/` -> `/user`), and treating `""` or `.` in relative context as the current scope path (or root `/` when at the root scope). While `createSurface.dataModel` and `renderer_data_model.json` represent the wire root as a JSON object, `updateDataModel` at root `/` may replace the in-memory data model root with any JSON value (including primitives or arrays).
 
 #### Collection scopes (relative paths)
 
@@ -14247,7 +14604,7 @@ The renderer supports a set of named **Functions** (e.g., `required`, `regex`, `
 
 Input components (like `TextField`, `ChoicePicker`) and interactive elements (like `Button`) can define a list of `@checks` (`CheckRule` objects).
 
-A `CheckRule` contains a `condition` (a `DataBinding` path or a `FunctionCall`) and an optional fallback `message` string. The `condition` evaluates to either a `ValidationResult` object (defined in [`catalog_definition.json#/$defs/ValidationResult`](/specification/json/catalog_definition.json)) or a primitive `boolean`.
+A `CheckRule` contains a `condition` (a `DataBinding` path or a `FunctionCall`) and an optional `message` string. The `condition` evaluates to either a `ValidationResult` object (defined in [`catalog_definition.json#/$defs/ValidationResult`](/specification/json/catalog_definition.json)) or a primitive `boolean`.
 
 #### `ValidationResult` Structure
 
@@ -14271,7 +14628,10 @@ To allow validation functions (`required`, `email`, `regex`, `length`, `numeric`
 2. **`boolean` → `ValidationResult` in `CheckRule.condition`**:
    - When a `CheckRule.condition` evaluates to `true`, the renderer coerces it to `{"valid": true}`.
    - When a `CheckRule.condition` evaluates to `false`, the renderer coerces it to `{"valid": false, "message": <CheckRule.message>, "severity": "error"}`.
-   - When a `CheckRule.condition` evaluates to a `ValidationResult` with `valid: false`, `CheckRule.message` is used as a fallback if `ValidationResult.message` is omitted, and `severity` defaults to `"error"` if omitted.
+   - When a `CheckRule.condition` evaluates to a `ValidationResult` with `valid: false`:
+     - If the `CheckRule.condition` is a `FunctionCall` and `CheckRule.message` is provided, `CheckRule.message` overrides `ValidationResult.message`; otherwise `ValidationResult.message` is used.
+     - If the `CheckRule.condition` is a `DataBinding` (`@path`), `ValidationResult.message` takes precedence when present, and `CheckRule.message` is used as a fallback if `ValidationResult.message` is omitted.
+     - In all cases, `severity` defaults to `"error"` if omitted.
 3. **Any value → `boolean` in `DynamicBoolean`**:
    - This coercion applies wherever a `DynamicBoolean` is resolved, including component properties typed `DynamicBoolean` and `DynamicBoolean` function arguments (`and`, `or`, `not`, and any catalog function whose argument schema references `DynamicBoolean`), before the function runs:
 
@@ -14404,7 +14764,7 @@ The [`catalogs/basic/catalog.json`] provides the baseline set of components and 
 | **@index**         | Returns the 0-based index of the current item during template rendering.        |
 | **required**       | Checks that the value is not null, undefined, or empty.                         |
 | **regex**          | Checks that the value contains a match for a pattern in the A2UI regex dialect. |
-| **length**         | Checks string length constraints.                                               |
+| **length**         | Checks string or array length constraints.                                      |
 | **numeric**        | Checks numeric range constraints.                                               |
 | **email**          | Checks that the value is a valid email address.                                 |
 | **formatString**   | Does string interpolation of data model values and registered functions.        |
@@ -14454,7 +14814,7 @@ Results of renderer-side functions can be interpolated. Function calls are ident
 - `${now()}`: A function with no arguments.
 - `${formatDate(value:${/currentDate}, format:'yyyy-MM-dd')}`: A function with named arguments.
 
-Arguments can be **Literals** (quoted strings, numbers, or booleans), or **Nested Expressions**.
+Arguments can be **Literals** (quoted strings, numbers, booleans, or `null`), or **Nested Expressions**.
 
 Because `${...}` syntax cannot specify a `catalogId`, non-system function calls inside `${...}` (including nested calls inside their arguments) resolve against the catalog that the enclosing `formatString` call resolved to, even if the surface declares a different default `catalogId`. Reserved `@`-prefixed system functions (such as `${@index()}`) belong to no catalog and remain catalogless.
 
@@ -14509,7 +14869,11 @@ The `@index` function returns the 0-based index of the current item when renderi
 
 #### `@index` scope restriction
 
-The `@index` function MUST ONLY be available when evaluating template items within a list rendering context (Collection Scope). When an expression evaluator encounters `@index()`, it inspects the active Evaluation Context chain starting from the current scope and walking upward. If one or more Collection Scopes are present (such as in nested list templates), `@index` resolves to the **innermost** enclosing template's 0-based iteration index. If called outside of template iteration (e.g., directly in the Root Scope), the renderer MUST treat it as an error or evaluate it as invalid.
+The `@index` function MUST ONLY be available when evaluating template items within a list rendering context (Collection Scope). When an expression evaluator encounters `@index()`, it inspects the active Evaluation Context chain starting from the current scope and walking upward. If one or more Collection Scopes are present (such as in nested list templates), `@index` resolves to the **innermost** enclosing template's 0-based iteration index. If called outside of template iteration (e.g., directly in the Root Scope), the error category depends on the evaluation phase:
+
+- Static `{"@call": "@index"}` in a non-template component fails message validation with `code: "VALIDATION_FAILED"`.
+- Dynamic `${@index()}` interpolated inside `formatString` (or resolved via `@path`) fails at runtime with `code: "EXPRESSION_ERROR"`.
+- Direct or nested `@index` inside `callRendererFunction` fails with `code: "EXECUTION_ERROR"` in `rendererFunctionResponse.error`.
 
 #### `@index` arguments
 
@@ -14582,6 +14946,7 @@ This message is sent when a user interacts with a component that has an agent ac
 - `name` (string, required): The name of the action.
 - `surfaceId` (string, required): The unique ID of the surface where the event originated.
 - `sourceComponentId` (string, required): The ID of the component that triggered the interaction.
+- `catalogId` (string, optional): The catalog ID of the component that triggered the interaction, emitted when the source component belongs to a catalog other than the surface's default catalog.
 - `timestamp` (string, required): An ISO 8601 timestamp representing when the event occurred.
 - `userMessage` (string, optional): A human-readable message describing the action performed by the user, resolved from `action.event.userMessage`.
 - `context` (object, required): A JSON object containing the key-value pairs of the action's context parameters, after resolving all dynamic data bindings.
@@ -14655,7 +15020,7 @@ This message is sent by the renderer to return the execution result or error of 
 
 - `rendererFunctionResponse` (object, required):
   - `functionCallId` (string, required): The unique invocation ID matching the initiating `callRendererFunction` call.
-  - `value` (any, optional): The returned execution value of the function call.
+  - `value` (any, optional): The returned execution value of the function call. Functions whose `returnType` is `"void"` MUST return `"value": null` on success so the response satisfies the `value`-or-`error` contract.
   - `error` (object, optional): An error object containing `code` (string) and `message` (string) describing execution failure.
 
 The payload MUST include either `value` or `error`.
@@ -14693,10 +15058,23 @@ This message is sent by the renderer to report surface-level validation/integrit
 
 **Properties:**
 
-- `code` (string, required): The machine-readable error code (e.g., `"VALIDATION_FAILED"`, `"INTEGRITY_ERROR"`, `"INVALID_FUNCTION_CALL"`).
+- `code` (string, required): The machine-readable error code. Standard wire error codes are:
+  - `"VALIDATION_FAILED"`: Incoming message or component payload failed schema or structural validation (includes `path`).
+  - `"UNALLOWED_PARENT"` / `"UNALLOWED_CHILD"`: Component hierarchy violated catalog parent/child constraints (includes `path`).
+  - `"INTEGRITY_ERROR"`: State integrity violation (for example, creating a duplicate active surface ID or updating an unknown surface).
+  - `"CATALOG_NOT_FOUND"`: Message-level or surface-level catalog lookup failed (for example, `createSurface` or `updateComponents` references an unregistered `catalogId`).
+  - `"CATALOG_ERROR"`: Runtime expression-level catalog resolution error (for example, a function call cannot resolve its catalog during expression evaluation).
+  - `"EXPRESSION_ERROR"`: Expression parsing, binding, or runtime evaluation error (including routed agent function failures and `requiresUserActivation` or `agentOnly` runtime boundary violations).
+  - `"EXECUTION_ERROR"`: Local renderer function execution failure during an action or `callRendererFunction`.
+  - `"INVALID_FUNCTION_CALL"`: Malformed or unauthorized `callRendererFunction` request (for example, `allowedCallers: "rendererOnly"`, unknown function, unknown catalog, or invalid arguments).
+  - `"UNKNOWN_FUNCTION"`: Agent-side `agentFunctionResponse.error` code when the agent does not recognize the requested function.
+  - `"RECURSION_LIMIT_EXCEEDED"`: Structural traversal depth (default `50`) or expression nesting depth (default `100`) exceeded.
+  - `"DATA_ERROR"`: Invalid data model path or data mutation error.
+  - `"INVALID_ACTION"`: Malformed or unresolvable action dispatch.
+  - `"INVALID_RESERVED_KEY"`: Unrecognized or misplaced `@`-prefixed reserved key in a component or `DynamicValue` object.
 - `message` (string, required): A short, human-readable description of the error.
-- `surfaceId` (string, optional): The unique ID of the surface where the error occurred. This field is mutually exclusive with `functionCallId`.
-- `functionCallId` (string, optional): The unique ID of the function invocation that failed. This field is mutually exclusive with `surfaceId` and is used when reporting function invocation errors outside a `rendererFunctionResponse`.
+- `surfaceId` (string, optional): The unique ID of the surface where the error occurred, or `""` (empty string) as a sentinel for envelope-level errors that are not associated with a specific surface. This field is mutually exclusive with `functionCallId` on the wire.
+- `functionCallId` (string, optional): The unique ID of the function invocation that failed. This field is mutually exclusive with `surfaceId` on the wire and is used when reporting function invocation errors outside a `rendererFunctionResponse`.
 
 **Example (Function Invocation Error):**
 
@@ -14766,7 +15144,7 @@ Capabilities carried per message are scoped to that message's turn, and omitting
 **Properties:**
 
 - `1.0` (object, required): The capability structure for version 1.0 of the A2UI protocol.
-  - `supportedCatalogIds` (array of strings, required): The string identifiers of supported component and function catalogs.
+  - `supportedCatalogIds` (array of strings, required): The string identifiers of supported component and function catalogs, ordered by renderer preference (preferred first).
   - `inlineCatalogs` (array, optional): An array of custom catalog definitions provided inline by the renderer. Functions defined within inline catalogs support declaring authorized callers (`allowedCallers: "rendererOnly" | "agentOnly" | "rendererOrAgent"`) to statically specify remote invocation safety.
 
 ### Renderer data model
@@ -14843,7 +15221,7 @@ Note that A2UI extension activation is optional as renderers and agents can nego
 
 ## Extension URI
 
-The URI of this extension is https://a2ui.org/a2a-extension/a2ui/v1.0
+The URI of this extension is `https://a2ui.org/a2a-extension/a2ui/v1.0`
 
 This URI is the canonical way to communicate protocol versioning between renderers and agents. The extension URI explicitly encodes the version (e.g., `v1.0`). A renderer requesting this specific URI indicates it supports the v1.0 schema format.
 
@@ -15135,7 +15513,7 @@ Version 1.0 differs from 0.9 in the following ways:
 - Components and initial data model states can be defined directly within the `createSurface` parameters. This allows for the creation of entire UIs in a single message, rather than a create followed by separate updates.
 - The `functions` field in catalog meta-schemas (`catalog_definition.json`) is now formalized as a JSON object map of function name to its definition, matching the map structure used in catalog files.
 - Standard JSON Schema metadata fields (`$schema`, `$id`, `title`, and `description`) are supported in catalogs, preventing validation failures on inline catalogs with strict property checks.
-- Identifier naming rules across all catalog entities (component names, function names, and argument keys) must conform to Unicode Standard Annex #31 (UAX #31).
+- Identifier naming rules across all catalog entities (component names, function names, and argument keys) and component instance IDs (`ComponentId`) must conform to Unicode Standard Annex #31 (UAX #31).
 - Reserved `@` prefix across protocol keys (`@path` for data bindings, `@call` for function calls, `@index` for template iteration, and `@metadata`, `@catalogId`, `@accessibility`, `@checks` for flat component envelope mixin keys). Plain objects containing `"path"` or `"call"` keys are treated as literal dictionary values and are no longer intercepted as dynamic directives, and custom catalog components may freely declare `"metadata"`, `"catalogId"`, `"accessibility"`, or `"checks"` properties without colliding with the component envelope. Unknown single-`@` keys (`^@([^@]|$)`) in dynamic objects are disallowed, and literal `@` keys in plain objects are escaped via prefix doubling (`"@@path"` → `"@path"`).
 
   > [!WARNING]
@@ -15231,7 +15609,7 @@ Version 1.0 differs from 0.9 in the following ways:
   3. If neither exists, report an error and do not render the component (or fail the function call). There is no fallback to catalogs advertised in capabilities. Available catalogs include `supportedCatalogIds` and negotiated `inlineCatalogs`, and all mixed catalogs must use the same A2UI specification version.
 - Explicitly specified that `surfaceId` must be globally unique per renderer session. Creating a surface with an ID that already exists (without first deleting it) is an error.
 - Enforced runtime lookup of function execution boundaries and return types. If a renderer receives a remote call to a function configured as `rendererOnly` or if the function is unregistered, it rejects the call and returns an error with the code `INVALID_FUNCTION_CALL`.
-- Enforced catalog entity naming compliance with Unicode Standard Annex #31 (UAX #31).
+- Enforced catalog entity naming and component instance ID compliance with Unicode Standard Annex #31 (UAX #31): a component `id` such as `user-card` or `1st_item` is rejected, while `user_card` and `userCard` are valid.
 - Restricted `@index` evaluation scope strictly to template instantiation loops (Collection Scope). Calling `@index` outside of template iteration results in an evaluation error.
 - Defined `DynamicBoolean` coercion for strings, numbers, `null`, objects and arrays, applied to properties and function arguments alike.
 - Defined the `regex` dialect and a static safety check; unsafe or unsupported patterns fail with `EXPRESSION_ERROR`.
@@ -15287,6 +15665,7 @@ This section outlines the steps required to migrate existing applications and co
 - Formalize the `functions` property in catalog definitions as a JSON object map keyed by function name.
 - Remove the `$defs/theme` catalog definition and the `primaryColor` field.
 - Ensure all generated catalog entity names conform to UAX #31 identifier rules.
+- Rename component IDs that are not UAX #31 identifiers, such as `user-card`, to ones that are, such as `user_card` or `userCard`, and update every property that references them: any property of type `Child` or `ChildList`, such as `child`, `children`, or `Modal`'s `trigger` and `content`, and a template's `componentId`.
 - Do not include `allowedCallers` or `returnType` properties in wire-level `FunctionCall` payloads. Set static `allowedCallers`, `returnType`, and optional `requiresUserActivation` metadata in catalog function definitions where needed.
 - Update `Video`, `TextField`, and `Slider` components to support optional `posterUrl`, `placeholder`, and `steps` properties, and migrate any `TextField.validationRegexp` usage to `@checks` with the `regex` validation function. Update `openUrl` functions to specify `"requiresUserActivation": true`.
 - Set `value` on every `TextField`, usually a binding such as `{"@path": "/form/email"}`. The path does not have to exist in the data model yet: the renderer creates it when the user types.
@@ -15305,7 +15684,7 @@ This section outlines the steps required to migrate existing applications and co
 - Support simultaneous version handling during session initialization by inspecting the `version` property (e.g., `"1.0"`) to route payloads to version-specific controllers.
 - Enforce surface uniqueness by raising an error if `createSurface` is received for an existing `surfaceId`.
 - Update error reporting to handle `functionCallId` and enforce mutual exclusivity with `surfaceId`.
-- Enforce Unicode identifier naming by verifying that all catalog entity names (components, functions, prop keys) conform to UAX #31 identifier rules.
+- Enforce Unicode identifier naming by verifying that all catalog entity names (components, functions, prop keys) and component instance IDs conform to UAX #31 identifier rules.
 - Support built-in `@index` evaluation during list template rendering (Collection Scope) to provide the 0-based iteration index, adjusted by any `offset` parameter.
 - Support dynamic `ValidationResult` objects (`valid`, `code`, `message`, `severity`) returned by component validation check conditions, falling back to static `CheckRule.message` if present.
 - Remove the `h1` through `h5` `Text.variant` styles, and render headings from the Markdown in `Text.text`.
@@ -16261,8 +16640,6 @@ Shipping a gen-UI agent involves five stages that repeat. You build components, 
 
 The diagram below shows that loop. Select a stage to see what is available today and what is planned for it. The A2UI CLI is at the center because we plan for it to cover every stage, so you or your coding agent can run the whole loop from a terminal.
 
-<RoadmapLoop />
-
 :::note[Plans can change]
 This page describes where we are investing. Priorities and scope may change as we learn from the community.
 :::
@@ -16297,12 +16674,12 @@ Our goal is for your agent to know when and how to use each component.
 3. [Inference formats](/concepts/inference-formats/), such as Express and Direct JSON, compile model output into standard A2UI messages without client changes.
 4. The Agent SDKs [validate output against live surface state](/concepts/overview/#compile-and-validate-the-output), so errors go back to the model before anything reaches the client.
 5. Integrations exist for Google ADK and the A2A protocol, and [How to Integrate A2UI into an Agent](/guides/agent-integration/) covers other agent servers.
+6. Experimental: the Python package `a2ui-agent-experimental` hands the layout decisions an LLM makes while writing a screen to a decision model, such as `gemini-decision-1` from Google or [Jev](https://docs.typesafe.ai/) from TypeSafe, one decision at a time or all together through the `DecisionFormat` inference format. See [How to Use Decision Models with A2UI](/guides/decision-models/). [Fast, reliable A2UI](https://developers.googleblog.com/fast-reliable-a2ui/) describes the approach, and [jev2ui](https://github.com/dglazkov/jev2ui) is an open-source example (hosted as [Apparite](https://apparite.cnfg.ai/)).
 
 **On the roadmap**
 
-1. Official Agent SDK support for decision models, such as [Jev](https://docs.typesafe.ai/) from TypeSafe, as an inference format. A decision model answers typed questions about layouts you define in advance instead of generating the component tree token by token, which makes layout decisions up to 80x faster. [Fast, reliable A2UI](https://developers.googleblog.com/fast-reliable-a2ui/) describes the approach, and [jev2ui](https://github.com/dglazkov/jev2ui) is an open-source example that builds A2UI screens from Jev decisions (try it hosted as [Apparite](https://apparite.cnfg.ai/)).
-2. Clearer error handling and diagnostics in the skill generator when a catalog or inference format cannot be compiled.
-3. Integrations with more agent frameworks.
+1. Clearer error handling and diagnostics in the skill generator when a catalog or inference format cannot be compiled.
+2. Integrations with more agent frameworks.
 
 ## Evaluate gen-UI quality
 
@@ -16380,6 +16757,55 @@ We want to build this with the community. Share feedback, propose features, or p
 
 ---
 
+# Agent SDK Extensions
+
+> Packages that extend the A2UI Agent SDK through its public extension points, and how to list your own.
+
+Canonical URL: https://a2ui.org/ecosystem/extensions/
+
+An Agent SDK extension is a package that adds behavior to the A2UI [Agent SDK](/concepts/sdks/#agent-sdk) through its public extension points: [inference formats](/concepts/inference-formats/), catalog transformers, catalog providers, macros, and message validation. Anyone can build one.
+
+Extensions run on the agent side. They produce standard A2UI [messages](/concepts/messages/), so [renderers](/concepts/sdks/#renderer-sdk) and client apps need no changes to work with them.
+
+## Extensions
+
+The TypeScript, Python and Dart Agent SDKs each expose inference formats, catalog transformers, catalog providers and message validation, so an extension can target any of them.
+
+#### Python
+
+| Extension                                                                      | Maintainer | Status       | What it adds                                                                                                                                                                      |
+| :----------------------------------------------------------------------------- | :--------- | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/) | A2UI team  | Experimental | Strategies for building screens with decision models, including the `DecisionFormat` inference format. See [How to Use Decision Models with A2UI](/guides/decision-models/). |
+
+#### TypeScript
+
+No extensions for the TypeScript Agent SDK are listed yet. To build one, see [How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/).
+
+#### Dart
+
+No extensions for the Dart Agent SDK are listed yet. To build one, see [How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/).
+
+> **Note**
+  An extension marked Experimental can change or be removed in any release. Check its changelog
+  before you upgrade.
+
+## Build an extension
+
+[How to Extend the A2UI Agent SDK](/guides/extending-the-agent-sdk/) documents each extension point and how to package a standalone extension. `a2ui-agent-experimental` is one worked example: its `a2ui.experimental.decision.format` subpackage implements `InferenceFormat` with `DecisionFormat`, `Parser` with `DecisionParser`, and `PromptGenerator` with `DecisionPromptGenerator`, and its other strategies validate their output with `RendererState` and `validate_payload`.
+
+## List your extension
+
+Open a pull request against [`a2ui-project/a2ui`](https://github.com/a2ui-project/a2ui) that adds one row for your extension under its SDK's tab above. An extension qualifies when it meets all of the following:
+
+- It depends only on the public entry points of the Core SDK and the Agent SDK.
+- Its README states which A2UI protocol versions and which Agent SDK versions it supports.
+- It has an open-source license and a named maintainer.
+- It emits only standard A2UI messages, validated through `RendererState.commit` or `validate_payload` (`validatePayload` in TypeScript and Dart).
+
+Extensions listed here that the A2UI team does not maintain are the responsibility of their authors. For community renderers, catalogs and tools, see [Community Projects](/ecosystem/renderers/).
+
+---
+
 # Community Projects
 
 > Community-maintained renderers, catalogs, agent libraries, and tools built around the A2UI protocol.
@@ -16425,9 +16851,11 @@ The following table lists client-side renderers implemented and maintained by th
 | **[BinaryTape/a2ui-kmp](https://github.com/BinaryTape/a2ui-kmp)**<br />(`ai.littlepress.a2ui:material3-a2ui`)<br />[Maven](https://central.sonatype.com/artifact/ai.littlepress.a2ui/material3-a2ui)                                 | Compose Multiplatform (Android, desktop JVM, iOS)         | `v0.9.x`         | Active       | Port of Google's Jetpack Compose renderer; official Android artifacts, upstream sources for desktop and iOS.      |
 | **[uny/a2ui-compose](https://github.com/uny/a2ui-compose)**<br />(`dev.ynagai.a2ui:a2ui-material3`)<br />[Docs](https://uny.github.io/a2ui-compose/) · [Maven](https://central.sonatype.com/namespace/dev.ynagai.a2ui)               | Compose Multiplatform (Android, iOS, desktop, macOS, Web) | `v1.0`           | Active       | Compose Multiplatform renderer for desktop, mobile, and web from a single codebase.                               |
 | **[lbb00/a2ui-miniprogram](https://github.com/lbb00/a2ui-miniprogram)**<br />(`a2ui-miniprogram`) · [npm](https://www.npmjs.com/package/a2ui-miniprogram)                                                                            | WeChat Mini Program                                       | `v0.9.x`, `v1.0` | Active       | WeChat Mini Program renderer covering all 18 Basic Catalog components, client RPC, and component generics.        |
+| **[josechudev/streamlit-a2ui](https://github.com/josechudev/streamlit-a2ui)**<br />(`streamlit-a2ui`) · [PyPI](https://pypi.org/project/streamlit-a2ui/)                                                                             | Streamlit (Python, Web)                                   | `v1.0`           | Active       | Streamlit component wrapping the official `@a2ui/react` renderer; actions return to Python.                       |
 | **[xpert-ai/a2ui-react](https://www.npmjs.com/package/@xpert-ai/a2ui-react)**<br />(`@xpert-ai/a2ui-react`)                                                                                                                          | React (Web)                                               | —                | Early stage  | React renderer built with ShadCN UI components.                                                                   |
 | **[josh-english-2k18/a2ui-3d-renderer](https://github.com/josh-english-2k18/a2ui-3d-renderer)**                                                                                                                                      | WebGL / Three.js                                          | —                | Experimental | Three.js and WebGL 3D renderer for A2UI surfaces.                                                                 |
 | **[AINative-Studio/ai-kit-a2ui](https://github.com/AINative-Studio/ai-kit-a2ui)**                                                                                                                                                    | React (Web)                                               | —                | Early stage  | React and ShadCN renderer designed for the AIKit framework.                                                       |
+| **[Dhaulagiri/ember-a2ui](https://github.com/Dhaulagiri/ember-a2ui)**<br />[Demo](https://dhaulagiri.github.io/ember-a2ui/)                                                                                                          | Ember (Web)                                               | `v0.9.x`, `v1.0` | Experimental | Ember renderer built on `@a2ui/web_core`; custom catalog components can be Glimmer components.                    |
 
 ## Agent libraries
 
@@ -16443,9 +16871,11 @@ The following server-side libraries assist in generating and validating A2UI pay
 
 The following projects publish domain-specific catalogs together with the renderers and agent code that use them:
 
-| Project                                                                                                                                                                                                                            | Platforms                                                          | Versions | Status       | Description                                                                                                                                                                  |
-| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------- | :------- | :----------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **[googlemaps/a2ui](https://github.com/googlemaps/a2ui)**<br />(`@googlemaps/a2ui`, `maui-a2ui-python`) · [Docs](https://developers.google.com/maps/ai/agentic-ui-toolkit) · [Samples](https://github.com/googlemaps-samples/a2ui) | Web (Lit), Android (Views), iOS (SwiftUI), Python agent (ADK, A2A) | `v0.9.x` | Experimental | Google Maps Platform Agentic UI toolkit. Extends the basic catalog with `GoogleMap` and `PlaceDetailsCompact` components so agents can show maps, routes, and place details. |
+| Project                                                                                                                                                                                                                                                   | Platforms                                                          | Versions | Status       | Description                                                                                                                                                                                                                          |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------- | :------- | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **[googlemaps/a2ui](https://github.com/googlemaps/a2ui)**<br />(`@googlemaps/a2ui`, `maui-a2ui-python`) · [Docs](https://developers.google.com/maps/ai/agentic-ui-toolkit) · [Samples](https://github.com/googlemaps-samples/a2ui)                        | Web (Lit), Android (Views), iOS (SwiftUI), Python agent (ADK, A2A) | `v0.9.x` | Experimental | Google Maps Platform Agentic UI toolkit. Extends the basic catalog with `GoogleMap` and `PlaceDetailsCompact` components so agents can show maps, routes, and place details.                                                         |
+| **[diegolopezrm/quincena](https://github.com/diegolopezrm/quincena)** · [Demo](https://diegolopezrm.github.io/quincena/)                                                                                                                                  | Flutter (Android, iOS, web)                                        | `v0.9`   | Active       | Personal finance app where an agent answers with screens built from twenty finance components and six functions, all generated with genui_gen.                                                                                       |
+| **[AgnosticUI/agnosticui](https://github.com/AgnosticUI/agnosticui)**<br />(`@agnosticui/a2ui-lit`, `@agnosticui/a2ui-react`, `@agnosticui/a2ui-vue`) · [Docs](https://agnosticui.com/docs/a2ui) · [Catalog](https://agnosticui.com/a2ui/v1/catalog.json) | Web (Lit, React, Vue 3)                                            | `v1.0`   | Active       | 25-component A2UI `v1.0` catalog (`AgText`, `AgCard`, `AgInput`, `AgCombobox`, `AgMessageBubble`, etc.) and multi-framework Light-DOM renderers with 22 runtime CSS skins, two-way `@path` binding, and native FACE form validation. |
 
 ## Related generative UI projects
 
@@ -16455,6 +16885,7 @@ The following projects are related generative UI tools that interact with or sup
 | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **[vercel-labs/json-render](https://github.com/vercel-labs/json-render)**<br />(`@json-render/*`) · [Docs](https://json-render.dev/)                                  | React, Vue, Svelte, Solid, React Native    | Generative UI framework by Vercel that uses its own JSON schema with Zod-based component catalogs, streaming, and cross-platform rendering; includes an [A2UI adapter](https://json-render.dev/docs/a2ui).                                                                                           |
 | **[thesysdev/openui](https://github.com/thesysdev/openui/tree/main/packages/a2ui)**<br />(`@openuidev/a2ui`) · [Docs](https://www.openui.com/docs/api-reference/a2ui) | Framework-agnostic core with React adapter | Experimental generative UI profile from OpenUI that follows A2UI v1.0 surface and envelope lifecycles while sending component updates as [OpenUI Lang](https://www.openui.com/docs/openui-lang) statements rather than Basic Catalog JSON (not compatible with standard A2UI agents out of the box). |
+| **[diegolopezrm/genui_gen](https://github.com/diegolopezrm/genui_gen)**<br />(`genui_gen`) · [Docs](https://diegolopezrm.github.io/genui_gen/)                        | Flutter                                    | Code generator for `a2ui_flutter` catalogs: annotate a widget, run `build_runner`, and get a component whose JSON schema, builder and examples come from its constructor. Works with v0.9 and v1.0 catalogs.                                                                                         |
 
 ## Community showcase and contributing
 
@@ -17385,7 +17816,7 @@ Note that A2UI extension activation is optional as clients and agents can negoti
 
 ## Extension URI
 
-The URI of this extension is https://a2ui.org/a2a-extension/a2ui/v0.9.1
+The URI of this extension is `https://a2ui.org/a2a-extension/a2ui/v0.9.1`
 
 This URI is the canonical way to communicate protocol versioning between clients and agents. The extension URI explicitly encodes the version (e.g., `v0.9.1`). A client requesting this specific URI indicates it supports the v0.9.1 schema format.
 
