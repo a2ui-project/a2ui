@@ -783,12 +783,27 @@ describe('MessageProcessor', () => {
       assert.strictEqual(responses[0].rendererFunctionResponse.value, 'Hi Alice');
     });
 
-    it('reports an added catalog a surface created before it does not have as not found', () => {
+    it('propagates a compatible added catalog to active surfaces and skips incompatible versions', () => {
       const processor = new MessageProcessor([new Catalog('cat-basic', '1.0', [])]);
       processor.processMessages([
         {version: '1.0', createSurface: {surfaceId: 's1', catalogId: 'cat-basic'}},
       ]);
       processor.addCatalog(new Catalog('cat-late', '1.0', []));
+      processor.addCatalog(new Catalog('cat-v09', '0.9', []));
+
+      processor.processMessages([
+        {
+          version: '1.0',
+          updateComponents: {
+            surfaceId: 's1',
+            components: [{id: 'root', component: 'Text', '@catalogId': 'cat-late'}],
+          },
+        },
+      ]);
+      assert.strictEqual(
+        processor.model.getSurface('s1')?.componentsModel.get('root')?.catalog.id,
+        'cat-late',
+      );
 
       assert.throws(
         () =>
@@ -797,11 +812,11 @@ describe('MessageProcessor', () => {
               version: '1.0',
               updateComponents: {
                 surfaceId: 's1',
-                components: [{id: 'root', component: 'Text', catalogId: 'cat-late'}],
+                components: [{id: 'bad', component: 'Text', '@catalogId': 'cat-v09'}],
               },
             },
           ]),
-        {name: 'A2uiCatalogError', message: 'Catalog not found: cat-late'},
+        {name: 'A2uiCatalogError', message: /does not match surface 's1' version/},
       );
     });
   });

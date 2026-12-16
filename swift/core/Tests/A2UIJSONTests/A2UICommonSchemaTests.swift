@@ -101,15 +101,16 @@ struct A2UICommonSchemaTests {
     let alias = try #require(
       A2UICommonSchema.allSchemas["https://swift-json-schema.invalid/common_types.json"]
     )
-    let functionRefs = try #require(
+    let functionBranches = try #require(
       alias.object?["$defs"]?.object?["FunctionCall"]?.object?["allOf"]?.array?.last?
         .object?["oneOf"]?.array
     )
+    #expect(functionBranches.first?.object?["$ref"]?.string == "#/$defs/IndexSystemFunction")
+    #expect(functionBranches.last?.object?["type"]?.string == "object")
     #expect(
-      functionRefs.first?.object?["$ref"]?.string
-        == "https://a2ui.org/specification/v1_0/catalog.json#/$defs/anyFunction"
+      functionBranches.last?.object?["properties"]?.object?["@call"]?.object?["pattern"]?.string
+        == "^[^@]"
     )
-    #expect(functionRefs.last?.object?["$ref"]?.string == "#/$defs/IndexSystemFunction")
 
     let aliasObject = try #require(alias.object)
     let canonicalObject = try #require(A2UICommonSchema.v10Document.object)
@@ -121,9 +122,18 @@ struct A2UICommonSchemaTests {
     let aliasDefs = try #require(aliasObject["$defs"]?.object)
     let canonicalDefs = try #require(canonicalObject["$defs"]?.object)
     #expect(Set(aliasDefs.keys) == Set(canonicalDefs.keys))
-    for (name, definition) in canonicalDefs where name != "FunctionCall" {
+    for (name, definition) in canonicalDefs {
       #expect(aliasDefs[name] == definition, "\(name)")
     }
+
+    let catalogDefAlias = try #require(
+      A2UICommonSchema.allSchemas["https://swift-json-schema.invalid/catalog_definition.json"]
+    )
+    let extensionsRef =
+      catalogDefAlias.object?["properties"]?.object?["metadata"]?.object?["properties"]?
+      .object?["extensions"]?.object?["$ref"]?.string
+    #expect(
+      extensionsRef == "https://a2ui.org/specification/v1_0/common_types.json#/$defs/Extensions")
   }
 
   @Test(arguments: [

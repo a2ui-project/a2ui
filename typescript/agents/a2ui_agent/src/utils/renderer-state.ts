@@ -255,6 +255,18 @@ export class RendererState {
     return [...this.processor.model.surfacesMap.keys()];
   }
 
+  /**
+   * Returns a snapshot mapping each tracked surface id to its default catalog id (or `null`).
+   */
+  get surfaceCatalogs(): Readonly<Record<string, string | null>> {
+    const result: Record<string, string | null> = {};
+    for (const sid of this.surfaceIds) {
+      const surface = this.getSurface(sid);
+      result[sid] = surface?.defaultCatalog?.id ?? null;
+    }
+    return result;
+  }
+
   /** Returns the surface with the id, if the renderer holds it. Callers must not modify it. */
   getSurface(surfaceId: string): SurfaceModel | undefined {
     return this.processor.model.getSurface(surfaceId);
@@ -329,6 +341,25 @@ export class RendererState {
    */
   protected get assumesUnknownSurfaces(): boolean {
     return this.assumesUnknown;
+  }
+
+  /**
+   * Applies and topology-checks `payload` atomically, rolling back on error.
+   *
+   * Equivalent to running `apply(payload)` and `checkTopology(touched)` inside `transaction`.
+   *
+   * @param payload One message or an iterable of messages, as parsed JSON objects.
+   * @return The ids of the surfaces the messages create, update, or delete, in the order the
+   *     messages first name them.
+   * @throws {A2uiValidationError} If any message or resulting surface topology is invalid;
+   *     the state is rolled back unchanged.
+   */
+  commit(payload: unknown): string[] {
+    return this.transaction(() => {
+      const touched = this.apply(payload);
+      this.checkTopology(touched);
+      return touched;
+    });
   }
 
   /**

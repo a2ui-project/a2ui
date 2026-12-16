@@ -141,9 +141,9 @@ if [ "$SKIP_DART" = false ]; then
     fi
 
     if [ "$CHECK_ONLY" = true ]; then
-      dart format --language-version=3.13 --output=none --set-exit-if-changed samples/client/flutter dart
+      dart format --language-version=3.13 --output=none --set-exit-if-changed samples/client/flutter samples/simple_chat dart
     else
-      dart format --language-version=3.13 samples/client/flutter dart
+      dart format --language-version=3.13 samples/client/flutter samples/simple_chat dart
     fi
   else
     echo "Warning: dart command not found. Skipping Dart formatting."

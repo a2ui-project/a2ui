@@ -1419,8 +1419,6 @@ tests:
           children:
             - "ok_badge__text_1"
             - "ok_badge__text_2"
-          justify: "start"
-          align: "stretch"
         - id: "ok_badge"
           component: "Card"
           child: "ok_badge__row_1"

@@ -148,6 +148,7 @@ export {
   ExpressResponseStream,
 } from './inference-formats/express/response-stream.js';
 export {ExpressPromptGenerator} from './inference-formats/express/prompt-generator.js';
+export {ExpressCompiler} from './inference-formats/express/compiler.js';
 export {ExpressDecompiler} from './inference-formats/express/decompiler.js';
 export {
   ExpressCompilerError,

@@ -1,12 +1,11 @@
 # [a2ui_cli](https://pub.dev/packages/a2ui_cli) Changelog
 
-## Unreleased
+## 0.7.0
 
-- `a2ui lint` accepts the `@catalogId`, `@metadata`, `@accessibility` and
-  `@checks` mixin keys as component property names in a v1.0 catalog, as
-  `Catalog.fromJson` does, instead of reporting `invalid_identifier`
-  ([#4555](https://github.com/a2ui-project/a2ui/issues/4555),
-  [#4558](https://github.com/a2ui-project/a2ui/pull/4558)).
+<!-- release-notes: a2ui_cli 0.7.0 range cli-v0.6.0..f247affbfb1aaa5e2adb3f57c8fa5102fbfa8701 -->
+
+- Breaking: Requires `a2ui_core` `^0.11.0` (`a2ui_cli` exposes `a2ui_core` types in its public API). Migration: update `a2ui_core: ^0.10.0` -> `a2ui_core: ^0.11.0` in `pubspec.yaml` and apply the `a2ui_core` `0.11.0` breaking changes.
+- Fix `a2ui lint` to accept the v1.0 `@catalogId`, `@metadata`, `@accessibility`, and `@checks` envelope mixin keys as component property names instead of reporting `invalid_identifier`. ([#4558](https://github.com/a2ui-project/a2ui/pull/4558))
 
 ## 0.6.0
 
