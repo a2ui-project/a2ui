@@ -55,9 +55,7 @@ export class DemoCatalogV10 extends BasicCatalogBaseV10 {
 }
 
 /**
- * `mcpCatalog` as an `AngularCatalog`, which is what the renderer configuration takes. Its
- * components are universal Web Components, so the renderer needs `useUniversalComponents: true`
- * to render them.
+ * `mcpCatalog` as an `AngularCatalog`, which is what the renderer configuration takes.
  */
 @Injectable({
   providedIn: 'root',

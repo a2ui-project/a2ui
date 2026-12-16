@@ -15,6 +15,9 @@
 import '../../analyzer/types.dart';
 
 const pythonKeywords = {
+  'False',
+  'None',
+  'True',
   'and',
   'as',
   'assert',
@@ -118,16 +121,12 @@ String typeToPython(TypeDescriptor desc) {
     case ObjectModelType(:final String name):
       return name;
     case DynamicType(:final TypeDescriptor inner):
-      return switch (inner) {
-        PrimitiveType(primitive: PrimitiveKind.string) => 'DynamicString',
-        PrimitiveType(primitive: PrimitiveKind.float) ||
-        PrimitiveType(primitive: PrimitiveKind.integer) => 'DynamicNumber',
-        PrimitiveType(primitive: PrimitiveKind.boolean) => 'DynamicBoolean',
-        PrimitiveType(primitive: PrimitiveKind.any) => 'DynamicValue',
-        ListType(elementType: PrimitiveType(primitive: PrimitiveKind.string)) =>
-          'DynamicStringList',
-        _ => '${typeToPython(inner)} | DataBinding | FunctionCall',
-      };
+      final String? canonical = _canonicalDynamicType(inner);
+      if (canonical != null) return canonical;
+      if (inner is UnionType) {
+        return _dynamicUnionToPython(inner.options);
+      }
+      return '${typeToPython(inner)} | DataBinding | NonVoidFunctionCall';
     case ActionType():
       return 'Action';
     case DataBindingType():
@@ -143,4 +142,54 @@ String typeToPython(TypeDescriptor desc) {
     case UnionType(:final List<TypeDescriptor> options):
       return options.map(typeToPython).join(' | ');
   }
+}
+
+String? _canonicalDynamicType(TypeDescriptor inner) => switch (inner) {
+  PrimitiveType(primitive: PrimitiveKind.string) => 'DynamicString',
+  PrimitiveType(primitive: PrimitiveKind.float) ||
+  PrimitiveType(primitive: PrimitiveKind.integer) => 'DynamicNumber',
+  PrimitiveType(primitive: PrimitiveKind.boolean) => 'DynamicBoolean',
+  PrimitiveType(primitive: PrimitiveKind.any) => 'DynamicValue',
+  ListType(elementType: PrimitiveType(primitive: PrimitiveKind.string)) =>
+    'DynamicStringList',
+  ListType(elementType: PrimitiveType(primitive: PrimitiveKind.any)) =>
+    'DynamicArray',
+  _ => null,
+};
+
+String _dynamicUnionToPython(List<TypeDescriptor> options) {
+  final parts = <String>[];
+  var hasCanonical = false;
+  var hasFallback = false;
+
+  void visit(TypeDescriptor opt) {
+    if (opt is UnionType) {
+      for (final TypeDescriptor nested in opt.options) {
+        visit(nested);
+      }
+      return;
+    }
+    if (opt is DynamicType) {
+      visit(opt.inner);
+      return;
+    }
+    final String? canonical = _canonicalDynamicType(opt);
+    if (canonical != null) {
+      hasCanonical = true;
+      if (!parts.contains(canonical)) parts.add(canonical);
+    } else {
+      hasFallback = true;
+      final String mapped = typeToPython(opt);
+      if (!parts.contains(mapped)) parts.add(mapped);
+    }
+  }
+
+  for (final opt in options) {
+    visit(opt);
+  }
+  if (hasFallback) {
+    if (!hasCanonical) parts.add('DataBinding');
+    parts.add('NonVoidFunctionCall');
+  }
+  return parts.join(' | ');
 }

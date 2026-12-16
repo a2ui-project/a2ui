@@ -487,6 +487,14 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
 
   final Map<String, C> components;
   final Map<String, F> functions;
+
+  /// Optional catalog-root metadata envelope (`{ 'extensions': ... }`, v1.0+).
+  Map<String, Object?>? get metadata {
+    final Object? raw = _otherFields['metadata'];
+    return raw is Map<String, Object?> ? raw : null;
+  }
+
+  /// Schema for the catalog's theme (pre-v1.0 only).
   final Schema? themeSchema;
 
   /// The agent functions registered on this catalog, keyed by name.
@@ -562,15 +570,17 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   /// function name starts with `@`, which the protocol reserves for its own
   /// functions, when a function declares [A2uiReturnType.validationResult]
   /// on a catalog whose effective protocol version is below 1.0 (an omitted
-  /// [protocolVersion] is pre-v1.0), or when an [AgentFunction]'s local
+  /// [protocolVersion] is pre-v1.0), when an [AgentFunction]'s local
   /// `$defs` defines a name differently from [definitions] or from another
-  /// agent function's local `$defs`. Identical definitions are accepted.
+  /// agent function's local `$defs` (identical definitions are accepted), or
+  /// when [metadata] is invalid for a v1.0 or later catalog.
   ///
   /// [toJson] writes [protocolVersion] as the document's `protocolVersion`
   /// unless [declaresProtocolVersion] is false, as for a catalog published
   /// before the field existed. [definitions] are the shared `$defs` the
-  /// component and function schemas reference, and [schemaDialect] is the
-  /// document's `$schema`.
+  /// component and function schemas reference, [schemaDialect] is the
+  /// document's `$schema`, and [metadata] is the optional catalog-root
+  /// metadata envelope (`{ 'extensions': ... }`, v1.0+).
   Catalog({
     required String id,
     required List<C> components,
@@ -584,6 +594,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     String? instructions,
     String? schemaDialect = jsonSchemaDialect,
     Map<String, Object?> definitions = const {},
+    Map<String, Object?>? metadata,
   }) : this._(
          id: id,
          components: components,
@@ -599,9 +610,35 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
              : null,
          instructions: instructions,
          definitions: definitions,
-         otherFields: const {},
+         otherFields: _constructorOtherFields(id, protocolVersion, metadata),
          layout: const _DocumentLayout(),
        );
+
+  static void _validateCatalogMetadata(Object? metadata, String catalogId) {
+    if (metadata == null) {
+      throw A2uiCatalogError(
+        'Invalid metadata: expected a JSON object.',
+        catalogId: catalogId,
+      );
+    }
+    try {
+      validateMetadata(metadata);
+    } on A2uiValidationError catch (e) {
+      throw A2uiCatalogError(e.message, catalogId: catalogId);
+    }
+  }
+
+  static Map<String, Object?> _constructorOtherFields(
+    String catalogId,
+    A2uiProtocolVersion? protocolVersion,
+    Map<String, Object?>? metadata,
+  ) {
+    if (metadata == null) return const {};
+    if (protocolVersion?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false) {
+      _validateCatalogMetadata(metadata, catalogId);
+    }
+    return {'metadata': metadata};
+  }
 
   Catalog._({
     required this.id,
@@ -1004,11 +1041,14 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       _checkExternalRefs(json, rawId);
     }
 
+    final bool isAtLeastV1 =
+        version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false;
+
     // Expanding the local references checks that each names something, and
     // lets the identifier check see names reached through them. The
     // expanded copy is not kept: the model holds the schemas as written.
     final inlined = inlineLocalRefs(json, json)! as Map<String, Object?>;
-    if (version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false) {
+    if (isAtLeastV1) {
       _checkIdentifiers(inlined, rawId);
     }
 
@@ -1028,9 +1068,10 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       rawId,
       allowedComponents,
       defs,
+      isAtLeastV1: isAtLeastV1,
     );
     final Object? rawFunctions = json['functions'];
-    if (version?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false) {
+    if (isAtLeastV1) {
       // Before `$defs.anyFunction` filters the functions, as Python and
       // TypeScript do, so a left-out function cannot hide an invalid pair.
       _checkAllUserActivationCallers(rawFunctions, rawId);
@@ -1042,8 +1083,13 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     );
 
     final Object? topLevelTheme = json['theme'];
-    final bool themeInDefs = topLevelTheme == null && defs['theme'] != null;
-    final Object? theme = topLevelTheme ?? defs['theme'];
+    if (isAtLeastV1 && json.containsKey('metadata')) {
+      _validateCatalogMetadata(json['metadata'], rawId);
+    }
+
+    final bool themeInDefs =
+        !isAtLeastV1 && topLevelTheme == null && defs['theme'] != null;
+    final Object? theme = isAtLeastV1 ? null : (topLevelTheme ?? defs['theme']);
 
     // A union is computed from the components and functions, so it is not
     // kept when it is exactly the one this catalog computes. Any other
@@ -1082,14 +1128,16 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       instructions: _optionalString(json, 'instructions', rawId),
       definitions: {
         for (final MapEntry<String, Object?> entry in defs.entries)
-          if (!(entry.key == 'theme' && themeInDefs) &&
+          if (!(entry.key == 'theme' && (isAtLeastV1 || themeInDefs)) &&
               !(entry.key == 'anyComponent' && componentUnion) &&
               !(entry.key == 'anyFunction' && functionUnion))
             entry.key: entry.value,
       },
       otherFields: {
         for (final MapEntry<String, Object?> entry in json.entries)
-          if (!_documentKeys.contains(entry.key)) entry.key: entry.value,
+          if (!_documentKeys.contains(entry.key) &&
+              !(isAtLeastV1 && _legacyThemeKeys.contains(entry.key)))
+            entry.key: entry.value,
       },
       layout: _DocumentLayout(
         writesCatalogId: json.containsKey('catalogId'),
@@ -1353,9 +1401,10 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   static List<ComponentApi> _parseComponents(
     Object? raw,
     String catalogId,
-    Set<String>? allowed, [
-    Map<String, Object?> defs = const {},
-  ]) {
+    Set<String>? allowed,
+    Map<String, Object?> defs, {
+    bool isAtLeastV1 = false,
+  }) {
     if (raw == null) return const [];
     if (raw is! Map) {
       throw A2uiCatalogError(
@@ -1384,12 +1433,8 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       final Object? parents = compVal['allowedParents'];
       final Object? children = compVal['allowedChildren'];
       final Object? rawMetadata = compVal['metadata'];
-      if (rawMetadata != null) {
-        try {
-          validateMetadata(rawMetadata);
-        } on A2uiValidationError catch (e) {
-          throw A2uiCatalogError(e.message, catalogId: catalogId);
-        }
+      if (isAtLeastV1 && compVal.containsKey('metadata')) {
+        _validateCatalogMetadata(rawMetadata, catalogId);
       }
       final rawSchema = <String, Object?>{
         for (final MapEntry<Object?, Object?> property in compVal.entries)
@@ -2596,12 +2641,14 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
   Map<String, Object?> _buildDocument() {
     final _DocumentLayout layout = _layout;
     final bool themeInDefs = layout.themeInDefs ?? true;
-    final Object? theme = themeSchema == null
+    final Object? theme = (_isAtLeastV1 || themeSchema == null)
         ? null
         : _asWritten(themeSchema!.value);
     final defs = <String, Object?>{
       for (final MapEntry<String, Object?> entry in definitions.entries)
-        if (entry.key != 'anyFunction') entry.key: _deepCopyValue(entry.value),
+        if (entry.key != 'anyFunction' &&
+            !(_isAtLeastV1 && entry.key == 'theme'))
+          entry.key: _deepCopyValue(entry.value),
       if (theme != null && themeInDefs) 'theme': theme,
       if (layout.writesComponentUnion)
         'anyComponent': _componentUnionOf(components.keys),
@@ -2639,9 +2686,17 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
       if (theme != null && !themeInDefs) 'theme': theme,
       if (layout.writesDefs || defs.isNotEmpty) r'$defs': defs,
       for (final MapEntry<String, Object?> entry in _otherFields.entries)
-        entry.key: _deepCopyValue(entry.value),
+        if (!(_isAtLeastV1 && _legacyThemeKeys.contains(entry.key)))
+          entry.key: _deepCopyValue(entry.value),
     };
   }
+
+  /// Legacy pre-v1.0 top-level theme keys omitted from v1.0+ catalog documents.
+  static const Set<String> _legacyThemeKeys = {
+    'theme',
+    'styles',
+    'themeSchema',
+  };
 
   /// The top-level keys of a catalog document that [toJson] writes from the
   /// model's fields.
@@ -3022,7 +3077,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     };
 
     final defs = <String, Object?>{
-      if (themeSchema != null) 'theme': _validationTheme(),
+      if (!_isAtLeastV1 && themeSchema != null) 'theme': _validationTheme(),
       'anyComponent': {
         'oneOf': [
           for (final String name in components.keys)
@@ -3404,6 +3459,15 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
         protocolVersion ?? this.protocolVersion;
     final bool nextIsAtLeastV1 =
         nextVersion?.isAtLeast(A2uiProtocolVersion.v1_0) ?? false;
+    if (nextIsAtLeastV1 && _otherFields.containsKey('metadata')) {
+      _validateCatalogMetadata(_otherFields['metadata'], id);
+    }
+    final Map<String, Object?> nextOtherFields = nextIsAtLeastV1
+        ? {
+            for (final MapEntry<String, Object?> entry in _otherFields.entries)
+              if (!_legacyThemeKeys.contains(entry.key)) entry.key: entry.value,
+          }
+        : _otherFields;
     final Map<String, Object?> nextDefs = _definitionsFor(
       newComponents,
       newFunctions,
@@ -3430,7 +3494,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
               (!functionsChanged || entry.key != 'anyFunction'))
             entry.key: entry.value,
       },
-      otherFields: _otherFields,
+      otherFields: nextOtherFields,
       layout: _DocumentLayout(
         writesCatalogId: _layout.writesCatalogId,
         writesComponents: _layout.writesComponents,

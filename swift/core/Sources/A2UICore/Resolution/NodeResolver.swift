@@ -29,7 +29,13 @@ public final class NodeResolver: Sendable {
   // MARK: - Properties
 
   public let surfaceID: String
-  public let catalogs: [String: AnyCatalog]
+  public private(set) var catalogs: [String: AnyCatalog]
+
+  package func addCatalog(_ catalog: AnyCatalog) {
+    catalogs[catalog.id] = catalog
+    let prefix = "\(catalog.id):"
+    schemaCache = schemaCache.filter { !$0.key.hasPrefix(prefix) }
+  }
   public let defaultCatalogID: String?
   public let componentsModel: SurfaceComponentsModel
   public let dataModel: DataModel

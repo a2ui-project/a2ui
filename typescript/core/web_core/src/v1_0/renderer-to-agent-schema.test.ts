@@ -17,7 +17,11 @@
 import {describe, it} from 'node:test';
 import * as assert from 'node:assert';
 
-import {ErrorMessageSchema, RendererToAgentMessageSchema} from './schema/renderer-to-agent.js';
+import {
+  CallAgentFunctionMessageSchema,
+  ErrorMessageSchema,
+  RendererToAgentMessageSchema,
+} from './schema/renderer-to-agent.js';
 
 /** Wraps an error payload in a v1.0 renderer-to-agent envelope. */
 function errorMessage(error: Record<string, unknown>) {
@@ -66,6 +70,58 @@ describe('ErrorMessageSchema', () => {
       message: 'Expected a string.',
     });
     assert.strictEqual(ErrorMessageSchema.safeParse(message).success, true);
+    assert.strictEqual(RendererToAgentMessageSchema.safeParse(message).success, true);
+  });
+});
+
+describe('CallAgentFunctionMessageSchema', () => {
+  it('accepts a valid agent function call with resolved catalogId', () => {
+    const message = {
+      version: '1.0',
+      callAgentFunction: {
+        surfaceId: 'main',
+        functionCallId: 'call-1',
+        callFunction: {
+          '@call': 'lookupPrice',
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+          args: {sku: 'A-100'},
+        },
+      },
+    };
+    assert.strictEqual(CallAgentFunctionMessageSchema.safeParse(message).success, true);
+    assert.strictEqual(RendererToAgentMessageSchema.safeParse(message).success, true);
+  });
+
+  it('rejects reserved @-prefixed system functions and empty function names', () => {
+    for (const callName of ['@index', '@custom', '']) {
+      const message = {
+        version: '1.0',
+        callAgentFunction: {
+          surfaceId: 'main',
+          functionCallId: 'call-1',
+          callFunction: {
+            '@call': callName,
+            catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+          },
+        },
+      };
+      assert.strictEqual(CallAgentFunctionMessageSchema.safeParse(message).success, false);
+      assert.strictEqual(RendererToAgentMessageSchema.safeParse(message).success, false);
+    }
+  });
+
+  it('accepts callAgentFunction without catalogId for single-match agent resolution', () => {
+    const message = {
+      version: '1.0',
+      callAgentFunction: {
+        surfaceId: 'main',
+        functionCallId: 'call-1',
+        callFunction: {
+          '@call': 'lookupPrice',
+        },
+      },
+    };
+    assert.strictEqual(CallAgentFunctionMessageSchema.safeParse(message).success, true);
     assert.strictEqual(RendererToAgentMessageSchema.safeParse(message).success, true);
   });
 });

@@ -1,0 +1,36 @@
+{
+  "compileOnSave": false,
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitOverride": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "target": "ES2022",
+    "module": "preserve",
+    "paths": {
+      "@simple-chat/shared": ["./shared/src/index.ts"],
+      "@a2ui/angular": ["../../../../typescript/renderers/angular/dist"],
+      "@a2ui/angular/*": ["../../../../typescript/renderers/angular/dist/*"]
+    }
+  },
+  "angularCompilerOptions": {
+    "enableI18nLegacyMessageIdFormat": false,
+    "strictInjectionParameters": true,
+    "strictInputAccessModifiers": true,
+    "typeCheckHostBindings": true,
+    "strictTemplates": true
+  },
+  "files": [],
+  "references": [
+    {"path": "./shared/tsconfig.spec.json"},
+    {"path": "./text_only/client/tsconfig.app.json"},
+    {"path": "./text_only/client/tsconfig.spec.json"},
+    {"path": "./renderer/tsconfig.app.json"},
+    {"path": "./renderer/tsconfig.spec.json"}
+  ]
+}

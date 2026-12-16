@@ -36,6 +36,9 @@ from a2ui.builder.v1_0 import (
     AccessibilityAttributes,
     Action,
     ActionEvent,
+    AnyFunctionCall,
+    ArrayFunctionCall,
+    BooleanFunctionCall,
     BuilderBaseModel,
     CheckRule,
     Child,
@@ -44,6 +47,7 @@ from a2ui.builder.v1_0 import (
     ComponentRef,
     ComponentTree,
     DataBinding,
+    DynamicArray,
     DynamicBoolean,
     DynamicChildList,
     DynamicNumber,
@@ -53,8 +57,14 @@ from a2ui.builder.v1_0 import (
     Extensions,
     FunctionCall,
     IdAllocator,
+    NonVoidFunctionCall,
+    NumberFunctionCall,
     OPEN_ENUM,
     OPEN_ENUM_CONTEXT,
+    ObjectFunctionCall,
+    StringFunctionCall,
+    ValidationResultFunctionCall,
+    VoidFunctionCall,
     flatten_component_tree,
     set_surface_extensions,
 )
@@ -146,27 +156,31 @@ class ChoicePickerOption(BuilderBaseModel):
 # =============================================================================
 
 
-class Text(ComponentBuilderNode):
+class Text(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Text component."""
 
     component: Literal["Text"] = "Text"
     text: DynamicString
-    variant: Optional[TextVariant] = "body"
+    variant: Optional[TextVariant] = Field(
+        default=None, json_schema_extra={"default": "body"}
+    )
     weight: Optional[float] = None
 
 
-class Image(ComponentBuilderNode):
+class Image(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Image component."""
 
     component: Literal["Image"] = "Image"
     url: DynamicString
     description: Optional[DynamicString] = None
-    fit: Optional[ImageFit] = "fill"
-    variant: Optional[ImageVariant] = "mediumFeature"
+    fit: Optional[ImageFit] = Field(default=None, json_schema_extra={"default": "fill"})
+    variant: Optional[ImageVariant] = Field(
+        default=None, json_schema_extra={"default": "mediumFeature"}
+    )
     weight: Optional[float] = None
 
 
-class Icon(ComponentBuilderNode):
+class Icon(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Icon component."""
 
     component: Literal["Icon"] = "Icon"
@@ -174,7 +188,7 @@ class Icon(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Video(ComponentBuilderNode):
+class Video(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Video component."""
 
     component: Literal["Video"] = "Video"
@@ -183,7 +197,7 @@ class Video(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class AudioPlayer(ComponentBuilderNode):
+class AudioPlayer(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""AudioPlayer component."""
 
     component: Literal["AudioPlayer"] = "AudioPlayer"
@@ -192,37 +206,49 @@ class AudioPlayer(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Row(ComponentBuilderNode):
+class Row(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""A layout component that arranges its children horizontally. To create a grid layout, nest Columns within this Row."""
 
     component: Literal["Row"] = "Row"
     children: ChildList
-    justify: Optional[FlexJustify] = "start"
-    align: Optional[FlexAlign] = "stretch"
+    justify: Optional[FlexJustify] = Field(
+        default=None, json_schema_extra={"default": "start"}
+    )
+    align: Optional[FlexAlign] = Field(
+        default=None, json_schema_extra={"default": "stretch"}
+    )
     weight: Optional[float] = None
 
 
-class Column(ComponentBuilderNode):
+class Column(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""A layout component that arranges its children vertically. To create a grid layout, nest Rows within this Column."""
 
     component: Literal["Column"] = "Column"
     children: ChildList
-    justify: Optional[FlexJustify] = "start"
-    align: Optional[FlexAlign] = "stretch"
+    justify: Optional[FlexJustify] = Field(
+        default=None, json_schema_extra={"default": "start"}
+    )
+    align: Optional[FlexAlign] = Field(
+        default=None, json_schema_extra={"default": "stretch"}
+    )
     weight: Optional[float] = None
 
 
-class List(ComponentBuilderNode):
+class List(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""List component."""
 
     component: Literal["List"] = "List"
     children: ChildList
-    direction: Optional[ListDirection] = "vertical"
-    align: Optional[ListAlign] = "stretch"
+    direction: Optional[ListDirection] = Field(
+        default=None, json_schema_extra={"default": "vertical"}
+    )
+    align: Optional[ListAlign] = Field(
+        default=None, json_schema_extra={"default": "stretch"}
+    )
     weight: Optional[float] = None
 
 
-class Card(ComponentBuilderNode):
+class Card(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Card component."""
 
     component: Literal["Card"] = "Card"
@@ -230,7 +256,7 @@ class Card(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Tabs(ComponentBuilderNode):
+class Tabs(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Tabs component."""
 
     component: Literal["Tabs"] = "Tabs"
@@ -238,7 +264,7 @@ class Tabs(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Modal(ComponentBuilderNode):
+class Modal(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Modal component."""
 
     component: Literal["Modal"] = "Modal"
@@ -247,20 +273,24 @@ class Modal(ComponentBuilderNode):
     weight: Optional[float] = None
 
 
-class Divider(ComponentBuilderNode):
+class Divider(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Divider component."""
 
     component: Literal["Divider"] = "Divider"
-    axis: Optional[DividerAxis] = "horizontal"
+    axis: Optional[DividerAxis] = Field(
+        default=None, json_schema_extra={"default": "horizontal"}
+    )
     weight: Optional[float] = None
 
 
-class Button(ComponentBuilderNode):
+class Button(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Button component."""
 
     component: Literal["Button"] = "Button"
     child: Child
-    variant: Optional[ButtonVariant] = "default"
+    variant: Optional[ButtonVariant] = Field(
+        default=None, json_schema_extra={"default": "default"}
+    )
     action: Action
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
@@ -270,14 +300,16 @@ class Button(ComponentBuilderNode):
     )
 
 
-class TextField(ComponentBuilderNode):
+class TextField(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""TextField component."""
 
     component: Literal["TextField"] = "TextField"
     label: DynamicString
     value: DynamicString
     placeholder: Optional[DynamicString] = None
-    variant: Optional[TextFieldVariant] = "shortText"
+    variant: Optional[TextFieldVariant] = Field(
+        default=None, json_schema_extra={"default": "shortText"}
+    )
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
         default=None,
@@ -286,7 +318,7 @@ class TextField(ComponentBuilderNode):
     )
 
 
-class CheckBox(ComponentBuilderNode):
+class CheckBox(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""CheckBox component."""
 
     component: Literal["CheckBox"] = "CheckBox"
@@ -300,18 +332,22 @@ class CheckBox(ComponentBuilderNode):
     )
 
 
-class ChoicePicker(ComponentBuilderNode):
+class ChoicePicker(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""A component that allows selecting one or more options from a list."""
 
     component: Literal["ChoicePicker"] = "ChoicePicker"
     label: Optional[DynamicString] = None
-    variant: Optional[ChoicePickerVariant] = "mutuallyExclusive"
+    variant: Optional[ChoicePickerVariant] = Field(
+        default=None, json_schema_extra={"default": "mutuallyExclusive"}
+    )
     options: Sequence[ChoicePickerOption]
     value: DynamicStringList
     display_style: Optional[ChoicePickerDisplayStyle] = Field(
-        default="checkbox", alias="displayStyle"
+        default=None, alias="displayStyle", json_schema_extra={"default": "checkbox"}
     )
-    filterable: Optional[bool] = False
+    filterable: Optional[bool] = Field(
+        default=None, json_schema_extra={"default": False}
+    )
     weight: Optional[float] = None
     checks: Optional[Sequence[CheckRule]] = Field(
         default=None,
@@ -320,12 +356,12 @@ class ChoicePicker(ComponentBuilderNode):
     )
 
 
-class Slider(ComponentBuilderNode):
+class Slider(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""Slider component."""
 
     component: Literal["Slider"] = "Slider"
     label: Optional[DynamicString] = None
-    min: Optional[float] = 0
+    min: Optional[float] = Field(default=None, json_schema_extra={"default": 0})
     max: float
     value: DynamicNumber
     steps: Optional[int] = Field(default=None, ge=1)
@@ -337,13 +373,17 @@ class Slider(ComponentBuilderNode):
     )
 
 
-class DateTimeInput(ComponentBuilderNode):
+class DateTimeInput(ComponentBuilderNode, catalog_id=CATALOG_ID):
     r"""DateTimeInput component."""
 
     component: Literal["DateTimeInput"] = "DateTimeInput"
     value: DynamicString
-    enable_date: Optional[bool] = Field(default=False, alias="enableDate")
-    enable_time: Optional[bool] = Field(default=False, alias="enableTime")
+    enable_date: Optional[bool] = Field(
+        default=None, alias="enableDate", json_schema_extra={"default": False}
+    )
+    enable_time: Optional[bool] = Field(
+        default=None, alias="enableTime", json_schema_extra={"default": False}
+    )
     min: Optional[DynamicString] = None
     max: Optional[DynamicString] = None
     label: Optional[DynamicString] = None
@@ -360,14 +400,14 @@ class DateTimeInput(ComponentBuilderNode):
 # =============================================================================
 
 
-class Required(FunctionCall):
+class Required(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks that the value is not null, undefined, or empty."""
 
-    def __init__(self, *, value: Any, **kwargs: Any):
+    def __init__(self, *, value: DynamicValue | None, **kwargs: Any):
         super().__init__(call="required", args={"value": value}, **kwargs)
 
 
-class Regex(FunctionCall):
+class Regex(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks that the value matches a regular expression string."""
 
     def __init__(self, *, value: DynamicString, pattern: str, **kwargs: Any):
@@ -378,13 +418,13 @@ class Regex(FunctionCall):
         )
 
 
-class Length(FunctionCall):
+class Length(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks string or array length constraints."""
 
     def __init__(
         self,
         *,
-        value: str | Sequence[Any] | DataBinding | FunctionCall,
+        value: DynamicString | DynamicArray,
         min: Optional[int] = None,
         max: Optional[int] = None,
         **kwargs: Any,
@@ -397,7 +437,7 @@ class Length(FunctionCall):
         super().__init__(call="length", args=args, **kwargs)
 
 
-class Numeric(FunctionCall):
+class Numeric(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks numeric range constraints."""
 
     def __init__(
@@ -416,21 +456,21 @@ class Numeric(FunctionCall):
         super().__init__(call="numeric", args=args, **kwargs)
 
 
-class Email(FunctionCall):
+class Email(ValidationResultFunctionCall, catalog_id=CATALOG_ID):
     r"""Checks that the value is a valid email address."""
 
     def __init__(self, *, value: DynamicString, **kwargs: Any):
         super().__init__(call="email", args={"value": value}, **kwargs)
 
 
-class FormatString(FunctionCall):
+class FormatString(StringFunctionCall, catalog_id=CATALOG_ID):
     """Performs string interpolation of data model values and other functions in the catalog functions list and returns the resulting string. The value string can contain interpolated expressions in the `${expression}` format. Supported expression types include: JSON Pointer paths to the data model (e.g., `${/absolute/path}` or `${relative/path}`), and renderer-side function calls (e.g., `${now()}`). Function arguments must be named (e.g., `${formatDate(value:${/currentDate}, format:'MM-dd')}`). To include a literal `${` sequence, escape it as `\\${`."""
 
     def __init__(self, *, value: DynamicString, **kwargs: Any):
         super().__init__(call="formatString", args={"value": value}, **kwargs)
 
 
-class FormatNumber(FunctionCall):
+class FormatNumber(StringFunctionCall, catalog_id=CATALOG_ID):
     r"""Formats a number with the specified grouping and decimal precision."""
 
     def __init__(
@@ -449,7 +489,7 @@ class FormatNumber(FunctionCall):
         super().__init__(call="formatNumber", args=args, **kwargs)
 
 
-class FormatCurrency(FunctionCall):
+class FormatCurrency(StringFunctionCall, catalog_id=CATALOG_ID):
     r"""Formats a number as a currency string."""
 
     def __init__(
@@ -469,7 +509,7 @@ class FormatCurrency(FunctionCall):
         super().__init__(call="formatCurrency", args=args, **kwargs)
 
 
-class FormatDate(FunctionCall):
+class FormatDate(StringFunctionCall, catalog_id=CATALOG_ID):
     r"""Formats a timestamp into a string using a pattern."""
 
     def __init__(self, *, value: DynamicValue, format: DynamicString, **kwargs: Any):
@@ -480,8 +520,8 @@ class FormatDate(FunctionCall):
         )
 
 
-class Pluralize(FunctionCall):
-    r"""Returns a localized string based on the Common Locale Data Repository (CLDR) plural category of the count (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'."""
+class Pluralize(StringFunctionCall, catalog_id=CATALOG_ID):
+    r"""Returns a localized string based on the count. Explicit 'zero' (when value is 0), 'one' (when value is 1), and 'two' (when value is 2) arguments take precedence when provided; otherwise resolves the Common Locale Data Repository (CLDR) plural category (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'."""
 
     def __init__(
         self,
@@ -509,28 +549,28 @@ class Pluralize(FunctionCall):
         super().__init__(call="pluralize", args=args, **kwargs)
 
 
-class OpenUrl(FunctionCall):
+class OpenUrl(VoidFunctionCall, catalog_id=CATALOG_ID):
     r"""Opens the specified URL in a browser or handler (requires user activation). This function has no return value."""
 
     def __init__(self, *, url: DynamicString, **kwargs: Any):
         super().__init__(call="openUrl", args={"url": url}, **kwargs)
 
 
-class And(FunctionCall):
+class And(BooleanFunctionCall, catalog_id=CATALOG_ID):
     r"""Performs a logical AND operation on a list of boolean values."""
 
     def __init__(self, *, values: Sequence[DynamicBoolean], **kwargs: Any):
         super().__init__(call="and", args={"values": values}, **kwargs)
 
 
-class Or(FunctionCall):
+class Or(BooleanFunctionCall, catalog_id=CATALOG_ID):
     r"""Performs a logical OR operation on a list of boolean values."""
 
     def __init__(self, *, values: Sequence[DynamicBoolean], **kwargs: Any):
         super().__init__(call="or", args={"values": values}, **kwargs)
 
 
-class Not(FunctionCall):
+class Not(BooleanFunctionCall, catalog_id=CATALOG_ID):
     r"""Performs a logical NOT operation on a boolean value."""
 
     def __init__(self, *, value: DynamicBoolean, **kwargs: Any):
@@ -621,6 +661,9 @@ __all__ = [
     "AccessibilityAttributes",
     "Action",
     "ActionEvent",
+    "AnyFunctionCall",
+    "ArrayFunctionCall",
+    "BooleanFunctionCall",
     "BuilderBaseModel",
     "CheckRule",
     "Child",
@@ -629,6 +672,7 @@ __all__ = [
     "ComponentRef",
     "ComponentTree",
     "DataBinding",
+    "DynamicArray",
     "DynamicBoolean",
     "DynamicChildList",
     "DynamicNumber",
@@ -638,8 +682,14 @@ __all__ = [
     "Extensions",
     "FunctionCall",
     "IdAllocator",
+    "NonVoidFunctionCall",
+    "NumberFunctionCall",
     "OPEN_ENUM",
     "OPEN_ENUM_CONTEXT",
+    "ObjectFunctionCall",
+    "StringFunctionCall",
+    "ValidationResultFunctionCall",
+    "VoidFunctionCall",
     "flatten_component_tree",
     "set_surface_extensions",
 ]

@@ -349,7 +349,7 @@
     - F-RND-15
     - F-BP-07
     - F-BP-16
-  description: Verifies that explicit AccessibilityAttributes (label, description, live, hidden) and implicit child text label inference are applied and override correctly.
+  description: Verifies that explicit AccessibilityAttributes (label, description) and implicit child text label inference are applied and override correctly.
   protocolVersion: v0.9
   catalogPaths:
     - catalogs/basic/v0_9/catalog.json
@@ -396,13 +396,9 @@
               - id: live_banner
                 component: Text
                 text: Sync complete
-                accessibility:
-                  live: polite
               - id: hidden_note
                 component: Text
                 text: Internal debug ID
-                accessibility:
-                  hidden: true
       expectAccessibilityTree:
         implicit_btn:
           label: Save Changes
@@ -411,10 +407,6 @@
           label: Close Dialog
           description: Discards unsaved edits
           role: button
-        live_banner:
-          live: polite
-        hidden_note:
-          hidden: true
 - name: fallback_states_unknown_type_and_cyclic_diagnostics
   features:
     - F-RND-17

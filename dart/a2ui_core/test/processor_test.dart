@@ -214,6 +214,31 @@ void main() {
         'late',
       ]);
     });
+
+    test('propagates a version-compatible catalog to active surfaces '
+        'and skips incompatible ones', () {
+      createSurface('cat1');
+      final SurfaceModel<ComponentApi> surface = processor.model.getSurface(
+        's1',
+      )!;
+
+      final lateV10 = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'late',
+        protocolVersion: A2uiProtocolVersion.v1_0,
+        components: const [],
+      );
+      final oldV09 = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'old_v09',
+        protocolVersion: A2uiProtocolVersion.v0_9,
+        components: const [],
+      );
+
+      processor.addCatalog(lateV10);
+      processor.addCatalog(oldV09);
+
+      expect(surface.availableCatalogs.containsKey('late'), isTrue);
+      expect(surface.availableCatalogs.containsKey('old_v09'), isFalse);
+    });
   });
 
   group('MessageProcessor', () {

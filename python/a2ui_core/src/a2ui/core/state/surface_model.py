@@ -324,6 +324,38 @@ class SurfaceModel:
         """The surface's default catalog (deprecated alias for default_catalog)."""
         return self.default_catalog
 
+    def add_catalog(self, catalog: CatalogApi) -> None:
+        """Adds a version-compatible catalog to this surface's available catalogs.
+
+        Args:
+            catalog: The catalog to register on this surface.
+
+        Raises:
+            A2uiCatalogError: If this surface already holds a different catalog
+                with the same ID, or if the catalog's protocol version is
+                incompatible with this surface's protocol version.
+        """
+        existing = self.available_catalogs.get(catalog.catalog_id)
+        if existing is not None:
+            if existing is catalog:
+                return
+            raise A2uiCatalogError(
+                f"Surface '{self.id}' already has a different catalog with id "
+                f"'{catalog.catalog_id}'."
+            )
+        if self.protocol_version is not None:
+            from ..processing.adapters.base import is_catalog_version_compatible
+
+            if not is_catalog_version_compatible(
+                catalog.protocol_version, self.protocol_version
+            ):
+                raise A2uiCatalogError(
+                    "Protocol version mismatch: cannot add catalog "
+                    f"'{catalog.catalog_id}' ({catalog.protocol_version}) to "
+                    f"surface '{self.id}' ({self.protocol_version})."
+                )
+        self.available_catalogs[catalog.catalog_id] = catalog
+
     def resolve_catalog(
         self, catalog_id: str | None, *, subject: str = "Item"
     ) -> CatalogApi:
