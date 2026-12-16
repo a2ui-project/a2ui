@@ -178,19 +178,19 @@ def test_surface_model_action_and_error_dispatch():
     assert actions[0]["sourceComponentId"] == "btn1"
     assert "catalogId" not in actions[0]
 
-    # Action with catalogId at root
+    # Explicit catalogId on the action payload is ignored; catalogId is derived
+    # solely from the source component's catalog.
     surface.dispatch_action({"name": "submit", "catalogId": "custom_cat"}, "btn2")
     assert len(actions) == 2
     assert actions[1]["name"] == "submit"
-    assert actions[1]["catalogId"] == "custom_cat"
+    assert "catalogId" not in actions[1]
 
-    # Action with catalogId inside event
     surface.dispatch_action(
         {"event": {"name": "save", "catalogId": "another_cat"}}, "btn3"
     )
     assert len(actions) == 3
     assert actions[2]["name"] == "save"
-    assert actions[2]["catalogId"] == "another_cat"
+    assert "catalogId" not in actions[2]
 
     # Action with non-dict event payload or missing name does not emit
     surface.dispatch_action({"event": "custom_string_event"}, "btn4")
@@ -250,14 +250,19 @@ def test_surface_model_dispatch_action_component_catalog_id():
     surface.dispatch_action({"event": {"name": "tap_default"}}, "default_btn")
     surface.dispatch_action({"event": {"name": "tap_custom"}}, "custom_btn")
     surface.dispatch_action(
-        {"event": {"name": "tap_override", "catalogId": "override_cat"}},
+        {
+            "event": {
+                "name": "tap_ignores_event_catalog_id",
+                "catalogId": "override_cat",
+            }
+        },
         "custom_btn",
     )
 
     assert len(actions) == 3
     assert "catalogId" not in actions[0]
     assert actions[1]["catalogId"] == "cat_b"
-    assert actions[2]["catalogId"] == "override_cat"
+    assert actions[2]["catalogId"] == "cat_b"
 
     # Defaultless v1.0 surface emits the source component's catalogId.
     defaultless = SurfaceModel(

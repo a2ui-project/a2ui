@@ -1853,6 +1853,110 @@ struct MessageProcessorTests {
     #expect(capturedActions.count == 1)
     #expect(capturedActions.first?.catalogID == "cat-b")
   }
+
+  @Test func outboundActionPreservesSourceCatalogWhenReplacedDuringPendingAgentCall() async throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let catA = Catalog(
+      id: "cat-a",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Button", schema: openSchema)]
+    )
+    let catB = Catalog(
+      id: "cat-b",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Button", schema: openSchema)],
+      functions: [
+        SchemaOnlyFunction(
+          api: FunctionAPI(
+            name: "mintToken",
+            returnType: .string,
+            schema: openSchema
+          )
+        )
+      ]
+    )
+    let processor = MessageProcessor(catalogs: [catA, catB])
+    var capturedActions: [RendererAction] = []
+    var capturedCallID: String?
+    processor.outboundListener = { message in
+      MainActor.assumeIsolated {
+        switch message {
+        case .action(let action):
+          capturedActions.append(action)
+        case .callAgentFunction(let call):
+          capturedCallID = call.functionCallID
+        default:
+          break
+        }
+      }
+    }
+
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat-a",
+            "components": [
+              { "id": "root", "component": "Button", "@catalogId": "cat-b" }
+            ]
+          }
+        }
+        """))
+
+    let surface = try #require(processor.surfaceGroupModel.surfacesMap["s1"])
+    try surface.dispatchAction(
+      .object([
+        "event": .object([
+          "name": .string("checkout"),
+          "context": .object([
+            "token": .object([
+              "@call": .string("mintToken"),
+              "catalogId": .string("cat-b"),
+              "args": .object([:]),
+            ])
+          ]),
+        ])
+      ]),
+      sourceComponentID: "root"
+    )
+
+    let callID = try #require(capturedCallID)
+
+    // Replace `root` with a default-catalog (`cat-a`) component while `mintToken` is pending.
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "updateComponents": {
+            "surfaceId": "s1",
+            "components": [
+              { "id": "root", "component": "Button" }
+            ]
+          }
+        }
+        """))
+
+    // Answer the pending agent call.
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "agentFunctionResponse": {
+            "functionCallId": "\(callID)",
+            "value": "t-99"
+          }
+        }
+        """))
+
+    try await Task.sleep(nanoseconds: 20_000_000)
+    #expect(capturedActions.count == 1)
+    #expect(capturedActions.first?.catalogID == "cat-b")
+  }
 }
 
 private struct TestAddFunction: FunctionImplementation {

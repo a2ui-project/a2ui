@@ -132,17 +132,17 @@ describe('SurfaceModel', () => {
     assert.strictEqual(multi.availableCatalogs.get('test-catalog'), catalog);
   });
 
-  it('carries an explicit catalogId into the dispatched action', async () => {
+  it('ignores an explicit catalogId on the action payload', async () => {
     await surface.dispatchAction({event: {name: 'submit', catalogId: 'other-catalog'}}, 'comp-1');
     assert.strictEqual(actions.length, 1);
-    assert.strictEqual(actions[0].catalogId, 'other-catalog');
+    assert.ok(!('catalogId' in actions[0]));
 
     await surface.dispatchAction(
       {event: {name: 'submitTopLevel'}, catalogId: 'top-level-catalog'},
       'comp-1',
     );
     assert.strictEqual(actions.length, 2);
-    assert.strictEqual(actions[1].catalogId, 'top-level-catalog');
+    assert.ok(!('catalogId' in actions[1]));
   });
 
   it('omits catalogId when the payload does not name a catalog', async () => {
@@ -176,7 +176,7 @@ describe('SurfaceModel', () => {
     await multiSurface.dispatchAction({event: {name: 'tapOther'}}, 'other-btn');
     await multiSurface.dispatchAction({event: {name: 'tapNoCat'}}, 'no-cat-btn');
     await multiSurface.dispatchAction(
-      {event: {name: 'tapOverride', catalogId: 'override-cat'}},
+      {event: {name: 'tapIgnoresEventCatalogId', catalogId: 'override-cat'}},
       'other-btn',
     );
 
@@ -184,7 +184,23 @@ describe('SurfaceModel', () => {
     assert.ok(!('catalogId' in multiActions[0]));
     assert.strictEqual(multiActions[1].catalogId, 'other-catalog');
     assert.ok(!('catalogId' in multiActions[2]));
-    assert.strictEqual(multiActions[3].catalogId, 'override-cat');
+    assert.strictEqual(multiActions[3].catalogId, 'other-catalog');
+
+    // Source catalog is captured before awaiting pending payloads, so replacing
+    // the source component while an action is pending preserves its catalogId.
+    let resolvePending!: (value: unknown) => void;
+    const pendingPayload = new Promise(resolve => {
+      resolvePending = resolve;
+    });
+    const pendingDispatch = multiSurface.dispatchAction(pendingPayload, 'other-btn');
+    multiSurface.componentsModel.removeComponent('other-btn');
+    multiSurface.componentsModel.addComponent(
+      new ComponentModel('other-btn', 'Button', {}, catalog),
+    );
+    resolvePending({event: {name: 'tapAfterReplace'}});
+    await pendingDispatch;
+    assert.strictEqual(multiActions.length, 5);
+    assert.strictEqual(multiActions[4].catalogId, 'other-catalog');
   });
 
   it('emits source component catalogId on a defaultless surface', async () => {

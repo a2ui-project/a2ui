@@ -653,8 +653,9 @@ export class SurfaceModel<
   /**
    * Dispatches an action from this surface to registered listeners.
    *
-   * Resolves event action payload details, propagates any explicit `catalogId`
-   * and `metadata`, and emits an `ActionPayload` via `onAction`. Local function
+   * Resolves event action payload details, derives `catalogId` from the source
+   * component's catalog when it differs from the surface's default catalog,
+   * propagates `metadata`, and emits an `ActionPayload` via `onAction`. Local function
    * actions (`functionCall`) are executed locally and are not emitted as agent actions.
    *
    * `payload` may be pending, as the result of `DataContext.resolveAction` is
@@ -672,13 +673,17 @@ export class SurfaceModel<
    * @param payload Action payload (name and context) to dispatch.
    * @param sourceComponentId Identifier of the component that triggered the action.
    * @param metadata Optional metadata envelope to attach to the outbound action.
+   * @param sourceCatalogId Optional catalog ID captured from the firing component before async resolution.
    * @return A promise that resolves once all registered listeners have processed the action.
    */
   async dispatchAction(
     payload: any,
     sourceComponentId: string,
     metadata?: A2uiMetadata,
+    sourceCatalogId?: string,
   ): Promise<void> {
+    const resolvedSourceCatalogId =
+      sourceCatalogId ?? this.componentsModel.get(sourceComponentId)?.catalog?.id;
     try {
       if (isThenable(payload)) {
         payload = await payload;
@@ -733,17 +738,14 @@ export class SurfaceModel<
       context,
     };
 
-    // Emit catalogId when named explicitly on the payload or when the source
-    // component belongs to a catalog other than the surface's default catalog.
-    let catalogId = eventPayload.catalogId ?? payload.catalogId;
-    if (typeof catalogId !== 'string' || !catalogId) {
-      const compCatalogId = this.componentsModel.get(sourceComponentId)?.catalog?.id;
-      if (compCatalogId && compCatalogId !== this.defaultCatalog?.id) {
-        catalogId = compCatalogId;
-      }
-    }
-    if (typeof catalogId === 'string' && catalogId) {
-      actionToDispatch.catalogId = catalogId;
+    // Emit catalogId when the source component belongs to a catalog other than
+    // the surface's default catalog.
+    if (
+      typeof resolvedSourceCatalogId === 'string' &&
+      resolvedSourceCatalogId &&
+      resolvedSourceCatalogId !== this.defaultCatalog?.id
+    ) {
+      actionToDispatch.catalogId = resolvedSourceCatalogId;
     }
 
     if (typeof resolvedUserMessage === 'string' && resolvedUserMessage.length > 0) {

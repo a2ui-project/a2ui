@@ -1981,8 +1981,10 @@ public final class MessageProcessor: ObservableObject {
         ?? registeredCatalogs.first?.a2uiProtocolVersion
         ?? .v10
       let sourceCatalogID: String?
-      if let componentID = action.sourceComponentID,
-        let compCatalogID = surface?.componentsModel.get(componentID)?.catalogID,
+      let compCatalogID =
+        action.sourceCatalogID
+        ?? action.sourceComponentID.flatMap { surface?.componentsModel.get($0)?.catalogID }
+      if let compCatalogID,
         !compCatalogID.isEmpty,
         compCatalogID != surface?.defaultCatalogID
       {
