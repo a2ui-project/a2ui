@@ -62,8 +62,8 @@ with `curl -s -o /dev/null -w '%{http_code}' <url>`. Then post the file with
 `gh issue create --body-file`, `gh pr edit --body-file` or
 `gh api ... -F body=@<file>`.
 
-Label every issue that reports a problem found during the run `P2` and
-`agent-detected-friction`:
+Give every issue that reports a problem found during the run the labels `P2`
+and `agent-detected-friction`:
 
 ```bash
 gh issue create --label P2 --label agent-detected-friction --title <title> --body-file <file>
