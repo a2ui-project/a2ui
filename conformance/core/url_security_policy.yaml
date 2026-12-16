@@ -1646,11 +1646,39 @@
             required: [component]
         functions:
           fetchData:
+            type: object
             returnType: string
-            args:
-              type: object
-              properties:
-                url: {type: string, x-a2ui-url-context: media}
+            properties:
+              "@call": {const: fetchData}
+              args:
+                type: object
+                properties:
+                  url: {type: string, x-a2ui-url-context: media}
+            required: ["@call", args]
+    - description: Rejects local $ref to a marked $defs entry under function args
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_fn_args_ref/v1/catalog.json"
+        protocolVersion: "1.0"
+        $defs:
+          MediaUrl: {type: string, x-a2ui-url-context: media}
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+            required: [component]
+        functions:
+          fetchData:
+            type: object
+            returnType: string
+            properties:
+              "@call": {const: fetchData}
+              args:
+                type: object
+                properties:
+                  url: {$ref: "#/$defs/MediaUrl"}
+            required: ["@call", args]
 
 # ==============================================================================
 # url_redact: the redacted form URL_BLOCKED warnings carry
@@ -1730,6 +1758,8 @@
       expect: "javascript:"
     - url: "mailto:SECRET@example.com"
       expect: "mailto:"
+    - url: "sk-live-SECRET:rest"
+      expect: "other:"
     - url: "/path?x=SECRET"
       expect: "relative"
     - url: "//evil.example/SECRET"

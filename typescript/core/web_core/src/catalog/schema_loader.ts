@@ -31,7 +31,13 @@ import {
   deepFreeze,
   THEME_DOCUMENT_KEYS,
 } from './schema_serializer.js';
-import {getSpecAnnotation, mergeUrlContext, spec, URL_CONTEXT_KEYWORD} from './spec_annotations.js';
+import {
+  getSpecAnnotation,
+  mergeUrlContext,
+  readSpecUrlContext,
+  spec,
+  URL_CONTEXT_KEYWORD,
+} from './spec_annotations.js';
 import type {CatalogDocumentOptions, ComponentApi, FunctionApi} from './types.js';
 
 /**
@@ -151,9 +157,10 @@ function attachUrlContext<T extends z.ZodTypeAny>(
   propSchema: Record<string, unknown>,
 ): T {
   const incoming = propSchema[URL_CONTEXT_KEYWORD];
+  // Non-string values are rejected by raw catalog JSON validation before Zod loading.
   if (typeof incoming !== 'string') return schema;
-  const existing = getSpecAnnotation(schema)?.keywords?.[URL_CONTEXT_KEYWORD];
-  const merged = mergeUrlContext(typeof existing === 'string' ? existing : undefined, incoming);
+  const existing = readSpecUrlContext(schema._def, false);
+  const merged = mergeUrlContext(existing, incoming);
   return merged !== undefined ? spec(schema, {keywords: {[URL_CONTEXT_KEYWORD]: merged}}) : schema;
 }
 
@@ -708,7 +715,13 @@ function convertPropertiesToShape(
         return value;
       }, zodField);
       const existing = getSpecAnnotation(zodField);
-      shape[propName] = existing ? spec(wrapped, existing) : wrapped;
+      const innerUrlCtx = readSpecUrlContext(zodField._def, false);
+      const nextAnnotation = existing
+        ? existing
+        : innerUrlCtx !== undefined
+          ? {keywords: {[URL_CONTEXT_KEYWORD]: innerUrlCtx}}
+          : undefined;
+      shape[propName] = nextAnnotation ? spec(wrapped, nextAnnotation) : wrapped;
     } else {
       shape[propName] = zodField;
     }

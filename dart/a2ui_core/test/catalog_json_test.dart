@@ -111,6 +111,74 @@ void main() {
     });
   });
 
+  group('x-a2ui-url-context on local \$defs refs', () {
+    test('does not inline when both \$ref site and \$defs target carry context', () {
+      final CatalogApi catalog = Catalog.fromJson({
+        'catalogId': 'https://example.com/url-context-ref',
+        'protocolVersion': '1.0',
+        r'$defs': {
+          'EmbedUrl': {
+            'type': 'string',
+            'x-a2ui-url-context': 'embed',
+          },
+          'AliasEmbedUrl': {r'$ref': r'#/$defs/EmbedUrl'},
+        },
+        'components': {
+          'Frame': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Frame'},
+              'direct': {
+                r'$ref': r'#/$defs/EmbedUrl',
+                'x-a2ui-url-context': 'media',
+              },
+              'chained': {
+                r'$ref': r'#/$defs/AliasEmbedUrl',
+                'x-a2ui-url-context': 'media',
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+
+      final resolvedProps =
+          catalog.resolvedComponentSchema('Frame')!.value['properties']!
+              as Map<String, Object?>;
+      expect(resolvedProps['direct'], {
+        r'$ref': r'#/$defs/EmbedUrl',
+        'x-a2ui-url-context': 'media',
+      });
+      expect(resolvedProps['chained'], {
+        r'$ref': r'#/$defs/AliasEmbedUrl',
+        'x-a2ui-url-context': 'media',
+      });
+
+      for (final Map<String, Object?> doc in [
+        catalog.toJson(),
+        catalog.validationSchema,
+      ]) {
+        final defs = doc[r'$defs']! as Map<String, Object?>;
+        expect(defs['EmbedUrl'], {
+          'type': 'string',
+          'x-a2ui-url-context': 'embed',
+        });
+        final props =
+            ((doc['components']! as Map<String, Object?>)['Frame']!
+                    as Map<String, Object?>)['properties']!
+                as Map<String, Object?>;
+        expect(props['direct'], {
+          r'$ref': r'#/$defs/EmbedUrl',
+          'x-a2ui-url-context': 'media',
+        });
+        expect(props['chained'], {
+          r'$ref': r'#/$defs/AliasEmbedUrl',
+          'x-a2ui-url-context': 'media',
+        });
+      }
+    });
+  });
+
   group('Catalog.commonTypesSchema', () {
     Map<String, Object?> defsOf(CatalogApi catalog) =>
         (catalog.commonTypesSchema[r'$defs']! as Map).cast<String, Object?>();

@@ -2190,5 +2190,27 @@ describe('x-a2ui-url-context annotation preservation', () => {
       assert.strictEqual(props.anyOfUrl.anyOf[1]['x-a2ui-url-context'], 'media');
       assert.strictEqual(props.exclusiveUrl['x-a2ui-url-context'], 'embed');
     }
+
+    // Layering weaker spec() or outer wrapper over an inner embed context never weakens it.
+    const markedEmbed = spec(z.string(), {keywords: {'x-a2ui-url-context': 'embed'}});
+    const layered = spec(markedEmbed, {keywords: {'x-a2ui-url-context': 'media'}});
+    const wrappedNone = spec(markedEmbed.optional(), {keywords: {'x-a2ui-url-context': 'none'}});
+    const collapsedOuterMedia = spec(z.union([markedEmbed, z.number()]), {
+      keywords: {'x-a2ui-url-context': 'media'},
+    });
+    const guardCat = new Catalog('https://example.com/catalogs/url-guard/v1/catalog.json', '1.0', [
+      {
+        name: 'GuardBox',
+        schema: z.object({
+          layered,
+          wrappedNone,
+          collapsedOuterMedia,
+        }),
+      },
+    ]);
+    const guardProps = (guardCat.toJson().components as Record<string, any>).GuardBox.properties;
+    assert.strictEqual(guardProps.layered['x-a2ui-url-context'], 'embed');
+    assert.strictEqual(guardProps.wrappedNone['x-a2ui-url-context'], 'embed');
+    assert.strictEqual(guardProps.collapsedOuterMedia['x-a2ui-url-context'], 'embed');
   });
 });

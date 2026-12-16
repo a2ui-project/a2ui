@@ -458,7 +458,8 @@
 - id: F-CORE-47
   title: URL security policy (baseline URL checks, host allowlists, rewriting, and
     URL-annotated property filtering)
-  specAnchor: specification/proposals/url_security_policy.md
+  specAnchor: specification/proposals/url_security_policy.md#how-sdks-apply-the-policy
+  # Blueprint section and fragment anchor tracked in #4045 alongside SDK PRs.
   blueprintAnchor: blueprints/modules/a2ui_core.blueprint.md
   claimedBy: []
 - id: F-AGT-01
