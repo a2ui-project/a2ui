@@ -2140,4 +2140,30 @@ describe('x-a2ui-url-context annotation preservation', () => {
       'navigation',
     );
   });
+
+  it('preserves x-a2ui-url-context in toJson() and validationSchema for nullable, primitive unions, and exclusive unions', () => {
+    const markedMedia = spec(z.string(), {keywords: {'x-a2ui-url-context': 'media'}});
+    const markedExclusive = spec(exclusiveUnion([z.string(), z.number()]), {
+      keywords: {'x-a2ui-url-context': 'embed'},
+    });
+    const comp: ComponentApi = {
+      name: 'MediaBox',
+      schema: z.object({
+        nullableUrl: markedMedia.nullable(),
+        unionUrl: z.union([markedMedia, z.number()]),
+        exclusiveUrl: markedExclusive,
+      }),
+    };
+    const cat = new Catalog('https://example.com/catalogs/url-roundtrip/v1/catalog.json', '1.0', [
+      comp,
+    ]);
+    const docProps = (cat.toJson().components as Record<string, any>).MediaBox.properties;
+    const valProps = (cat.validationSchema.components as Record<string, any>).MediaBox.properties;
+
+    for (const props of [docProps, valProps]) {
+      assert.strictEqual(props.nullableUrl['x-a2ui-url-context'], 'media');
+      assert.strictEqual(props.unionUrl['x-a2ui-url-context'], 'media');
+      assert.strictEqual(props.exclusiveUrl['x-a2ui-url-context'], 'embed');
+    }
+  });
 });

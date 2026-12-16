@@ -1604,7 +1604,7 @@ def test_committed_basic_catalogs_have_no_ast_drift():
 
 
 def test_codegen_preserves_x_a2ui_url_context_on_nested_shapes():
-    """Spec-faithful codegen preserves x-a2ui-url-context on items, maps, unions, and allOf."""
+    """Spec-faithful codegen preserves x-a2ui-url-context on items, maps, and allOf."""
     cg = engine.PydanticCodegen("v1.0")
     cg.strict = True
     cg.spec_fidelity = True

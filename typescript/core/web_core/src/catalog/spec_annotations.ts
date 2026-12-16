@@ -15,6 +15,17 @@
  */
 
 import {z} from 'zod';
+import type {PostProcessCallback} from 'zod-to-json-schema';
+
+/** The catalog JSON Schema keyword that marks a property as a URL. */
+export const URL_CONTEXT_KEYWORD = 'x-a2ui-url-context';
+
+const URL_CONTEXT_PRECEDENCE: Readonly<Record<string, number>> = {
+  none: 0,
+  media: 1,
+  navigation: 2,
+  embed: 3,
+};
 
 /**
  * A JSON Schema object, as written in a catalog document.
@@ -106,6 +117,10 @@ function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
  * used wherever `schema` is. Annotating a copy keeps a shared schema, such as
  * a common type, free of the annotations of one of its uses.
  *
+ * Note: calling `.describe()` on a `spec()`-annotated schema returns a plain
+ * unannotated copy (intentionally, so callers can strip `mixins`); use
+ * {@link specDef} when annotations should survive `.describe()`.
+ *
  * @param schema The schema to annotate.
  * @param annotation What the document writes about it.
  * @return An annotated copy of `schema`.
@@ -171,3 +186,57 @@ export function specDef<T extends z.ZodTypeAny>(
 export function getSpecAnnotation(schema: unknown): SpecAnnotation | undefined {
   return typeof schema === 'object' && schema !== null ? annotations.get(schema) : undefined;
 }
+
+/**
+ * Reads `x-a2ui-url-context` from a Zod `_def` (or schema), unwrapping
+ * nullable/optional/default/union wrappers that `zod-to-json-schema` collapses
+ * without invoking `postProcess` on inner nodes.
+ */
+export function readSpecUrlContext(def: unknown): string | undefined {
+  if (!def || typeof def !== 'object') return undefined;
+  const kw = getSpecAnnotation(def)?.keywords?.[URL_CONTEXT_KEYWORD];
+  if (typeof kw === 'string') return kw;
+  const typed = def as {
+    typeName?: string;
+    innerType?: {_def?: unknown};
+    options?: ReadonlyArray<{_def?: unknown}>;
+  };
+  if (
+    (typed.typeName === 'ZodNullable' ||
+      typed.typeName === 'ZodOptional' ||
+      typed.typeName === 'ZodDefault') &&
+    typed.innerType?._def
+  ) {
+    return readSpecUrlContext(typed.innerType._def);
+  }
+  if (typed.typeName === 'ZodUnion' && Array.isArray(typed.options)) {
+    let best: string | undefined;
+    let bestRank = -1;
+    for (const option of typed.options) {
+      const candidate = readSpecUrlContext(option?._def);
+      if (candidate !== undefined) {
+        const rank = URL_CONTEXT_PRECEDENCE[candidate] ?? 3;
+        if (rank > bestRank) {
+          best = candidate;
+          bestRank = rank;
+        }
+      }
+    }
+    return best;
+  }
+  return undefined;
+}
+
+/**
+ * `zod-to-json-schema` `postProcess` callback that writes `x-a2ui-url-context`
+ * from `spec()` / `specDef()` annotations onto the serialized JSON Schema node.
+ */
+export const specUrlContextPostProcess: PostProcessCallback = (jsonSchema, def) => {
+  if (jsonSchema && def) {
+    const ctx = readSpecUrlContext(def);
+    if (ctx !== undefined) {
+      (jsonSchema as Record<string, unknown>)[URL_CONTEXT_KEYWORD] = ctx;
+    }
+  }
+  return jsonSchema;
+};

@@ -1087,9 +1087,13 @@
           "description": "Component ID on surface 'main' to the resolved props to check. Only named props are checked, each compared in full. An expected null on an object property matches an absent key or a null value.",
           "additionalProperties": {"type": "object"}
         },
+        "theme": {
+          "type": "object",
+          "description": "Optional resolved surface theme properties to check (for v0.9/v0.9.1 or catalogs declaring a theme schema). Only named keys are checked; an expected null matches an absent key or null value."
+        },
         "warnings": {
           "type": "array",
-          "description": "Optional local-only surface warnings expected during resolution. Omitting this field skips warning assertions; an empty array [] asserts zero warnings. Each entry checks only the keys it names; message is a regular expression.",
+          "description": "Optional local-only surface warnings expected during resolution, matched as an unordered multiset of exact length. Omitting this field skips warning assertions; an empty array [] asserts zero warnings. Each entry checks only the keys it names; message is a regular expression.",
           "items": {
             "type": "object",
             "required": ["code"],
@@ -1133,7 +1137,7 @@
         },
         "warnings": {
           "type": "array",
-          "description": "Optional local-only surface warnings expected during the step. Omitting this field skips warning assertions; an empty array [] asserts zero warnings. Each entry checks only the keys it names; message is a regular expression.",
+          "description": "Optional local-only surface warnings expected during the step, matched as an unordered multiset of exact length. Omitting this field skips warning assertions; an empty array [] asserts zero warnings. Each entry checks only the keys it names; message is a regular expression.",
           "items": {
             "type": "object",
             "required": ["code"],
@@ -1172,7 +1176,7 @@
         "messages": {
           "type": "array",
           "items": {"type": "object"},
-          "description": "v1.0 messages processed in order before the first expectation."
+          "description": "Messages processed in order before the first expectation."
         },
         "expect": {"$ref": "#/$defs/UrlPolicyResolutionComponentsExpect"},
         "steps": {
@@ -1184,7 +1188,7 @@
               "messages": {
                 "type": "array",
                 "items": {"type": "object"},
-                "description": "v1.0 messages to process."
+                "description": "Messages to process."
               },
               "dispatchAction": {
                 "type": "object",

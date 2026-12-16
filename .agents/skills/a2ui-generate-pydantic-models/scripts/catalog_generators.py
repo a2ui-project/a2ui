@@ -154,7 +154,9 @@ def generate_basic_catalog_components(
     for def_name in sorted_leaf_defs:
         def_spec = custom_leaf_defs[def_name]
         py_sym = codegen.local_def_symbols[def_name]
-        base_py_type = codegen.map_json_type_to_python(def_name, def_spec)
+        base_py_type = codegen._with_published_keywords(
+            codegen.map_json_type_to_python(def_name, def_spec), def_spec
+        )
         field_kwargs: list[str] = []
         if "description" in def_spec:
             field_kwargs.append(

@@ -14,8 +14,8 @@
 
 # URL security policy cases. The rules are described in
 # specification/proposals/url_security_policy.md, and the case shapes
-# (url_policy_check, url_policy_resolution, url_policy_entries, and url_redact)
-# in conformance/README.md.
+# (url_policy_check, url_policy_resolution, url_policy_entries,
+# url_policy_catalog, and url_redact) in conformance/README.md.
 
 # ==============================================================================
 # url_policy_check: the baseline that every policy runs
@@ -83,6 +83,15 @@
     - url: "data:image/png"
       context: media
       expect: null
+    - url: "data:image/png;base64"
+      context: media
+      expect: null
+    - url: "data:image/png;charset=utf-8#frag,x"
+      context: media
+      expect: null
+    - url: "data:image/a/b,x"
+      context: media
+      expect: null
     - url: "data:text/html,%3Cscript%3Ealert(1)%3C/script%3E"
       context: media
       expect: null
@@ -99,11 +108,14 @@
     allowedMediaDataTypes lets SVG data: URLs through as media. They stay blocked in the
     other contexts, where data: URLs never pass.
   action: url_policy_check
-  policy: {type: permissive, allowedMediaDataTypes: ["image/svg+xml"]}
+  policy: {type: permissive, allowedMediaDataTypes: ["IMAGE/SVG+XML", "application/pdf"]}
   steps:
     - url: "data:image/svg+xml;base64,PHN2Zz4="
       context: media
       expect: "data:image/svg+xml;base64,PHN2Zz4="
+    - url: "data:application/pdf;base64,JVBERi0="
+      context: media
+      expect: "data:application/pdf;base64,JVBERi0="
     - url: "data:image/svg+xml;base64,PHN2Zz4="
       context: navigation
       expect: null
@@ -187,7 +199,7 @@
       context: media
       expect: null
     - url: "\ufeffjavascript:alert(1)"
-      context: navigation
+      context: media
       expect: null
     - url: "\u0085https://cdn.example.com/a.png"
       context: media
@@ -196,19 +208,22 @@
       context: media
       expect: null
     - url: " javascript:alert(1)"
-      context: navigation
+      context: media
       expect: null
     - url: "\x01javascript:alert(1)"
-      context: navigation
+      context: media
+      expect: null
+    - url: "\x01https://cdn.example.com/a.png"
+      context: media
       expect: null
     - url: "java\tscript:alert(1)"
-      context: navigation
+      context: media
       expect: null
     - url: "java\nscript:alert(1)"
-      context: navigation
+      context: media
       expect: null
     - url: "ht\ttps://evil.example/"
-      context: navigation
+      context: media
       expect: null
     - url: " https://cdn.example.com/a.png"
       context: media
@@ -277,6 +292,18 @@
       context: media
       expect: null
     - url: "https://cdn.example.com:/a.png"
+      context: media
+      expect: null
+    - url: "https://ex<ample.com/a.png"
+      context: media
+      expect: null
+    - url: "https://ex|ample.com/a.png"
+      context: media
+      expect: null
+    - url: "https://ex%ZZample.com/a.png"
+      context: media
+      expect: null
+    - url: "https://[:::1]/a.png"
       context: media
       expect: null
     - url: "https://cdn.example.com:65536/a.png"
@@ -865,6 +892,9 @@
     - url: "https://cdn.example.com/a(1)'!~*.png?x=1&y=2#h"
       context: media
       expect: "https://proxy.example.com/?u=https%3A%2F%2Fcdn.example.com%2Fa(1)'!~*.png%3Fx%3D1%26y%3D2%23h"
+    - url: "https://cdn.example.com/a%20b.png"
+      context: media
+      expect: "https://proxy.example.com/?u=https%3A%2F%2Fcdn.example.com%2Fa%2520b.png"
     - url: "https://evil.example/a.png"
       context: media
       expect: null
@@ -965,6 +995,44 @@
           code: URL_BLOCKED,
           surfaceId: main,
           message: "^(?![\\s\\S]*a\\.mp3)[\\s\\S]*https://evil\\.example",
+        }
+
+- name: resolution_v09_basic_catalog_media_and_theme_icon_url
+  features: [F-CORE-47]
+  description: >-
+    On a v0.9 surface, the basic catalog's Image.url and createSurface.theme.iconUrl
+    go through the policy as media. A blocked theme.iconUrl is omitted from the
+    resolved theme without rejecting createSurface and emits a local-only URL_BLOCKED warning.
+  action: url_policy_resolution
+  protocolVersion: "0.9"
+  catalogPaths: ["catalogs/basic/v0_9/catalog.json"]
+  policy:
+    type: allowlist
+    media: [cdn.example.com]
+  messages:
+    - version: "v0.9"
+      createSurface:
+        surfaceId: main
+        catalogId: "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+        theme:
+          iconUrl: "https://evil.example/icon.png?secret=1"
+          agentDisplayName: Demo
+    - version: "v0.9"
+      updateComponents:
+        surfaceId: main
+        components:
+          - {id: root, component: Image, url: "https://cdn.example.com/a.png"}
+  expect:
+    components:
+      root: {url: "https://cdn.example.com/a.png"}
+    theme:
+      iconUrl: null
+      agentDisplayName: Demo
+    warnings:
+      - {
+          code: URL_BLOCKED,
+          surfaceId: main,
+          message: "^(?![\\s\\S]*secret)[\\s\\S]*https://evil\\.example",
         }
 
 - name: resolution_permissive_default_runs_the_baseline
@@ -1086,6 +1154,11 @@
     - catalogId: "https://example.com/catalogs/url_test/v1/catalog.json"
       protocolVersion: "1.0"
       $defs:
+        anyComponent:
+          oneOf:
+            - $ref: "#/components/ProductCard"
+        anyFunction:
+          not: {}
         ImageData:
           type: object
           properties:
@@ -1124,6 +1197,11 @@
                 - $ref: "common_types.json#/$defs/DynamicString"
                   x-a2ui-url-context: media
                 - x-a2ui-url-context: embed
+            anyOfUrl:
+              anyOf:
+                - type: string
+                  x-a2ui-url-context: media
+                - type: number
             slides:
               $ref: "common_types.json#/$defs/DynamicStringList"
               x-a2ui-url-context: media
@@ -1186,6 +1264,7 @@
             embedUrl: "https://evil.example/embed"
             urlLabel: "javascript:alert(1)"
             strictCombinedUrl: "https://cdn.example.com/only-media.png"
+            anyOfUrl: 42
             mixedSlides: [null, "https://attacker.example/x.png", "https://cdn.example.com/ok.png"]
             tree:
               iconUrl: "https://cdn.example.com/root.png"
@@ -1209,6 +1288,7 @@
         slides: ["https://cdn.example.com/s1.png"]
         urlLabel: "javascript:alert(1)"
         strictCombinedUrl: null
+        anyOfUrl: 42
         mixedSlides: [null, "https://cdn.example.com/ok.png"]
         tree:
           iconUrl: "https://cdn.example.com/root.png"
@@ -1438,7 +1518,7 @@
   action: url_policy_catalog
   protocolVersion: "1.0"
   steps:
-    - description: Valid catalog with supported x-a2ui-url-context values
+    - description: Valid catalog with supported x-a2ui-url-context values and unmarked advanced keywords
       valid: true
       catalog:
         catalogId: "https://example.com/catalogs/url_valid/v1/catalog.json"
@@ -1450,6 +1530,14 @@
               component: {const: Card}
               url: {type: string, x-a2ui-url-context: media}
               label: {type: string, x-a2ui-url-context: none}
+              extras:
+                type: object
+                patternProperties:
+                  "^meta_": {type: string}
+              pair:
+                type: array
+                prefixItems:
+                  - {type: string}
             required: [component]
     - description: Rejects unknown string context (wrong case)
       valid: false
@@ -1567,6 +1655,14 @@
     - url: "https://fa\u00df.de/x"
       expect: "https:"
     - url: "https://exa\tmple.com/x"
+      expect: "https:"
+    - url: "https://cdn.example.com/a\tb"
+      expect: "https:"
+    - url: "https://cdn.example.com:/x"
+      expect: "https:"
+    - url: "https://cdn.example.com:0443/x"
+      expect: "https:"
+    - url: "https://cdn.example.com:65536/x"
       expect: "https:"
     - url: "https:evil.example/SECRET"
       expect: "https:"

@@ -31,7 +31,7 @@ import {
   deepFreeze,
   THEME_DOCUMENT_KEYS,
 } from './schema_serializer.js';
-import {getSpecAnnotation, spec} from './spec_annotations.js';
+import {getSpecAnnotation, spec, URL_CONTEXT_KEYWORD} from './spec_annotations.js';
 import type {CatalogDocumentOptions, ComponentApi, FunctionApi} from './types.js';
 
 /**
@@ -150,8 +150,8 @@ function attachUrlContext<T extends z.ZodTypeAny>(
   schema: T,
   propSchema: Record<string, unknown>,
 ): T {
-  return typeof propSchema['x-a2ui-url-context'] === 'string'
-    ? spec(schema, {keywords: {'x-a2ui-url-context': propSchema['x-a2ui-url-context']}})
+  return typeof propSchema[URL_CONTEXT_KEYWORD] === 'string'
+    ? spec(schema, {keywords: {[URL_CONTEXT_KEYWORD]: propSchema[URL_CONTEXT_KEYWORD]}})
     : schema;
 }
 
@@ -196,7 +196,11 @@ function finalizePropertyZod(
     result = result.default(propSchema.default);
   }
   if (typeof propSchema.description === 'string') {
+    const prevAnnotation = getSpecAnnotation(result);
     result = result.describe(propSchema.description);
+    if (prevAnnotation) {
+      result = spec(result, prevAnnotation);
+    }
   }
   return attachUrlContext(result, propSchema);
 }
