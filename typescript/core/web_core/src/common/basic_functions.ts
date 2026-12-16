@@ -238,9 +238,23 @@ export function validateEmail(val: unknown): ValidationResult {
 
 const MAX_FORMAT_CACHE_ENTRIES = 256;
 
+/** Returns the cached formatter for `key` and marks it as the most recently used. */
+function getCachedFormat(
+  cache: Map<string, Intl.NumberFormat>,
+  key: string,
+): Intl.NumberFormat | undefined {
+  const formatter = cache.get(key);
+  if (formatter !== undefined) {
+    cache.delete(key);
+    cache.set(key, formatter);
+  }
+  return formatter;
+}
+
 /**
- * Caches `formatter`, evicting the oldest entry once `cache` is full. The keys
- * include agent-supplied arguments, so the caches must stay bounded.
+ * Caches `formatter`, evicting the least recently used entry once `cache` is
+ * full. The keys include agent-supplied arguments, so the caches must stay
+ * bounded.
  */
 function cacheFormat(
   cache: Map<string, Intl.NumberFormat>,
@@ -264,7 +278,7 @@ export function getNumberFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = numberFormatCache.get(key);
+  let formatter = getCachedFormat(numberFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       minimumFractionDigits: decimals,
@@ -285,7 +299,7 @@ export function getCurrencyFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${currency}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = currencyFormatCache.get(key);
+  let formatter = getCachedFormat(currencyFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -318,7 +332,7 @@ export function getCurrencyCodeFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = currencyCodeFormatCache.get(key);
+  let formatter = getCachedFormat(currencyCodeFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       style: 'currency',

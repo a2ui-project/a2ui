@@ -178,6 +178,21 @@ describe('Common Basic Functions', () => {
       }
     });
 
+    it('keeps a formatter that is used again while a formatter cache evicts', () => {
+      const getters = [
+        (decimals: number) => getNumberFormat('en-US', decimals),
+        (decimals: number) => getCurrencyFormat('en-US', 'EUR', decimals),
+        (decimals: number) => getCurrencyCodeFormat('en-US', decimals),
+      ];
+      for (const get of getters) {
+        const first = get(4);
+        for (let i = 1; i <= 255; i++) get(4 + i / 1e6);
+        assert.strictEqual(get(4), first);
+        get(4 + 256 / 1e6);
+        assert.strictEqual(get(4), first);
+      }
+    });
+
     it('executeFormatDate', () => {
       assert.strictEqual(
         executeFormatDate('2025-01-01T12:00:00Z', 'yyyy-MM-dd', 'en-US'),
