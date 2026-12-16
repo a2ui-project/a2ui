@@ -226,7 +226,7 @@ If the sample fails to build or load, check these common issues:
 | :-------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GEMINI_API_KEY environment variable not set` | Export `GEMINI_API_KEY` in that terminal, add a `.env` file in the agent directory, or set `KANBAN_AGENT=scripted`.                              |
 | Port `8788` or `10007` is already in use      | Start the service on another port and pass `?mcp_url=http://localhost:<port>/mcp&agent_url=http://localhost:<port>` to `http://localhost:5173/`. |
-| The agent or MCP server answers `403`         | Open the chat app at `http://localhost:5173` or `http://127.0.0.1:5173`, or list your origin in `KANBAN_ALLOWED_ORIGINS`.                         |
+| The agent or MCP server answers `403`         | Open the chat app at `http://localhost:5173` or `http://127.0.0.1:5173`, or list your origin in `KANBAN_ALLOWED_ORIGINS`.                        |
 
 </details>
 
