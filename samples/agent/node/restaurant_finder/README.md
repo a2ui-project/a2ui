@@ -242,6 +242,6 @@ A2A lets a client activate the A2UI extension for a request. The A2UI extension 
 
 The Python counterpart of this sample uses ADK. While `@google/adk` exists for JavaScript, this sample uses `@google/genai` directly.
 
-`@google/adk@2.1.0` requires `zod ^4.2.1`. This repository pins `zod` to `^3.25.76` because `@a2ui/web_core` uses Zod 3 APIs. The v1.0 component catalog that `@a2ui/agent` consumes is a tree of Zod 3 `ZodObject` instances that web_core converts to JSON Schema for model prompts.
+The sample was written when this repository pinned `zod` to `^3.25.76` for every package. `@google/adk` requires Zod 4, so under that pin it failed at import time with `z.object(...).loose is not a function`.
 
-Under that pin, ADK fails at import time with `z.object(...).loose is not a function`. Using `@google/genai` avoids this conflict because it has no Zod dependency.
+The pin is removed. `@a2ui/web_core` keeps Zod 3 for its catalogs, `@google/adk` gets its own Zod 4, and the two work in one process. Moving this sample to ADK is now possible and is not done yet.
