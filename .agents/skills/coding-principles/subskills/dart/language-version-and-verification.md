@@ -4,7 +4,7 @@
 
 Activate this subskill when:
 
-1. Writing, refactoring or reviewing Dart code in the packages under `dart/` or the Flutter samples under `samples/client/flutter/`.
+1. Writing, refactoring or reviewing Dart code in any package of this repository: under `dart/`, `samples/` or `tools/internal/triage/`.
 2. About to report that a line of Dart is invalid syntax or does not compile.
 3. Changing `environment: sdk:` in a `pubspec.yaml`.
 
@@ -14,7 +14,7 @@ Activate this subskill when:
 
 The lower bound of `environment: sdk:` in a package's `pubspec.yaml` is the Dart language version of that package. Every language feature released up to that version is valid in the package. Every later feature is a compile error, whatever SDK is installed.
 
-Every Dart package under `dart/` and `samples/` requires `>=3.13.0`, and so does the workspace in the root [`pubspec.yaml`](../../../../../pubspec.yaml). The bound rises over time, so read the `pubspec.yaml` of the package you are changing instead of relying on this number.
+Every Dart package under `dart/` and `samples/` requires `>=3.13.0`, and so does the workspace in the root [`pubspec.yaml`](../../../../../pubspec.yaml). The triage packages under `tools/internal/triage/pkgs/` require `>=3.10.0`. The bound rises over time, so read the `pubspec.yaml` of the package you are changing instead of relying on this number.
 
 Features that assistants often misjudge, with the version that added each:
 

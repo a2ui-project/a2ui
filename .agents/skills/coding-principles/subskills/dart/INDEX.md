@@ -26,6 +26,6 @@ Inspect the Dart and Flutter files in `git diff main --stat` and apply the rules
 
 - **Document**: [`language-version-and-verification.md`](language-version-and-verification.md)
 - **Activate if**:
-  - Any `*.dart` file is added, modified, or reviewed under `dart/` or `samples/client/flutter/`.
+  - Any `*.dart` file is added, modified, or reviewed under `dart/`, `samples/`, or `tools/internal/triage/`.
   - A review is about to report that a line of Dart is invalid syntax or does not compile.
   - `environment: sdk:` in any `pubspec.yaml` is modified.
