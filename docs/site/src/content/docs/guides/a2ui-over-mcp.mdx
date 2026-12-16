@@ -41,70 +41,42 @@ Instead of repeating the component tree on every tool invocation, the server sen
 
 ---
 
-## Quick start: run the recipe sample
+## Quick start: run the filesystem sample
 
-The repository includes an end-to-end recipe studio sample ([`samples/community/mcp/a2ui-over-mcp-recipe/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-over-mcp-recipe/README.md)) with a Python MCP server and a Lit web client. The recipe sample emits A2UI `v0.9` messages; for a client-side A2UI `v1.0` sample built on `basicCatalog` and `mcpCatalog`, see [`samples/community/mcp/a2ui-over-mcp-filesystem/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-over-mcp-filesystem/README.md).
+The filesystem browser sample ([`samples/a2ui-over-mcp-filesystem/`](https://github.com/a2ui-project/labs/tree/main/samples/a2ui-over-mcp-filesystem) in [A2UI Labs](https://github.com/a2ui-project/labs)) renders an A2UI `v1.0` surface whose buttons call the tools of the reference [filesystem MCP server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) through `callMcpTool`. It shows the client side of this guide: a web renderer with `basicCatalog` and `mcpCatalog` that calls MCP tools and writes their results into the data model.
+
+The filesystem server is a standard MCP server, so it publishes no `a2ui://` templates. The steps below build a server that does. The recipe sample, removed from the A2UI repository, implemented that server with Python and A2UI `v0.9` messages, and you can still read [its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-over-mcp-recipe/).
 
 ### Prerequisites
 
-Install these tools before running the sample from a clone of the A2UI repository:
+Install Node.js 22.12 or later with Corepack enabled (`corepack enable`), so `yarn` uses the version the sample pins. The sample installs the published `@a2ui/*` packages, so you don't need to build the A2UI repository first.
 
-1. Python 3.10 or later for the MCP server.
-2. [`uv`](https://docs.astral.sh/uv/) to install Python dependencies and run the server.
-3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) for the MCP Inspector and the web client.
+### Start the sample
 
-### Start the MCP server
-
-Start the recipe MCP server on `http://127.0.0.1:8000/sse` using Server-Sent Events (SSE):
+From the root of a clone of the A2UI Labs repository, install the dependencies and start the sample:
 
 ```bash
-cd samples/community/mcp/a2ui-over-mcp-recipe
-uv run .
+cd samples/a2ui-over-mcp-filesystem
+yarn install
+yarn dev
 ```
 
-<Aside type="note" title="Using the Python Agent SDK outside this repository">
-  The sample points at the local Agent SDK package in the monorepo. In standalone Python projects,
-  install `a2ui-agent-sdk` from PyPI (`pip install a2ui-agent-sdk` or `uv add a2ui-agent-sdk`).
+`yarn dev` starts two processes. `mcp-proxy` runs the filesystem MCP server over the sample's `sample-files` folder and relays it over Streamable HTTP on `127.0.0.1:8787`. Vite serves the page on `http://localhost:5174` and proxies `/mcp` to the relay, so the page and the MCP server share one origin.
+
+<Aside type="caution" title="The page can change files">
+  While the sample runs, the page can call every filesystem tool, including `write_file`,
+  `edit_file`, and `move_file`. The only boundary of the filesystem server is the folder it serves,
+  which is `sample-files` unless you set `A2UI_FS_ROOT` to another folder. Stop the sample when you
+  are done with it.
 </Aside>
 
-### Inspect with the MCP Inspector
+### Things to try in the browser
 
-In a second terminal, open the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) against the running SSE endpoint:
+Open `http://localhost:5174`. The page opens on the `sample-files` folder:
 
-```bash
-npx @modelcontextprotocol/inspector@latest --web --transport sse --server-url http://localhost:8000/sse
-```
-
-Open `http://localhost:6274` in your browser to inspect the templates and tool outputs directly:
-
-1. Select **List Resources** to view `a2ui://recipe-form` and `a2ui://recipe-card`.
-2. Read either resource to inspect the static A2UI template (`createSurface` and `updateComponents`) and its data-binding paths.
-3. Select **List Tools** to view `get_recipe_form_a2ui` and `get_recipe_a2ui`, each carrying a `_meta.ui.resourceUri` pointer to its template resource.
-4. Run `get_recipe_form_a2ui` to inspect the initial form selection values wrapped in an `updateDataModel` message.
-5. Run `get_recipe_a2ui` with `cookingStyle` and `protein` arguments to inspect the generated recipe fields returned as an `updateDataModel` message.
-
-### Run the web client
-
-In a separate terminal starting from the repository root, build the local TypeScript packages used by the sample, install the `samples/community` workspace dependencies, and start Vite:
-
-```bash
-yarn install
-yarn workspace @a2ui/catalog-mcp run build
-yarn workspace @a2ui/lit run build
-
-cd samples/community
-yarn install
-yarn workspace a2ui-over-mcp-recipe-client run dev
-```
-
-Open `http://localhost:5173`. On startup, the client connects to the MCP server over SSE and calls `get_recipe_form_a2ui`. It reads `_meta.ui.resourceUri` to fetch and cache `a2ui://recipe-form`, creates the form surface, and applies the returned `updateDataModel` (`Grilled` and `Chicken`). Selecting new preferences and clicking **Get Recipe** invokes `get_recipe_a2ui`, fetches `a2ui://recipe-card` on first use, and populates the recipe card on the right.
-
-<img
-  src={`${baseUrl}/assets/recipe_sample.gif`}
-  alt="Recipe Studio sample showing preference pickers on the left and a generated recipe card on the right"
-/>
-
-Browse additional MCP integrations in [`samples/community/mcp/`](https://github.com/a2ui-project/a2ui/tree/main/samples/community/mcp).
+1. Click a folder row. The button calls `list_directory_with_sizes`, and the catalog functions `split`, `regexCapture`, `transformData`, and `updateDataModel` turn the plain-text answer of the server into rows in the data model.
+2. Click a file row. The button calls `read_text_file` and writes the result to `/currentFile` through `targetDataPath`, and the viewer on the right renders its text.
+3. Enter a glob such as `**/*.md` in **Search in directory (glob)** and click **Search in directory**. The button calls `search_files` below the current folder.
 
 ---
 
@@ -1065,4 +1037,4 @@ Pass an `errorHandler` in `MessageProcessorOptions` (or call `processor.processM
 1. Configure `@a2ui/catalog-mcp`, `callMcpTool`, and client-side data functions (`transformData`, `split`, `regexCapture`) in [Call MCP Tools from A2UI](../mcp-catalog/).
 2. Embed sandboxed HTML MCP Apps (`ui://`) inside A2UI surfaces in [Embed MCP Apps in A2UI Surfaces](../mcp-apps-in-a2ui/).
 3. Render A2UI surfaces inside a standalone MCP App iframe in [Render A2UI Inside an MCP App](../a2ui-in-mcp-apps/).
-4. Explore runnable MCP servers and clients in [`samples/community/mcp/`](https://github.com/a2ui-project/a2ui/tree/main/samples/community/mcp).
+4. Explore runnable MCP samples in [A2UI Labs](https://github.com/a2ui-project/labs/tree/main/samples).
