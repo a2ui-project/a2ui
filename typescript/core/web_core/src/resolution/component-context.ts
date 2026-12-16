@@ -68,7 +68,12 @@ export class ComponentContext {
 
     this.dataContext = new DataContext(surface, dataModelBasePath, index, parentDataContext);
     this._actionDispatcher = (action, metadata) =>
-      surface.dispatchAction(action, this.componentModel.id, metadata);
+      surface.dispatchAction(
+        action,
+        this.componentModel.id,
+        metadata,
+        this.componentModel.catalog?.id,
+      );
   }
 
   private _actionDispatcher: (

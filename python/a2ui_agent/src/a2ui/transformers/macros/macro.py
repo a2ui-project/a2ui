@@ -57,6 +57,7 @@ from a2ui.core.schema.v1_0 import (
     AccessibilityAttributes as _CoreAccessibilityV10,
     ActionEvent as _CoreActionEventV10,
     CheckRule as _CoreCheckRuleV10,
+    FunctionCall as _CoreFunctionCallV10,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ _DATA_BINDING_TYPES: tuple[type, ...] = (
 _FUNCTION_CALL_TYPES: tuple[type, ...] = (
     builder_v0_9.FunctionCall,
     builder_v1_0.FunctionCall,
+    _CoreFunctionCallV10,
 )
 _ACTION_TYPES: tuple[type, ...] = (
     builder_v0_9.Action,
@@ -128,6 +130,7 @@ _V1_0_MODEL_TYPES: tuple[type, ...] = (
     _CoreAccessibilityV10,
     _CoreActionEventV10,
     _CoreCheckRuleV10,
+    _CoreFunctionCallV10,
 )
 _V0_9_MODEL_TYPES: tuple[type, ...] = (
     builder_v0_9.AccessibilityAttributes,

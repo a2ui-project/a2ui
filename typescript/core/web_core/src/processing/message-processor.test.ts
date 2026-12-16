@@ -2792,12 +2792,12 @@ describe('MessageProcessor', () => {
           event: {
             name: 'submit',
             context: {item: 1},
-            catalogId: 'cat-v10',
             userMessage: 'Submitted 1.0',
           },
         },
         'btn-10',
         {extensions: {vendor_tag: 'v1'}},
+        'cat-v10-other',
       );
 
       await proc.getSurface('s-09')!.dispatchAction(
@@ -2815,10 +2815,11 @@ describe('MessageProcessor', () => {
           event: {
             name: 'confirm',
             context: {item: 3},
-            catalogId: 'cat-v09',
           },
         },
         'btn-091',
+        undefined,
+        'cat-v09-other',
       );
 
       assert.strictEqual(actionLog.length, 3);
@@ -2830,7 +2831,7 @@ describe('MessageProcessor', () => {
       assert.strictEqual(outboundLog[0].action.sourceComponentId, 'btn-10');
       assert.strictEqual(typeof outboundLog[0].action.timestamp, 'string');
       assert.deepStrictEqual(outboundLog[0].action.context, {item: 1});
-      assert.strictEqual(outboundLog[0].action.catalogId, 'cat-v10');
+      assert.strictEqual(outboundLog[0].action.catalogId, 'cat-v10-other');
       assert.strictEqual(outboundLog[0].action.userMessage, 'Submitted 1.0');
       assert.deepStrictEqual(outboundLog[0].action.metadata, {extensions: {vendor_tag: 'v1'}});
 
@@ -2846,7 +2847,7 @@ describe('MessageProcessor', () => {
       assert.strictEqual(outboundLog[2].action.surfaceId, 's-091');
       assert.strictEqual(outboundLog[2].action.sourceComponentId, 'btn-091');
       assert.deepStrictEqual(outboundLog[2].action.context, {item: 3});
-      assert.strictEqual(outboundLog[2].action.catalogId, 'cat-v09');
+      assert.strictEqual(outboundLog[2].action.catalogId, 'cat-v09-other');
     });
 
     it('uses the fallback wire version when a surface has no protocolVersion', async () => {

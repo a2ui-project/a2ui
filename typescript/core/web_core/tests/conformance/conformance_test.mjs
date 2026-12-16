@@ -186,15 +186,6 @@ const KNOWN_DIVERGENCES = new Map([
       ],
     ]),
   ],
-  [
-    'core/message_processor_v1_0.yaml',
-    new Map([
-      [
-        'test_v10_custom_envelope_properties_declared_in_combiner_branches',
-        "TS Catalog.fromJson does not load oneOf/anyOf nested in a component's allOf",
-      ],
-    ]),
-  ],
 ]);
 
 /**

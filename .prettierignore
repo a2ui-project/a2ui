@@ -45,3 +45,6 @@ eval/history
 
 # MkDocs Jinja2 template overrides (not compatible with Prettier's Angular HTML parser)
 docs/overrides/**
+
+# Generated catalog skills (verified by tools/catalog_skills/generate_catalog_skills.py --check)
+catalogs/**/skills/*/SKILL.md

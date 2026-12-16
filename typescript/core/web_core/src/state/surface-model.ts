@@ -62,9 +62,10 @@ export interface ActionPayload {
   /** Context parameters or arguments passed with the action. */
   context: Record<string, unknown>;
   /**
-   * Identifier of the catalog that declares the invoked function, when the
-   * payload named one explicitly. Absent when the surface's default catalog
-   * resolved the call.
+   * Identifier of the catalog associated with the action, emitted when named
+   * explicitly in the payload or when the source component belongs to a catalog
+   * other than the surface's default catalog. Absent when resolved to the
+   * surface's default catalog.
    */
   catalogId?: string;
   /** Optional user-facing message explaining the action. */
@@ -685,8 +686,9 @@ export class SurfaceModel<
   /**
    * Dispatches an action from this surface to registered listeners.
    *
-   * Resolves event action payload details, propagates any explicit `catalogId`
-   * and `metadata`, and emits an `ActionPayload` via `onAction`. Local function
+   * Resolves event action payload details, derives `catalogId` from the source
+   * component's catalog when it differs from the surface's default catalog,
+   * propagates `metadata`, and emits an `ActionPayload` via `onAction`. Local function
    * actions (`functionCall`) are executed locally and are not emitted as agent actions.
    *
    * `payload` may be pending, as the result of `DataContext.resolveAction` is
@@ -704,13 +706,17 @@ export class SurfaceModel<
    * @param payload Action payload (name and context) to dispatch.
    * @param sourceComponentId Identifier of the component that triggered the action.
    * @param metadata Optional metadata envelope to attach to the outbound action.
+   * @param sourceCatalogId Optional catalog ID captured from the firing component before async resolution.
    * @return A promise that resolves once all registered listeners have processed the action.
    */
   async dispatchAction(
     payload: any,
     sourceComponentId: string,
     metadata?: A2uiMetadata,
+    sourceCatalogId?: string,
   ): Promise<void> {
+    const resolvedSourceCatalogId =
+      sourceCatalogId ?? this.componentsModel.get(sourceComponentId)?.catalog?.id;
     try {
       if (isThenable(payload)) {
         payload = await payload;
@@ -765,11 +771,14 @@ export class SurfaceModel<
       context,
     };
 
-    // Only set the key when the payload named a catalog, so listeners can
-    // distinguish an explicit override from default-catalog resolution.
-    const catalogId = eventPayload.catalogId ?? payload.catalogId;
-    if (typeof catalogId === 'string' && catalogId) {
-      actionToDispatch.catalogId = catalogId;
+    // Emit catalogId when the source component belongs to a catalog other than
+    // the surface's default catalog.
+    if (
+      typeof resolvedSourceCatalogId === 'string' &&
+      resolvedSourceCatalogId &&
+      resolvedSourceCatalogId !== this.defaultCatalog?.id
+    ) {
+      actionToDispatch.catalogId = resolvedSourceCatalogId;
     }
 
     if (typeof resolvedUserMessage === 'string' && resolvedUserMessage.length > 0) {

@@ -19,12 +19,14 @@
         {
           "component": "Text",
           "id": "metric_path__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "CPU Usage",
           "variant": "caption"
         },
         {
           "component": "Text",
           "id": "metric_path__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": {
             "@path": "/system/cpu"
           },
@@ -33,22 +35,26 @@
         {
           "component": "Column",
           "id": "metric_path__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["metric_path__text_1", "metric_path__text_2"]
         },
         {
           "component": "Card",
           "id": "metric_path",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "metric_path__column_1"
         },
         {
           "component": "Text",
           "id": "metric_call__text_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Formatted CPU",
           "variant": "caption"
         },
         {
           "component": "Text",
           "id": "metric_call__text_2",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": {
             "@call": "formatString",
             "args": {
@@ -60,11 +66,13 @@
         {
           "component": "Column",
           "id": "metric_call__column_1",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "children": ["metric_call__text_1", "metric_call__text_2"]
         },
         {
           "component": "Card",
           "id": "metric_call",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "metric_call__column_1"
         }
       ]
