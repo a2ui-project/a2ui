@@ -34,7 +34,8 @@ import {
   WebComponentImplementation,
 } from '@a2ui/web_core/universal';
 import {DynamicStringSchema} from '@a2ui/web_core/v0_9';
-import {toWebComponent} from './to_web_component';
+import {A2uiText} from '@a2ui/web_core/v0_9/basic_catalog';
+import {isAngularWcHostImplementation, toWebComponent} from './to_web_component';
 import {
   AngularWcHost,
   clearDefaultUniversalInjector,
@@ -148,6 +149,55 @@ describe('toWebComponent', () => {
     expect(impl.name).toBe('SimpleTest');
     expect(impl.tagName).toBe('a2ui-ng-simpletest');
     expect(typeof impl.element).toBe('function');
+  });
+
+  it('identifies AngularWcHost-backed Web Component implementations', () => {
+    class ForeignElement extends HTMLElement {}
+    // Own component classes: `toWebComponent` caches its element per class.
+    @Component({selector: 'test-wc-host-check', template: '', standalone: true})
+    class WcHostCheckComponent extends CatalogComponent<ComponentApi> {}
+    @Component({selector: 'test-wc-host-created', template: '', standalone: true})
+    class WcHostCreatedComponent extends CatalogComponent<ComponentApi> {}
+
+    const wrapped = toWebComponent({
+      name: 'WcHostCheck',
+      schema: z.object({}),
+      component: WcHostCheckComponent,
+    });
+    const created = createComponentImplementation(
+      {name: 'WcHostCreated', schema: z.object({})},
+      WcHostCreatedComponent,
+    );
+
+    expect(isAngularWcHostImplementation(wrapped)).toBeTrue();
+    expect(isAngularWcHostImplementation(created)).toBeTrue();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'DirectHost',
+        schema: z.object({}),
+        tagName: 'a2ui-direct-host',
+        element: AngularWcHost,
+      }),
+    ).toBeTrue();
+
+    expect(isAngularWcHostImplementation(A2uiText)).toBeFalse();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'Foreign',
+        schema: z.object({}),
+        tagName: 'foreign-element',
+        element: ForeignElement,
+      }),
+    ).toBeFalse();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'PlainAngular',
+        schema: z.object({}),
+        component: WcHostCheckComponent,
+      }),
+    ).toBeFalse();
+    expect(isAngularWcHostImplementation(null)).toBeFalse();
+    expect(isAngularWcHostImplementation(undefined)).toBeFalse();
   });
 
   it('keeps allowedParents and allowedChildren', () => {
@@ -547,33 +597,43 @@ describe('toWebComponent', () => {
     expect(() => el.connectedCallback()).toThrowError(/'context' must be set/);
   });
 
-  it('throws on connect when the catalog entry has no Angular component', () => {
+  it('throws on connect when the catalog entry has no real Angular component', () => {
     const impl = toWebComponent({
       name: 'OwningEntryTest',
       schema: z.object({}),
       component: TestNoInputsComponent,
     });
-    // `AngularCatalog` would give this entry a placeholder component; use the base class to keep
-    // exercising the runtime guard.
     const wcOnlyEntry: WebComponentImplementation = {
       name: 'OwningEntryTest',
       schema: z.object({}),
       tagName: impl.tagName,
       element: impl.element,
     };
-    const catalog = new Catalog<AngularComponentImplementation>('test-catalog', '0.9', [
+    // Both a base Catalog entry with no `component` and an AngularCatalog entry carrying
+    // `UniversalOnlyComponent` must be rejected by AngularWcHost.
+    const rawCatalog = new Catalog<AngularComponentImplementation>('raw-catalog', '0.9', [
       wcOnlyEntry as unknown as AngularComponentImplementation,
     ]);
-    const surface = new SurfaceModel('surface-1', catalog);
-    surface.componentsModel.addComponent(
-      new ComponentModel('comp-6', 'OwningEntryTest', {}, catalog),
+    const rawSurface = new SurfaceModel('surface-raw', rawCatalog);
+    rawSurface.componentsModel.addComponent(
+      new ComponentModel('comp-6', 'OwningEntryTest', {}, rawCatalog),
     );
 
     registerUniversalElement(impl);
-    const el = document.createElement(impl.tagName) as AngularWcHost;
-    el.injector = injector;
-    el.context = new ComponentContext(surface, 'comp-6', '/');
-    expect(() => el.connectedCallback()).toThrowError(/has no Angular component/);
+    const rawEl = document.createElement(impl.tagName) as AngularWcHost;
+    rawEl.injector = injector;
+    rawEl.context = new ComponentContext(rawSurface, 'comp-6', '/');
+    expect(() => rawEl.connectedCallback()).toThrowError(/has no Angular component/);
+
+    const angularCatalog = new AngularCatalog('angular-catalog', '0.9', [wcOnlyEntry]);
+    const angularSurface = new SurfaceModel('surface-angular', angularCatalog);
+    angularSurface.componentsModel.addComponent(
+      new ComponentModel('comp-7', 'OwningEntryTest', {}, angularCatalog),
+    );
+    const angularEl = document.createElement(impl.tagName) as AngularWcHost;
+    angularEl.injector = injector;
+    angularEl.context = new ComponentContext(angularSurface, 'comp-7', '/');
+    expect(() => angularEl.connectedCallback()).toThrowError(/has no Angular component/);
   });
 
   it('binds via binder.bindNode when el.node is assigned from NodeResolver', () => {

@@ -22,6 +22,7 @@ import {
   BASIC_FUNCTIONS,
   provideA2UI,
 } from './basic-catalog';
+import {UniversalOnlyComponent} from './catalog/universal_only.component';
 import {A2uiRendererService} from './core/a2ui-renderer.service';
 import {SurfaceComponent} from './core/surface.component';
 import {isWebComponentImplementation} from '@a2ui/web_core/v1_0';
@@ -63,6 +64,7 @@ describe('@a2ui/angular v1.0 & BasicCatalog', () => {
       for (const name of expectedNames) {
         const impl = catalog.components.get(name);
         expect(impl).withContext(`Missing component ${name}`).toBeDefined();
+        expect(impl?.component).toBe(UniversalOnlyComponent);
         expect(isWebComponentImplementation(impl)).toBeTrue();
       }
     });
@@ -83,11 +85,6 @@ describe('@a2ui/angular v1.0 & BasicCatalog', () => {
         imports: [SurfaceComponent],
         providers: [provideA2UI({catalogs: [new BasicCatalog()]})],
       });
-    });
-
-    it('should default useUniversalComponents to true', () => {
-      const rendererService = TestBed.inject(A2uiRendererService);
-      expect(rendererService.useUniversalComponents).toBeTrue();
     });
 
     it('should process v1.0 envelope messages and render SurfaceComponent with v1.0 components', async () => {

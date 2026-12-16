@@ -25,7 +25,6 @@ import {
   computed,
   HostListener,
   ElementRef,
-  InjectionToken,
 } from '@angular/core';
 import {CommonModule} from '@angular/common';
 import {
@@ -47,30 +46,6 @@ import {EXAMPLES_V08, EXAMPLES_V09, EXAMPLES_V10} from './generated/examples-bun
 import {ActionDispatcher} from './action-dispatcher.service';
 import {Catalog as CatalogV08, DEFAULT_CATALOG as DEFAULT_CATALOG_V08} from '@a2ui/angular/v0_8';
 import {observeMcpApps} from './mcp';
-
-/**
- * Forces `useUniversalComponents` in the explorer (tests only); `null` leaves the decision to
- * the `?useUniversalComponents=` query parameter.
- */
-export const A2UI_USE_UNIVERSAL_COMPONENTS = new InjectionToken<boolean | null>(
-  'A2UI_USE_UNIVERSAL_COMPONENTS',
-  {
-    providedIn: 'root',
-    factory: () => null,
-  },
-);
-
-/**
- * Universal Web Components are on by default, like `provideA2Ui`, so catalogs made of them (the
- * MCP catalog) render; `?useUniversalComponents=false` (or `0`) switches to native components.
- */
-function getUseUniversalComponents(): boolean {
-  if (typeof window !== 'undefined' && window.location) {
-    const val = new URLSearchParams(window.location.search).get('useUniversalComponents');
-    return !(val === 'false' || val === '0');
-  }
-  return true;
-}
 
 /**
  * Main dashboard component for A2UI v0.8 / v0.9 / v1.0 Angular Renderer.
@@ -893,19 +868,11 @@ function getUseUniversalComponents(): boolean {
         catalogV10: DemoCatalogV10,
         mcpDemoCatalog: McpDemoCatalog,
         dispatcher: ActionDispatcher,
-        injectedUniversal: boolean | null,
       ) => ({
         catalogs: [catalog, catalogV10, mcpDemoCatalog],
-        useUniversalComponents: injectedUniversal ?? getUseUniversalComponents(),
         actionHandler: (action: A2uiClientAction) => dispatcher.dispatch(action),
       }),
-      deps: [
-        AngularCatalog,
-        DemoCatalogV10,
-        McpDemoCatalog,
-        ActionDispatcher,
-        A2UI_USE_UNIVERSAL_COMPONENTS,
-      ],
+      deps: [AngularCatalog, DemoCatalogV10, McpDemoCatalog, ActionDispatcher],
     },
   ],
 })
