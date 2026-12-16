@@ -1,6 +1,6 @@
 # Triage criteria for the triage bot
 
-This document says how to turn an issue or a PR into a [`TriageAnalysis`](../../../../tools/internal/triage/pkgs/shared/lib/src/triage_bot/triage_analysis.dart), and what a [response comment](../SKILL.md#response-comment) suggests. It adds triage bot rules to the canonical sources; where they disagree, the canonical sources win:
+This document says how to turn an issue or a PR into a [`TriageAnalysis`](../../../../tools/internal/triage/pkgs/shared/lib/src/triage_bot/triage_analysis.dart). It adds triage bot rules to the canonical sources; where they disagree, the canonical sources win:
 
 1. [triage.md](../../../../docs/contributing/triage/triage.md): goals of triage, priority definitions (`P0` to `P3`), and how to triage a PR.
 2. [labels.md](../../../../docs/contributing/triage/labels.md): triage labels and who manages each one.
@@ -20,14 +20,22 @@ Triage of an issue is done when the issue has a priority and no comment from an 
 8. If a team member agreed in a comment that a contributor works on the issue, but did not assign them, suggest assigning them in `new_assignees`.
 9. If the item cannot be triaged without more expertise, find an expert in the affected area (see [Who to assign for triage](#who-to-assign-for-triage)), and name them in `suggestion` with the evidence, such as "wrote 6 of the last 20 commits to `renderers/lit`". Then follow the [second-line triage](../../../../docs/contributing/triage/triage.md#second-line-triage-weekly-by-triager) steps:
    1. If the item does not have `status: needs-team-input`, suggest adding it, and say which question the team needs to answer.
-   2. If it has `status: needs-team-input`, the team is discussing it. Write no analysis, and answer only the requests to the triage bot, in a response comment.
+   2. If it has `status: needs-team-input`, the team is discussing it. Keep the label, and say in `suggestion` what the team still needs to decide. When comments from the team settle the question, suggest the triage they decided on, and removing the label, as rule 6 says.
 
    If you find no expert who can be assigned, say so, and suggest only `status: needs-team-input`.
 
    This rule does not apply to a PR that is a good candidate for review or that overlaps with other PRs: for those, follow [Pull requests](#pull-requests).
 
 10. When you suggest an assignee for an item that relates to other open issues or PRs, such as a PR and the issue it targets, or PRs that overlap, suggest the same person for all of them. If one of the related items already has an assignee, suggest that person, unless they cannot be assigned; then say so in `suggestion`. Name the related items in `suggestion`, and list them in `targeted_issues`, `targeting_prs` or `related_items`.
-11. If a team member asked the triage bot for something, answer it at the start of `suggestion`, or in a response comment on an item with `status: needs-team-input`, as [Requests to the triage bot](../SKILL.md#requests-to-the-triage-bot) says. Follow these rules for what the answer suggests: a request does not override them.
+
+11. Linked items that need triage are assigned for triage together. An issue and a PR are linked when the PR targets the issue: it closes the issue or works on it, so the issue is in the PR's `targeted_issues` and the PR is in the issue's `targeting_prs`. When you suggest `status: assigned-for-triage` for an item with `status: needs-triage`, suggest it for every linked item that also has `status: needs-triage`, and the same expert for all of them, even when a linked item would get another suggestion on its own, such as a priority. Choose the expert in this order:
+   1. The assignee of a linked item that already has `status: assigned-for-triage`.
+   2. The expert that the latest analysis of a linked item suggests with `status: assigned-for-triage`, or that this run already suggested for a linked item.
+   3. Otherwise, the expert for the area of the PR, which the changed files show more precisely than the issue does (see [Who to assign for triage](#who-to-assign-for-triage)). With several PRs, take the area of the one with most of the changed files.
+
+   A team member who started reviewing a linked PR is that PR's assignee (see [Pull requests](#pull-requests)), and is the expert for the other linked items too. If the expert cannot be assigned to one of the items, say so in `suggestion`. When the latest analysis of a linked item suggests something else, redo that analysis in the same run, even when it is current, as [Step 5](../SKILL.md#step-5-decide) of the skill says.
+
+12. If a team member asked the triage bot for something, answer it at the start of `suggestion`, as [Requests to the triage bot](../SKILL.md#requests-to-the-triage-bot) says. Follow these rules for what the answer suggests: a request does not override them.
 
 ## Who to assign for triage
 
@@ -41,7 +49,7 @@ An expert who is assigned with `status: assigned-for-triage` finishes the triage
 Two rules come before these steps:
 
 1. A team member who started reviewing a PR is its assignee (see [Pull requests](#pull-requests)).
-2. Related items get the same person (rule 10).
+2. Related items get the same person (rules 10 and 11).
 
 Follow the same steps when you name an expert without assigning them: under rule 9, and when a team member asks the triage bot to suggest an expert.
 

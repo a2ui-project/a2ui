@@ -42,13 +42,13 @@ The [triage UI](features/ui.blueprint.md#details) and the [analysis comments](fe
    2. Started by: a scheduled agent that runs the [a2ui-triage-bot](../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill.
    3. Needs to: comment on items, and send messages to team members.
 
-3. The **triage analyzer** posts a [triage analysis](features/triage_bot/analysis.blueprint.md) on each item with `status: needs-triage` and without `status: needs-team-input`.
+3. The **triage analyzer** posts a [triage analysis](features/triage_bot/analysis.blueprint.md) on each item with `status: needs-triage` or `status: needs-team-input`.
 
    1. Runs: hourly.
    2. Started by: a scheduled agent that runs the [a2ui-triage-bot](../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill.
    3. Needs to: query an AI agent, and comment on items.
 
-4. The **triage assistant** answers [requests to the triage bot](features/triage_bot/response.blueprint.md) from team members.
+4. The **triage assistant** answers [requests to the triage bot](features/triage_bot/requests.blueprint.md) from team members, in the next analysis of the item.
 
    1. Runs: hourly.
    2. Started by: a scheduled agent that runs the [a2ui-triage-bot](../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill.

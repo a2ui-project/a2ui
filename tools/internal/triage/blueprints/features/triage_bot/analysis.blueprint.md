@@ -4,7 +4,7 @@ The terms are defined in [core.blueprint.md](../../core.blueprint.md). The [tria
 
 A triage analysis says what the triager should do with an issue or a PR. It goes through these steps:
 
-1. The triage bot, the [a2ui-triage-bot](../../../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill, takes each open item with `status: needs-triage`, or each item named in its prompt. An item with `status: needs-team-input` waits for the team, so it gets no analysis, only [response comments](response.blueprint.md). If the item has no [current analysis](#current-and-outdated-analyses), the triage bot:
+1. The triage bot, the [a2ui-triage-bot](../../../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill, takes each open item with `status: needs-triage` or `status: needs-team-input`, or each item named in its prompt. An item with `status: needs-team-input` waits for the team, and gets analyses too, so that the team discusses it with current facts, and the analysis answers the [requests to the triage bot](requests.blueprint.md). If the item has no [current analysis](#current-and-outdated-analyses), the triage bot:
 
    1. Researches the item and decides what the triager should do.
    2. If the item has no analysis, or the activity after it changes it significantly, writes the decision as a [`TriageAnalysis`](#the-triageanalysis-component) A2UI component, and posts it in a new [analysis comment](#the-analysis-comment).
@@ -48,7 +48,7 @@ Case: this issue highlights a problem.
 Suggestion: set P1 and assign for triage to an expert.
 
 **Summary:**
-The issue highlights the problem: Flutter renderer throws an exception when a `Row` has an empty `children` list. [Per blueprint](response.blueprint.md), it should not.
+The issue highlights the problem: Flutter renderer throws an exception when a `Row` has an empty `children` list. [Per blueprint](requests.blueprint.md), it should not.
 
 **Targeting PRs:**
 https://github.com/a2ui-project/a2ui/pull/3001
@@ -164,7 +164,7 @@ When an item needs an expert to finish its triage, the analysis suggests assigni
 
 When candidates with more commits are not first, the `suggestion` names the one of them with the most commits and says why, so that the triager can choose them anyway.
 
-Two rules come before the balance: a team member who started reviewing a PR is suggested for that PR, and related items get the same person.
+Two rules come before the balance: a team member who started reviewing a PR is suggested for that PR, and related items get the same person. Linked items, an issue and the PRs that target it, go further: when one of them that has `status: needs-triage` gets `status: assigned-for-triage`, every linked item with `status: needs-triage` gets it too, with the same expert. The triage bot then posts a new analysis on each linked item whose latest analysis suggests something else, even when that analysis is current.
 
 ## The `TriageAnalysis` component
 
