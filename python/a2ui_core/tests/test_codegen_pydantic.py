@@ -1734,3 +1734,35 @@ def test_generate_basic_catalog_components_preserves_leaf_def_url_context():
         "v1.0", catalog_doc, common_data={"$defs": {}}
     )
     assert 'SchemaKeywords({"x-a2ui-url-context": "media"})' in generated
+
+
+def test_generate_basic_catalog_styles_imports_helpers_for_nested_url_context():
+    """Style codegen emits Annotated and SchemaKeywords imports for nested theme URL marks."""
+    import catalog_generators
+
+    catalog_doc = {
+        "catalogId": "https://example.com/catalogs/theme-url/v0_9/catalog.json",
+        "$defs": {
+            "theme": {
+                "type": "object",
+                "properties": {
+                    "iconUrls": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "x-a2ui-url-context": "media",
+                        },
+                    }
+                },
+            }
+        },
+        "components": {},
+    }
+    generated = catalog_generators.generate_basic_catalog_styles(
+        "v0.9", catalog_doc, spec_fidelity=True
+    )
+    assert generated is not None
+    assert "from typing import Annotated, Any" in generated
+    assert "from ...schema._json_schema import SchemaKeywords" in generated
+    assert 'SchemaKeywords({"x-a2ui-url-context": "media"})' in generated
+    ast.parse(generated)

@@ -135,6 +135,7 @@ void main() {
                   r'$ref': r'#/$defs/AliasEmbedUrl',
                   'x-a2ui-url-context': 'media',
                 },
+                'unmarkedChained': {r'$ref': r'#/$defs/AliasEmbedUrl'},
               },
               'required': ['component'],
             },
@@ -151,6 +152,9 @@ void main() {
         expect(dataSchemaProps['chained'], {
           r'$ref': r'#/$defs/AliasEmbedUrl',
           'x-a2ui-url-context': 'media',
+        });
+        expect(dataSchemaProps['unmarkedChained'], {
+          r'$ref': r'#/$defs/AliasEmbedUrl',
         });
 
         for (final Map<String, Object?> doc in [
@@ -174,6 +178,7 @@ void main() {
             r'$ref': r'#/$defs/AliasEmbedUrl',
             'x-a2ui-url-context': 'media',
           });
+          expect(props['unmarkedChained'], {r'$ref': r'#/$defs/AliasEmbedUrl'});
         }
       },
     );

@@ -2212,5 +2212,29 @@ describe('x-a2ui-url-context annotation preservation', () => {
     assert.strictEqual(guardProps.layered['x-a2ui-url-context'], 'embed');
     assert.strictEqual(guardProps.wrappedNone['x-a2ui-url-context'], 'embed');
     assert.strictEqual(guardProps.collapsedOuterMedia['x-a2ui-url-context'], 'embed');
+
+    // Spec-shaped (mixins-bearing) components must also preserve inner embed across outer keywords.
+    const wrappedDeprecated = spec(markedEmbed.optional(), {keywords: {deprecated: true}});
+    const specShapedCat = new Catalog(
+      'https://example.com/catalogs/url-spec-shaped/v1/catalog.json',
+      '1.0',
+      [
+        {
+          name: 'SpecGuardBox',
+          schema: spec(
+            z.object({
+              wrappedNone,
+              wrappedDeprecated,
+            }),
+            {mixins: []},
+          ),
+        },
+      ],
+    );
+    const specShapedProps = (specShapedCat.toJson().components as Record<string, any>).SpecGuardBox
+      .properties;
+    assert.strictEqual(specShapedProps.wrappedNone['x-a2ui-url-context'], 'embed');
+    assert.strictEqual(specShapedProps.wrappedDeprecated['x-a2ui-url-context'], 'embed');
+    assert.strictEqual(specShapedProps.wrappedDeprecated.deprecated, true);
   });
 });

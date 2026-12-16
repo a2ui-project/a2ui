@@ -38,6 +38,7 @@ import {V10_STANDARD_DEFS} from '../v1_0/standard_defs.js';
 import {exclusiveUnionOverride} from './exclusive_union.js';
 import {
   getSpecAnnotation,
+  mergeSpecKeywords,
   specUrlContextPostProcess,
   type SpecAnnotation,
   type SpecMixin,
@@ -321,7 +322,10 @@ function collectAnnotation(
     if (!next) break;
     node = next;
   }
-  return chain.reduceRight<SpecAnnotation>((merged, a) => ({...merged, ...a}), {});
+  return chain.reduceRight<SpecAnnotation>((merged, a) => {
+    const keywords = mergeSpecKeywords(merged.keywords, a.keywords);
+    return {...merged, ...a, ...(keywords ? {keywords} : {})};
+  }, {});
 }
 
 /** Returns the schema a wrapper (`optional`, `default`, ...) wraps. */

@@ -123,19 +123,23 @@ function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
   return copy;
 }
 
-function mergeSpecKeywords(
+export function mergeSpecKeywords(
   prev: JsonSchemaObject | undefined,
   next: JsonSchemaObject | undefined,
 ): JsonSchemaObject | undefined {
   if (!prev && !next) return undefined;
   const combined: Record<string, unknown> = {...prev, ...next};
-  const prevCtx =
-    typeof prev?.[URL_CONTEXT_KEYWORD] === 'string' ? prev[URL_CONTEXT_KEYWORD] : undefined;
-  const nextCtx =
-    typeof next?.[URL_CONTEXT_KEYWORD] === 'string' ? next[URL_CONTEXT_KEYWORD] : undefined;
-  const mergedCtx = mergeUrlContext(prevCtx, nextCtx);
-  if (mergedCtx !== undefined) {
-    combined[URL_CONTEXT_KEYWORD] = mergedCtx;
+  const prevRaw = prev?.[URL_CONTEXT_KEYWORD];
+  const nextRaw = next?.[URL_CONTEXT_KEYWORD];
+  if (prevRaw !== undefined && typeof prevRaw !== 'string') {
+    combined[URL_CONTEXT_KEYWORD] = prevRaw;
+  } else if (nextRaw !== undefined && typeof nextRaw !== 'string') {
+    combined[URL_CONTEXT_KEYWORD] = nextRaw;
+  } else {
+    const mergedCtx = mergeUrlContext(prevRaw, nextRaw);
+    if (mergedCtx !== undefined) {
+      combined[URL_CONTEXT_KEYWORD] = mergedCtx;
+    }
   }
   return combined;
 }
@@ -147,6 +151,10 @@ function mergeSpecKeywords(
  * The copy validates exactly as `schema` does and has its type, so it can be
  * used wherever `schema` is. Annotating a copy keeps a shared schema, such as
  * a common type, free of the annotations of one of its uses.
+ *
+ * When layered over an existing annotation or wrapper, `x-a2ui-url-context`
+ * merges by precedence (`embed > navigation > media > none`, preserving unknown
+ * or non-string values for load-time rejection).
  *
  * Note: calling `.describe()` on a `spec()`-annotated schema returns a plain
  * unannotated copy (stripping `mixins` as well as `keywords`, including
@@ -160,7 +168,13 @@ function mergeSpecKeywords(
 export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotation): T {
   const prev = annotations.get(schema);
   const copy = cloneSchema(schema, schema.description);
-  const keywords = mergeSpecKeywords(prev?.keywords, annotation.keywords);
+  const inheritedUrlCtx =
+    annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false) : undefined;
+  const baseKeywords =
+    inheritedUrlCtx !== undefined
+      ? mergeSpecKeywords(prev?.keywords, {[URL_CONTEXT_KEYWORD]: inheritedUrlCtx})
+      : prev?.keywords;
+  const keywords = mergeSpecKeywords(baseKeywords, annotation.keywords);
   const merged: SpecAnnotation = {
     ...prev,
     ...annotation,
@@ -176,7 +190,8 @@ export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotati
 /**
  * Returns a copy of a Zod model that a catalog document declares under
  * `$defs` as `name`, such as the `CatalogComponentCommon` mixin of the v0.9
- * basic catalog or its `theme`.
+ * basic catalog or its `theme`. Layered `x-a2ui-url-context` values merge by
+ * precedence (`embed > navigation > media > none`, preserving invalid values).
  *
  * @param name The definition's name.
  * @param schema The definition's model.
@@ -189,7 +204,13 @@ export function specDef<T extends z.ZodTypeAny>(
   annotation: Omit<SpecAnnotation, 'defName' | 'defModel' | 'mixins'> = {},
 ): T {
   const prev = annotations.get(schema);
-  const keywords = mergeSpecKeywords(prev?.keywords, annotation.keywords);
+  const inheritedUrlCtx =
+    annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false) : undefined;
+  const baseKeywords =
+    inheritedUrlCtx !== undefined
+      ? mergeSpecKeywords(prev?.keywords, {[URL_CONTEXT_KEYWORD]: inheritedUrlCtx})
+      : prev?.keywords;
+  const keywords = mergeSpecKeywords(baseKeywords, annotation.keywords);
   const copy = cloneWithDefAnnotation(schema, {
     ...prev,
     ...annotation,
@@ -217,6 +238,29 @@ export function getSpecAnnotation(schema: unknown): SpecAnnotation | undefined {
   return typeof schema === 'object' && schema !== null ? annotations.get(schema) : undefined;
 }
 
+const WRAPPER_CHILD_KEY = new Map<string, 'innerType' | 'schema' | 'type'>([
+  ['ZodOptional', 'innerType'],
+  ['ZodDefault', 'innerType'],
+  ['ZodReadonly', 'innerType'],
+  ['ZodCatch', 'innerType'],
+  ['ZodEffects', 'schema'],
+  ['ZodBranded', 'type'],
+]);
+
+function unwrapChildDef(
+  def: Record<string, unknown>,
+  unwrapCollapsedUnions: boolean,
+): unknown | undefined {
+  const typeName = typeof def.typeName === 'string' ? def.typeName : undefined;
+  if (!typeName) return undefined;
+  const key =
+    unwrapCollapsedUnions && typeName === 'ZodNullable'
+      ? 'innerType'
+      : WRAPPER_CHILD_KEY.get(typeName);
+  const child = key ? (def[key] as {_def?: unknown} | undefined) : undefined;
+  return child?._def;
+}
+
 /**
  * Reads `x-a2ui-url-context` from a Zod `_def` (or schema), optionally
  * unwrapping `ZodNullable`/`ZodUnion` wrappers that `zod-to-json-schema`
@@ -226,32 +270,13 @@ export function readSpecUrlContext(def: unknown, unwrapCollapsedUnions = true): 
   if (!def || typeof def !== 'object') return undefined;
   const rawKw = getSpecAnnotation(def)?.keywords?.[URL_CONTEXT_KEYWORD];
   let best = typeof rawKw === 'string' ? rawKw : undefined;
-  const typed = def as {
-    typeName?: string;
-    innerType?: {_def?: unknown};
-    schema?: {_def?: unknown};
-    type?: {_def?: unknown};
-    options?: ReadonlyArray<{_def?: unknown}>;
-  };
-  if (
-    (typed.typeName === 'ZodOptional' ||
-      typed.typeName === 'ZodDefault' ||
-      typed.typeName === 'ZodReadonly' ||
-      typed.typeName === 'ZodCatch' ||
-      (unwrapCollapsedUnions && typed.typeName === 'ZodNullable')) &&
-    typed.innerType?._def
-  ) {
-    best = mergeUrlContext(best, readSpecUrlContext(typed.innerType._def, unwrapCollapsedUnions));
-  } else if (typed.typeName === 'ZodEffects' && typed.schema?._def) {
-    best = mergeUrlContext(best, readSpecUrlContext(typed.schema._def, unwrapCollapsedUnions));
-  } else if (typed.typeName === 'ZodBranded' && typed.type?._def) {
-    best = mergeUrlContext(best, readSpecUrlContext(typed.type._def, unwrapCollapsedUnions));
-  } else if (
-    unwrapCollapsedUnions &&
-    typed.typeName === 'ZodUnion' &&
-    Array.isArray(typed.options)
-  ) {
-    for (const option of typed.options) {
+  const rec = def as Record<string, unknown>;
+  const childDef = unwrapChildDef(rec, unwrapCollapsedUnions);
+  if (childDef) {
+    return mergeUrlContext(best, readSpecUrlContext(childDef, unwrapCollapsedUnions));
+  }
+  if (unwrapCollapsedUnions && rec.typeName === 'ZodUnion' && Array.isArray(rec.options)) {
+    for (const option of rec.options as ReadonlyArray<{_def?: unknown}>) {
       best = mergeUrlContext(best, readSpecUrlContext(option?._def, true));
     }
   }

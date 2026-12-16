@@ -2875,8 +2875,9 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
               );
               if (resolvedTarget is Map &&
                   !resolvedTarget.containsKey(r'$ref') &&
-                  !(node.containsKey('x-a2ui-url-context') &&
-                      resolvedTarget.containsKey('x-a2ui-url-context'))) {
+                  !(resolvedTarget.containsKey('x-a2ui-url-context') &&
+                      (node.containsKey('x-a2ui-url-context') ||
+                          !target.containsKey('x-a2ui-url-context')))) {
                 final inlined = <String, Object?>{
                   ...resolvedTarget.cast<String, Object?>(),
                   for (final MapEntry<Object?, Object?> entry in node.entries)

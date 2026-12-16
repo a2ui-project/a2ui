@@ -1244,6 +1244,12 @@
               additionalProperties:
                 $ref: "common_types.json#/$defs/DynamicString"
                 x-a2ui-url-context: media
+            strictEmbedList:
+              type: array
+              x-a2ui-url-context: media
+              items:
+                type: string
+                x-a2ui-url-context: embed
           required: [component]
   policy:
     type: allowlist
@@ -1286,6 +1292,9 @@
             imageMap:
               good: "https://cdn.example.com/m1.png"
               bad: "https://evil.example/m2.png"
+            strictEmbedList:
+              - "https://apps.example.com/ok"
+              - "https://cdn.example.com/only-media.png"
   expect:
     components:
       root:
@@ -1312,6 +1321,7 @@
         imageMap:
           good: "https://cdn.example.com/m1.png"
           bad: null
+        strictEmbedList: ["https://apps.example.com/ok"]
 
 - name: resolution_rewritten_url_is_checked_once
   features: [F-CORE-47]
@@ -1538,6 +1548,7 @@
               component: {const: Card}
               url: {type: string, x-a2ui-url-context: media}
               label: {type: string, x-a2ui-url-context: none}
+              nullableUrl: {type: [string, "null"], x-a2ui-url-context: media}
               extras:
                 type: object
                 patternProperties:
@@ -1661,6 +1672,10 @@
         catalogId: "https://example.com/catalogs/url_fn_args_ref/v1/catalog.json"
         protocolVersion: "1.0"
         $defs:
+          anyComponent:
+            oneOf: [{$ref: "#/components/Card"}]
+          anyFunction:
+            oneOf: [{$ref: "#/functions/fetchData"}]
           MediaUrl: {type: string, x-a2ui-url-context: media}
         components:
           Card:
@@ -1679,6 +1694,42 @@
                 properties:
                   url: {$ref: "#/$defs/MediaUrl"}
             required: ["@call", args]
+    - description: Rejects non-none mark directly on a type object schema
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_on_object/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              meta: {type: object, x-a2ui-url-context: media}
+            required: [component]
+    - description: Rejects non-none mark directly on a type number schema
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_on_number/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              count: {type: number, x-a2ui-url-context: media}
+            required: [component]
+    - description: Rejects non-none mark directly on a type boolean schema
+      valid: false
+      catalog:
+        catalogId: "https://example.com/catalogs/url_on_boolean/v1/catalog.json"
+        protocolVersion: "1.0"
+        components:
+          Card:
+            type: object
+            properties:
+              component: {const: Card}
+              flag: {type: boolean, x-a2ui-url-context: media}
+            required: [component]
 
 # ==============================================================================
 # url_redact: the redacted form URL_BLOCKED warnings carry
@@ -1692,7 +1743,8 @@
     as the allowlist compares it (percent-decoded, lowercase, one trailing dot
     dropped, IPv6 in compressed form) and a default port is left out. Any other
     http(s) URL redacts to its scheme alone. data: URLs keep their media type,
-    other schemes keep only the scheme, and relative URLs redact to "relative".
+    known non-http(s)/data: schemes keep only the scheme, unknown scheme-like
+    prefixes redact to "other:", and relative URLs redact to "relative".
     Userinfo, path, query, fragment and data payloads never appear.
   action: url_redact
   steps:
@@ -1704,6 +1756,8 @@
       expect: "https://cdn.example.com"
     - url: "https://cdn.example.com:80/x"
       expect: "https://cdn.example.com:80"
+    - url: "https://example.com:0/a"
+      expect: "https://example.com:0"
     - url: "http://cdn.example.com:80/x"
       expect: "http://cdn.example.com"
     - url: "http://cdn.example.com:443/x"
