@@ -76,7 +76,7 @@ String _staleReason(StaleCase staleCase) {
   final String days = daysText(staleCase.days);
   return switch (staleCase) {
     StaleCase.assignedForTriage =>
-      "'$assignedForTriageLabel' was added more than $days ago",
+      "the '$assignedForTriageLabel' assignment started more than $days ago",
     StaleCase.p0Inactive || StaleCase.p1Inactive =>
       'this ${staleCase.priority} issue has had no update from the team for '
           'more than $days',
