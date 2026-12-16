@@ -6,7 +6,7 @@ It provides the logic-neutral, visual-agnostic layer used by python-based server
 
 ## Features
 
-- **Protocol Handling**: Symmetrical processing and validation of A2UI specification envelope messages (`CreateSurface`, `UpdateComponents`, `UpdateDataModel`, `DeleteSurface`, `CallRendererFunction`, and `AgentFunctionResponse`).
+- **Protocol Handling**: Symmetrical processing and validation of A2UI specification envelope messages (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`, `callRendererFunction`, and `agentFunctionResponse`).
 - **State Management**: Reactive state tracking driven by a high-performance custom `Signal` implementation and decoupled hierarchical models (`SurfaceGroupModel`, `SurfaceModel`, and `SurfaceComponentsModel`).
 - **DataContext**: Advanced data binding and function execution environment with support for dynamic path resolution and automatic dependency updates.
 - **Catalog System**: Extensible catalog registry supporting compiled object models (`ModelCatalog`) and raw text-based schemas (`JsonCatalog`) for LLM prompt integration.
