@@ -39,6 +39,23 @@ class TestHost {
   surfaceId = 'test-surface';
 }
 
+async function settleDom(fixture: ComponentFixture<TestHost>): Promise<void> {
+  const container = fixture.nativeElement as HTMLElement;
+  for (let pass = 0; pass < 4; pass++) {
+    TestBed.flushEffects();
+    fixture.detectChanges();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    for (const el of Array.from(container.querySelectorAll('*'))) {
+      const litEl = el as HTMLElement & {updateComplete?: Promise<boolean>};
+      if (litEl.updateComplete) {
+        await litEl.updateComplete;
+      }
+    }
+  }
+  TestBed.flushEffects();
+  fixture.detectChanges();
+}
+
 describe('v0.9 Angular Renderer Integration', () => {
   let fixture: ComponentFixture<TestHost>;
   let rendererService: A2uiRendererService;
@@ -57,7 +74,6 @@ describe('v0.9 Angular Renderer Integration', () => {
           useFactory: (basicCatalog: BasicCatalog) => ({
             catalogs: [basicCatalog],
             actionHandler: actionSpy,
-            useUniversalComponents: false,
           }),
           deps: [BasicCatalog],
         },
@@ -119,18 +135,16 @@ describe('v0.9 Angular Renderer Integration', () => {
     ];
 
     rendererService.processMessages(messages);
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
+    await settleDom(fixture);
 
-    const columnEl = fixture.nativeElement.querySelector('a2ui-v09-column');
+    const columnEl = fixture.nativeElement.querySelector('a2ui-basic-column');
     expect(columnEl).toBeTruthy();
 
-    const textEl = fixture.nativeElement.querySelector('a2ui-v09-text');
+    const textEl = fixture.nativeElement.querySelector('a2ui-basic-text');
     expect(textEl).toBeTruthy();
     expect(textEl.textContent).toContain('Hello v0.9');
 
-    const buttonEl = fixture.nativeElement.querySelector('a2ui-v09-button button');
+    const buttonEl = fixture.nativeElement.querySelector('a2ui-basic-button button');
     expect(buttonEl).toBeTruthy();
     expect(buttonEl.textContent).toContain('Click Me');
   });
@@ -160,11 +174,9 @@ describe('v0.9 Angular Renderer Integration', () => {
       },
     ] as A2uiMessage[]);
 
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
+    await settleDom(fixture);
 
-    let textEl = fixture.nativeElement.querySelector('a2ui-v09-text');
+    let textEl = fixture.nativeElement.querySelector('a2ui-basic-text');
     expect(textEl.textContent.trim()).toBe('');
 
     // Update data model
@@ -179,11 +191,9 @@ describe('v0.9 Angular Renderer Integration', () => {
       },
     ] as A2uiMessage[]);
 
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
+    await settleDom(fixture);
 
-    textEl = fixture.nativeElement.querySelector('a2ui-v09-text');
+    textEl = fixture.nativeElement.querySelector('a2ui-basic-text');
     expect(textEl.textContent).toContain('Alice');
   });
 
@@ -222,9 +232,7 @@ describe('v0.9 Angular Renderer Integration', () => {
       },
     ] as A2uiMessage[]);
 
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
+    await settleDom(fixture);
 
     const button = fixture.nativeElement.querySelector('button');
     button.click();
@@ -244,22 +252,20 @@ describe('v0.9 Angular Renderer Integration', () => {
       rendererService.processMessages(mockMessages);
 
       fixture.componentInstance.surfaceId = 'gallery-restaurant-card';
-      fixture.detectChanges();
-      await fixture.whenStable();
-      fixture.detectChanges();
+      await settleDom(fixture);
 
-      const cardEl = fixture.nativeElement.querySelector('a2ui-v09-card');
+      const cardEl = fixture.nativeElement.querySelector('a2ui-card');
       expect(cardEl).toBeTruthy();
 
-      const imageEl = fixture.nativeElement.querySelector('a2ui-v09-image img');
+      const imageEl = fixture.nativeElement.querySelector('a2ui-image img');
       expect(imageEl).toBeTruthy();
       expect(imageEl.src).toContain('unsplash.com');
 
-      const nameEl = fixture.nativeElement.querySelector('a2ui-v09-text');
+      const nameEl = fixture.nativeElement.querySelector('a2ui-basic-text');
       // The first text should be the name
       expect(nameEl.textContent).toContain('The Italian Kitchen');
 
-      const rows = fixture.nativeElement.querySelectorAll('a2ui-v09-row');
+      const rows = fixture.nativeElement.querySelectorAll('a2ui-basic-row');
       expect(rows.length).toBeGreaterThanOrEqual(3);
     });
 
@@ -268,21 +274,19 @@ describe('v0.9 Angular Renderer Integration', () => {
       rendererService.processMessages(mockMessages);
 
       fixture.componentInstance.surfaceId = 'gallery-contact-card';
-      fixture.detectChanges();
-      await fixture.whenStable();
-      fixture.detectChanges();
+      await settleDom(fixture);
 
-      const cardEl = fixture.nativeElement.querySelector('a2ui-v09-card');
+      const cardEl = fixture.nativeElement.querySelector('a2ui-card');
       expect(cardEl).toBeTruthy();
 
-      const nameEl = fixture.nativeElement.querySelector('a2ui-v09-text');
+      const nameEl = fixture.nativeElement.querySelector('a2ui-basic-text');
       expect(nameEl.textContent).toContain('David Park');
 
-      const avatarEl = fixture.nativeElement.querySelector('a2ui-v09-image img');
+      const avatarEl = fixture.nativeElement.querySelector('a2ui-image img');
       expect(avatarEl).toBeTruthy();
       expect(avatarEl.src).toContain('unsplash.com');
 
-      const dividerEl = fixture.nativeElement.querySelector('a2ui-v09-divider');
+      const dividerEl = fixture.nativeElement.querySelector('a2ui-divider');
       expect(dividerEl).toBeTruthy();
     });
   });
@@ -309,7 +313,6 @@ describe('v0.9.1 Angular Renderer Integration', () => {
           useFactory: (basicCatalog: BasicCatalog) => ({
             catalogs: [basicCatalog],
             actionHandler: actionSpy,
-            useUniversalComponents: false,
           }),
           deps: [BasicCatalog],
         },
@@ -352,11 +355,9 @@ describe('v0.9.1 Angular Renderer Integration', () => {
 
     rendererService.processMessages(v091Messages);
     fixture.componentInstance.surfaceId = 'v091-surface';
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
+    await settleDom(fixture);
 
-    const textEl = fixture.nativeElement.querySelector('a2ui-v09-text');
+    const textEl = fixture.nativeElement.querySelector('a2ui-basic-text');
     expect(textEl).toBeTruthy();
     expect(textEl.textContent).toContain('Hello from v0.9.1!');
   });
