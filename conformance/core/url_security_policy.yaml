@@ -1457,7 +1457,7 @@
     - dispatchAction: {surfaceId: main, componentId: root, userActivation: false}
       expect:
         openedUrls: []
-        errors: [{surfaceId: main, message: "(?i)activation"}]
+        errors: [{surfaceId: main, message: "[Aa]ctivation"}]
     - dispatchAction: {surfaceId: main, componentId: root, userActivation: true}
       expect:
         openedUrls: []

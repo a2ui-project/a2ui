@@ -2864,10 +2864,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
               !isCommonTypeDef(defName) &&
               !(visited?.contains(defName) ?? false)) {
             final Object? target = defs[defName];
-            if (target is Map &&
-                !target.containsKey('catalogDefRef') &&
-                !(node.containsKey('x-a2ui-url-context') &&
-                    target.containsKey('x-a2ui-url-context'))) {
+            if (target is Map && !target.containsKey('catalogDefRef')) {
               final nextVisited = <String>{...?visited, defName};
               final Object? resolvedTarget = _inlineLeafCatalogDefs(
                 target,
@@ -2877,7 +2874,9 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
                 true,
               );
               if (resolvedTarget is Map &&
-                  !resolvedTarget.containsKey(r'$ref')) {
+                  !resolvedTarget.containsKey(r'$ref') &&
+                  !(node.containsKey('x-a2ui-url-context') &&
+                      resolvedTarget.containsKey('x-a2ui-url-context'))) {
                 final inlined = <String, Object?>{
                   ...resolvedTarget.cast<String, Object?>(),
                   for (final MapEntry<Object?, Object?> entry in node.entries)
