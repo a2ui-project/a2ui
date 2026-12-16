@@ -148,11 +148,14 @@ class A2uiRendererCapabilities {
     this.unsupportedVersions = const [],
   }) : assert(versions.isNotEmpty, 'Declare at least one supported version.');
 
-  /// A renderer that supports catalogs by id only, for one protocol version.
+  /// A renderer that supports catalogs by id (and optional [inlineCatalogs])
+  /// for one protocol version.
+  ///
+  /// Defaults [version] to [A2uiProtocolVersion.v1_0].
   factory A2uiRendererCapabilities.forCatalogIds(
     List<String> supportedCatalogIds, {
     List<CatalogApi> inlineCatalogs = const [],
-    A2uiProtocolVersion version = A2uiProtocolVersion.v0_9,
+    A2uiProtocolVersion version = A2uiProtocolVersion.v1_0,
   }) => A2uiRendererCapabilities(
     versions: {
       version: A2uiVersionCapabilities(
