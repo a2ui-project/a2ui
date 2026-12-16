@@ -139,9 +139,9 @@ String? flagReason(
   // label once someone outside the team responds, which puts it back.
   if (labels.contains(waitingForAuthorResponseLabel)) return null;
 
-  // Step 2: an approved PR waits only for someone to merge it. Once it has
-  // waited [approvedPrWait] without an update, the triager sees to it,
-  // whoever is assigned. Until then, the steps below judge it.
+  // Step 2: the team has decided to take an approved PR. Once it has
+  // waited [approvedPrWait] without an update, the triager sees that it
+  // lands, whoever is assigned. Until then, the steps below judge it.
   if (item.isPullRequest &&
       isApprovedByTeam(contributions) &&
       now.difference(latest.createdAt) > approvedPrWait) {

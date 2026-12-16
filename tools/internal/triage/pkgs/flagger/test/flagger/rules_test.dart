@@ -813,7 +813,7 @@ void main() {
         'dismissed or followed by a request for changes', () {
       for (final later in ['DISMISSED', 'CHANGES_REQUESTED']) {
         expect(
-          flagReason(pr(assignees: 1), [
+          flagReason(pr(createdAt: daysAgo(5), assignees: 1), [
             memberReview('APPROVED', 2),
             memberReview(later, 1),
           ], now),
@@ -827,15 +827,26 @@ void main() {
       final List<Contribution> approved = [memberReview('APPROVED', 1)];
       expect(
         flagReason(
-          pr(labels: [waitingForAuthorResponseLabel], assignees: 1),
+          pr(
+            labels: [waitingForAuthorResponseLabel],
+            assignees: 1,
+            createdAt: daysAgo(5),
+          ),
           approved,
           now,
         ),
         isNull,
       );
-      expect(flagReason(pr(draft: true), approved, now), isNull);
       expect(
-        flagReason(pr(association: 'MEMBER', user: maintainer), approved, now),
+        flagReason(pr(draft: true, createdAt: daysAgo(5)), approved, now),
+        isNull,
+      );
+      expect(
+        flagReason(
+          pr(association: 'MEMBER', user: maintainer, createdAt: daysAgo(5)),
+          approved,
+          now,
+        ),
         isNull,
       );
     });

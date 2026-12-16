@@ -13,7 +13,7 @@ The code is in [`pkgs/pinger`](../../../pkgs/pinger/). The definitions of stale 
 
 ## Stale items
 
-An open issue or PR is **stale** when it matches one of these cases. A [draft PR](../../core.blueprint.md#draft-prs) is never stale. Neither is a team member's PR, which the [flagger](../flagger.blueprint.md) never flags, nor an item with `status: waiting-for-author-response`, which waits for its author rather than its assignees.
+An open issue or PR is **stale** when it matches one of these cases. A [draft PR](../../core.blueprint.md#draft-prs) is never stale. Neither is a team member's PR, which the [flagger](../flagger.blueprint.md) never flags, nor an item with `status: waiting-for-author-response`, which waits for its author rather than its assignees. An [approved PR](../flagger.blueprint.md) is not stale either: the flagger flags it 4 hours after its last update, so a ping would ask the assignees to review a PR they approved, and promise a grace period that the flagger does not give.
 
 1. **Triage assignment.** Issue or PR that has `status: assigned-for-triage`, at least one assignee, and the label was last added more than 14 days ago. Grace period: 7 days.
 2. **Inactive `P0`.** It is an issue with `P0`, at least one assignee, and no team member contribution for more than 1 day. Grace period: 1 day.

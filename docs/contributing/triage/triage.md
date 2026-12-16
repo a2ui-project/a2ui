@@ -70,6 +70,8 @@ You do not have to prove your decision is right; use your intuition.
 
 If you decide to review it, help land it. If it is faster, create a superseding PR instead.
 
+An approved PR comes back to triage 4 hours after its last update, until it is merged, has `status: waiting-for-author-response`, or is converted to a draft. Merge it if GitHub allows it. Otherwise, find what blocks it. If the author has to act, such as resolve merge conflicts or fix a failing check, ask them to, and add `status: waiting-for-author-response`. If the team has to act, such as approve as a code owner, ask the person who needs to act.
+
 Otherwise, post the reply below and close the PR. The **Close with comment** button does both. You may want to add the reply to your [GitHub saved replies](https://docs.github.com/en/get-started/writing-on-github/working-with-saved-replies).
 
 ```
