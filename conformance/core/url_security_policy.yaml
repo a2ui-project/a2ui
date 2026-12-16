@@ -984,17 +984,17 @@
       - {
           code: URL_BLOCKED,
           surfaceId: main,
-          message: "^(?![\\s\\S]*secret)[\\s\\S]*https://evil\\.example",
+          message: "^(?![\\s\\S]*(secret|a\\.png|poster\\.png|a\\.mp3))[\\s\\S]*https://evil\\.example",
         }
       - {
           code: URL_BLOCKED,
           surfaceId: main,
-          message: "^(?![\\s\\S]*poster\\.png)[\\s\\S]*https://evil\\.example",
+          message: "^(?![\\s\\S]*(secret|a\\.png|poster\\.png|a\\.mp3))[\\s\\S]*https://evil\\.example",
         }
       - {
           code: URL_BLOCKED,
           surfaceId: main,
-          message: "^(?![\\s\\S]*a\\.mp3)[\\s\\S]*https://evil\\.example",
+          message: "^(?![\\s\\S]*(secret|a\\.png|poster\\.png|a\\.mp3))[\\s\\S]*https://evil\\.example",
         }
 
 - name: resolution_v09_basic_catalog_media_and_theme_icon_url
@@ -1004,7 +1004,7 @@
     go through the policy as media. A blocked theme.iconUrl is omitted from the
     resolved theme without rejecting createSurface and emits a local-only URL_BLOCKED warning.
   action: url_policy_resolution
-  protocolVersion: "0.9"
+  protocolVersion: "v0.9"
   catalogPaths: ["catalogs/basic/v0_9/catalog.json"]
   policy:
     type: allowlist
@@ -1021,10 +1021,13 @@
       updateComponents:
         surfaceId: main
         components:
-          - {id: root, component: Image, url: "https://cdn.example.com/a.png"}
+          - {id: root, component: Column, children: [allowed, blocked]}
+          - {id: allowed, component: Image, url: "https://cdn.example.com/a.png"}
+          - {id: blocked, component: Image, url: "https://evil.example/a.png?secret=2"}
   expect:
     components:
-      root: {url: "https://cdn.example.com/a.png"}
+      allowed: {url: "https://cdn.example.com/a.png"}
+      blocked: {url: null}
     theme:
       iconUrl: null
       agentDisplayName: Demo
@@ -1032,7 +1035,12 @@
       - {
           code: URL_BLOCKED,
           surfaceId: main,
-          message: "^(?![\\s\\S]*secret)[\\s\\S]*https://evil\\.example",
+          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png))[\\s\\S]*https://evil\\.example",
+        }
+      - {
+          code: URL_BLOCKED,
+          surfaceId: main,
+          message: "^(?![\\s\\S]*(secret|icon\\.png|a\\.png))[\\s\\S]*https://evil\\.example",
         }
 
 - name: resolution_permissive_default_runs_the_baseline
@@ -1449,7 +1457,7 @@
     - dispatchAction: {surfaceId: main, componentId: root, userActivation: false}
       expect:
         openedUrls: []
-        errors: [{code: EXPRESSION_ERROR, surfaceId: main}]
+        errors: [{surfaceId: main, message: "(?i)activation"}]
     - dispatchAction: {surfaceId: main, componentId: root, userActivation: true}
       expect:
         openedUrls: []

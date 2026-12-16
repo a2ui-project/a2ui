@@ -246,7 +246,7 @@ class PydanticCodegen:
         if "allOf" in prop and keys - {"allOf"} - _ANNOTATION_KEYWORDS:
             raise self._unsupported(prop_name, prop)
 
-    def _with_published_keywords(self, mapped: str, node: Any) -> str:
+    def with_published_keywords(self, mapped: str, node: Any) -> str:
         """Wraps a mapped type in `Annotated[..., SchemaKeywords(...)]` when
         spec fidelity is enabled and `node` carries published keywords."""
         published = (
@@ -323,7 +323,7 @@ class PydanticCodegen:
             if union_items is not None:
                 mapped_items = []
                 for item in union_items:
-                    mapped = self._with_published_keywords(
+                    mapped = self.with_published_keywords(
                         self.map_json_type_to_python(prop_name, item), item
                     )
                     if mapped not in mapped_items:
@@ -337,7 +337,7 @@ class PydanticCodegen:
             if self.strict and not allOf_items:
                 raise self._unsupported(prop_name, prop)
             if allOf_items:
-                first = self._with_published_keywords(
+                first = self.with_published_keywords(
                     self.map_json_type_to_python(prop_name, allOf_items[0]),
                     allOf_items[0],
                 )
@@ -369,13 +369,13 @@ class PydanticCodegen:
             items = prop.get("items", {})
             if isinstance(items, list):
                 item_types = [
-                    self._with_published_keywords(
+                    self.with_published_keywords(
                         self.map_json_type_to_python(prop_name, it), it
                     )
                     for it in items
                 ]
                 return f"tuple[{', '.join(item_types)}]"
-            item_type = self._with_published_keywords(
+            item_type = self.with_published_keywords(
                 self.map_json_type_to_python(prop_name, items), items
             )
             return f"list[{item_type}]"
@@ -411,7 +411,7 @@ class PydanticCodegen:
                 # A nested object needs its own model to enforce its keys.
                 raise self._unsupported(prop_name, prop)
             if isinstance(add_props, dict):
-                val_type = self._with_published_keywords(
+                val_type = self.with_published_keywords(
                     self.map_json_type_to_python(prop_name, add_props), add_props
                 )
                 return f"dict[str, {val_type}]"
@@ -596,7 +596,9 @@ class PydanticCodegen:
                 raise ValueError(f"Unsupported union def {class_name}: {spec}")
             mapped_items = []
             for item in spec[union_keys[0]]:
-                mapped = self.map_json_type_to_python("", item)
+                mapped = self.with_published_keywords(
+                    self.map_json_type_to_python("", item), item
+                )
                 if mapped not in mapped_items:
                     mapped_items.append(mapped)
             return f"{class_name} = {' | '.join(mapped_items)}\n"
@@ -610,7 +612,9 @@ class PydanticCodegen:
             ref_item = item
             if isinstance(item, dict) and "allOf" in item:
                 ref_item = item["allOf"][0]
-            mapped = self.map_json_type_to_python("", ref_item)
+            mapped = self.with_published_keywords(
+                self.map_json_type_to_python("", ref_item), ref_item
+            )
             if mapped not in mapped_items:
                 mapped_items.append(mapped)
 

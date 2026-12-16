@@ -2101,6 +2101,10 @@ describe('x-a2ui-url-context annotation preservation', () => {
           type: 'string',
           'x-a2ui-url-context': 'media',
         },
+        EmbedRef: {
+          type: 'string',
+          'x-a2ui-url-context': 'embed',
+        },
       },
       components: {
         Card: {
@@ -2115,12 +2119,20 @@ describe('x-a2ui-url-context annotation preservation', () => {
               $ref: '#/$defs/UrlRef',
               'x-a2ui-url-context': 'embed',
             },
+            cannotWeakenRef: {
+              $ref: '#/$defs/EmbedRef',
+              'x-a2ui-url-context': 'media',
+            },
+            singleBranchOneOf: {
+              oneOf: [{type: 'string', 'x-a2ui-url-context': 'media'}],
+              description: 'Hero image',
+            },
             unionUrl: {
               oneOf: [{type: 'string'}, {type: 'null'}],
               'x-a2ui-url-context': 'navigation',
             },
           },
-          required: ['component', 'directRef', 'overriddenRef', 'unionUrl'],
+          required: ['component', 'directRef', 'overriddenRef', 'cannotWeakenRef', 'unionUrl'],
         },
       },
     };
@@ -2134,6 +2146,15 @@ describe('x-a2ui-url-context annotation preservation', () => {
     assert.strictEqual(
       getSpecAnnotation(cardShape.overriddenRef)?.keywords?.['x-a2ui-url-context'],
       'embed',
+    );
+    assert.strictEqual(
+      getSpecAnnotation(cardShape.cannotWeakenRef)?.keywords?.['x-a2ui-url-context'],
+      'embed',
+    );
+    assert.strictEqual(
+      getSpecAnnotation((cardShape.singleBranchOneOf as z.ZodOptional<z.ZodTypeAny>).unwrap())
+        ?.keywords?.['x-a2ui-url-context'],
+      'media',
     );
     assert.strictEqual(
       getSpecAnnotation(cardShape.unionUrl)?.keywords?.['x-a2ui-url-context'],
@@ -2151,6 +2172,7 @@ describe('x-a2ui-url-context annotation preservation', () => {
       schema: z.object({
         nullableUrl: markedMedia.nullable(),
         unionUrl: z.union([markedMedia, z.number()]),
+        anyOfUrl: z.union([z.enum(['home', 'back']), markedMedia]),
         exclusiveUrl: markedExclusive,
       }),
     };
@@ -2163,6 +2185,9 @@ describe('x-a2ui-url-context annotation preservation', () => {
     for (const props of [docProps, valProps]) {
       assert.strictEqual(props.nullableUrl['x-a2ui-url-context'], 'media');
       assert.strictEqual(props.unionUrl['x-a2ui-url-context'], 'media');
+      assert.strictEqual(props.anyOfUrl['x-a2ui-url-context'], undefined);
+      assert.strictEqual(props.anyOfUrl.anyOf[0]['x-a2ui-url-context'], undefined);
+      assert.strictEqual(props.anyOfUrl.anyOf[1]['x-a2ui-url-context'], 'media');
       assert.strictEqual(props.exclusiveUrl['x-a2ui-url-context'], 'embed');
     }
   });

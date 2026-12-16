@@ -20,12 +20,26 @@ import type {PostProcessCallback} from 'zod-to-json-schema';
 /** The catalog JSON Schema keyword that marks a property as a URL. */
 export const URL_CONTEXT_KEYWORD = 'x-a2ui-url-context';
 
-const URL_CONTEXT_PRECEDENCE: Readonly<Record<string, number>> = {
-  none: 0,
-  media: 1,
-  navigation: 2,
-  embed: 3,
-};
+const URL_CONTEXT_PRECEDENCE = new Map<string, number>([
+  ['none', 0],
+  ['media', 1],
+  ['navigation', 2],
+  ['embed', 3],
+]);
+
+/**
+ * Combines two `x-a2ui-url-context` values using the spec's tie-breaking
+ * precedence (`embed > navigation > media > none`). Unknown values outrank
+ * known ones so invalid annotations are preserved for load-time rejection
+ * rather than silently masked.
+ */
+export function mergeUrlContext(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  const rankA = URL_CONTEXT_PRECEDENCE.get(a) ?? 4;
+  const rankB = URL_CONTEXT_PRECEDENCE.get(b) ?? 4;
+  return rankB > rankA ? b : a;
+}
 
 /**
  * A JSON Schema object, as written in a catalog document.
@@ -188,11 +202,11 @@ export function getSpecAnnotation(schema: unknown): SpecAnnotation | undefined {
 }
 
 /**
- * Reads `x-a2ui-url-context` from a Zod `_def` (or schema), unwrapping
- * nullable/optional/default/union wrappers that `zod-to-json-schema` collapses
- * without invoking `postProcess` on inner nodes.
+ * Reads `x-a2ui-url-context` from a Zod `_def` (or schema), optionally
+ * unwrapping `ZodNullable`/`ZodUnion` wrappers that `zod-to-json-schema`
+ * collapses without invoking `postProcess` on inner nodes.
  */
-export function readSpecUrlContext(def: unknown): string | undefined {
+export function readSpecUrlContext(def: unknown, unwrapCollapsedUnions = true): string | undefined {
   if (!def || typeof def !== 'object') return undefined;
   const kw = getSpecAnnotation(def)?.keywords?.[URL_CONTEXT_KEYWORD];
   if (typeof kw === 'string') return kw;
@@ -202,25 +216,17 @@ export function readSpecUrlContext(def: unknown): string | undefined {
     options?: ReadonlyArray<{_def?: unknown}>;
   };
   if (
-    (typed.typeName === 'ZodNullable' ||
-      typed.typeName === 'ZodOptional' ||
-      typed.typeName === 'ZodDefault') &&
+    (typed.typeName === 'ZodOptional' ||
+      typed.typeName === 'ZodDefault' ||
+      (unwrapCollapsedUnions && typed.typeName === 'ZodNullable')) &&
     typed.innerType?._def
   ) {
-    return readSpecUrlContext(typed.innerType._def);
+    return readSpecUrlContext(typed.innerType._def, unwrapCollapsedUnions);
   }
-  if (typed.typeName === 'ZodUnion' && Array.isArray(typed.options)) {
+  if (unwrapCollapsedUnions && typed.typeName === 'ZodUnion' && Array.isArray(typed.options)) {
     let best: string | undefined;
-    let bestRank = -1;
     for (const option of typed.options) {
-      const candidate = readSpecUrlContext(option?._def);
-      if (candidate !== undefined) {
-        const rank = URL_CONTEXT_PRECEDENCE[candidate] ?? 3;
-        if (rank > bestRank) {
-          best = candidate;
-          bestRank = rank;
-        }
-      }
+      best = mergeUrlContext(best, readSpecUrlContext(option?._def, true));
     }
     return best;
   }
@@ -233,9 +239,11 @@ export function readSpecUrlContext(def: unknown): string | undefined {
  */
 export const specUrlContextPostProcess: PostProcessCallback = (jsonSchema, def) => {
   if (jsonSchema && def) {
-    const ctx = readSpecUrlContext(def);
+    const schemaObj = jsonSchema as Record<string, unknown>;
+    const isCollapsed = !('anyOf' in schemaObj) && !('oneOf' in schemaObj);
+    const ctx = readSpecUrlContext(def, isCollapsed);
     if (ctx !== undefined) {
-      (jsonSchema as Record<string, unknown>)[URL_CONTEXT_KEYWORD] = ctx;
+      schemaObj[URL_CONTEXT_KEYWORD] = ctx;
     }
   }
   return jsonSchema;

@@ -2864,7 +2864,10 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
               !isCommonTypeDef(defName) &&
               !(visited?.contains(defName) ?? false)) {
             final Object? target = defs[defName];
-            if (target is Map && !target.containsKey('catalogDefRef')) {
+            if (target is Map &&
+                !target.containsKey('catalogDefRef') &&
+                !(node.containsKey('x-a2ui-url-context') &&
+                    target.containsKey('x-a2ui-url-context'))) {
               final nextVisited = <String>{...?visited, defName};
               final Object? resolvedTarget = _inlineLeafCatalogDefs(
                 target,

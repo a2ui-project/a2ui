@@ -1668,3 +1668,39 @@ def test_codegen_rejects_x_a2ui_url_context_in_strict_non_spec_fidelity():
         cg.map_json_type_to_python(
             "url", {"type": "string", "x-a2ui-url-context": "media"}
         )
+
+
+def test_schema_keywords_on_ref_does_not_mutate_shared_defs():
+    """SchemaKeywords on a $ref type attaches siblings without polluting $defs."""
+    from typing import Annotated
+    from pydantic import BaseModel, Field
+    from a2ui.core.catalog import Catalog, ModelComponentApi
+    from a2ui.core.schema._json_schema import CatalogDef, SchemaKeywords
+    from a2ui.core.schema.v1_0.common_types import ComponentCommon
+
+    class Inner(BaseModel):
+        value: str
+
+    class Holder(BaseModel):
+        marked: Annotated[Inner, SchemaKeywords({"x-a2ui-url-context": "media"})]
+        plain: Inner
+
+    schema = Holder.model_json_schema()
+    assert schema["properties"]["marked"]["x-a2ui-url-context"] == "media"
+    assert "x-a2ui-url-context" not in schema["$defs"]["Inner"]
+    assert "x-a2ui-url-context" not in schema["properties"]["plain"]
+
+    BaseUrl = Annotated[str, CatalogDef("BaseUrl")]
+
+    class MediaCard(ComponentCommon):
+        component: str = "MediaCard"
+        url: BaseUrl = Field(json_schema_extra={"x-a2ui-url-context": "media"})
+
+    cat = Catalog(
+        catalog_id="https://example.com/catalogs/url-sibling-test/v1/catalog.json",
+        protocol_version="1.0",
+        components=[ModelComponentApi(MediaCard, name="MediaCard")],
+    )
+    url_prop = cat.to_json()["components"]["MediaCard"]["properties"]["url"]
+    assert url_prop["$ref"] == "#/$defs/BaseUrl"
+    assert url_prop["x-a2ui-url-context"] == "media"

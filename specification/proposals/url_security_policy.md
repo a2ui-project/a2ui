@@ -43,7 +43,7 @@ The keyword is part of how catalogs are written, not part of the messages an age
 - nested `properties`, `items`, `additionalProperties` maps, `allOf`/`oneOf`/`anyOf` branches (including container-level `oneOf` unions combining a marked array or object schema with `DataBinding` or `FunctionCall`), and local `#/$defs/` `$ref` targets, and
 - catalog `theme` properties (such as `$defs.theme.properties.iconUrl` in v0.9/v0.9.1).
 
-Non-string resolved values (such as a number or object in a union with a marked string) are left unchanged, while every string element inside a mixed array (such as `[null, "https://attacker.example"]`) is still checked; components accepting a marked string property must ignore non-string values rather than coercing them to strings. Non-`none` marks under any other JSON Schema keyword or placement (including `patternProperties`, `unevaluatedProperties`, `prefixItems`, `if`/`then`/`else`, `not`, `contains`, `dependentSchemas`, external `$ref`, or function `args`) are rejected at catalog load time.
+Non-string resolved values (such as a number or object in a union with a marked string) are left unchanged, while every string element inside a mixed array (such as `[null, "https://attacker.example"]`) is still checked; components accepting a marked string property must ignore non-string values rather than coercing them to strings. Non-`none` marks under any other JSON Schema keyword or placement (including `patternProperties`, `unevaluatedProperties`, `prefixItems`, `if`/`then`/`else`, `not`, `contains`, `dependentSchemas`, marks inside another document referenced via an external `$ref` — a mark written directly beside a `$ref` in the catalog itself is supported — or function `args`) are rejected at catalog load time.
 
 The published basic catalogs carry `"x-a2ui-url-context": "media"` directly on `Image.url`, `Video.url`, `AudioPlayer.url`, `Video.posterUrl` (v1), and `$defs.theme.properties.iconUrl` (v0.9/v0.9.1), so composed custom catalogs reusing basic components inherit URL enforcement automatically without hardcoded fallback tables.
 
@@ -96,12 +96,12 @@ The allowlist policy adds a host list per context, defaults to HTTPS-only and fa
    7. A policy rejects, when it is created, an entry that can never match a URL the baseline allows: a URL or path instead of a host, userinfo, a percent-escape, a leading dot, a numeric host the baseline blocks (`127.1`), a wildcard over an IP address (`*.10.0.0.1`), or a port that isn't a number from 0 to 65535 written in ASCII digits.
 4. Relative URLs are blocked in every context unless the host opts in for `media` and/or `navigation` via `allowRelative` (`embed` never allows relative URLs and is rejected at policy construction).
 5. `data:`, `mailto:`, and `tel:` URLs have no host, so host lists don't apply to them. They still pass only in the contexts the baseline allows.
-6. An optional rewrite per context changes an allowed URL, for example to send media through a proxy. The rewrite hook receives only URLs that passed the baseline and host check; returning `null`/`undefined` or throwing blocks the URL. The baseline then checks the rewritten URL again, so a rewrite can't produce a URL the baseline blocks (a relative rewrite output such as `/proxy?u=...` passes in `media`, passes in `navigation` only with `allowRelative: ["navigation"]`, and is blocked in `embed`).
+6. An optional rewrite per context changes an allowed URL, for example to send media through a proxy. The rewrite hook receives every URL that passed the baseline and host check (including allowed `data:`, `mailto:`, `tel:`, and relative URLs); returning an absent/`null` value or throwing blocks the URL. The baseline then checks the rewritten URL again, so a rewrite can't produce a URL the baseline blocks (a relative rewrite output such as `/proxy?u=...` passes in `media`, passes in `navigation` only with `allowRelative: ["navigation"]`, and is blocked in `embed`).
 
 **Custom `UrlSecurityPolicy` contract:** Hosts may also supply a custom `UrlSecurityPolicy` implementation (for example, wrapping `AllowlistUrlSecurityPolicy`). Every SDK enforces the policy through a central `applyUrlSecurityPolicy` wrapper that:
 
-1. Runs the built-in baseline first (reading any optional `allowedMediaDataTypes` and `allowRelative` opt-ins from the policy),
-2. Calls `policy.sanitizeUrl(url, context, info)` and treats a thrown exception or non-string / `null` / `undefined` return as blocked, and
+1. Runs the built-in baseline first (reading any optional `allowedMediaDataTypes` and `allowRelative` opt-ins from the policy, and rejecting or ignoring `"embed"` in `allowRelative` and any malformed `allowedMediaDataTypes` entries so a custom policy can never widen the baseline),
+2. Calls the policy's sanitize method and treats a thrown exception or non-string / absent return as blocked, and
 3. Re-runs the built-in baseline on the returned URL whenever it differs from the input, guaranteeing a custom policy can never widen the baseline.
 
 The order for every URL is: baseline, then the policy (host check, then rewrite), then the baseline again on a rewritten URL.
@@ -118,7 +118,7 @@ The order for every URL is: baseline, then the policy (host check, then rewrite)
 
 ## Reporting blocked URLs
 
-A blocked component-prop or theme URL produces a **local-only** `URL_BLOCKED` warning on the surface warning channel (never sent as an outbound wire error to the agent, as v1.0 wire errors have no warning severity). A blocked `openUrl` call produces a `URL_BLOCKED` error on the surface error channel; if a host forwards local function failures over the v1.0 wire error channel, `URL_BLOCKED` maps to `EXECUTION_ERROR` unless `URL_BLOCKED` is added to the v1.0 wire error enum. Neither channel ever carries the raw URL itself, only a redacted form:
+A blocked component-prop or theme URL produces a **local-only** `URL_BLOCKED` warning on the surface warning channel (never sent as an outbound wire error to the agent, as v1.0 wire errors have no warning severity). A blocked `openUrl` call produces a `URL_BLOCKED` error on the surface error channel (and if a host forwards local function failures to the agent over the v1.0 wire error channel, it reports `EXECUTION_ERROR` per `a2ui_protocol.md`). Neither channel ever carries the raw URL itself, only a redacted form:
 
 1. An `http(s)` URL with no unsafe characters (baseline items 2 and 3, anywhere in the URL) that starts with `scheme://`, has no `@` userinfo in the authority, and whose host and optional numeric port (`0` to `65535`, without empty or leading-zero ports) pass the baseline checks redacts to lowercase `scheme://host[:port]`. The host is written as the allowlist compares it: percent-decoded, lowercase, with one trailing dot dropped, and IPv6 addresses in compressed form (IPv4-mapped IPv6 in WHATWG hex form). A default port (`80` for `http`, `443` for `https`) is left out.
 2. Any other `http(s)` URL redacts to its lowercase scheme alone (`http:` or `https:`).
@@ -128,7 +128,7 @@ Userinfo, path, query, fragment, and `data:` payloads never appear in a report.
 
 ## Relationship to existing basic catalog guides
 
-This proposal supersedes the older per-component URL validation rules in `catalogs/basic/{v1,v0_9,v0_9_1}/basic_catalog_implementation_guide.md` (which previously recommended trimming URLs, accepting arbitrary `data:` URLs, and resolving relative `openUrl` URLs). Those implementation guides will be updated alongside the developer URL security guide (`docs/site/src/content/docs/guides/url-security.mdx`) as the SDK implementations land.
+This proposal supersedes the older per-component URL validation rules in `catalogs/basic/{v1,v0_9,v0_9_1}/basic_catalog_implementation_guide.md` (which currently prescribe trimming URLs, accepting arbitrary `data:` URLs, resolving relative `openUrl` URLs, and restricting `openUrl` to `http(s)`). Those implementation guides will be updated in the companion documentation PR alongside the developer URL security guide.
 
 ## Out of scope
 

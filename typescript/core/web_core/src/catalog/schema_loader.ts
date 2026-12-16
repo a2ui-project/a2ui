@@ -31,7 +31,7 @@ import {
   deepFreeze,
   THEME_DOCUMENT_KEYS,
 } from './schema_serializer.js';
-import {getSpecAnnotation, spec, URL_CONTEXT_KEYWORD} from './spec_annotations.js';
+import {getSpecAnnotation, mergeUrlContext, spec, URL_CONTEXT_KEYWORD} from './spec_annotations.js';
 import type {CatalogDocumentOptions, ComponentApi, FunctionApi} from './types.js';
 
 /**
@@ -150,9 +150,17 @@ function attachUrlContext<T extends z.ZodTypeAny>(
   schema: T,
   propSchema: Record<string, unknown>,
 ): T {
-  return typeof propSchema[URL_CONTEXT_KEYWORD] === 'string'
-    ? spec(schema, {keywords: {[URL_CONTEXT_KEYWORD]: propSchema[URL_CONTEXT_KEYWORD]}})
-    : schema;
+  const incoming = propSchema[URL_CONTEXT_KEYWORD];
+  if (typeof incoming !== 'string') return schema;
+  const existing = getSpecAnnotation(schema)?.keywords?.[URL_CONTEXT_KEYWORD];
+  const merged = mergeUrlContext(typeof existing === 'string' ? existing : undefined, incoming);
+  return merged !== undefined ? spec(schema, {keywords: {[URL_CONTEXT_KEYWORD]: merged}}) : schema;
+}
+
+function describePreservingSpec<T extends z.ZodTypeAny>(schema: T, description: string): T {
+  const prevAnnotation = getSpecAnnotation(schema);
+  const described = schema.describe(description) as T;
+  return prevAnnotation ? spec(described, prevAnnotation) : described;
 }
 
 /**
@@ -196,11 +204,7 @@ function finalizePropertyZod(
     result = result.default(propSchema.default);
   }
   if (typeof propSchema.description === 'string') {
-    const prevAnnotation = getSpecAnnotation(result);
-    result = result.describe(propSchema.description);
-    if (prevAnnotation) {
-      result = spec(result, prevAnnotation);
-    }
+    result = describePreservingSpec(result, propSchema.description);
   }
   return attachUrlContext(result, propSchema);
 }
@@ -268,11 +272,7 @@ function convertRefToZod(
       defCache.set(ref, zodType);
     }
     if (typeof propSchema.description === 'string') {
-      const prevAnnotation = getSpecAnnotation(zodType);
-      zodType = zodType.describe(propSchema.description);
-      if (prevAnnotation) {
-        zodType = spec(zodType, prevAnnotation);
-      }
+      zodType = describePreservingSpec(zodType, propSchema.description);
     }
     return attachUrlContext(zodType, propSchema);
   }
@@ -327,7 +327,7 @@ function convertUnionToZod(
   const desc =
     (typeof propSchema.description === 'string' ? propSchema.description : undefined) ||
     (enumBranch && hasBinding ? 'REF:common_types.json#/$defs/DynamicString' : undefined);
-  const described = desc ? unionZod.describe(desc) : unionZod;
+  const described = desc ? describePreservingSpec(unionZod, desc) : unionZod;
   return attachUrlContext(described, propSchema);
 }
 
