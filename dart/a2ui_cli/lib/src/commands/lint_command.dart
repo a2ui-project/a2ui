@@ -29,6 +29,8 @@ class LintCommand extends Command<int> {
   /// Error sink for lint diagnostics and I/O errors.
   final StringSink errSink;
 
+  final void Function()? _onValidationFailed;
+
   @override
   final String name = 'lint';
 
@@ -38,8 +40,14 @@ class LintCommand extends Command<int> {
 
   /// Creates a [LintCommand].
   LintCommand({StringSink? outSink, StringSink? errSink})
-    : outSink = outSink ?? io.stdout,
-      errSink = errSink ?? io.stderr {
+    : this._(null, outSink: outSink, errSink: errSink);
+
+  LintCommand._(
+    this._onValidationFailed, {
+    StringSink? outSink,
+    StringSink? errSink,
+  }) : outSink = outSink ?? io.stdout,
+       errSink = errSink ?? io.stderr {
     argParser
       ..addOption(
         'catalog',
@@ -109,8 +117,17 @@ class LintCommand extends Command<int> {
     }
 
     if (hasError || (fatalWarnings && hasWarning)) {
+      _onValidationFailed?.call();
       return 1;
     }
     return 0;
   }
 }
+
+/// Creates a [LintCommand] that invokes [onValidationFailed] immediately before
+/// exiting with code 1 because of lint errors or fatal warnings.
+LintCommand createLintCommand({
+  StringSink? outSink,
+  StringSink? errSink,
+  void Function()? onValidationFailed,
+}) => LintCommand._(onValidationFailed, outSink: outSink, errSink: errSink);

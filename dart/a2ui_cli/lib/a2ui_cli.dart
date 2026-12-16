@@ -18,6 +18,6 @@ export 'src/analyzer/catalog_reader.dart';
 export 'src/analyzer/types.dart';
 export 'src/cli.dart' hide runCliWithAnalytics;
 export 'src/commands/codegen_command.dart';
-export 'src/commands/lint_command.dart';
+export 'src/commands/lint_command.dart' hide createLintCommand;
 export 'src/emitters/python/python_emitter.dart';
 export 'src/emitters/python/type_mapper.dart';

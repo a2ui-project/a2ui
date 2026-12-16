@@ -23,6 +23,7 @@ import 'package:a2ui_cli/src/analytics/analytics_event.dart';
 import 'package:a2ui_cli/src/analytics/analytics_state.dart';
 import 'package:a2ui_cli/src/analytics/analytics_transport.dart';
 import 'package:a2ui_cli/src/cli.dart' show runCliWithAnalytics;
+import 'package:a2ui_cli/src/commands/lint_command.dart' show createLintCommand;
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -617,6 +618,191 @@ void main() {
         );
       },
     );
+
+    test('maps lint exit paths to success, validation_failed, failure, and usage_error', () async {
+      expect(CommandOutcome.fromExitCode(0), equals(CommandOutcome.success));
+      expect(
+        CommandOutcome.fromExitCode(64),
+        equals(CommandOutcome.usageError),
+      );
+      expect(CommandOutcome.fromExitCode(1), equals(CommandOutcome.failure));
+      expect(CommandOutcome.fromExitCode(2), equals(CommandOutcome.failure));
+      expect(
+        CommandOutcome.validationFailed.label,
+        equals('validation_failed'),
+      );
+
+      final warningCatalog = File(p.join(tmpDir.path, 'warn.json'))
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'catalogId': 'https://a2ui.org/specification/v1_0/catalogs/test/catalog.json',
+            'protocolVersion': '1.0',
+            'components': <String, Object?>{
+              'LegacyWrapped': <String, Object?>{
+                'type': 'object',
+                'allOf': <Object?>[
+                  <String, Object?>{
+                    r'$ref': r'common_types.json#/$defs/ComponentCommon',
+                  },
+                  <String, Object?>{
+                    'type': 'object',
+                    'properties': <String, Object?>{
+                      'component': <String, Object?>{'const': 'LegacyWrapped'},
+                    },
+                    'required': <String>['component'],
+                  },
+                ],
+              },
+            },
+          }),
+        );
+      final errorCatalog = File(p.join(tmpDir.path, 'error.json'))
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'catalogId': 'https://a2ui.org/specification/v1_0/catalogs/test/catalog.json',
+            'protocolVersion': '1.0',
+            'components': <String, Object?>{
+              'Surface': <String, Object?>{'type': 'object'},
+            },
+          }),
+        );
+      final badJson = File(p.join(tmpDir.path, 'bad.json'))
+        ..writeAsStringSync('{not valid json');
+      final arrayJson = File(p.join(tmpDir.path, 'array.json'))
+        ..writeAsStringSync('[]');
+      final String missingPath = p.join(tmpDir.path, 'missing.json');
+
+      // Record the first-run notice before checking emitted events.
+      await invoke(<String>['--help']);
+      transport.payloads.clear();
+
+      Future<Map<String, Object?>> runLint(
+        List<String> args, {
+        required int expectedExitCode,
+      }) async {
+        transport.payloads.clear();
+        final ({int exitCode, String stderr, String stdout}) result =
+            await invoke(args);
+        expect(
+          result.exitCode,
+          equals(expectedExitCode),
+          reason: args.join(' '),
+        );
+        expect(transport.payloads, hasLength(1), reason: args.join(' '));
+        validateAnalyticsPayload(transport.payloads.single);
+        final Map<String, Object?> params = _firstParams(
+          transport.payloads.single,
+        );
+        expect(params['command'], equals('lint'));
+        return params;
+      }
+
+      expect(
+        (await runLint(<String>[
+          'lint',
+          '--catalog',
+          minimalCatalogPath,
+        ], expectedExitCode: 0))['outcome'],
+        equals('success'),
+      );
+
+      final Map<String, Object?> warnDefault = await runLint(<String>[
+        'lint',
+        '--catalog',
+        warningCatalog.path,
+      ], expectedExitCode: 0);
+      expect(warnDefault['outcome'], equals('success'));
+      expect(warnDefault['fatal_warnings'], isFalse);
+
+      final Map<String, Object?> warnFatal = await runLint(<String>[
+        'lint',
+        '--fatal-warnings',
+        '--catalog',
+        warningCatalog.path,
+      ], expectedExitCode: 1);
+      expect(warnFatal['outcome'], equals('validation_failed'));
+      expect(warnFatal['fatal_warnings'], isTrue);
+
+      final Map<String, Object?> errorParams = await runLint(<String>[
+        'lint',
+        '--catalog',
+        errorCatalog.path,
+      ], expectedExitCode: 1);
+      expect(errorParams['outcome'], equals('validation_failed'));
+      expect(errorParams['fatal_warnings'], isFalse);
+
+      for (final path in <String>[missingPath, badJson.path, arrayJson.path]) {
+        expect(
+          (await runLint(<String>[
+            'lint',
+            '--catalog',
+            path,
+          ], expectedExitCode: 1))['outcome'],
+          equals('failure'),
+          reason: path,
+        );
+      }
+
+      expect(
+        (await runLint(<String>['lint'], expectedExitCode: 64))['outcome'],
+        equals('usage_error'),
+      );
+      expect(
+        (await runLint(<String>[
+          'lint',
+          '--bogus-flag',
+        ], expectedExitCode: 64))['outcome'],
+        equals('usage_error'),
+      );
+
+      // An exception while writing findings stays `failure`.
+      transport.payloads.clear();
+      final throwOnceErr = _ThrowOnceSink();
+      final args = <String>['lint', '--catalog', errorCatalog.path];
+      final Analytics analytics = buildClient(args: args);
+      try {
+        final int code = await runCliWithAnalytics(
+          args,
+          stdout: StringBuffer(),
+          stderr: throwOnceErr,
+          analytics: analytics,
+        );
+        expect(code, equals(1));
+      } finally {
+        await analytics.close();
+      }
+      expect(transport.payloads, hasLength(1));
+      expect(
+        _firstParams(transport.payloads.single)['outcome'],
+        equals('failure'),
+      );
+
+      // Reusing a LintCommand only invokes onValidationFailed on failing runs.
+      var validationFailures = 0;
+      final runner = CommandRunner<int>('a2ui', 'test')
+        ..addCommand(
+          createLintCommand(
+            outSink: StringBuffer(),
+            errSink: StringBuffer(),
+            onValidationFailed: () => validationFailures++,
+          ),
+        );
+      expect(
+        await runner.run(<String>['lint', '--catalog', errorCatalog.path]),
+        equals(1),
+      );
+      expect(validationFailures, equals(1));
+      expect(
+        await runner.run(<String>['lint', '--catalog', minimalCatalogPath]),
+        equals(0),
+      );
+      expect(validationFailures, equals(1));
+      expect(
+        await runner.run(<String>['lint', '--catalog', missingPath]),
+        equals(1),
+      );
+      expect(validationFailures, equals(1));
+    });
 
     test(
       'maps usage errors and unknown commands without leaking text',
@@ -1938,4 +2124,28 @@ final class _FakeHttpClientResponse extends Stream<List<int>>
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _ThrowOnceSink implements StringSink {
+  final StringBuffer _buffer = StringBuffer();
+  bool _threw = false;
+
+  @override
+  void write(Object? object) => _buffer.write(object);
+
+  @override
+  void writeAll(Iterable<Object?> objects, [String separator = '']) =>
+      _buffer.writeAll(objects, separator);
+
+  @override
+  void writeCharCode(int charCode) => _buffer.writeCharCode(charCode);
+
+  @override
+  void writeln([Object? object = '']) {
+    if (!_threw) {
+      _threw = true;
+      throw StateError('sink failed');
+    }
+    _buffer.writeln(object);
+  }
 }

@@ -40,6 +40,7 @@ class A2uiCommandRunner extends CommandRunner<int> {
   String? _lastCommandName;
   CodegenLanguage? _lastCodegenLang;
   bool? _lastLintFatalWarnings;
+  bool _lastLintValidationFailed = false;
   bool _skipCommandFinishedEvent = false;
 
   A2uiCommandRunner({StringSink? outSink, StringSink? errSink})
@@ -82,7 +83,13 @@ class A2uiCommandRunner extends CommandRunner<int> {
         help: 'Enable usage analytics.',
       );
     addCommand(CodegenCommand(outSink: this.outSink, errSink: this.errSink));
-    addCommand(LintCommand(outSink: this.outSink, errSink: this.errSink));
+    addCommand(
+      createLintCommand(
+        outSink: this.outSink,
+        errSink: this.errSink,
+        onValidationFailed: () => _lastLintValidationFailed = true,
+      ),
+    );
   }
 
   @override
@@ -90,12 +97,23 @@ class A2uiCommandRunner extends CommandRunner<int> {
     outSink.writeln(usage);
   }
 
-  @override
-  Future<int?> runCommand(ArgResults topLevelResults) async {
+  void _resetLastRunState() {
     _lastCommandName = null;
     _lastCodegenLang = null;
     _lastLintFatalWarnings = null;
+    _lastLintValidationFailed = false;
     _skipCommandFinishedEvent = false;
+  }
+
+  @override
+  Future<int?> run(Iterable<String> args) {
+    _resetLastRunState();
+    return super.run(args);
+  }
+
+  @override
+  Future<int?> runCommand(ArgResults topLevelResults) async {
+    _resetLastRunState();
 
     if (topLevelResults['help'] == true) {
       _skipCommandFinishedEvent = true;
@@ -307,10 +325,14 @@ void _finishAnalytics({
       final String command =
           runner._lastCommandName ??
           _resolveRegisteredCommandName(args, runner.commands.keys.toSet());
+      final CommandOutcome outcome =
+          command == 'lint' && exitCode == 1 && runner._lastLintValidationFailed
+          ? CommandOutcome.validationFailed
+          : CommandOutcome.fromExitCode(exitCode);
       analytics.send(
         CommandFinishedEvent(
           command: command,
-          outcome: CommandOutcome.fromExitCode(exitCode),
+          outcome: outcome,
           durationMs: durationMs,
           lang: command == 'codegen' ? runner._lastCodegenLang : null,
           fatalWarnings: command == 'lint'

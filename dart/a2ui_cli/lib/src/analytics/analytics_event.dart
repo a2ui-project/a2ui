@@ -17,10 +17,19 @@ import 'dart:io' as io;
 
 import 'analytics_environment.dart';
 
-/// Allowlisted command outcomes mapped from CLI exit codes.
+/// Allowlisted command outcomes reported on analytics events.
 enum CommandOutcome {
+  /// The command exited with code 0.
   success('success'),
+
+  /// A validation command completed on readable input and exited with code 1.
+  validationFailed('validation_failed'),
+
+  /// The command exited with a non-zero code other than [usageError] or
+  /// [validationFailed].
   failure('failure'),
+
+  /// The command exited with code 64 due to invalid arguments.
   usageError('usage_error');
 
   /// Wire value sent for the `outcome` event parameter.
@@ -203,7 +212,7 @@ final class CommandFinishedEvent extends AnalyticsEvent {
   /// Registered command name or `'unknown'`.
   final String command;
 
-  /// Outcome mapped from the command's exit code.
+  /// Outcome of the command execution.
   final CommandOutcome outcome;
 
   /// Command execution duration in milliseconds.
