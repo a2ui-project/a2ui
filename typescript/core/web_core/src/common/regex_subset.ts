@@ -86,6 +86,12 @@ const MAX_ADJACENT_BOUNDED_SPAN = 64;
 /** Maximum cumulative bounded-only backtracking choice factor (catches e.g. `a?` repeated 13+ times). */
 const MAX_BOUNDED_CHOICES = MAX_REGEX_VALUE_CODE_POINTS;
 /**
+ * Bounded-choice multiplier charged when a backtracking unbounded quantifier precedes downstream
+ * bounded repeats (prevents e.g. `^.*(?:a|aa){12}z$` from taking ~250–350ms on max-length input
+ * while still allowing `^.*(?:foo|bar|baz){1,5}$` and `^.*foo.*bar$`).
+ */
+const UNBOUNDED_BOUNDED_CHOICE_FACTOR = 16;
+/**
  * Maximum worst-case backtracking work budget across unanchored start offsets, unbounded
  * quantifiers, bounded repeats, and lookaheads (`4 * N^2`, allowing single-quadratic patterns such
  * as email/URL validators while rejecting cubic and `N^2 * k` blowups).
@@ -1005,7 +1011,9 @@ function analyzeWork(
       return {
         work: inner.work,
         backtrack: 1,
-        boundedChoices: inner.boundedChoices,
+        // Lookaheads are atomic and never backtrack into subsequent siblings, so only propagate an
+        // internal budget overflow rather than multiplying across independent lookaheads.
+        boundedChoices: inner.boundedChoices > MAX_BOUNDED_CHOICES ? MAX_BOUNDED_CHOICES + 1 : 1,
         ambiguousRepeat: inner.ambiguousRepeat,
         singleQuantifierOverflow: inner.singleQuantifierOverflow,
         unitSteps: null,
@@ -1169,7 +1177,7 @@ function analyzeWork(
         return {
           work: satMul(n, childEst.work, MAX_BACKTRACK_WORK),
           backtrack: canBacktrackToSuffix ? n : 1,
-          boundedChoices: 1,
+          boundedChoices: canBacktrackToSuffix ? UNBOUNDED_BOUNDED_CHOICE_FACTOR : 1,
           ambiguousRepeat: childEst.ambiguousRepeat,
           singleQuantifierOverflow: childEst.singleQuantifierOverflow,
           unitSteps: null,
@@ -1342,6 +1350,92 @@ function hasAdjacentOverlap(node: RegexNode): boolean {
   }
 }
 
+function hasAnyQuantifier(node: RegexNode): boolean {
+  switch (node.kind) {
+    case 'empty':
+    case 'charSet':
+    case 'anchor':
+      return false;
+    case 'group':
+    case 'lookahead':
+      return hasAnyQuantifier(node.child);
+    case 'repeat':
+      if (node.max === 0) return false;
+      if (node.min === 1 && node.max === 1) return hasAnyQuantifier(node.child);
+      return true;
+    case 'concat':
+      return node.items.some(hasAnyQuantifier);
+    case 'alt':
+      return node.branches.some(hasAnyQuantifier);
+  }
+}
+
+/**
+ * If `node` contains a single effective top-level quantifier whose body holds an overlapping
+ * alternation or inner quantifier, returns that single-quantifier rejection reason so unanchored
+ * `startFactor` work overflows don't fall back to `ADJACENT_OVERLAP`.
+ */
+function singleQuantifierBudgetReason(node: RegexNode): SingleQuantifierRejection | null {
+  let singleRepeat: Extract<RegexNode, {kind: 'repeat'}> | null = null;
+  let count = 0;
+  const walk = (curr: RegexNode): void => {
+    if (count > 1) return;
+    switch (curr.kind) {
+      case 'empty':
+      case 'charSet':
+      case 'anchor':
+        return;
+      case 'group':
+      case 'lookahead':
+        walk(curr.child);
+        return;
+      case 'repeat':
+        if (curr.max === 0) return;
+        if (curr.min === 1 && curr.max === 1) {
+          walk(curr.child);
+          return;
+        }
+        count++;
+        singleRepeat = curr;
+        return;
+      case 'concat':
+        for (const item of curr.items) {
+          walk(item);
+          if (count > 1) return;
+        }
+        return;
+      case 'alt': {
+        let maxBranchCount = 0;
+        let candidate: Extract<RegexNode, {kind: 'repeat'}> | null = null;
+        for (const branch of curr.branches) {
+          const prevCount = count;
+          const prevRepeat = singleRepeat;
+          count = 0;
+          singleRepeat = null;
+          walk(branch);
+          if (count > maxBranchCount) {
+            maxBranchCount = count;
+            candidate = singleRepeat;
+          }
+          count = prevCount;
+          singleRepeat = prevRepeat;
+        }
+        count += maxBranchCount;
+        if (count === 1 && singleRepeat === null) {
+          singleRepeat = candidate;
+        }
+        return;
+      }
+    }
+  };
+  walk(node);
+  if (count !== 1 || singleRepeat === null) return null;
+  const repeat: Extract<RegexNode, {kind: 'repeat'}> = singleRepeat;
+  if (containsOverlappingAlt(repeat.child)) return 'OVERLAPPING_ALTERNATION';
+  if (hasAnyQuantifier(repeat.child)) return 'NESTED_QUANTIFIER';
+  return null;
+}
+
 /** Checks the static safety rules on a parsed `RegexNode` AST. Returns `null` if safe. */
 export function checkRegexSafety(pattern: string, tree: RegexNode): RegexRejection | null {
   if (countCodePoints(pattern) > MAX_REGEX_PATTERN_CODE_POINTS) {
@@ -1369,7 +1463,7 @@ export function checkRegexSafety(pattern: string, tree: RegexNode): RegexRejecti
   const startFactor = hasStartAnchor(tree) ? 1 : MAX_REGEX_VALUE_CODE_POINTS;
   const totalWork = satMul(startFactor, rootEst.work, MAX_BACKTRACK_WORK);
   if (rootEst.boundedChoices > MAX_BOUNDED_CHOICES || totalWork > MAX_BACKTRACK_WORK) {
-    return 'ADJACENT_OVERLAP';
+    return singleQuantifierBudgetReason(tree) ?? 'ADJACENT_OVERLAP';
   }
   return null;
 }

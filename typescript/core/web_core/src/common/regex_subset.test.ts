@@ -283,6 +283,9 @@ describe('regex_subset', () => {
       '^(a(b|b)){30}$',
       '^(?:a(?:b|bc)){30}$',
       '^(?:a|ab){11,12}a$',
+      '^(?:a|ab|c){8}$',
+      '(?:a|ab|ac|ad){6}a',
+      '(?:a{1,5}b|a{1,5}c){11}',
     ];
     for (const pattern of rejected) {
       it(`rejects ${pattern} with OVERLAPPING_ALTERNATION`, () => {
@@ -303,6 +306,7 @@ describe('regex_subset', () => {
       '^(?:foo|bar|baz){1,5}$',
       '^(?:ab|ac){1,2}$',
       '^(?:a|ab){11,12}$',
+      '^(?:a|ab){11,12}c$',
       '^(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)$',
       '^(01|02|03|04|05|06|07|08|09|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31)$',
     ];
@@ -331,6 +335,7 @@ describe('regex_subset', () => {
       '^(?:^a+)(?:a+$)',
       '^a+(a{1,4096})?b$',
       '^a+a{1,4096}b$',
+      '^a+a{0,65}b$',
       '^a{1,4096}a+b$',
       '^(?:x+|a{1,4096})a+b$',
       '^(?:a{1,4096}x*)a+b$',
@@ -363,6 +368,7 @@ describe('regex_subset', () => {
       `^.*a.*${'(a|.)'.repeat(11)}b$`,
       '^.*a.*(a{1,64}){2}b$',
       '^.*a.*aa{1,4096}b$',
+      '^.*(?:a|aa){12}z$',
       '^a+aa{1,4096}a{1,4096}b$',
       // Lookahead evaluated after a backtracking prefix (O(n^3)+).
       '^.*(?=.*a.*b)a$',
@@ -410,6 +416,8 @@ describe('regex_subset', () => {
       '^(?:[a-z]{1,100}-){0,65}[a-z]+$',
       '^a+(?:b.{1,100})?$',
       '^a+(?:ba){0,65}$',
+      '^a+a{1,65}b$',
+      '^.*(?:foo|bar|baz){1,5}$',
       'a+(?:a(?:a{0,100}){0})b',
       '^.{1,4096}\\.pdf$',
       '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$',
