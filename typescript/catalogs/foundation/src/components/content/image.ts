@@ -33,6 +33,7 @@ export class A2uiFoundationImageElement extends A2uiFoundationElement {
   private imgEl?: HTMLImageElement;
   private currentSizePx?: number;
 
+  /** Scales the image up to `currentSizePx` along its longer natural axis once loaded. */
   private applySizeScale(): void {
     const img = this.imgEl;
     if (!img) return;
@@ -62,6 +63,19 @@ export class A2uiFoundationImageElement extends A2uiFoundationElement {
   }
 
   protected override renderProps(props: Record<string, unknown>): void {
+    const img = this.ensureImgElement();
+    const urlChanged = this.syncImageSrc(img, props['url']);
+    this.syncAltText(img, props);
+    this.applyShapeVar(img, '--a2ui-image-radius', props['containerShape']);
+    this.syncSizing(img, props['size'], urlChanged);
+  }
+
+  /**
+   * Ensures the inner `<img>` element is created, wired for load scaling, and mounted.
+   *
+   * @return The cached `<img>` element.
+   */
+  private ensureImgElement(): HTMLImageElement {
     if (!this.imgEl) {
       this.imgEl = this.ownerDocument.createElement('img');
       this.imgEl.className = 'a2ui-f-image';
@@ -69,26 +83,36 @@ export class A2uiFoundationImageElement extends A2uiFoundationElement {
       this.replaceChildren(this.imgEl);
       this.setAccessibilityTarget(this.imgEl);
     }
+    return this.imgEl;
+  }
 
-    const rawUrl = typeof props['url'] === 'string' ? props['url'] : '';
+  /**
+   * Sanitizes and updates the `src` attribute on `img`, resetting explicit dimensions when changed or cleared.
+   *
+   * @return Whether the resolved `src` attribute changed or was stripped.
+   */
+  private syncImageSrc(img: HTMLImageElement, rawUrlProp: unknown): boolean {
+    const rawUrl = typeof rawUrlProp === 'string' ? rawUrlProp : '';
     const safeUrl = sanitizeImageUrl(rawUrl);
-    let urlChanged = false;
     if (safeUrl) {
-      if (this.imgEl.getAttribute('src') !== safeUrl) {
-        urlChanged = true;
-        this.imgEl.style.width = '';
-        this.imgEl.style.height = '';
-        this.imgEl.src = safeUrl;
+      if (img.getAttribute('src') === safeUrl) {
+        return false;
       }
-    } else {
-      if (this.imgEl.hasAttribute('src')) {
-        urlChanged = true;
-      }
-      this.imgEl.style.width = '';
-      this.imgEl.style.height = '';
-      this.imgEl.removeAttribute('src');
+      img.style.width = '';
+      img.style.height = '';
+      img.src = safeUrl;
+      return true;
     }
 
+    const hadSrc = img.hasAttribute('src');
+    img.style.width = '';
+    img.style.height = '';
+    img.removeAttribute('src');
+    return hadSrc;
+  }
+
+  /** Synchronizes `img.alt`, omitting it when `@accessibility.label` or empty `altText` applies. */
+  private syncAltText(img: HTMLImageElement, props: Record<string, unknown>): void {
     const a11y = this.resolveAccessibility(props);
     const a11yLabel =
       typeof a11y?.label === 'string' && a11y.label.length > 0 ? a11y.label : undefined;
@@ -102,25 +126,25 @@ export class A2uiFoundationImageElement extends A2uiFoundationElement {
     // and omit `alt` (rather than setting `alt=""`) when `altText` is empty so empty `altText`
     // never marks the image decorative.
     const effectiveAlt = a11yLabel ? undefined : altText;
-
     if (effectiveAlt !== undefined) {
-      this.imgEl.alt = effectiveAlt;
+      img.alt = effectiveAlt;
     } else {
-      this.imgEl.removeAttribute('alt');
+      img.removeAttribute('alt');
     }
+  }
 
-    this.applyShapeVar(this.imgEl, '--a2ui-image-radius', props['containerShape']);
-
-    const sizeKey = typeof props['size'] === 'string' ? props['size'] : undefined;
+  /** Updates `currentSizePx` and applies immediate or pre-load max dimension constraints. */
+  private syncSizing(img: HTMLImageElement, sizeProp: unknown, urlChanged: boolean): void {
+    const sizeKey = typeof sizeProp === 'string' ? sizeProp : undefined;
     this.currentSizePx = sizeKey ? IMAGE_SIZE_PX[sizeKey] : undefined;
-    if (!urlChanged || (this.imgEl.complete && this.imgEl.naturalWidth > 0)) {
+    if (!urlChanged || (img.complete && img.naturalWidth > 0)) {
       this.applySizeScale();
     } else if (this.currentSizePx) {
-      this.imgEl.style.maxWidth = `${this.currentSizePx}px`;
-      this.imgEl.style.maxHeight = `${this.currentSizePx}px`;
+      img.style.maxWidth = `${this.currentSizePx}px`;
+      img.style.maxHeight = `${this.currentSizePx}px`;
     } else {
-      this.imgEl.style.maxWidth = '';
-      this.imgEl.style.maxHeight = '';
+      img.style.maxWidth = '';
+      img.style.maxHeight = '';
     }
   }
 }

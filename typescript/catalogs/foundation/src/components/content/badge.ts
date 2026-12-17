@@ -19,6 +19,12 @@ import {renderIconElement} from '../../icons/icons.js';
 import {BadgeComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
+interface BadgeElements {
+  wrapper: HTMLSpanElement;
+  childSlot: HTMLSpanElement;
+  badge: HTMLSpanElement;
+}
+
 /** Native Web Component rendering the Foundation `Badge` notification dot or count indicator. */
 export class A2uiFoundationBadgeElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-badge';
@@ -30,8 +36,27 @@ export class A2uiFoundationBadgeElement extends A2uiFoundationElement {
 
   protected override renderProps(props: Record<string, unknown>): void {
     const variant = typeof props['variant'] === 'string' ? props['variant'] : 'large';
-    const hasChild = props['child'] !== undefined && props['child'] !== null;
+    const {wrapper, childSlot, badge} = this.ensureBadgeElements();
 
+    this.syncAnchoredChild(wrapper, childSlot, props['child']);
+    badge.className = 'a2ui-f-badge';
+    badge.setAttribute('data-variant', variant);
+    this.applyBadgeColors(badge, props['containerColor']);
+
+    const hasExplicitLabel = Boolean(this.resolveAccessibility(props)?.label);
+    badge.replaceChildren();
+    this.syncBadgeAccessibility(badge, variant, hasExplicitLabel);
+    if (variant !== 'small') {
+      this.renderBadgeContent(badge, props, variant);
+    }
+  }
+
+  /**
+   * Ensures the wrapper, anchored child slot, and badge span exist and are mounted.
+   *
+   * @return The cached wrapper, child slot, and badge elements.
+   */
+  private ensureBadgeElements(): BadgeElements {
     if (!this.wrapperEl || !this.badgeEl || !this.childSlot) {
       this.wrapperEl = this.ownerDocument.createElement('span');
       this.childSlot = this.ownerDocument.createElement('span');
@@ -41,31 +66,44 @@ export class A2uiFoundationBadgeElement extends A2uiFoundationElement {
       this.replaceChildren(this.wrapperEl);
       this.setAccessibilityTarget(this.badgeEl);
     }
+    return {wrapper: this.wrapperEl, childSlot: this.childSlot, badge: this.badgeEl};
+  }
 
-    this.wrapperEl.className = hasChild ? 'a2ui-f-badge-anchor' : '';
-    this.childSlot.hidden = !hasChild;
+  /** Reconciles or clears the optional anchored child wrapped by the badge. */
+  private syncAnchoredChild(
+    wrapper: HTMLSpanElement,
+    childSlot: HTMLSpanElement,
+    childProp: unknown,
+  ): void {
+    const hasChild = childProp !== undefined && childProp !== null;
+    wrapper.className = hasChild ? 'a2ui-f-badge-anchor' : '';
+    childSlot.hidden = !hasChild;
     if (hasChild) {
-      this.reconcileChildSlot(this.childSlot, props['child']);
+      this.reconcileChildSlot(childSlot, childProp);
     } else {
-      this.childSlot.replaceChildren();
+      childSlot.replaceChildren();
     }
+  }
 
-    const badge = this.badgeEl;
-    badge.className = 'a2ui-f-badge';
-    badge.setAttribute('data-variant', variant);
-
+  /** Applies `--a2ui-badge-bg` and `--a2ui-badge-fg`, falling back to primary foreground when unpaired. */
+  private applyBadgeColors(badge: HTMLSpanElement, containerColor: unknown): void {
     const {bg, fg} = this.applyColorVars(
       badge,
       '--a2ui-badge-bg',
-      props['containerColor'],
+      containerColor,
       '--a2ui-badge-fg',
     );
     if (bg && !fg) {
       badge.style.setProperty('--a2ui-badge-fg', 'var(--a2ui-sys-color-primary-foreground)');
     }
+  }
 
-    const hasExplicitLabel = Boolean(this.resolveAccessibility(props)?.label);
-    badge.replaceChildren();
+  /** Updates `role="status"` and the fallback `aria-label` when switching to or from the `small` variant. */
+  private syncBadgeAccessibility(
+    badge: HTMLSpanElement,
+    variant: string,
+    hasExplicitLabel: boolean,
+  ): void {
     if (variant === 'small') {
       badge.setAttribute('role', 'status');
       if (!hasExplicitLabel) {
@@ -84,6 +122,14 @@ export class A2uiFoundationBadgeElement extends A2uiFoundationElement {
       }
       this.hasFallbackAriaLabel = false;
     }
+  }
+
+  /** Renders the optional 12px icon and text span for `large` and `label` badge variants. */
+  private renderBadgeContent(
+    badge: HTMLSpanElement,
+    props: Record<string, unknown>,
+    variant: string,
+  ): void {
     if (variant === 'label' && typeof props['icon'] === 'string' && props['icon']) {
       badge.appendChild(renderIconElement(this.ownerDocument, props['icon'], 12));
     }

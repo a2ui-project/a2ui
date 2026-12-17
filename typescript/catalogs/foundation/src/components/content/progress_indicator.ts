@@ -22,6 +22,26 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const CIRC_RADIUS = 14;
 const CIRC_CIRCUMFERENCE = 2 * Math.PI * CIRC_RADIUS;
 
+interface LinearProgressElements {
+  track: HTMLDivElement;
+  bar: HTMLSpanElement;
+}
+
+interface CircularProgressElements {
+  svg: SVGSVGElement;
+  fgCircle: SVGCircleElement;
+}
+
+/**
+ * Clamps a raw progress prop value to `[0, 100]`, falling back to `0` for non-finite inputs.
+ *
+ * @return The clamped progress percentage.
+ */
+function clampProgressValue(raw: unknown): number {
+  const numeric = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+  return Math.max(0, Math.min(100, numeric));
+}
+
 /** Native Web Component rendering the Foundation `ProgressIndicator` linear or circular progress bar. */
 export class A2uiFoundationProgressIndicatorElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-progress-indicator';
@@ -36,66 +56,62 @@ export class A2uiFoundationProgressIndicatorElement extends A2uiFoundationElemen
   protected override renderProps(props: Record<string, unknown>): void {
     const variant = props['variant'] === 'circular' ? 'circular' : 'linear';
     const indeterminate = props['behavior'] === 'indeterminate';
-    const rawVal = typeof props['value'] === 'number' ? props['value'] : 0;
-    const clamped = Math.max(0, Math.min(100, Number.isFinite(rawVal) ? rawVal : 0));
+    const clamped = clampProgressValue(props['value']);
 
     this.applyColorVars(this, '--a2ui-progress-color', props['indicatorColor']);
 
     if (variant === 'linear') {
-      if (this.currentVariant !== 'linear' || !this.linearTrackEl || !this.linearBarEl) {
-        const track = this.ownerDocument.createElement('div');
-        track.className = 'a2ui-f-progress-linear';
-        track.setAttribute('role', 'progressbar');
-        track.setAttribute('aria-valuemin', '0');
-        track.setAttribute('aria-valuemax', '100');
-
-        const bar = this.ownerDocument.createElement('span');
-        bar.className = 'a2ui-f-progress-linear-bar';
-        track.appendChild(bar);
-
-        this.linearTrackEl = track;
-        this.linearBarEl = bar;
-        this.currentVariant = 'linear';
-        this.replaceChildren(track);
-        this.setAccessibilityTarget(track);
-      }
-
-      const track = this.linearTrackEl;
-      const bar = this.linearBarEl;
-      track.setAttribute('data-indeterminate', String(indeterminate));
-      if (indeterminate) {
-        track.removeAttribute('aria-valuenow');
-        bar.style.width = '';
-      } else {
-        track.setAttribute('aria-valuenow', String(clamped));
-        bar.style.width = `${clamped}%`;
-      }
-      return;
+      this.renderLinearProgress(indeterminate, clamped);
+    } else {
+      this.renderCircularProgress(indeterminate, clamped);
     }
+  }
 
+  /**
+   * Ensures the linear progress DOM structure is mounted and returns its elements.
+   *
+   * @return The cached linear track and bar elements.
+   */
+  private ensureLinearElements(): LinearProgressElements {
+    if (this.currentVariant !== 'linear' || !this.linearTrackEl || !this.linearBarEl) {
+      const track = this.ownerDocument.createElement('div');
+      track.className = 'a2ui-f-progress-linear';
+      this.initProgressbarAria(track);
+
+      const bar = this.ownerDocument.createElement('span');
+      bar.className = 'a2ui-f-progress-linear-bar';
+      track.appendChild(bar);
+
+      this.linearTrackEl = track;
+      this.linearBarEl = bar;
+      this.currentVariant = 'linear';
+      this.replaceChildren(track);
+      this.setAccessibilityTarget(track);
+    }
+    return {track: this.linearTrackEl, bar: this.linearBarEl};
+  }
+
+  /** Updates the linear progress track ARIA state and fill width. */
+  private renderLinearProgress(indeterminate: boolean, clamped: number): void {
+    const {track, bar} = this.ensureLinearElements();
+    this.syncProgressAria(track, indeterminate, clamped);
+    bar.style.width = indeterminate ? '' : `${clamped}%`;
+  }
+
+  /**
+   * Ensures the circular SVG progress structure is mounted and returns its elements.
+   *
+   * @return The cached circular SVG root and foreground arc circle.
+   */
+  private ensureCircularElements(): CircularProgressElements {
     if (this.currentVariant !== 'circular' || !this.circularSvgEl || !this.circularFgEl) {
       const svg = this.ownerDocument.createElementNS(SVG_NS, 'svg');
       svg.setAttribute('viewBox', '0 0 36 36');
-      svg.setAttribute('role', 'progressbar');
-      svg.setAttribute('aria-valuemin', '0');
-      svg.setAttribute('aria-valuemax', '100');
+      this.initProgressbarAria(svg);
       svg.classList.add('a2ui-f-progress-circular');
 
-      const bgCircle = this.ownerDocument.createElementNS(SVG_NS, 'circle');
-      bgCircle.setAttribute('cx', '18');
-      bgCircle.setAttribute('cy', '18');
-      bgCircle.setAttribute('r', String(CIRC_RADIUS));
-      bgCircle.setAttribute('fill', 'none');
-      bgCircle.setAttribute('stroke', 'var(--a2ui-sys-color-surface-muted)');
-      bgCircle.setAttribute('stroke-width', '3.5');
-
-      const fgCircle = this.ownerDocument.createElementNS(SVG_NS, 'circle');
-      fgCircle.setAttribute('cx', '18');
-      fgCircle.setAttribute('cy', '18');
-      fgCircle.setAttribute('r', String(CIRC_RADIUS));
-      fgCircle.setAttribute('fill', 'none');
-      fgCircle.setAttribute('stroke', 'currentColor');
-      fgCircle.setAttribute('stroke-width', '3.5');
+      const bgCircle = this.createProgressCircle('var(--a2ui-sys-color-surface-muted)');
+      const fgCircle = this.createProgressCircle('currentColor');
       fgCircle.setAttribute('stroke-linecap', 'round');
       fgCircle.setAttribute('transform', 'rotate(-90 18 18)');
       fgCircle.setAttribute('stroke-dasharray', String(CIRC_CIRCUMFERENCE));
@@ -109,18 +125,49 @@ export class A2uiFoundationProgressIndicatorElement extends A2uiFoundationElemen
       this.replaceChildren(svg);
       this.setAccessibilityTarget(svg);
     }
+    return {svg: this.circularSvgEl, fgCircle: this.circularFgEl};
+  }
 
-    const svg = this.circularSvgEl;
-    const fgCircle = this.circularFgEl;
-    svg.setAttribute('data-indeterminate', String(indeterminate));
-    if (indeterminate) {
-      svg.removeAttribute('aria-valuenow');
-    } else {
-      svg.setAttribute('aria-valuenow', String(clamped));
-    }
+  /**
+   * Creates a circular progress SVG ring element with shared geometry attributes.
+   *
+   * @return The configured SVG `<circle>` element.
+   */
+  private createProgressCircle(stroke: string): SVGCircleElement {
+    const circle = this.ownerDocument.createElementNS(SVG_NS, 'circle');
+    circle.setAttribute('cx', '18');
+    circle.setAttribute('cy', '18');
+    circle.setAttribute('r', String(CIRC_RADIUS));
+    circle.setAttribute('fill', 'none');
+    circle.setAttribute('stroke', stroke);
+    circle.setAttribute('stroke-width', '3.5');
+    return circle;
+  }
+
+  /** Updates the circular SVG progress ARIA state and stroke dash offset. */
+  private renderCircularProgress(indeterminate: boolean, clamped: number): void {
+    const {svg, fgCircle} = this.ensureCircularElements();
+    this.syncProgressAria(svg, indeterminate, clamped);
     const pct = indeterminate ? 35 : clamped;
     const offset = CIRC_CIRCUMFERENCE * (1 - pct / 100);
     fgCircle.setAttribute('stroke-dashoffset', String(offset));
+  }
+
+  /** Sets static `progressbar` role and range bounds on a newly created indicator element. */
+  private initProgressbarAria(el: Element): void {
+    el.setAttribute('role', 'progressbar');
+    el.setAttribute('aria-valuemin', '0');
+    el.setAttribute('aria-valuemax', '100');
+  }
+
+  /** Synchronizes `data-indeterminate` and `aria-valuenow` on the active progressbar element. */
+  private syncProgressAria(el: Element, indeterminate: boolean, clamped: number): void {
+    el.setAttribute('data-indeterminate', String(indeterminate));
+    if (indeterminate) {
+      el.removeAttribute('aria-valuenow');
+    } else {
+      el.setAttribute('aria-valuenow', String(clamped));
+    }
   }
 }
 

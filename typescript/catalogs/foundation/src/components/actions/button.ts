@@ -26,30 +26,52 @@ export class A2uiFoundationButtonElement extends A2uiFoundationElement {
   private btnEl?: HTMLButtonElement;
 
   protected override renderProps(props: Record<string, unknown>): void {
+    const btn = this.ensureButton();
+    this.syncButtonAttributes(btn, props);
+    this.applyColorVars(btn, '--a2ui-btn-color', props['color'], '--a2ui-btn-fg');
+    this.applyShapeVar(btn, '--a2ui-btn-radius', props['containerShape']);
+    this.renderButtonContent(btn, props);
+  }
+
+  /**
+   * Creates the inner `<button>` element once and mounts it on the host.
+   *
+   * @return The persistent button element.
+   */
+  private ensureButton(): HTMLButtonElement {
     if (!this.btnEl) {
       this.btnEl = this.ownerDocument.createElement('button');
       this.btnEl.type = 'button';
       this.btnEl.className = 'a2ui-f-btn';
-      this.btnEl.addEventListener('click', () => {
-        const p = this.currentProps;
-        if (p['disabled'] === true) return;
-        if (this.hasProp('selected')) {
-          this.setProp('selected', !(p['selected'] === true));
-        }
-        this.dispatchAction(p['action']);
-      });
+      this.btnEl.addEventListener('click', () => this.handleClick());
       this.replaceChildren(this.btnEl);
       this.setAccessibilityTarget(this.btnEl);
     }
+    return this.btnEl;
+  }
 
-    const btn = this.btnEl;
+  /**
+   * Toggles bound `selected` state (when configured) and dispatches the button action.
+   */
+  private handleClick(): void {
+    const p = this.currentProps;
+    if (p['disabled'] === true) return;
+    if (this.hasProp('selected')) {
+      this.setProp('selected', !(p['selected'] === true));
+    }
+    this.dispatchAction(p['action']);
+  }
+
+  /**
+   * Syncs variant, size, disabled, toggle selection, and tooltip attributes onto `btn`.
+   */
+  private syncButtonAttributes(btn: HTMLButtonElement, props: Record<string, unknown>): void {
     const variant = typeof props['variant'] === 'string' ? props['variant'] : 'filled';
     const size = typeof props['size'] === 'string' ? props['size'] : 'medium';
     const isToggle = this.hasProp('selected');
     const selected = props['selected'] === true;
-    const disabled = props['disabled'] === true;
 
-    btn.disabled = disabled;
+    btn.disabled = props['disabled'] === true;
     btn.setAttribute('data-variant', variant);
     btn.setAttribute('data-f-size', size);
 
@@ -66,10 +88,12 @@ export class A2uiFoundationButtonElement extends A2uiFoundationElement {
     } else {
       btn.removeAttribute('title');
     }
+  }
 
-    this.applyColorVars(btn, '--a2ui-btn-color', props['color'], '--a2ui-btn-fg');
-    this.applyShapeVar(btn, '--a2ui-btn-radius', props['containerShape']);
-
+  /**
+   * Renders the optional leading icon and label span inside `btn`.
+   */
+  private renderButtonContent(btn: HTMLButtonElement, props: Record<string, unknown>): void {
     const parts: Node[] = [];
     if (typeof props['leadingIcon'] === 'string' && props['leadingIcon']) {
       parts.push(renderIconElement(this.ownerDocument, props['leadingIcon'], 16));

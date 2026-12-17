@@ -26,32 +26,62 @@ export class A2uiFoundationIconButtonElement extends A2uiFoundationElement {
   private btnEl?: HTMLButtonElement;
 
   protected override renderProps(props: Record<string, unknown>): void {
+    const btn = this.ensureButton();
+    const iconName = typeof props['icon'] === 'string' ? props['icon'] : '';
+    const size = typeof props['size'] === 'string' ? props['size'] : 'medium';
+
+    this.syncButtonAttributes(btn, props, size);
+    this.syncFallbackAriaLabel(btn, props, iconName);
+    this.applyColorVars(btn, '--a2ui-btn-color', props['color'], '--a2ui-btn-fg');
+    this.applyShapeVar(btn, '--a2ui-btn-radius', props['containerShape']);
+
+    const iconPx = Math.max(14, resolveIconSizePx(size) - 4);
+    btn.replaceChildren(renderIconElement(this.ownerDocument, iconName, iconPx));
+  }
+
+  /**
+   * Creates the inner `<button>` element once and mounts it on the host.
+   *
+   * @return The persistent icon button element.
+   */
+  private ensureButton(): HTMLButtonElement {
     if (!this.btnEl) {
       this.btnEl = this.ownerDocument.createElement('button');
       this.btnEl.type = 'button';
       this.btnEl.className = 'a2ui-f-btn a2ui-f-icon-btn';
-      this.btnEl.addEventListener('click', () => {
-        const p = this.currentProps;
-        if (p['disabled'] === true) return;
-        if (this.hasProp('selected')) {
-          this.setProp('selected', !(p['selected'] === true));
-        }
-        this.dispatchAction(p['action']);
-      });
+      this.btnEl.addEventListener('click', () => this.handleClick());
       this.replaceChildren(this.btnEl);
       this.setAccessibilityTarget(this.btnEl);
     }
+    return this.btnEl;
+  }
 
-    const btn = this.btnEl;
-    const iconName = typeof props['icon'] === 'string' ? props['icon'] : '';
+  /**
+   * Toggles bound `selected` state (when configured) and dispatches the button action.
+   */
+  private handleClick(): void {
+    const p = this.currentProps;
+    if (p['disabled'] === true) return;
+    if (this.hasProp('selected')) {
+      this.setProp('selected', !(p['selected'] === true));
+    }
+    this.dispatchAction(p['action']);
+  }
+
+  /**
+   * Syncs variant, size, width, disabled, toggle selection, and tooltip attributes onto `btn`.
+   */
+  private syncButtonAttributes(
+    btn: HTMLButtonElement,
+    props: Record<string, unknown>,
+    size: string,
+  ): void {
     const variant = typeof props['variant'] === 'string' ? props['variant'] : 'standard';
-    const size = typeof props['size'] === 'string' ? props['size'] : 'medium';
     const width = typeof props['width'] === 'string' ? props['width'] : 'default';
     const isToggle = this.hasProp('selected');
     const selected = props['selected'] === true;
-    const disabled = props['disabled'] === true;
 
-    btn.disabled = disabled;
+    btn.disabled = props['disabled'] === true;
     btn.setAttribute('data-variant', variant);
     btn.setAttribute('data-f-size', size);
     btn.setAttribute('data-width', width);
@@ -70,9 +100,19 @@ export class A2uiFoundationIconButtonElement extends A2uiFoundationElement {
     } else {
       btn.removeAttribute('title');
     }
+  }
 
+  /**
+   * Sets `aria-label` from `tooltip` or humanized `iconName` when no explicit `@accessibility.label` is set.
+   */
+  private syncFallbackAriaLabel(
+    btn: HTMLButtonElement,
+    props: Record<string, unknown>,
+    iconName: string,
+  ): void {
     const a11yLabel = this.resolveAccessibility(props)?.label;
     if (!a11yLabel) {
+      const tooltip = typeof props['tooltip'] === 'string' ? props['tooltip'] : undefined;
       const fallbackLabel = tooltip ?? humanizeIconName(iconName);
       if (fallbackLabel) {
         btn.setAttribute('aria-label', fallbackLabel);
@@ -80,12 +120,6 @@ export class A2uiFoundationIconButtonElement extends A2uiFoundationElement {
         btn.removeAttribute('aria-label');
       }
     }
-
-    this.applyColorVars(btn, '--a2ui-btn-color', props['color'], '--a2ui-btn-fg');
-    this.applyShapeVar(btn, '--a2ui-btn-radius', props['containerShape']);
-
-    const iconPx = Math.max(14, resolveIconSizePx(size) - 4);
-    btn.replaceChildren(renderIconElement(this.ownerDocument, iconName, iconPx));
   }
 }
 
