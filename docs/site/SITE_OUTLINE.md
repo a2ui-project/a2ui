@@ -282,7 +282,7 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
 
 #### How to Integrate A2UI into a Client (`/guides/client-integration/`) [P1]
 
-- **Sources**: Link to [SDKs](#sdks) (`/concepts/sdks/#renderer-sdk`) for package coordinates; verify APIs against `dart/a2ui_flutter/`, `typescript/renderers/`, `swift/swiftui/`, `samples/client/`, and [https://developer.android.com/develop/ui/compose/agentic](https://developer.android.com/develop/ui/compose/agentic).
+- **Sources**: Link to [SDKs](#sdks) (`/concepts/sdks/#renderer-sdk`) for package coordinates; verify APIs against `dart/a2ui_flutter/`, `typescript/renderers/`, `swift/swiftui/`, `samples/simple_chat/`, and [https://developer.android.com/develop/ui/compose/agentic](https://developer.android.com/develop/ui/compose/agentic).
 - **Content Outline** (tabbed across `Flutter` | `React` | `Lit` | `Angular` | `SwiftUI` | `Jetpack Compose`):
     1. **Overview**: Direct purpose statement linking to `/concepts/sdks/#renderer-sdk`, noting single-binary co-location via shared Core SDK data structures, and cross-linking to `/guides/agent-integration/` and `/guides/defining-a-catalog/`.
     2. **Step 1: Install Dependencies**: Tabbed install commands matching `/concepts/sdks/#renderer-sdk` (including `@a2ui/markdown-it` on Web).
@@ -324,7 +324,7 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
 
 #### Using Macros (`/guides/macros/`) [P2]
 
-- **Canonical Owner & Sources**: Single home for server-side macros (currently implemented in the Python Agent SDK; mark Python support clearly). Grounded in [`python/a2ui_agent/src/a2ui/transformers/macros/README.md`](../../python/a2ui_agent/src/a2ui/transformers/macros/README.md) and [`samples/community/macros/README.md`](../../samples/community/macros/README.md).
+- **Canonical Owner & Sources**: Single home for server-side macros (currently implemented in the Python Agent SDK; mark Python support clearly). Grounded in [`python/a2ui_agent/src/a2ui/transformers/macros/README.md`](../../python/a2ui_agent/src/a2ui/transformers/macros/README.md) and the macros sample, removed from the repository ([its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/macros/)).
 - **Content Outline**:
     1. **What are Macros?**: Coarse-grained composite components defined on the server (`@macro`) and lowered into standard catalog primitives by `MacroExpander` before wire transmission (zero client binary changes).
     2. **Benefits & Nuances**: Server-side data baking and token reduction; key nuances around static literal baking vs. reactive `@path` data bindings, and per-invocation child component ID scoping.
@@ -368,19 +368,20 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
 
 #### A2UI over MCP (`/guides/a2ui-over-mcp/`) [P1]
 
-- Reference [`samples/community/mcp/a2ui-over-mcp-recipe/`](../../samples/community/mcp/a2ui-over-mcp-recipe/).
+- Lead with a quick start for the v1.0 filesystem browser sample ([`samples/a2ui-over-mcp-filesystem/`](https://github.com/a2ui-project/labs/tree/main/samples/a2ui-over-mcp-filesystem/) in A2UI Labs), which shows the client side of the pattern against a standard MCP server.
+- Reference the recipe sample, removed from the repository, for a server that publishes `a2ui://` templates: [its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-over-mcp-recipe/).
 
 <a id="mcp-apps-in-a2ui-surfaces"></a>
 
 #### MCP Apps in A2UI Surfaces (`/guides/mcp-apps-in-a2ui/`) [P1]
 
-- Companion runnable-samples and architecture guide in [`src/content/docs/guides/mcp-apps-in-a2ui.mdx`](src/content/docs/guides/mcp-apps-in-a2ui.mdx), leading with a quick start for the v1.0 Kanban showcase ([`samples/community/mcp/a2ui-kanban/`](../../samples/community/mcp/a2ui-kanban/)) followed by `McpApp` `sandbox="allow-scripts"` double-iframe isolation ([`catalogs/mcp/v1/mcp_app_specification.md`](../../catalogs/mcp/v1/mcp_app_specification.md)) and expandable JSON-RPC 2.0 channel details.
+- Companion runnable-samples and architecture guide in [`src/content/docs/guides/mcp-apps-in-a2ui.mdx`](src/content/docs/guides/mcp-apps-in-a2ui.mdx), leading with a quick start for the v1.0 Kanban showcase ([`samples/a2ui-kanban/`](https://github.com/a2ui-project/labs/tree/main/samples/a2ui-kanban/) in A2UI Labs) followed by `McpApp` `sandbox="allow-scripts"` double-iframe isolation ([`catalogs/mcp/v1/mcp_app_specification.md`](../../catalogs/mcp/v1/mcp_app_specification.md)) and expandable JSON-RPC 2.0 channel details.
 
 <a id="a2ui-dynamic-rendering-within-mcp-applications"></a>
 
 #### A2UI Dynamic Rendering within MCP Applications (`/guides/a2ui-in-mcp-apps/`) [P1]
 
-- Reference [`samples/community/mcp/a2ui-in-mcpapps/`](../../samples/community/mcp/a2ui-in-mcpapps/).
+- Reference the `a2ui-in-mcpapps` sample, removed from the repository: [its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/).
 
 <a id="authoring-universal-web-components"></a>
 
@@ -402,7 +403,7 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
 
 #### How to Use Decision Models with A2UI (`/guides/decision-models/`) [P2]
 
-- **Canonical Owner & Sources**: Single home for the experimental `a2ui-agent-experimental` package (Python only, so code sections use `sdk-lang` tabs with TypeScript and Dart marked not available yet; `DecisionFormat`, `ToolPointerBinder`, `GatedTemplateEvaluator` and `ProseSurfaceUpgrader` require v1.0 catalogs, the predicate agent functions use v1.0 `callAgentFunction`, and only `DecisionCascadeRouter` accepts v0.9 and v0.9.1). Grounded in [`python/a2ui_agent_experimental/README.md`](../../python/a2ui_agent_experimental/README.md) and its `CHANGELOG.md`, the Typeahead and Card Dealer READMEs in `a2ui-project/labs`, and [`samples/agent/adk/decision_playground/`](../../samples/agent/adk/decision_playground/). Every Python block must run against the published package and print the output shown beside it.
+- **Canonical Owner & Sources**: Single home for the experimental `a2ui-agent-experimental` package (Python only, so code sections use `sdk-lang` tabs with TypeScript and Dart marked not available yet; `DecisionFormat`, `ToolPointerBinder`, `GatedTemplateEvaluator` and `ProseSurfaceUpgrader` require v1.0 catalogs, the predicate agent functions use v1.0 `callAgentFunction`, and only `DecisionCascadeRouter` accepts v0.9 and v0.9.1). Grounded in [`python/a2ui_agent_experimental/README.md`](../../python/a2ui_agent_experimental/README.md) and its `CHANGELOG.md`, the Typeahead and Card Dealer READMEs in `a2ui-project/labs`, and the Decision Playground sample ([`samples/decision-playground/`](https://github.com/a2ui-project/labs/tree/main/samples/decision-playground/) in A2UI Labs). Every Python block must run against the published package and print the output shown beside it.
 - **Content Outline**:
     1. **Decisions You Can Delegate**: Surface decision, component selection, template selection, optional components, and data binding, with the SDK class that delegates each one to a decision model, how the strategies stack, and the Express fallback, followed by the interactive `DecisionDelegation` diagram (`src/components/docs/DecisionDelegation.astro`), which steps through the decisions one at a time and ends with `DecisionCascadeRouter` plus `DecisionFormat` (all five: the router makes decisions 1 and 2 before the LLM, `DecisionFormat` makes 3 to 5 after it). The rows stay compact, the panels do not stretch to equal height, and on narrow screens the steps scroll sideways in one row.
     2. **Combine the Strategies You Need**: A table from the reader's situation to the strategy and when it runs in a turn, followed by a Mermaid sequence that places each strategy in one turn, with each strategy in an optional `opt` block, and a note that decision models only choose among what you described in advance, so open-ended requests keep Express or its fallback.

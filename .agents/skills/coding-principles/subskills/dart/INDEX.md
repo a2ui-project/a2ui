@@ -1,6 +1,6 @@
 # Dart & Flutter Progressive Discovery Router
 
-Use this router whenever a pull request or local change modifies Dart or Flutter files across `dart/`, `samples/client/flutter/`, or `pubspec.yaml`.
+Use this router whenever a pull request or local change modifies Dart or Flutter files across `dart/`, `samples/`, or `pubspec.yaml`.
 
 ---
 
@@ -12,7 +12,7 @@ Inspect the Dart and Flutter files in `git diff main --stat` and apply the rules
 
 - **Configuration**: [`analysis_options.yaml`](../../../../../analysis_options.yaml)
 - **Activate if**:
-  - Any `*.dart` file is added or modified under `dart/` or `samples/client/flutter/`.
+  - Any `*.dart` file is added or modified under `dart/` or `samples/`.
   - Public package barrels (`lib/*.dart`) are modified (expose public API through package-level `lib/<package>.dart` facades and prohibit deep `src/` imports by consumers).
 
 ### 2. Documenting Dart Package API & Breaking Changes

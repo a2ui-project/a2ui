@@ -453,9 +453,6 @@ that fits and keeps it.
 For agents with a fixed set of catalogs, build the system instruction from the
 request's `processor.prompt_snippet`, and the agent around it.
 
-**Example Samples:**
-[restaurant_finder](../../samples/agent/adk/restaurant_finder)
-
 ```python
 # Per request
 processor = generator.create_processor(capabilities)
@@ -476,8 +473,6 @@ Some agents may need to attach different catalogs or examples depending on the
 user's request, client capabilities, or conversational context. This is common
 for dashboard-style agents that support multiple distinct visualization types (
 e.g., Charts vs. Maps).
-
-**Example Sample:** [rizzcharts](../../samples/community/agent/adk/rizzcharts/python)
 
 #### 2a. Negotiating a Processor per Request
 
@@ -640,8 +635,6 @@ else:
 
 Orchestrator agents delegate work to sub-agents. They often need to propagate UI
 capabilities and handle cross-agent UI state.
-
-**Example Sample:** [orchestrator](../../samples/community/agent/adk/orchestrator)
 
 The orchestrator inspects sub-agent capabilities and aggregates their supported
 catalog IDs into its own `AgentCard`.
