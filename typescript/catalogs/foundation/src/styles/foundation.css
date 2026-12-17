@@ -455,7 +455,9 @@ a2ui-foundation-icon {
   vertical-align: middle;
 }
 
-.a2ui-f-icon {
+/* Zero-specificity default so host icon classes (e.g. .material-symbols-outlined
+   or custom .a2ui-f-icon rules) override cleanly regardless of stylesheet order. */
+:where(.a2ui-f-icon) {
   display: inline-flex;
   align-items: center;
   justify-content: center;

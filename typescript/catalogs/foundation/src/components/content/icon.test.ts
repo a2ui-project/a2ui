@@ -162,8 +162,8 @@ describe('Icon (a2ui-foundation-icon)', () => {
   });
 
   it('supports host custom icon renderer overrides', () => {
-    setIconRenderer((name, sizePx) => {
-      const span = env.dom.window.document.createElement('span');
+    setIconRenderer((name, sizePx, doc) => {
+      const span = doc.createElement('span');
       span.className = 'material-symbols-outlined';
       span.dataset['size'] = String(sizePx);
       span.textContent = name;
@@ -182,6 +182,8 @@ describe('Icon (a2ui-foundation-icon)', () => {
 
     const custom = rootEl.querySelector('.material-symbols-outlined') as HTMLSpanElement;
     assert.ok(custom);
+    assert.equal(custom.classList.contains('a2ui-f-icon'), true);
+    assert.equal(custom.getAttribute('data-icon-name'), 'sys-icon-home');
     assert.equal(custom.textContent, 'sys-icon-home');
     assert.equal(custom.dataset['size'], '18');
     assert.equal(custom.getAttribute('role'), 'img');
