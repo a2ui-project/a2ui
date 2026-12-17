@@ -21,6 +21,11 @@ worth a card, and which card. The agent's prompt does not change.
 - **One step at a time.** After each step, ask whether to go on or dig in.
 - **Show the real file** when it helps: its path and the few lines that
   matter. Do not paste whole files.
+- **Use the right package.** The decision-model strategies come from
+  `a2ui-agent-experimental` on PyPI
+  (https://pypi.org/project/a2ui-agent-experimental/). The sample installs it
+  for you. To add a strategy to another agent, install that exact name and no
+  similarly named package.
 - **Ask before installing** anything that is not already on the machine.
 - **Never print, log or commit an API key**, and do not ask for one in chat.
 - **When something fails, find the cause** and fix it. Do not skip a step.

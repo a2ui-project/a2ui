@@ -26,6 +26,11 @@ what the user types, with no LLM call unless no template fits.
 - **The app is the picture.** Point at what is on their screen. If they are
   lost, link the matching section of the written quickstart:
   https://a2ui.org/pr-preview/pr-4869/quickstart/decision-models/#full-tour-typeahead.
+- **Use the right package.** The decision-model strategies come from
+  `a2ui-agent-experimental` on PyPI
+  (https://pypi.org/project/a2ui-agent-experimental/). The sample installs it
+  for you. To add a strategy to another agent, install that exact name and no
+  similarly named package.
 - **Ask before installing** anything that is not already on the machine.
 - **Never print, log or commit an API key**, and do not ask for one in chat.
 - **When something fails, find the cause** and fix it. Do not skip a step.

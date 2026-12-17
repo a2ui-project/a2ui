@@ -31,7 +31,8 @@ Or run the samples yourself: [Card Dealer](#quick-start-card-dealer), then the [
   Card Dealer and Typeahead live in A2UI Labs, at
   [samples/card-dealer](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer) and
   [samples/typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead). They use
-  the experimental `a2ui-agent-experimental` Python package and are not meant for production use.
+  the experimental [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/)
+  Python package from PyPI and are not meant for production use.
 
 ## Quick start: Card Dealer
 
