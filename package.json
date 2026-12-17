@@ -9,6 +9,7 @@
     "typescript/*",
     "typescript/agents/*",
     "typescript/catalogs/*",
+    "typescript/catalogs/foundation/demo",
     "typescript/core/*",
     "typescript/renderers/*",
     "typescript/renderers/angular/*",
