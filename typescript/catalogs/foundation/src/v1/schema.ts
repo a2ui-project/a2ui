@@ -56,21 +56,31 @@ export interface DefineFoundationComponentOptions<Api extends ComponentApi = Com
 /**
  * Creates a {@link FoundationComponentEntry} combining a Foundation {@link ComponentApi}
  * with its native Web Component tag name and element class while preserving
- * lazy `schema` getters and any authored `Catalog.fromJson` definition.
+ * lazy `schema` getters, Closure Compiler property renaming, and any authored
+ * `Catalog.fromJson` definition.
  */
 export function defineFoundationComponent<Api extends ComponentApi>({
   api,
   tagName,
   element,
 }: DefineFoundationComponentOptions<Api>): FoundationComponentEntry<Api> {
-  const entry = Object.defineProperties(
-    {},
-    {
-      ...Object.getOwnPropertyDescriptors(api),
-      tagName: {value: tagName, enumerable: true, writable: false, configurable: true},
-      element: {value: element, enumerable: true, writable: false, configurable: true},
+  const entry: FoundationComponentEntry<Api> = {
+    name: api.name,
+    get schema() {
+      return api.schema;
     },
-  ) as FoundationComponentEntry<Api>;
+    get allowedParents() {
+      return api.allowedParents;
+    },
+    get allowedChildren() {
+      return api.allowedChildren;
+    },
+    get metadata() {
+      return api.metadata;
+    },
+    tagName,
+    element,
+  };
   copyLoadedDefinition(api, entry);
   return entry;
 }
