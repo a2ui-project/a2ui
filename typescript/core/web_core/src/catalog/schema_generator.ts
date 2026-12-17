@@ -27,6 +27,7 @@ import {
   type CatalogDocumentModel,
 } from './schema_serializer.js';
 import {isShorthandParameterMap} from './schema_loader.js';
+import {specUrlContextPostProcess, URL_CONTEXT_KEYWORD} from './spec_annotations.js';
 import {schemaRequiresArgs, standardDefsForVersion} from './spec_shape.js';
 import type {CatalogInterface, ComponentApi, FunctionApi} from './types.js';
 
@@ -93,10 +94,14 @@ function transformRefDescriptionNode(obj: Record<string, unknown>): boolean {
   const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
 
   const savedDefault = obj.default;
+  const savedUrlContext = obj[URL_CONTEXT_KEYWORD];
   for (const key of Object.keys(obj)) {
     delete obj[key];
   }
   obj['$ref'] = ref.startsWith('#') ? ref : localizeExternalDefRef(ref);
+  if (savedUrlContext !== undefined) {
+    obj[URL_CONTEXT_KEYWORD] = savedUrlContext;
+  }
   if (savedDefault !== undefined) {
     obj['default'] = savedDefault;
   }
@@ -229,6 +234,7 @@ const REF_ANNOTATION_KEYWORDS = new Set([
   'readOnly',
   'writeOnly',
   'examples',
+  URL_CONTEXT_KEYWORD,
 ]);
 
 /** Keys of the component envelope, which the validation schema declares itself. */
@@ -540,6 +546,7 @@ function processTheme(
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
     override: exclusiveUnionOverride,
+    postProcess: specUrlContextPostProcess,
   }) as JsonObject;
   cleanSchemaNode(themeRaw);
   mergeGeneratedDefs(themeRaw, defs, generated);
@@ -603,6 +610,7 @@ function extractZodComponentSchema(
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
     override: exclusiveUnionOverride,
+    postProcess: specUrlContextPostProcess,
   }) as JsonObject;
   cleanSchemaNode(rawZod);
   mergeGeneratedDefs(rawZod, defs, generated);
@@ -779,6 +787,7 @@ function buildFunctionArgsSchema(
       target: 'jsonSchema2019-09',
       $refStrategy: 'none',
       override: exclusiveUnionOverride,
+      postProcess: specUrlContextPostProcess,
     }) as JsonObject;
     cleanSchemaNode(rawZod);
     mergeGeneratedDefs(rawZod, defs, generated);

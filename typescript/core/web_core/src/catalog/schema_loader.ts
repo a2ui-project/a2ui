@@ -31,6 +31,13 @@ import {
   deepFreeze,
   THEME_DOCUMENT_KEYS,
 } from './schema_serializer.js';
+import {
+  getSpecAnnotation,
+  mergeUrlContext,
+  readSpecUrlContext,
+  spec,
+  URL_CONTEXT_KEYWORD,
+} from './spec_annotations.js';
 import type {CatalogDocumentOptions, ComponentApi, FunctionApi} from './types.js';
 
 /**
@@ -145,6 +152,42 @@ function canonicalJsonStringify(val: unknown): string {
   return `{${entries.join(',')}}`;
 }
 
+function attachUrlContext<T extends z.ZodTypeAny>(
+  schema: T,
+  propSchema: Record<string, unknown>,
+): T {
+  const incoming = propSchema[URL_CONTEXT_KEYWORD];
+  // A non-string value is ignored here, so the schema carries no mark for it.
+  // Rejecting it (and unknown strings) at load time arrives with the URL
+  // security policy implementation (#4104).
+  if (typeof incoming !== 'string') return schema;
+  const existing = readSpecUrlContext(schema._def, false);
+  const merged = mergeUrlContext(existing, incoming);
+  return merged !== undefined ? spec(schema, {keywords: {[URL_CONTEXT_KEYWORD]: merged}}) : schema;
+}
+
+/**
+ * Copies a URL mark found under a wrapper (`optional`, `default`, a
+ * preprocess) onto the schema itself, so that the schema of every property
+ * carries its mark at the same depth.
+ */
+function hoistUrlContext<T extends z.ZodTypeAny>(schema: T): T {
+  const context = readSpecUrlContext(schema._def, false);
+  if (
+    context === undefined ||
+    getSpecAnnotation(schema)?.keywords?.[URL_CONTEXT_KEYWORD] === context
+  ) {
+    return schema;
+  }
+  return spec(schema, {keywords: {[URL_CONTEXT_KEYWORD]: context}});
+}
+
+function describePreservingSpec<T extends z.ZodTypeAny>(schema: T, description: string): T {
+  const prevAnnotation = getSpecAnnotation(schema);
+  const described = schema.describe(description) as T;
+  return prevAnnotation ? spec(described, prevAnnotation) : described;
+}
+
 /**
  * Applies `not`, `default`, and `description` modifiers to a converted Zod schema.
  *
@@ -186,9 +229,9 @@ function finalizePropertyZod(
     result = result.default(propSchema.default);
   }
   if (typeof propSchema.description === 'string') {
-    result = result.describe(propSchema.description);
+    result = describePreservingSpec(result, propSchema.description);
   }
-  return result;
+  return attachUrlContext(result, propSchema);
 }
 
 /**
@@ -219,7 +262,8 @@ function convertRefToZod(
       typeof propSchema.description === 'string'
         ? `REF:common_types.json#/$defs/${defName}|${propSchema.description}`
         : resolvedProtocol.description;
-    return desc ? resolvedProtocol.describe(desc) : resolvedProtocol;
+    const base = desc ? resolvedProtocol.describe(desc) : resolvedProtocol;
+    return attachUrlContext(base, propSchema);
   }
 
   if (rootDoc && ref.startsWith('#/')) {
@@ -234,7 +278,7 @@ function convertRefToZod(
     }
     if (visitedPointers.has(ref)) {
       let cached = defCache.get(ref);
-      return z.lazy(() => {
+      const lazy = z.lazy(() => {
         if (!cached) {
           cached =
             defCache.get(ref) ??
@@ -243,6 +287,7 @@ function convertRefToZod(
         }
         return cached;
       });
+      return attachUrlContext(lazy, propSchema);
     }
     let zodType = defCache.get(ref);
     if (!zodType) {
@@ -252,9 +297,9 @@ function convertRefToZod(
       defCache.set(ref, zodType);
     }
     if (typeof propSchema.description === 'string') {
-      zodType = zodType.describe(propSchema.description);
+      zodType = describePreservingSpec(zodType, propSchema.description);
     }
-    return zodType;
+    return attachUrlContext(zodType, propSchema);
   }
   return undefined;
 }
@@ -307,7 +352,8 @@ function convertUnionToZod(
   const desc =
     (typeof propSchema.description === 'string' ? propSchema.description : undefined) ||
     (enumBranch && hasBinding ? 'REF:common_types.json#/$defs/DynamicString' : undefined);
-  return desc ? unionZod.describe(desc) : unionZod;
+  const described = desc ? describePreservingSpec(unionZod, desc) : unionZod;
+  return attachUrlContext(described, propSchema);
 }
 
 /**
@@ -673,21 +719,25 @@ function convertPropertiesToShape(
       // A property with a `default` already accepts a missing value, and
       // `optional()` would skip the default. Leaving it unwrapped applies the
       // default on parse, as a `.default()` in a catalog defined in code does.
-      shape[propName] = zodField instanceof z.ZodDefault ? zodField : zodField.optional();
+      shape[propName] = hoistUrlContext(
+        zodField instanceof z.ZodDefault ? zodField : zodField.optional(),
+      );
       continue;
     }
     if (zodField.safeParse(undefined).success) {
       // A required property must be present. A schema that accepts any value,
       // such as `{}`, also accepts a missing key, and a `default` would stand
       // in for one, so a missing key is rejected before either applies.
-      shape[propName] = z.preprocess((value, ctx) => {
+      const wrapped = z.preprocess((value, ctx) => {
         if (value === undefined) {
           ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Required'});
         }
         return value;
       }, zodField);
+      const existing = getSpecAnnotation(zodField);
+      shape[propName] = hoistUrlContext(existing ? spec(wrapped, existing) : wrapped);
     } else {
-      shape[propName] = zodField;
+      shape[propName] = hoistUrlContext(zodField);
     }
   }
   for (const [propName, propSchema] of Object.entries(properties)) {

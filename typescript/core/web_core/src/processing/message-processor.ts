@@ -19,6 +19,7 @@ import {SurfaceModel, ActionListener, type ActionPayload} from '../state/surface
 import {Catalog, ComponentApi} from '../catalog/types.js';
 import {exclusiveUnionOverride} from '../catalog/exclusive_union.js';
 import {cleanSchemaNode} from '../catalog/schema_generator.js';
+import {specUrlContextPostProcess} from '../catalog/spec_annotations.js';
 import {SurfaceGroupModel} from '../state/surface-group-model.js';
 import {ComponentModel} from '../state/component-model.js';
 import {SurfaceComponentsModel} from '../state/surface-components-model.js';
@@ -464,6 +465,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
           target: 'jsonSchema2019-09',
           $refStrategy: 'none',
           override: exclusiveUnionOverride,
+          postProcess: specUrlContextPostProcess,
         }) as Record<string, unknown>;
         cleanSchemaNode(rawZod, undefined, {stripAdditionalProperties: true});
         props = (rawZod.properties as Record<string, unknown>) || {};
@@ -494,6 +496,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
           target: 'jsonSchema2019-09',
           $refStrategy: 'none',
           override: exclusiveUnionOverride,
+          postProcess: specUrlContextPostProcess,
         }) as Record<string, unknown>;
         cleanSchemaNode(rawZod, undefined, {stripAdditionalProperties: true});
         paramSchema = rawZod;
@@ -512,6 +515,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         target: 'jsonSchema2019-09',
         $refStrategy: 'none',
         override: exclusiveUnionOverride,
+        postProcess: specUrlContextPostProcess,
       }) as Record<string, unknown>;
       cleanSchemaNode(rawTheme, undefined, {stripAdditionalProperties: true});
       theme = (rawTheme.properties as Record<string, unknown>) || undefined;
