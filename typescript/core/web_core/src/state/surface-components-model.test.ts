@@ -375,5 +375,101 @@ describe('SurfaceComponentsModel', () => {
       // Max depth 10 should pass
       assert.doesNotThrow(() => model.validateTopology({maxDepth: 10}));
     });
+
+    it('rejects a high-fanout acyclic DAG bomb within maxDepth', () => {
+      // Depth 12, fan-out 4 per level -> (4^13 - 1) / 3 = 22,369,621 expanded nodes
+      model.addComponent(
+        new ComponentModel(
+          'root',
+          'Container',
+          {childrenList: ['L11', 'L11', 'L11', 'L11']},
+          testCatalog,
+        ),
+      );
+      for (let i = 11; i >= 2; i--) {
+        const next = `L${String(i - 1).padStart(2, '0')}`;
+        model.addComponent(
+          new ComponentModel(
+            `L${String(i).padStart(2, '0')}`,
+            'Container',
+            {childrenList: [next, next, next, next]},
+            testCatalog,
+          ),
+        );
+      }
+      model.addComponent(
+        new ComponentModel(
+          'L01',
+          'Container',
+          {childrenList: ['leaf', 'leaf', 'leaf', 'leaf']},
+          testCatalog,
+        ),
+      );
+      model.addComponent(new ComponentModel('leaf', 'Text', {text: 'x'}, testCatalog));
+
+      assert.throws(
+        () => model.validateTopology({maxDepth: 12}),
+        (err: any) =>
+          err.name === 'A2uiRecursionError' &&
+          err.message.includes('Expanded component tree limit exceeded'),
+      );
+    });
+
+    it('enforces exact maxExpandedNodes boundary and allows Infinity', () => {
+      // root -> [c1, c1], c1 -> [leaf, leaf] => 1 + 2 * (1 + 2 * 1) = 7 expanded nodes
+      model.addComponent(
+        new ComponentModel('root', 'Container', {childrenList: ['c1', 'c1']}, testCatalog),
+      );
+      model.addComponent(
+        new ComponentModel('c1', 'Container', {childrenList: ['leaf', 'leaf']}, testCatalog),
+      );
+      model.addComponent(new ComponentModel('leaf', 'Text', {text: 'x'}, testCatalog));
+
+      assert.doesNotThrow(() => model.validateTopology({maxExpandedNodes: 7}));
+      assert.doesNotThrow(() => model.validateTopology({maxExpandedNodes: Infinity}));
+      assert.throws(
+        () => model.validateTopology({maxExpandedNodes: 6}),
+        (err: any) =>
+          err.name === 'A2uiRecursionError' &&
+          err.message.includes('Expanded component tree limit exceeded'),
+      );
+    });
+
+    it('counts dangling placeholders and checks all subtrees when allowMissingRoot is true', () => {
+      // L2 -> [L1, L1], L1 -> [missing, missing] => 1 + 2 * (1 + 2 * 1) = 7 expanded nodes
+      model.addComponent(
+        new ComponentModel('L2', 'Container', {childrenList: ['L1', 'L1']}, testCatalog),
+      );
+      model.addComponent(
+        new ComponentModel('L1', 'Container', {childrenList: ['missing', 'missing']}, testCatalog),
+      );
+
+      assert.doesNotThrow(() =>
+        model.validateTopology({
+          allowMissingRoot: true,
+          allowDanglingReferences: true,
+          maxExpandedNodes: 7,
+        }),
+      );
+      assert.throws(
+        () =>
+          model.validateTopology({
+            allowMissingRoot: true,
+            allowDanglingReferences: true,
+            maxExpandedNodes: 6,
+          }),
+        (err: any) =>
+          err.name === 'A2uiRecursionError' &&
+          err.message.includes('Expanded component tree limit exceeded'),
+      );
+    });
+
+    it('throws RangeError for invalid maxExpandedNodes values', () => {
+      model.addComponent(new ComponentModel('root', 'Text', {text: 'x'}, testCatalog));
+
+      for (const bad of [0, NaN, -1, 1.5]) {
+        assert.throws(() => model.validateTopology({maxExpandedNodes: bad}), RangeError);
+      }
+    });
   });
 });

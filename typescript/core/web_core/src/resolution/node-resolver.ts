@@ -24,6 +24,7 @@ import {SurfaceModel} from '../state/surface-model.js';
 import {V08_CHILD_REF_OPTIONS} from '../v0_8/standard_defs.js';
 import {V09_CHILD_REF_OPTIONS} from '../v0_9/standard_defs.js';
 import {V10_CHILD_REF_OPTIONS} from '../v1_0/standard_defs.js';
+import {MAX_EXPANDED_NODES} from '../validation/integrity-checker.js';
 import {ComponentContext} from './component-context.js';
 import {
   ComponentNode,
@@ -46,6 +47,16 @@ const ROOT_COMPONENT_ID = 'root';
 const ROOT_DATA_PATH = '/';
 
 const EMPTY_REF_FIELDS: RefFields = new Map();
+
+/** Configuration options for {@link NodeResolver}. */
+export interface NodeResolverOptions {
+  /**
+   * Maximum total number of live `ComponentNode` instances (including
+   * placeholders) the resolver may hold at once. Defaults to
+   * {@link MAX_EXPANDED_NODES}.
+   */
+  maxNodes?: number;
+}
 
 interface NodeRecord {
   readonly node: MutableComponentNode;
@@ -87,6 +98,7 @@ export class NodeResolver<
 
   private readonly surface: SurfaceModel<C, F>;
   private readonly rootId: string;
+  private readonly maxNodes: number;
   private readonly records = new Map<MutableComponentNode, NodeRecord>();
   private readonly nodesByEdge = new Map<string, MutableComponentNode>();
   private readonly nodesByComponentId = new Map<string, Set<MutableComponentNode>>();
@@ -96,6 +108,8 @@ export class NodeResolver<
   private readonly dispatchedErrors = new Map<string, Map<string, Set<string>>>();
   private readonly modelSubs: Subscription[] = [];
   private rootRecord?: NodeRecord;
+  private nodeLimitReported = false;
+  private materializeDepth = 0;
   private _disposed = false;
 
   /**
@@ -108,11 +122,14 @@ export class NodeResolver<
    * @param surface Surface model to observe.
    * @param catalog The surface's default catalog. Defaults to
    *   `surface.defaultCatalog`, which may be `undefined`.
+   * @param options Optional resolver configuration such as `maxNodes`.
    * @throws {A2uiStateError} If the catalog instance differs from the surface's catalog.
+   * @throws {RangeError} If `options.maxNodes` is not a positive integer or `Infinity`.
    */
   constructor(
     surface: SurfaceModel<C, F>,
     catalog: Catalog<C, F> | undefined = surface.defaultCatalog ?? surface.catalog,
+    options?: NodeResolverOptions,
   ) {
     const surfaceCatalog = surface.defaultCatalog ?? surface.catalog;
     if ((catalog as unknown) !== (surfaceCatalog as unknown)) {
@@ -120,8 +137,13 @@ export class NodeResolver<
         'NodeResolver requires the same catalog instance its surface was constructed with.',
       );
     }
+    const maxNodes = options?.maxNodes ?? MAX_EXPANDED_NODES;
+    if (maxNodes !== Infinity && (!Number.isInteger(maxNodes) || maxNodes < 1)) {
+      throw new RangeError(`maxNodes must be a positive integer or Infinity, got ${maxNodes}`);
+    }
     this.surface = surface;
     this.rootId = surface.rootId ?? ROOT_COMPONENT_ID;
+    this.maxNodes = maxNodes;
     this.rootNode = signal<ComponentNode<C> | undefined>(undefined);
 
     if (surface.componentsModel?.onCreated) {
@@ -173,6 +195,27 @@ export class NodeResolver<
     }
   }
 
+  private reportNodeLimitExceeded(): void {
+    if (this.nodeLimitReported) {
+      return;
+    }
+    this.nodeLimitReported = true;
+    this.surface.dispatchError?.({
+      code: 'MAX_NODES_EXCEEDED',
+      message: `NodeResolver exceeded maximum active node count of ${this.maxNodes}.`,
+    });
+  }
+
+  private maybeResetNodeLimit(): void {
+    if (
+      this.materializeDepth === 0 &&
+      this.nodeLimitReported &&
+      this.records.size < this.maxNodes
+    ) {
+      this.nodeLimitReported = false;
+    }
+  }
+
   /** Total count of live nodes in the tree, including placeholders. */
   get activeNodeCount(): number {
     return this.records.size;
@@ -202,6 +245,7 @@ export class NodeResolver<
     }
     this.pendingParents.clear();
     this.dispatchedErrors.clear();
+    this.nodeLimitReported = false;
     this.rootRecord = undefined;
     setValue(this.rootNode, undefined);
   }
@@ -248,6 +292,7 @@ export class NodeResolver<
         }
       }
     }
+    this.maybeResetNodeLimit();
   }
 
   private onComponentDeleted(id: string): void {
@@ -292,6 +337,7 @@ export class NodeResolver<
         this.materialize(record);
       }
     }
+    this.maybeResetNodeLimit();
   }
 
   /**
@@ -460,7 +506,7 @@ export class NodeResolver<
     edgeKey: string,
     parent: MutableComponentNode,
     occurrence = 1,
-  ): MutableComponentNode {
+  ): MutableComponentNode | undefined {
     const existing = this.nodesByEdge.get(edgeKey);
     if (this.isCyclic(componentId, dataPath, parent)) {
       // Node identity is parent-scoped, so a cyclic payload would otherwise
@@ -475,6 +521,10 @@ export class NodeResolver<
       }
       if (existing && !existing.disposed) {
         this.disposeNode(existing);
+      }
+      if (this.records.size >= this.maxNodes) {
+        this.reportNodeLimitExceeded();
+        return undefined;
       }
       this.dispatchOnce(
         'CYCLIC_REFERENCE',
@@ -531,6 +581,10 @@ export class NodeResolver<
       }
       this.disposeNode(existing);
     }
+    if (this.records.size >= this.maxNodes) {
+      this.reportNodeLimitExceeded();
+      return undefined;
+    }
     return this.createNode(componentId, dataPath, edgeKey, parent, occurrence);
   }
 
@@ -559,6 +613,84 @@ export class NodeResolver<
   }
 
   /**
+   * Collects the set of child edge keys that `materialize` will reference for
+   * `record`, without allocating any nodes. Disposing stale edges absent from
+   * this set first ensures replacing a child at `activeNodeCount === maxNodes`
+   * frees the old node's slot before allocating the new one.
+   */
+  private collectPlannedEdgeKeys(
+    record: NodeRecord,
+    next: NodeProps,
+    modelProps: Record<string, unknown> | undefined,
+  ): Set<string> {
+    const planned = new Set<string>();
+    const occurrences = new Map<string, number>();
+    const planEdge = (slot: string, componentId: string, dataPath: string): void => {
+      const occurrenceKey = `${escapeIdPart(componentId)}@${escapeIdPart(dataPath)}`;
+      const occurrence = (occurrences.get(occurrenceKey) ?? 0) + 1;
+      occurrences.set(occurrenceKey, occurrence);
+      planned.add(`${record.edgeKey}>${slot}>${occurrenceKey}#${occurrence}`);
+    };
+    const planListItems = (slotKey: string, items: unknown[]): void => {
+      for (const item of items) {
+        const ref = extractChildListItemRef(item, record.node.dataPath);
+        if (ref) {
+          planEdge(slotKey, ref.componentId, ref.dataPath);
+        }
+      }
+    };
+
+    for (const [key, ref] of record.refFields) {
+      const value = next[key];
+      const slotKey = escapeIdPart(key);
+      if (ref.kind === 'single') {
+        if (typeof value === 'string' && value) {
+          planEdge(slotKey, value, record.node.dataPath);
+        }
+      } else if (ref.kind === 'list') {
+        if (Array.isArray(value)) {
+          planListItems(slotKey, getSafeChildList(value));
+        }
+      } else if (ref.kind === 'nested') {
+        if (typeof value === 'string' && value) {
+          planEdge(slotKey, value, record.node.dataPath);
+        } else if (Array.isArray(value)) {
+          const rawProp = modelProps?.[key];
+          const fromTemplate = rawProp !== undefined && !Array.isArray(rawProp);
+          const safeValue = getSafeChildList(value);
+          for (let index = 0; index < safeValue.length; index++) {
+            const item = safeValue[index];
+            if (typeof item === 'string' && item) {
+              planEdge(slotKey, item, record.node.dataPath);
+              continue;
+            }
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+              continue;
+            }
+            const rawEntry = item as Record<string, unknown>;
+            if (fromTemplate) {
+              if (typeof rawEntry.id === 'string' && typeof rawEntry.basePath === 'string') {
+                planEdge(slotKey, rawEntry.id, rawEntry.basePath);
+              }
+              continue;
+            }
+            for (const subKey of ref.keys) {
+              const subVal = rawEntry[subKey];
+              const subSlotKey = `${slotKey}[${index}].${escapeIdPart(subKey)}`;
+              if (typeof subVal === 'string' && subVal) {
+                planEdge(subSlotKey, subVal, record.node.dataPath);
+              } else if (Array.isArray(subVal)) {
+                planListItems(subSlotKey, getSafeChildList(subVal));
+              }
+            }
+          }
+        }
+      }
+    }
+    return planned;
+  }
+
+  /**
    * Rebuilds a node's resolved props from its binder output: child reference
    * properties become live `ComponentNode`s, children this parent no longer
    * references are disposed, and unchanged values keep reference identity so
@@ -568,6 +700,16 @@ export class NodeResolver<
     if (record.node.disposed) {
       return;
     }
+    this.materializeDepth++;
+    try {
+      this.materializeInner(record);
+    } finally {
+      this.materializeDepth--;
+      this.maybeResetNodeLimit();
+    }
+  }
+
+  private materializeInner(record: NodeRecord): void {
     const raw = record.lastBinderProps ?? record.binder?.snapshot ?? {};
     const modelProps = record.componentModel?.properties;
     // Prune omitted keys here too in case materialize runs before the binder's
@@ -575,19 +717,70 @@ export class NodeResolver<
     const next: NodeProps = modelProps
       ? pruneOmittedProps(raw, modelProps, record.behavior)
       : {...raw};
+
+    const disposedPlaceholders: string[] = [];
+    if (record.childEdges.size > 0) {
+      const plannedEdges = this.collectPlannedEdgeKeys(record, next, modelProps);
+      for (const [edgeKey, child] of record.childEdges) {
+        if (!plannedEdges.has(edgeKey)) {
+          this.disposeNode(child);
+          record.childEdges.delete(edgeKey);
+          if (child.isPlaceholder) {
+            disposedPlaceholders.push(child.componentId);
+          }
+        }
+      }
+    }
+
     const newEdges = new Map<string, MutableComponentNode>();
+    let matchedExisting = 0;
+    const canBreakOnCap = (): boolean => matchedExisting >= record.childEdges.size;
 
     // Ordinal per (componentId, dataPath) within this rebuild, so repeated
     // references to one component get distinct instance ids.
     const occurrences = new Map<string, number>();
-    const resolveChild = (slot: string, componentId: string, dataPath: string): ComponentNode => {
+    const resolveChild = (
+      slot: string,
+      componentId: string,
+      dataPath: string,
+    ): ComponentNode | undefined => {
       const occurrenceKey = `${escapeIdPart(componentId)}@${escapeIdPart(dataPath)}`;
       const occurrence = (occurrences.get(occurrenceKey) ?? 0) + 1;
       occurrences.set(occurrenceKey, occurrence);
       const edgeKey = `${record.edgeKey}>${slot}>${occurrenceKey}#${occurrence}`;
       const child = this.childNode(componentId, dataPath, edgeKey, record.node, occurrence);
-      newEdges.set(edgeKey, child);
+      if (child) {
+        if (record.childEdges.has(edgeKey)) {
+          matchedExisting++;
+        }
+        newEdges.set(edgeKey, child);
+      }
       return child;
+    };
+
+    const resolveList = (
+      slotKey: string,
+      items: unknown[],
+    ): {resolved: unknown[]; any: boolean} => {
+      const resolved: unknown[] = [];
+      let any = false;
+      for (const item of items) {
+        const ref = extractChildListItemRef(item, record.node.dataPath);
+        if (ref) {
+          any = true;
+          const child = resolveChild(slotKey, ref.componentId, ref.dataPath);
+          if (!child) {
+            if (canBreakOnCap()) {
+              break;
+            }
+            continue;
+          }
+          resolved.push(child);
+        } else {
+          resolved.push(item);
+        }
+      }
+      return {resolved, any};
     };
 
     for (const [key, ref] of record.refFields) {
@@ -595,7 +788,12 @@ export class NodeResolver<
         case 'single': {
           const value = next[key];
           if (typeof value === 'string' && value) {
-            next[key] = resolveChild(escapeIdPart(key), value, record.node.dataPath);
+            const child = resolveChild(escapeIdPart(key), value, record.node.dataPath);
+            if (child) {
+              next[key] = child;
+            } else {
+              delete next[key];
+            }
           }
           break;
         }
@@ -606,30 +804,19 @@ export class NodeResolver<
           }
           const safeValue = getSafeChildList(value);
           const slotKey = escapeIdPart(key);
-          next[key] = safeValue.map(item => {
-            if (typeof item === 'string' && item) {
-              return resolveChild(slotKey, item, record.node.dataPath);
-            }
-            if (item && typeof item === 'object' && !Array.isArray(item)) {
-              const entry = item as Record<string, unknown>;
-              // The binder resolves a {componentId, path} template into
-              // {id, basePath} pairs, one per array element.
-              if (typeof entry.id === 'string' && typeof entry.basePath === 'string') {
-                return resolveChild(slotKey, entry.id, entry.basePath);
-              }
-              if (typeof entry.componentId === 'string' && entry.componentId) {
-                return resolveChild(slotKey, entry.componentId, record.node.dataPath);
-              }
-            }
-            return item;
-          });
+          next[key] = resolveList(slotKey, safeValue).resolved;
           break;
         }
         case 'nested': {
           const value = next[key];
           const slotKey = escapeIdPart(key);
           if (typeof value === 'string' && value) {
-            next[key] = resolveChild(slotKey, value, record.node.dataPath);
+            const child = resolveChild(slotKey, value, record.node.dataPath);
+            if (child) {
+              next[key] = child;
+            } else {
+              delete next[key];
+            }
             break;
           }
           if (!Array.isArray(value)) {
@@ -638,25 +825,46 @@ export class NodeResolver<
           const rawProp = modelProps?.[key];
           const fromTemplate = rawProp !== undefined && !Array.isArray(rawProp);
           const safeValue = getSafeChildList(value);
-          next[key] = safeValue.map((item, index) => {
+          const resolvedNested: unknown[] = [];
+          for (let index = 0; index < safeValue.length; index++) {
+            const item = safeValue[index];
             if (typeof item === 'string' && item) {
-              return resolveChild(slotKey, item, record.node.dataPath);
+              const child = resolveChild(slotKey, item, record.node.dataPath);
+              if (!child) {
+                if (canBreakOnCap()) {
+                  break;
+                }
+                continue;
+              }
+              resolvedNested.push(child);
+              continue;
             }
             if (!item || typeof item !== 'object' || Array.isArray(item)) {
-              return item;
+              resolvedNested.push(item);
+              continue;
             }
             const rawEntry = item as Record<string, unknown>;
             if (fromTemplate) {
               if (typeof rawEntry.id === 'string' && typeof rawEntry.basePath === 'string') {
-                return resolveChild(slotKey, rawEntry.id, rawEntry.basePath);
+                const child = resolveChild(slotKey, rawEntry.id, rawEntry.basePath);
+                if (!child) {
+                  if (canBreakOnCap()) {
+                    break;
+                  }
+                  continue;
+                }
+                resolvedNested.push(child);
+              } else {
+                resolvedNested.push(item);
               }
-              return item;
+              continue;
             }
             const hasNestedKey = Array.from(ref.keys).some(subKey =>
               Object.hasOwn(rawEntry, subKey),
             );
             if (!hasNestedKey) {
-              return item;
+              resolvedNested.push(item);
+              continue;
             }
             const entry = {...rawEntry};
             let resolvedAny = false;
@@ -664,37 +872,27 @@ export class NodeResolver<
               const subVal = entry[subKey];
               const subSlotKey = `${slotKey}[${index}].${escapeIdPart(subKey)}`;
               if (typeof subVal === 'string' && subVal) {
-                entry[subKey] = resolveChild(subSlotKey, subVal, record.node.dataPath);
+                const child = resolveChild(subSlotKey, subVal, record.node.dataPath);
+                if (child) {
+                  entry[subKey] = child;
+                } else {
+                  delete entry[subKey];
+                }
                 resolvedAny = true;
               } else if (Array.isArray(subVal)) {
-                const safeSubVal = getSafeChildList(subVal);
-                let resolvedSubList = false;
-                const mappedSubVal = safeSubVal.map(subItem => {
-                  if (typeof subItem === 'string' && subItem) {
-                    resolvedSubList = true;
-                    return resolveChild(subSlotKey, subItem, record.node.dataPath);
-                  }
-                  if (subItem && typeof subItem === 'object' && !Array.isArray(subItem)) {
-                    const subEntry = subItem as Record<string, unknown>;
-                    if (typeof subEntry.id === 'string' && typeof subEntry.basePath === 'string') {
-                      resolvedSubList = true;
-                      return resolveChild(subSlotKey, subEntry.id, subEntry.basePath);
-                    }
-                    if (typeof subEntry.componentId === 'string' && subEntry.componentId) {
-                      resolvedSubList = true;
-                      return resolveChild(subSlotKey, subEntry.componentId, record.node.dataPath);
-                    }
-                  }
-                  return subItem;
-                });
+                const {resolved: mappedSubVal, any: resolvedSubList} = resolveList(
+                  subSlotKey,
+                  getSafeChildList(subVal),
+                );
                 if (resolvedSubList) {
                   entry[subKey] = mappedSubVal;
                   resolvedAny = true;
                 }
               }
             }
-            return resolvedAny ? entry : item;
-          });
+            resolvedNested.push(resolvedAny ? entry : item);
+          }
+          next[key] = resolvedNested;
           break;
         }
       }
@@ -704,17 +902,20 @@ export class NodeResolver<
       if (!newEdges.has(edgeKey)) {
         this.disposeNode(child);
         if (child.isPlaceholder) {
-          const stillWaiting = [...newEdges.values()].some(
-            other => other.isPlaceholder && other.componentId === child.componentId,
-          );
-          if (!stillWaiting) {
-            const waiting = this.pendingParents.get(child.componentId);
-            if (waiting) {
-              waiting.delete(record.node);
-              if (waiting.size === 0) {
-                this.pendingParents.delete(child.componentId);
-              }
-            }
+          disposedPlaceholders.push(child.componentId);
+        }
+      }
+    }
+    for (const componentId of disposedPlaceholders) {
+      const stillWaiting = [...newEdges.values()].some(
+        other => other.isPlaceholder && other.componentId === componentId,
+      );
+      if (!stillWaiting) {
+        const waiting = this.pendingParents.get(componentId);
+        if (waiting) {
+          waiting.delete(record.node);
+          if (waiting.size === 0) {
+            this.pendingParents.delete(componentId);
           }
         }
       }
@@ -797,6 +998,25 @@ const ID_PART_ESCAPES: Record<string, string> = {
   '>': '~4',
   '@': '~5',
 };
+
+function extractChildListItemRef(
+  item: unknown,
+  defaultDataPath: string,
+): {componentId: string; dataPath: string} | undefined {
+  if (typeof item === 'string' && item) {
+    return {componentId: item, dataPath: defaultDataPath};
+  }
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.id === 'string' && typeof entry.basePath === 'string') {
+      return {componentId: entry.id, dataPath: entry.basePath};
+    }
+    if (typeof entry.componentId === 'string' && entry.componentId) {
+      return {componentId: entry.componentId, dataPath: defaultDataPath};
+    }
+  }
+  return undefined;
+}
 
 // A single pass, so no replacement can see the output of an earlier one.
 function escapeIdPart(part: string): string {

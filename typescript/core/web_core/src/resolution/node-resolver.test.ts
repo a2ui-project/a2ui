@@ -394,7 +394,9 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
       [],
     );
     const surface = new SurfaceModel('surf-large', catalog);
-    const resolver = new NodeResolver(surface, catalog);
+    const resolver = new NodeResolver(surface, catalog, {
+      maxNodes: MAX_DYNAMIC_CHILD_LIST_SIZE + 1,
+    });
 
     const items = Array.from({length: 12_000}, (_, i) => ({v: `row${i}`}));
     surface.dataModel.set('/items', items);
@@ -2599,5 +2601,207 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
     resolver.dispose();
     surface.dispose();
+  });
+
+  describe('maxNodes runtime cap', () => {
+    it('halts a high-fanout DAG bomb at maxNodes and emits MAX_NODES_EXCEEDED once', () => {
+      const catalog = new Catalog<ComponentApi>('dag-cap-catalog', '0.9', [TextApi, ColumnApi], []);
+      const surface = new SurfaceModel('surf-dag-cap', catalog);
+      const errors: Array<{code: string; message: string}> = [];
+      surface.onError.subscribe(err => {
+        errors.push({code: err.code, message: err.message});
+      });
+      const resolver = new NodeResolver(surface, catalog, {maxNodes: 25});
+
+      // Depth 12, fan-out 4 per level -> ~22.4M expanded nodes if uncapped.
+      add(surface, 'leaf', 'Text', {text: 'x'});
+      add(surface, 'L01', 'Column', {children: ['leaf', 'leaf', 'leaf', 'leaf']});
+      for (let i = 2; i <= 11; i++) {
+        const prev = `L${String(i - 1).padStart(2, '0')}`;
+        add(surface, `L${String(i).padStart(2, '0')}`, 'Column', {
+          children: [prev, prev, prev, prev],
+        });
+      }
+      add(surface, 'root', 'Column', {children: ['L11', 'L11', 'L11', 'L11']});
+
+      assert.strictEqual(resolver.activeNodeCount, 25);
+      assert.strictEqual(errors.filter(e => e.code === 'MAX_NODES_EXCEEDED').length, 1);
+
+      resolver.dispose();
+      surface.dispose();
+    });
+
+    it('caps dynamic ChildList template expansion at maxNodes and recovers when data shrinks', () => {
+      const catalog = new Catalog<ComponentApi>(
+        'template-cap-catalog',
+        '0.9',
+        [TextApi, ColumnApi],
+        [],
+      );
+      const surface = new SurfaceModel('surf-template-cap', catalog);
+      const errors: string[] = [];
+      surface.onError.subscribe(err => {
+        errors.push(err.code);
+      });
+      const resolver = new NodeResolver(surface, catalog, {maxNodes: 6});
+
+      surface.dataModel.set(
+        '/items',
+        Array.from({length: 20}, (_, i) => ({v: `item-${i}`})),
+      );
+      add(surface, 'item-comp', 'Text', {text: {path: 'v'}});
+      add(surface, 'root', 'Column', {children: {componentId: 'item-comp', path: '/items'}});
+
+      // root (1) + 5 children = 6 active nodes
+      assert.strictEqual(resolver.activeNodeCount, 6);
+      const root = getValue(resolver.rootNode)!;
+      assert.strictEqual((props(root).children as ComponentNode[]).length, 5);
+      assert.deepStrictEqual(
+        errors.filter(c => c === 'MAX_NODES_EXCEEDED'),
+        ['MAX_NODES_EXCEEDED'],
+      );
+
+      // Shrink below maxNodes -> episode resets; growing past maxNodes again reports once more.
+      surface.dataModel.set('/items', [{v: 'only-one'}]);
+      assert.strictEqual(resolver.activeNodeCount, 2);
+      assert.strictEqual((props(root).children as ComponentNode[]).length, 1);
+
+      surface.dataModel.set(
+        '/items',
+        Array.from({length: 10}, (_, i) => ({v: `again-${i}`})),
+      );
+      assert.strictEqual(resolver.activeNodeCount, 6);
+      assert.strictEqual(errors.filter(c => c === 'MAX_NODES_EXCEEDED').length, 2);
+
+      resolver.dispose();
+      surface.dispose();
+    });
+
+    it('allows replacing a child with a different componentId and upgrading a pending node at maxNodes', () => {
+      const catalog = new Catalog<ComponentApi>(
+        'replace-at-cap-catalog',
+        '0.9',
+        [TextApi, CardApi],
+        [],
+      );
+      const surface = new SurfaceModel('surf-replace-at-cap', catalog);
+      const errors: string[] = [];
+      surface.onError.subscribe(err => {
+        errors.push(err.code);
+      });
+      const resolver = new NodeResolver(surface, catalog, {maxNodes: 2});
+
+      // root + pending c1 = 2 nodes (at cap).
+      add(surface, 'root', 'Card', {child: 'c1'});
+      assert.strictEqual(resolver.activeNodeCount, 2);
+      assert.strictEqual(errors.length, 0);
+
+      // Upgrade pending c1 -> resolved Text in place without false cap error.
+      add(surface, 'c1', 'Text', {text: 'first'});
+      assert.strictEqual(resolver.activeNodeCount, 2);
+      assert.strictEqual(errors.length, 0);
+      const root = getValue(resolver.rootNode)!;
+      assert.strictEqual((props(root).child as ComponentNode).componentId, 'c1');
+      assert.strictEqual((props(root).child as ComponentNode).state, 'resolved');
+
+      // Swap root's child from c1 to c2 (different edgeKey) while at maxNodes = 2.
+      add(surface, 'c2', 'Text', {text: 'second'});
+      surface.componentsModel.get('root')!.properties = {child: 'c2'};
+      assert.strictEqual(resolver.activeNodeCount, 2);
+      assert.strictEqual(errors.length, 0);
+      assert.strictEqual((props(root).child as ComponentNode).componentId, 'c2');
+      assert.strictEqual((props(root).child as ComponentNode).state, 'resolved');
+
+      resolver.dispose();
+      surface.dispose();
+    });
+
+    it('omits capped nested child references without leaking raw string IDs', () => {
+      const TabsApi: ComponentApi = {
+        name: 'Tabs',
+        schema: z.object({
+          tabItems: z.array(
+            z.object({
+              title: z.string(),
+              child: ComponentIdSchema,
+            }),
+          ),
+        }),
+      };
+      const catalog = new Catalog<ComponentApi>('nested-cap-catalog', '0.9', [TextApi, TabsApi]);
+      const surface = new SurfaceModel('surf-nested-cap', catalog);
+      const resolver = new NodeResolver(surface, catalog, {maxNodes: 2});
+
+      add(surface, 't1', 'Text', {text: 'one'});
+      add(surface, 't2', 'Text', {text: 'two'});
+      add(surface, 'root', 'Tabs', {
+        tabItems: [
+          {title: 'First', child: 't1'},
+          {title: 'Second', child: 't2'},
+        ],
+      });
+
+      assert.strictEqual(resolver.activeNodeCount, 2);
+      const root = getValue(resolver.rootNode)!;
+      const tabItems = props(root).tabItems as Array<Record<string, unknown>>;
+      assert.strictEqual(tabItems.length, 2);
+      assert.ok(isComponentNode(tabItems[0].child));
+      assert.strictEqual('child' in tabItems[1], false);
+
+      resolver.dispose();
+      surface.dispose();
+    });
+
+    it('preserves existing trailing children when prepending into a list at maxNodes', () => {
+      const catalog = new Catalog<ComponentApi>(
+        'prepend-at-cap-catalog',
+        '0.9',
+        [TextApi, ColumnApi],
+        [],
+      );
+      const surface = new SurfaceModel('surf-prepend-at-cap', catalog);
+      const errors: string[] = [];
+      surface.onError.subscribe(err => {
+        errors.push(err.code);
+      });
+      const resolver = new NodeResolver(surface, catalog, {maxNodes: 4});
+
+      add(surface, 'a', 'Text', {text: 'A'});
+      add(surface, 'b', 'Text', {text: 'B'});
+      add(surface, 'c', 'Text', {text: 'C'});
+      add(surface, 'd', 'Text', {text: 'D'});
+      add(surface, 'root', 'Column', {children: ['a', 'c', 'd']});
+
+      assert.strictEqual(resolver.activeNodeCount, 4);
+      assert.strictEqual(errors.length, 0);
+
+      // Prepend 'b' at the cap: 'b' is omitted, existing ['a', 'c', 'd'] stay intact,
+      // and MAX_NODES_EXCEEDED is emitted once.
+      surface.componentsModel.get('root')!.properties = {children: ['b', 'a', 'c', 'd']};
+      assert.strictEqual(resolver.activeNodeCount, 4);
+      const root = getValue(resolver.rootNode)!;
+      assert.deepStrictEqual(
+        (props(root).children as ComponentNode[]).map(n => n.componentId),
+        ['a', 'c', 'd'],
+      );
+      assert.deepStrictEqual(
+        errors.filter(c => c === 'MAX_NODES_EXCEEDED'),
+        ['MAX_NODES_EXCEEDED'],
+      );
+
+      resolver.dispose();
+      surface.dispose();
+    });
+
+    it('throws RangeError for invalid maxNodes options', () => {
+      const catalog = new Catalog<ComponentApi>('invalid-cap-catalog', '0.9', [TextApi], []);
+      const surface = new SurfaceModel('surf-invalid-cap', catalog);
+
+      for (const bad of [0, -1, 1.5, NaN]) {
+        assert.throws(() => new NodeResolver(surface, catalog, {maxNodes: bad}), RangeError);
+      }
+
+      surface.dispose();
+    });
   });
 });

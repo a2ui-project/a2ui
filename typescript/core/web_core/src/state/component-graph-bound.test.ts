@@ -590,4 +590,38 @@ describe('MessageProcessor composition cases of the Dart core, against a whole-s
       }
     });
   }
+
+  it('rejects incremental batches that exceed maxExpandedNodes', () => {
+    const bound = ComponentGraphBound.of(
+      new Map<string, readonly string[]>([
+        ['leaf', []],
+        ['L1', ['leaf', 'leaf']],
+      ]),
+    );
+    assert.ok(bound);
+    const held = (id: string) => id === 'leaf' || id === 'L1';
+
+    // Adding L2 -> [L1, L1] gives 1 + 2 * 3 = 7 expanded nodes (passes at limit 7).
+    assert.strictEqual(bound.admits(new Map([['L2', ['L1', 'L1']]]), 12, held, 7), true);
+
+    // Adding root -> [L2, L2] gives 1 + 2 * 7 = 15 expanded nodes (exceeds limit 10).
+    assert.strictEqual(
+      bound.admits(new Map([['root', ['L2', 'L2']]]), 12, id => held(id) || id === 'L2', 10),
+      false,
+    );
+  });
+
+  it('rejects a streamed DAG bomb under deferred ValidationConfig', () => {
+    const processor = createProcessor({...DEFERRED, maxDepth: 12, maxExpandedNodes: 50});
+
+    // Stream leaf and levels one batch at a time so ComponentGraphBound.admits runs on each update.
+    update(processor, {id: 'leaf', component: 'Box'});
+    update(processor, {id: 'L1', component: 'Box', children: ['leaf', 'leaf', 'leaf', 'leaf']});
+    update(processor, {id: 'L2', component: 'Box', children: ['L1', 'L1', 'L1', 'L1']});
+    // L2 has 1 + 4 * 5 = 21 expanded nodes; L3 -> [L2 x 4] has 1 + 4 * 21 = 85 > 50.
+    assert.throws(
+      () => update(processor, {id: 'L3', component: 'Box', children: ['L2', 'L2', 'L2', 'L2']}),
+      A2uiRecursionError,
+    );
+  });
 });

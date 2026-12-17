@@ -16,6 +16,7 @@
 
 import {Catalog} from '../catalog/types.js';
 import {Subscription} from '../common/events.js';
+import {MAX_EXPANDED_NODES} from '../validation/integrity-checker.js';
 import {ComponentModel} from './component-model.js';
 import {SurfaceComponentsModel} from './surface-components-model.js';
 
@@ -48,6 +49,12 @@ export class ComponentGraphBound {
   /** At least the largest of `heights`. */
   private maxHeight = 0;
 
+  /** For each component, an upper bound on its expanded subtree node count. */
+  private readonly expandedSizes = new Map<string, number>();
+
+  /** At least the largest of `expandedSizes`. */
+  private maxExpandedSize = 0;
+
   private constructor() {}
 
   /**
@@ -68,8 +75,8 @@ export class ComponentGraphBound {
     const waiting = new Set<string>();
     for (const start of graph.keys()) {
       if (bound.heights.has(start)) continue;
-      const stack: Array<{id: string; childIndex: number; height: number}> = [
-        {id: start, childIndex: 0, height: 0},
+      const stack: Array<{id: string; childIndex: number; height: number; expandedSize: number}> = [
+        {id: start, childIndex: 0, height: 0, expandedSize: 1},
       ];
       waiting.add(start);
       while (stack.length > 0) {
@@ -79,21 +86,29 @@ export class ComponentGraphBound {
         while (frame.childIndex < children.length) {
           const child = children[frame.childIndex];
           frame.childIndex++;
-          if (!graph.has(child)) continue;
+          if (!graph.has(child)) {
+            frame.expandedSize += 1;
+            continue;
+          }
           const below = bound.heights.get(child);
           if (below === undefined) {
             if (waiting.has(child)) return undefined;
             frame.childIndex--;
-            stack.push({id: child, childIndex: 0, height: 0});
+            stack.push({id: child, childIndex: 0, height: 0, expandedSize: 1});
             waiting.add(child);
             ready = false;
             break;
           }
           if (below >= frame.height) frame.height = below + 1;
+          frame.expandedSize += bound.expandedSizes.get(child) ?? 1;
         }
         if (!ready) continue;
         bound.heights.set(frame.id, frame.height);
         if (frame.height > bound.maxHeight) bound.maxHeight = frame.height;
+        bound.expandedSizes.set(frame.id, frame.expandedSize);
+        if (frame.expandedSize > bound.maxExpandedSize) {
+          bound.maxExpandedSize = frame.expandedSize;
+        }
         waiting.delete(frame.id);
         stack.pop();
       }
@@ -128,22 +143,24 @@ export class ComponentGraphBound {
 
   /**
    * Updates the bound to the graph with `batch` applied, and tells whether it
-   * shows that graph has no self-reference, no cycle and no chain of more
-   * than `limit` references.
+   * shows that graph has no self-reference, no cycle, no chain of more than
+   * `limit` references, and no expanded subtree larger than `maxExpandedNodes`.
    *
    * The references and parents are updated whatever the answer, so
    * `childrenOf` and `parentsOf` describe the graph with the batch applied.
    * False means the bound cannot show the graph passes, not that it fails,
-   * and leaves the heights unusable.
+   * and leaves the heights and expanded sizes unusable.
    *
    * @param batch Each component of the batch with the ids it references.
    * @param limit The longest chain allowed.
    * @param held Whether the graph holds an id before the batch.
+   * @param maxExpandedNodes Maximum expanded subtree node count allowed.
    */
   admits(
     batch: ReadonlyMap<string, readonly string[]>,
     limit: number,
     held: (id: string) => boolean,
+    maxExpandedNodes: number = MAX_EXPANDED_NODES,
   ): boolean {
     for (const [id, children] of batch) {
       this.setChildren(id, children);
@@ -177,6 +194,52 @@ export class ComponentGraphBound {
           rising.push(parent);
         }
       }
+    }
+
+    return this.admitsExpandedSizes(batch, holds, maxExpandedNodes);
+  }
+
+  /**
+   * Recomputes expanded subtree size upper bounds for `batch` and all its
+   * ancestors in ascending height order (valid bottom-up topological order
+   * because height propagation has already verified acyclicity).
+   */
+  private admitsExpandedSizes(
+    batch: ReadonlyMap<string, readonly string[]>,
+    holds: (id: string) => boolean,
+    maxExpandedNodes: number,
+  ): boolean {
+    if (
+      maxExpandedNodes !== Infinity &&
+      (!Number.isInteger(maxExpandedNodes) || maxExpandedNodes < 1)
+    ) {
+      return false;
+    }
+    if (this.maxExpandedSize > maxExpandedNodes) return false;
+
+    const affected = new Set<string>(batch.keys());
+    const queue = Array.from(batch.keys());
+    for (let i = 0; i < queue.length; i++) {
+      for (const parent of this.parents.get(queue[i]) ?? []) {
+        if (!affected.has(parent)) {
+          affected.add(parent);
+          queue.push(parent);
+        }
+      }
+    }
+
+    const ordered = Array.from(affected).sort(
+      (a, b) => (this.heights.get(a) ?? 0) - (this.heights.get(b) ?? 0),
+    );
+    for (const id of ordered) {
+      let size = 1;
+      for (const child of this.children.get(id) ?? []) {
+        size += holds(child) ? (this.expandedSizes.get(child) ?? 1) : 1;
+        if (size > maxExpandedNodes) return false;
+      }
+      if (size > maxExpandedNodes) return false;
+      this.expandedSizes.set(id, size);
+      if (size > this.maxExpandedSize) this.maxExpandedSize = size;
     }
     return true;
   }

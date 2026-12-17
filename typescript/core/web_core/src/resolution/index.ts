@@ -58,7 +58,7 @@ export {
   /** Resolution state of a component node in the rendered tree. */
   type NodeState,
 } from './component-node.js';
-export {NodeResolver} from './node-resolver.js';
+export {NodeResolver, type NodeResolverOptions} from './node-resolver.js';
 export {
   extractRefFields,
   type ChildRefAnalysisOptions,

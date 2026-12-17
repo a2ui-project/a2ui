@@ -26,6 +26,7 @@ import {Catalog} from '../catalog/types.js';
 import {
   ComponentRefMap,
   getComponentReferences,
+  MAX_EXPANDED_NODES,
   MAX_GLOBAL_DEPTH,
   ValidationConfig,
 } from '../validation/integrity-checker.js';
@@ -292,9 +293,10 @@ export class SurfaceComponentsModel {
   /**
    * Validates topology, completeness, and references across the component hierarchy.
    *
-   * @param options Validation settings (allowMissingRoot, allowDanglingReferences, allowOrphanComponents).
+   * @param options Validation settings (allowMissingRoot, allowDanglingReferences, allowOrphanComponents, maxDepth, maxExpandedNodes).
    * @throws {A2uiIntegrityError} If missing root, dangling references, or orphan components exist.
-   * @throws {A2uiRecursionError} If self-reference, cycle, or depth limit is detected.
+   * @throws {A2uiRecursionError} If self-reference, cycle, depth limit, or expanded node count limit is exceeded.
+   * @throws {RangeError} If `options.maxExpandedNodes` is not a positive integer or `Infinity`.
    */
   validateTopology(options: ValidationConfig = {}): void {
     if (this.components.size === 0) return;
@@ -337,6 +339,65 @@ export class SurfaceComponentsModel {
           );
         }
       }
+    }
+
+    // 5. Expanded Node Count Check (O(V + E) memoized DAG expansion guard)
+    const maxExpandedNodes = options.maxExpandedNodes ?? MAX_EXPANDED_NODES;
+    this.checkExpandedNodeLimit(rootId, allowMissingRoot, maxExpandedNodes);
+  }
+
+  /**
+   * Computes memoized bottom-up expanded subtree node counts in O(V + E) and
+   * throws `A2uiRecursionError` as soon as the expanded count exceeds
+   * `maxExpandedNodes`.
+   */
+  private checkExpandedNodeLimit(
+    rootId: string,
+    allowMissingRoot: boolean,
+    maxExpandedNodes: number,
+  ): void {
+    if (
+      maxExpandedNodes !== Infinity &&
+      (!Number.isInteger(maxExpandedNodes) || maxExpandedNodes < 1)
+    ) {
+      throw new RangeError(
+        `maxExpandedNodes must be a positive integer or Infinity, got ${maxExpandedNodes}`,
+      );
+    }
+    if (maxExpandedNodes === Infinity) {
+      return;
+    }
+
+    const memo = new Map<string, number>();
+    const countSubtree = (nodeId: string): number => {
+      const cached = memo.get(nodeId);
+      if (cached !== undefined) {
+        return cached;
+      }
+      let total = 1;
+      if (total > maxExpandedNodes) {
+        throw new A2uiRecursionError(
+          `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
+        );
+      }
+      for (const childId of this.getChildIds(nodeId)) {
+        total += this.components.has(childId) ? countSubtree(childId) : 1;
+        if (total > maxExpandedNodes) {
+          throw new A2uiRecursionError(
+            `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
+          );
+        }
+      }
+      memo.set(nodeId, total);
+      return total;
+    };
+
+    if (allowMissingRoot) {
+      for (const id of this.components.keys()) {
+        countSubtree(id);
+      }
+    } else if (this.components.has(rootId)) {
+      countSubtree(rootId);
     }
   }
 

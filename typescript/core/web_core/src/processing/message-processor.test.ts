@@ -3612,5 +3612,47 @@ describe('MessageProcessor component envelope mixins', () => {
       defaultProc.dispose();
       standaloneProc.dispose();
     });
+
+    it('rejects a depth-12 high-fanout DAG bomb before NodeResolver allocates any nodes (Issue #4872)', () => {
+      const catId = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+      const cat = new Catalog(catId, '1.0', BASIC_COMPONENTS, BASIC_FUNCTIONS);
+      const proc = new MessageProcessor<ComponentApi>([cat], undefined, {
+        validationConfig: {maxDepth: 12},
+      });
+      let resolver: NodeResolver | undefined;
+      proc.model.onSurfaceCreated.subscribe(surface => {
+        resolver = new NodeResolver(surface, cat);
+      });
+
+      proc.processMessages([{version: '1.0', createSurface: {surfaceId: 's', catalogId: catId}}]);
+
+      const components: Array<Record<string, unknown>> = [
+        {id: 'root', component: 'Column', children: ['L11', 'L11', 'L11', 'L11']},
+      ];
+      for (let i = 11; i >= 2; i--) {
+        const next = `L${String(i - 1).padStart(2, '0')}`;
+        components.push({
+          id: `L${String(i).padStart(2, '0')}`,
+          component: 'Column',
+          children: [next, next, next, next],
+        });
+      }
+      components.push({id: 'L01', component: 'Column', children: ['leaf', 'leaf', 'leaf', 'leaf']});
+      components.push({id: 'leaf', component: 'Text', text: 'x'});
+
+      assert.throws(
+        () =>
+          proc.processMessages([
+            {version: '1.0', updateComponents: {surfaceId: 's', components}},
+          ] as never),
+        (err: unknown) =>
+          err instanceof A2uiRecursionError &&
+          err.message.includes('Expanded component tree limit exceeded'),
+      );
+      assert.strictEqual(resolver?.activeNodeCount, 0);
+
+      resolver?.dispose();
+      proc.dispose();
+    });
   });
 });
