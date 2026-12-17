@@ -21,13 +21,8 @@ import {MessageProcessor, type ProcessableMessage} from '@a2ui/web_core/processi
 import {getValue} from '@a2ui/web_core/reactivity';
 import {DataContext} from '@a2ui/web_core/resolution';
 
-import {
-  FOUNDATION_FUNCTIONS,
-  FOUNDATION_V1_CATALOG_ID,
-  renderIconElement,
-  resolveIconSizePx,
-  setIconRenderer,
-} from '../index.js';
+import {renderIconElement, resolveIconSizePx, setIconRenderer} from '../icons/icons.js';
+import {FOUNDATION_V1_CATALOG_ID} from '../index.js';
 import {
   ColumnComponentApi,
   FOUNDATION_V1_SCHEMA_CATALOG,
@@ -41,6 +36,7 @@ import {
 } from './actions.js';
 import {ClampImplementation} from './arithmetic.js';
 import {createFormatCurrencyImplementation} from './formatting.js';
+import {FOUNDATION_FUNCTIONS} from './index.js';
 import {CompareImplementation, EqualsImplementation} from './logic.js';
 import {RegexImplementation} from './validation.js';
 
