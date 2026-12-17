@@ -428,7 +428,10 @@ class SchemaKeywords:
         self, schema: core_schema.CoreSchema, handler: GetJsonSchemaHandler
     ) -> JsonSchemaValue:
         json_schema = handler(schema)
-        self.apply(handler.resolve_ref_schema(json_schema))
+        if "$ref" in json_schema and not self.replace and not self.drop:
+            self.apply(json_schema)
+        else:
+            self.apply(handler.resolve_ref_schema(json_schema))
         return json_schema
 
 

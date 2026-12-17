@@ -455,6 +455,13 @@
     - ts-web-core
     - dart-core
     - swift-core
+- id: F-CORE-47
+  title: URL security policy (baseline URL checks, host allowlists, rewriting, and
+    URL-annotated property filtering)
+  specAnchor: specification/proposals/url_security_policy.md#how-sdks-apply-the-policy
+  # Blueprint section and fragment anchor tracked in #4045 alongside SDK PRs.
+  blueprintAnchor: blueprints/modules/a2ui_core.blueprint.md
+  claimedBy: []
 - id: F-AGT-01
   title: CatalogTransformer base pipeline and sequential chaining
   specAnchor: specification/v1_0/docs/sdks_spec.md#inference-sdk-a2ui_inference-a2uiinference
@@ -885,7 +892,7 @@
 - id: F-AGT-54
   title: Builder API cross-surface ComponentRef rejection during build_components
   specAnchor: specification/v1_0/docs/a2ui_protocol.md#ui-composition-the-adjacency-list-model
-  blueprintAnchor: blueprints/features/typesafe_builder_api.blueprint.md#external-surface-references-componentref
+  blueprintAnchor: blueprints/features/typesafe_builder_api.blueprint.md#component-nodes-and-componentref
   claimedBy:
     - python-agent
     - ts-agent

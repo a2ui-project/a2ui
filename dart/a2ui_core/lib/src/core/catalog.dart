@@ -2873,8 +2873,15 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
                 false,
                 true,
               );
+              // Skip inlining when resolvedTarget carries x-a2ui-url-context
+              // and either the $ref site adds its own mark (to avoid clobbering
+              // the target's mark) or the mark comes from a chained alias (to
+              // keep unbundling/toJson round-trips lossless).
               if (resolvedTarget is Map &&
-                  !resolvedTarget.containsKey(r'$ref')) {
+                  !resolvedTarget.containsKey(r'$ref') &&
+                  !(resolvedTarget.containsKey('x-a2ui-url-context') &&
+                      (node.containsKey('x-a2ui-url-context') ||
+                          !target.containsKey('x-a2ui-url-context')))) {
                 final inlined = <String, Object?>{
                   ...resolvedTarget.cast<String, Object?>(),
                   for (final MapEntry<Object?, Object?> entry in node.entries)
@@ -2994,6 +3001,7 @@ class Catalog<C extends ComponentApi, F extends FunctionApi> {
     'readOnly',
     'writeOnly',
     'examples',
+    'x-a2ui-url-context',
   };
 
   /// This catalog in the inline catalog shape of renderer capabilities below
