@@ -1359,7 +1359,8 @@ public final class MessageProcessor: ObservableObject {
       bound.admits(
         batch: batch.mapValues { componentReferences($0, on: surface) },
         limit: GraphTopologyValidator.maxGlobalDepth,
-        held: { held[$0] != nil }
+        held: { held[$0] != nil },
+        maxExpandedNodes: config.maxExpandedNodes ?? GraphTopologyValidator.maxExpandedNodes
       ),
       bound.compositionHolds(
         batch: batch.keys,
