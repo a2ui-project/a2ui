@@ -17,11 +17,17 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import {MAX_REGEX_VALUE_CODE_POINTS} from '@a2ui/web_core';
 import {A2uiExpressionError} from '@a2ui/web_core/errors';
 import {getValue} from '@a2ui/web_core/reactivity';
 
 import {createFunctionTestContext} from './testing/context.js';
-import {RegexImplementation} from './validation.js';
+import {
+  AreComponentsValidImplementation,
+  exceedsMaxRegexValueLength,
+  RegexImplementation,
+  tryCompileSafeRegex,
+} from './validation.js';
 
 describe('Foundation Catalog (v1) validation functions', () => {
   it('evaluates required, regex, length, numeric, and email', () => {
@@ -126,5 +132,154 @@ describe('Foundation Catalog (v1) validation functions', () => {
       ),
       false,
     );
+  });
+
+  it('treats warning and info validation severities as passing in areComponentsValid', () => {
+    const {ctx, surface} = createFunctionTestContext(
+      {
+        warnCheck: {valid: false, severity: 'warning', message: 'Weak password'},
+        infoCheck: {valid: false, severity: 'info', message: 'Optional suggestion'},
+        errCheck: {valid: false, severity: 'error', message: 'Explicit error'},
+        defaultErrCheck: {valid: false, message: 'Omitted severity defaults to error'},
+      },
+      [
+        {id: 'root', component: 'Column', children: ['warn_f', 'info_f', 'err_f', 'default_f']},
+        {id: 'warn_f', component: 'TextField', '@checks': [{condition: {'@path': '/warnCheck'}}]},
+        {id: 'info_f', component: 'TextField', '@checks': [{condition: {'@path': '/infoCheck'}}]},
+        {id: 'err_f', component: 'TextField', '@checks': [{condition: {'@path': '/errCheck'}}]},
+        {
+          id: 'default_f',
+          component: 'TextField',
+          '@checks': [{condition: {'@path': '/defaultErrCheck'}}],
+        },
+      ],
+    );
+
+    const warnInfoSig = ctx.resolveSignal({
+      '@call': 'areComponentsValid',
+      args: {componentIds: ['warn_f', 'info_f']},
+    });
+    assert.equal(getValue(warnInfoSig), true);
+
+    const errSig = ctx.resolveSignal({
+      '@call': 'areComponentsValid',
+      args: {componentIds: ['warn_f', 'err_f']},
+    });
+    assert.equal(getValue(errSig), false);
+
+    const defaultErrSig = ctx.resolveSignal({
+      '@call': 'areComponentsValid',
+      args: {componentIds: ['info_f', 'default_f']},
+    });
+    assert.equal(getValue(defaultErrSig), false);
+
+    surface.dataModel.set('/errCheck', {valid: true, severity: 'error'});
+    assert.equal(getValue(errSig), true);
+
+    warnInfoSig.unsubscribe?.();
+    errSig.unsubscribe?.();
+    defaultErrSig.unsubscribe?.();
+  });
+
+  it('does not re-subscribe rule signals on repeated data updates in areComponentsValid', () => {
+    const {ctx, surface} = createFunctionTestContext({name: ''}, [
+      {id: 'root', component: 'Column', children: ['name_field']},
+      {
+        id: 'name_field',
+        component: 'TextField',
+        '@checks': [{condition: {'@call': 'required', args: {value: {'@path': '/name'}}}}],
+      },
+    ]);
+
+    let resolveSignalCalls = 0;
+    const origResolveSignal = ctx.resolveSignal.bind(ctx);
+    ctx.resolveSignal = ((...args: Parameters<typeof origResolveSignal>) => {
+      resolveSignalCalls++;
+      return origResolveSignal(...args);
+    }) as typeof ctx.resolveSignal;
+
+    const resultSig = AreComponentsValidImplementation.execute(
+      {componentIds: ['name_field']},
+      ctx,
+    ) as ReturnType<typeof origResolveSignal>;
+    assert.equal(resolveSignalCalls, 1);
+    assert.equal(getValue(resultSig), false);
+
+    surface.dataModel.set('/name', 'Ada');
+    assert.equal(getValue(resultSig), true);
+    surface.dataModel.set('/name', '');
+    assert.equal(getValue(resultSig), false);
+    assert.equal(resolveSignalCalls, 1);
+
+    resultSig.unsubscribe?.();
+  });
+
+  it('provides zero-allocation regex length cap and safe regex compiler helpers', () => {
+    assert.equal(exceedsMaxRegexValueLength('a'.repeat(MAX_REGEX_VALUE_CODE_POINTS)), false);
+    assert.equal(exceedsMaxRegexValueLength('a'.repeat(MAX_REGEX_VALUE_CODE_POINTS + 1)), true);
+    assert.equal(exceedsMaxRegexValueLength('😀'.repeat(MAX_REGEX_VALUE_CODE_POINTS)), false);
+    assert.equal(exceedsMaxRegexValueLength('😀'.repeat(MAX_REGEX_VALUE_CODE_POINTS + 1)), true);
+    assert.equal(exceedsMaxRegexValueLength('a'.repeat(MAX_REGEX_VALUE_CODE_POINTS * 2 + 1)), true);
+
+    const safe = tryCompileSafeRegex('^\\d+$');
+    assert.ok(safe instanceof RegExp);
+    assert.equal(safe.test('12345'), true);
+    assert.equal(tryCompileSafeRegex('(a+)+$'), undefined);
+    assert.equal(tryCompileSafeRegex('[unclosed'), undefined);
+  });
+
+  it('handles unset, null, and numeric-string @path bindings through invoke()', () => {
+    const {invoke} = createFunctionTestContext({
+      nullVal: null,
+      numStr: '42.5',
+      emptyStr: '',
+      emailStr: 'ada@example.com',
+    });
+
+    assert.equal(
+      (invoke('required', {value: {'@path': '/missing'}}) as {valid: boolean}).valid,
+      false,
+    );
+    assert.equal(
+      (invoke('required', {value: {'@path': '/nullVal'}}) as {valid: boolean}).valid,
+      false,
+    );
+    assert.equal(
+      (invoke('regex', {value: {'@path': '/missing'}, pattern: '^\\d+$'}) as {valid: boolean})
+        .valid,
+      false,
+    );
+    assert.equal(
+      (invoke('regex', {value: {'@path': '/nullVal'}, pattern: '^$'}) as {valid: boolean}).valid,
+      true,
+    );
+    assert.equal(
+      (invoke('length', {value: {'@path': '/missing'}, min: 1}) as {valid: boolean}).valid,
+      false,
+    );
+    assert.equal(
+      (invoke('length', {value: {'@path': '/nullVal'}, max: 5}) as {valid: boolean}).valid,
+      true,
+    );
+    assert.equal(
+      (invoke('numeric', {value: {'@path': '/missing'}, min: 0}) as {valid: boolean}).valid,
+      false,
+    );
+    assert.equal(
+      (invoke('numeric', {value: {'@path': '/nullVal'}, min: 0}) as {valid: boolean}).valid,
+      false,
+    );
+    assert.deepEqual(invoke('numeric', {value: {'@path': '/numStr'}, min: 10, max: 50}), {
+      valid: true,
+    });
+    assert.equal(
+      (invoke('email', {value: {'@path': '/missing'}}) as {valid: boolean}).valid,
+      false,
+    );
+    assert.equal(
+      (invoke('email', {value: {'@path': '/nullVal'}}) as {valid: boolean}).valid,
+      false,
+    );
+    assert.deepEqual(invoke('email', {value: {'@path': '/emailStr'}}), {valid: true});
   });
 });

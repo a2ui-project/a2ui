@@ -68,11 +68,45 @@ export function createFunctionTestContext(
   }
   processor.processMessages(messages);
   const surface = processor.model.getSurface('fn-test')!;
+  const errors: unknown[] = [];
+  surface.onError.subscribe(err => {
+    errors.push(err);
+  });
   return {
     processor,
     surface,
+    errors,
     ctx: new DataContext(surface, '/'),
-    invoke: (name: string, args: Record<string, unknown>, userActivated = false) =>
-      new DataContext(surface, '/').resolveDynamicValue({'@call': name, args}, 0, userActivated),
+    invoke: (name: string, args: Record<string, unknown>, userActivated = false) => {
+      const before = errors.length;
+      const result = new DataContext(surface, '/').resolveDynamicValue(
+        {'@call': name, args},
+        0,
+        userActivated,
+      );
+      if (errors.length > before) {
+        const details = errors
+          .slice(before)
+          .map(err => JSON.stringify(err))
+          .join('; ');
+        throw new Error(`Unexpected surface.onError during invoke('${name}'): ${details}`);
+      }
+      return result;
+    },
+    invokeExpectingError: (name: string, args: Record<string, unknown>, userActivated = false) => {
+      const before = errors.length;
+      const result = new DataContext(surface, '/').resolveDynamicValue(
+        {'@call': name, args},
+        0,
+        userActivated,
+      );
+      const emitted = errors.slice(before);
+      if (emitted.length === 0) {
+        throw new Error(
+          `Expected surface.onError during invokeExpectingError('${name}'), got none`,
+        );
+      }
+      return {result, errors: emitted};
+    },
   };
 }

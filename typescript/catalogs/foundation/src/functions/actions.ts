@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
-import {createFunctionImplementation, type FunctionImplementation} from '@a2ui/web_core/catalog';
+import {
+  createFunctionImplementation,
+  type FunctionImplementation,
+  withStringValue,
+} from '@a2ui/web_core/catalog';
 import {A2uiExpressionError} from '@a2ui/web_core/errors';
 
 import {
@@ -67,13 +71,13 @@ function resolveTargetPath(raw: unknown): string | undefined {
 /**
  * Writes `value` to the data model at `path`, ignoring missing or empty paths.
  */
-export const SetValueImplementation: FunctionImplementation = createFunctionImplementation(
-  SetValueFunctionApi,
-  (args: Record<string, unknown>, context) => {
+export const SetValueImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(SetValueFunctionApi, (args: Record<string, unknown>, context) => {
     const path = resolveTargetPath(args['path']);
     if (!path) return;
     context.set(path, args['value']);
-  },
+  }),
+  ['value'],
 );
 
 /**
@@ -94,9 +98,8 @@ export const ToggleValueImplementation: FunctionImplementation = createFunctionI
  * Adds `delta` to the numeric value at `path` in the data model (defaulting non-numeric values
  * to `0`), clamping to optional `min` and `max` bounds.
  */
-export const AdjustValueImplementation: FunctionImplementation = createFunctionImplementation(
-  AdjustValueFunctionApi,
-  (args: Record<string, unknown>, context) => {
+export const AdjustValueImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(AdjustValueFunctionApi, (args: Record<string, unknown>, context) => {
     const path = resolveTargetPath(args['path']);
     if (!path) return;
     const absPath = context.resolvePath(path);
@@ -114,5 +117,6 @@ export const AdjustValueImplementation: FunctionImplementation = createFunctionI
       next = Math.min(max, next);
     }
     context.set(path, next);
-  },
+  }),
+  ['delta', 'min', 'max'],
 );

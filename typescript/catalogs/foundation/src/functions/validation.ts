@@ -15,9 +15,13 @@
  */
 
 import {analyzeRegex, MAX_REGEX_VALUE_CODE_POINTS} from '@a2ui/web_core';
-import {createFunctionImplementation, type FunctionImplementation} from '@a2ui/web_core/catalog';
+import {
+  createFunctionImplementation,
+  type FunctionImplementation,
+  withStringValue,
+} from '@a2ui/web_core/catalog';
 import {A2uiExpressionError} from '@a2ui/web_core/errors';
-import {getValue} from '@a2ui/web_core/reactivity';
+import {computed, getValue, type Signal} from '@a2ui/web_core/reactivity';
 import {DataContext} from '@a2ui/web_core/resolution';
 
 import {
@@ -40,7 +44,7 @@ export interface ValidationResult {
   severity?: 'error' | 'warning' | 'info';
 }
 
-const DECIMAL_NUMBER_REGEX = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+const DECIMAL_NUMBER_REGEX = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const MAX_REGEX_CACHE_ENTRIES = 256;
 const compiledRegexCache = new Map<string, RegExp>();
@@ -70,6 +74,34 @@ export function coerceBooleanOrValid(value: unknown): boolean {
     return (value as Record<string, unknown>)['valid'] === true;
   }
   return Boolean(value);
+}
+
+/**
+ * Returns `true` when `value` exceeds `MAX_REGEX_VALUE_CODE_POINTS` Unicode code points,
+ * avoiding intermediate array allocations.
+ */
+export function exceedsMaxRegexValueLength(value: string): boolean {
+  if (value.length <= MAX_REGEX_VALUE_CODE_POINTS) {
+    return false;
+  }
+  if (value.length > MAX_REGEX_VALUE_CODE_POINTS * 2) {
+    return true;
+  }
+  let codePoints = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i++;
+      }
+    }
+    codePoints++;
+    if (codePoints > MAX_REGEX_VALUE_CODE_POINTS) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -111,11 +143,38 @@ function getCompiledRegex(pattern: string): RegExp {
 }
 
 /**
+ * Safely compiles `pattern` using the shared ReDoS-checked LRU regex cache, returning `undefined`
+ * if the pattern is unsafe or syntactically invalid.
+ */
+export function tryCompileSafeRegex(pattern: string): RegExp | undefined {
+  try {
+    return getCompiledRegex(pattern);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Evaluates whether a check outcome passes validation in `areComponentsValid`.
+ * `ValidationResult` objects with `severity: 'warning'` or `'info'` pass; those with
+ * `valid === false` and `severity: 'error'` (or omitted) fail.
+ */
+function isCheckPassing(value: unknown): boolean {
+  if (value && typeof value === 'object' && !Array.isArray(value) && 'valid' in value) {
+    const rec = value as Record<string, unknown>;
+    if (rec['valid'] === true) {
+      return true;
+    }
+    return rec['severity'] === 'warning' || rec['severity'] === 'info';
+  }
+  return Boolean(value);
+}
+
+/**
  * Validates that `value` is not `null`, `undefined`, an empty string, or an empty array.
  */
-export const RequiredImplementation: FunctionImplementation = createFunctionImplementation(
-  RequiredFunctionApi,
-  (args: Record<string, unknown>) => {
+export const RequiredImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(RequiredFunctionApi, (args: Record<string, unknown>) => {
     const val = args['value'];
     let isValid = true;
     if (val === null || val === undefined) isValid = false;
@@ -125,23 +184,23 @@ export const RequiredImplementation: FunctionImplementation = createFunctionImpl
       valid: isValid,
       ...(isValid ? {} : {message: 'This field is required.'}),
     } satisfies ValidationResult;
-  },
+  }),
+  ['value'],
 );
 
 /**
  * Validates that `value` matches the ReDoS-checked `pattern` within the maximum code-point
  * length limit.
  */
-export const RegexImplementation: FunctionImplementation = createFunctionImplementation(
-  RegexFunctionApi,
-  (args: Record<string, unknown>) => {
+export const RegexImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(RegexFunctionApi, (args: Record<string, unknown>) => {
     const pattern = args['pattern'];
     if (typeof pattern !== 'string') {
       throw new A2uiExpressionError('Regex pattern must be a string.', 'regex');
     }
     const compiled = getCompiledRegex(pattern);
     const strVal = String(args['value'] ?? '');
-    if ([...strVal].length > MAX_REGEX_VALUE_CODE_POINTS) {
+    if (exceedsMaxRegexValueLength(strVal)) {
       return {
         valid: false,
         message: 'Value exceeds the maximum length for pattern matching.',
@@ -152,16 +211,16 @@ export const RegexImplementation: FunctionImplementation = createFunctionImpleme
       valid: isValid,
       ...(isValid ? {} : {message: 'Value does not match required pattern.'}),
     } satisfies ValidationResult;
-  },
+  }),
+  ['value'],
 );
 
 /**
  * Validates that a string's code-point count or an array's element count falls within optional
  * `min` and `max` bounds.
  */
-export const LengthImplementation: FunctionImplementation = createFunctionImplementation(
-  LengthFunctionApi,
-  (args: Record<string, unknown>) => {
+export const LengthImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(LengthFunctionApi, (args: Record<string, unknown>) => {
     const val = args['value'];
     const min = typeof args['min'] === 'number' ? args['min'] : undefined;
     const max = typeof args['max'] === 'number' ? args['max'] : undefined;
@@ -173,15 +232,15 @@ export const LengthImplementation: FunctionImplementation = createFunctionImplem
       return {valid: false, message: `Maximum length is ${max}.`} satisfies ValidationResult;
     }
     return {valid: true} satisfies ValidationResult;
-  },
+  }),
+  ['value'],
 );
 
 /**
  * Validates that `value` parses to a finite number within optional `min` and `max` bounds.
  */
-export const NumericImplementation: FunctionImplementation = createFunctionImplementation(
-  NumericFunctionApi,
-  (args: Record<string, unknown>) => {
+export const NumericImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(NumericFunctionApi, (args: Record<string, unknown>) => {
     const num = parseNumericValue(args['value']);
     const min = typeof args['min'] === 'number' ? args['min'] : undefined;
     const max = typeof args['max'] === 'number' ? args['max'] : undefined;
@@ -195,16 +254,16 @@ export const NumericImplementation: FunctionImplementation = createFunctionImple
       return {valid: false, message: `Maximum value is ${max}.`} satisfies ValidationResult;
     }
     return {valid: true} satisfies ValidationResult;
-  },
+  }),
+  ['value'],
 );
 
 /**
  * Validates that `value` is a string matching a basic email format, returning an `INVALID_EMAIL`
  * error result when invalid.
  */
-export const EmailImplementation: FunctionImplementation = createFunctionImplementation(
-  EmailFunctionApi,
-  (args: Record<string, unknown>) => {
+export const EmailImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(EmailFunctionApi, (args: Record<string, unknown>) => {
     const val = args['value'];
     const isValid = typeof val === 'string' && EMAIL_REGEX.test(val);
     return {
@@ -217,14 +276,15 @@ export const EmailImplementation: FunctionImplementation = createFunctionImpleme
             message: 'Please enter a valid email address (e.g. user@example.com).',
           }),
     } satisfies ValidationResult;
-  },
+  }),
+  ['value'],
 );
 
 const activeValidations = new Set<string>();
 
 /**
  * Evaluates `@checks`/`checks` rules across `componentIds` on the current surface, returning
- * `false` on the first failing check or cycle.
+ * `false` on the first failing error check or cycle.
  */
 export const AreComponentsValidImplementation: FunctionImplementation =
   createFunctionImplementation(
@@ -236,11 +296,19 @@ export const AreComponentsValidImplementation: FunctionImplementation =
       }
       const evalContext = context.path ? context : new DataContext(surface, '/');
       const componentIds = Array.isArray(args['componentIds']) ? args['componentIds'] : [];
+      const ruleSignals: Signal<unknown>[] = [];
+
+      const disposeRuleSignals = () => {
+        for (const sig of ruleSignals) {
+          sig.unsubscribe?.();
+        }
+      };
 
       for (const rawId of componentIds) {
         const id = String(rawId);
         const visitKey = `${surface.id}:${id}`;
         if (activeValidations.has(visitKey)) {
+          disposeRuleSignals();
           return false;
         }
         const comp = surface.componentsModel.get(id);
@@ -258,15 +326,22 @@ export const AreComponentsValidImplementation: FunctionImplementation =
               rule && typeof rule === 'object' && !Array.isArray(rule) && 'condition' in rule
                 ? (rule as Record<string, unknown>)['condition']
                 : rule;
-            const resolved = getValue(evalContext.resolveSignal(condition));
-            if (!coerceBooleanOrValid(resolved)) {
-              return false;
-            }
+            ruleSignals.push(evalContext.resolveSignal(condition));
           }
+        } catch (err) {
+          disposeRuleSignals();
+          throw err;
         } finally {
           activeValidations.delete(visitKey);
         }
       }
-      return true;
+
+      if (ruleSignals.length === 0) {
+        return true;
+      }
+
+      const resultSig = computed(() => ruleSignals.every(sig => isCheckPassing(getValue(sig))));
+      resultSig.unsubscribe = disposeRuleSignals;
+      return resultSig;
     },
   );

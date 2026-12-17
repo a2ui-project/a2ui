@@ -15,8 +15,13 @@
  */
 
 import {ExpressionParser} from '@a2ui/web_core';
-import {createFunctionImplementation, type FunctionImplementation} from '@a2ui/web_core/catalog';
+import {
+  createFunctionImplementation,
+  type FunctionImplementation,
+  withStringValue,
+} from '@a2ui/web_core/catalog';
 import {computed, getValue, isSignal} from '@a2ui/web_core/reactivity';
+import {activeCallCatalogId, withoutAgentRouting} from '@a2ui/web_core/resolution';
 
 import {
   FormatCurrencyFunctionApi,
@@ -73,13 +78,17 @@ function coerceToString(value: unknown): string {
   return String(value);
 }
 
+function defineOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {value, enumerable: true, writable: true, configurable: true});
+}
+
 /**
  * Rewrites `ExpressionParser` AST nodes from bare `path`/`call` keys to v1.0 `@path`/`@call`
  * envelope keys so `DataContext.resolveSignal` evaluates interpolated expressions in v1.0 surfaces.
  */
-function adaptAstPartForV10(part: unknown): unknown {
+function adaptAstPartForV10(part: unknown, catalogId?: string): unknown {
   if (Array.isArray(part)) {
-    return part.map(item => adaptAstPartForV10(item));
+    return part.map(item => adaptAstPartForV10(item, catalogId));
   }
   if (typeof part !== 'object' || part === null) {
     return part;
@@ -103,16 +112,22 @@ function adaptAstPartForV10(part: unknown): unknown {
     const rawArgs = rec['args'];
     if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
       for (const [k, v] of Object.entries(rawArgs as Record<string, unknown>)) {
-        args[k] = adaptAstPartForV10(v);
+        defineOwn(args, k, adaptAstPartForV10(v, catalogId));
       }
     }
-    return rec['catalogId'] !== undefined && rec['catalogId'] !== null
-      ? {'@call': callName, 'args': args, 'catalogId': rec['catalogId']}
+    const resolvedCatalogId: unknown =
+      rec['catalogId'] !== undefined && rec['catalogId'] !== null
+        ? rec['catalogId']
+        : catalogId !== undefined && !callName.startsWith('@')
+          ? catalogId
+          : undefined;
+    return resolvedCatalogId !== undefined
+      ? {'@call': callName, 'args': args, 'catalogId': resolvedCatalogId}
       : {'@call': callName, 'args': args};
   }
   const adapted: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rec)) {
-    adapted[k] = adaptAstPartForV10(v);
+    defineOwn(adapted, k, adaptAstPartForV10(v, catalogId));
   }
   return adapted;
 }
@@ -138,9 +153,9 @@ function parseTimestamp(rawValue: unknown): {shifted: Date; instant: Date} | nul
   const hasOffset = ISO_OFFSET.test(value);
   // RFC 3339 / Safari (JavaScriptCore) rejects `'YYYY-MM-DDZ'`, space separators, and
   // colonless offsets like `'+0200'`; normalize before `new Date(...)`.
-  const isoBody = /^\d{4}-\d{2}-\d{2}$/.test(value)
-    ? `${value}T00:00:00`
-    : value.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:)/, '$1T$2');
+  const isoBody = value
+    .replace(/^(\d{4}-\d{2}-\d{2})(?=$|[Zz]|[+-])/, '$1T00:00:00')
+    .replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:)/, '$1T$2');
   const normalized = hasOffset
     ? isoBody.replace(/z$/, 'Z').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')
     : `${isoBody}Z`;
@@ -175,22 +190,27 @@ function parseTimestamp(rawValue: unknown): {shifted: Date; instant: Date} | nul
  * Parses an expression template string and returns a reactive computed string combining literal
  * text and resolved bindings.
  */
-export const FormatStringImplementation: FunctionImplementation = createFunctionImplementation(
-  FormatStringFunctionApi,
-  (args: Record<string, unknown>, context) => {
-    const parser = new ExpressionParser();
-    const parts = parser.parse(String(args['value'] ?? ''));
-    if (parts.length === 0) return '';
-    const dynamicParts = parts.map(part => {
-      if (typeof part !== 'object' || part === null || Array.isArray(part)) {
-        return part;
-      }
-      return context.resolveSignal(adaptAstPartForV10(part));
-    });
-    return computed(() =>
-      dynamicParts.map(p => coerceToString(isSignal(p) ? getValue(p) : p)).join(''),
-    );
-  },
+export const FormatStringImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(
+    FormatStringFunctionApi,
+    (args: Record<string, unknown>, context) => {
+      const parser = new ExpressionParser();
+      const parts = parser.parse(String(args['value'] ?? ''));
+      if (parts.length === 0) return '';
+      const catalogId = activeCallCatalogId(context);
+      const partContext = withoutAgentRouting(context);
+      const dynamicParts = parts.map(part => {
+        if (typeof part !== 'object' || part === null || Array.isArray(part)) {
+          return part;
+        }
+        return partContext.resolveSignal(adaptAstPartForV10(part, catalogId));
+      });
+      return computed(() =>
+        dynamicParts.map(p => coerceToString(isSignal(p) ? getValue(p) : p)).join(''),
+      );
+    },
+  ),
+  ['value'],
 );
 
 /**
@@ -200,17 +220,20 @@ export const FormatStringImplementation: FunctionImplementation = createFunction
  */
 export function createFormatNumberImplementation(locale?: string): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
-  return createFunctionImplementation(FormatNumberFunctionApi, (args: Record<string, unknown>) => {
-    const num = parseNumericValue(args['value']);
-    if (!Number.isFinite(num)) return '';
-    const decimals = clampFractionDigits(args['decimals']);
-    const grouping = typeof args['grouping'] === 'boolean' ? args['grouping'] : undefined;
-    return new Intl.NumberFormat(resolvedLocale, {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-      useGrouping: grouping,
-    }).format(num);
-  });
+  return withStringValue(
+    createFunctionImplementation(FormatNumberFunctionApi, (args: Record<string, unknown>) => {
+      const num = parseNumericValue(args['value']);
+      if (!Number.isFinite(num)) return '';
+      const decimals = clampFractionDigits(args['decimals']);
+      const grouping = typeof args['grouping'] === 'boolean' ? args['grouping'] : undefined;
+      return new Intl.NumberFormat(resolvedLocale, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+        useGrouping: grouping,
+      }).format(num);
+    }),
+    ['value', 'decimals'],
+  );
 }
 
 /**
@@ -221,9 +244,8 @@ export function createFormatNumberImplementation(locale?: string): FunctionImple
  */
 export function createFormatCurrencyImplementation(locale?: string): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
-  return createFunctionImplementation(
-    FormatCurrencyFunctionApi,
-    (args: Record<string, unknown>) => {
+  return withStringValue(
+    createFunctionImplementation(FormatCurrencyFunctionApi, (args: Record<string, unknown>) => {
       const num = parseNumericValue(args['value']);
       if (!Number.isFinite(num)) return '';
       const rawCurrency = args['currency'];
@@ -254,7 +276,8 @@ export function createFormatCurrencyImplementation(locale?: string): FunctionImp
           .map(part => (part.type === 'currency' ? currency : part.value))
           .join('');
       }
-    },
+    }),
+    ['value', 'decimals'],
   );
 }
 
@@ -287,68 +310,71 @@ export function createFormatDateImplementation(locale?: string): FunctionImpleme
     ),
   );
 
-  return createFunctionImplementation(FormatDateFunctionApi, (args: Record<string, unknown>) => {
-    const raw = args['value'];
-    if (raw === null || raw === undefined || raw === '') return '';
-    const parsed = parseTimestamp(raw);
-    if (!parsed) return '';
-    const pattern = String(args['format'] || 'yyyy-MM-dd');
-    if (pattern === 'ISO') return parsed.instant.toISOString();
+  return withStringValue(
+    createFunctionImplementation(FormatDateFunctionApi, (args: Record<string, unknown>) => {
+      const raw = args['value'];
+      if (raw === null || raw === undefined || raw === '') return '';
+      const parsed = parseTimestamp(raw);
+      if (!parsed) return '';
+      const pattern = String(args['format'] || 'yyyy-MM-dd');
+      if (pattern === 'ISO') return parsed.instant.toISOString();
 
-    const {shifted} = parsed;
-    const weekdayIndex = (shifted.getUTCDay() + 6) % 7;
-    const hours = shifted.getUTCHours();
-    const hours12 = hours % 12 || 12;
+      const {shifted} = parsed;
+      const weekdayIndex = (shifted.getUTCDay() + 6) % 7;
+      const hours = shifted.getUTCHours();
+      const hours12 = hours % 12 || 12;
 
-    return pattern.replace(DATE_TOKENS, token => {
-      if (token.startsWith("'")) {
-        return token === "''" ? "'" : token.slice(1, -1).replace(/''/g, "'");
-      }
-      switch (token) {
-        case 'yyyy':
-          return String(shifted.getUTCFullYear());
-        case 'yy':
-          return String(shifted.getUTCFullYear()).slice(-2);
-        case 'MMMM':
-          return monthsLong[shifted.getUTCMonth()];
-        case 'MMM':
-          return monthsShort[shifted.getUTCMonth()];
-        case 'MM':
-          return String(shifted.getUTCMonth() + 1).padStart(2, '0');
-        case 'M':
-          return String(shifted.getUTCMonth() + 1);
-        case 'EEEE':
-          return weekdaysLong[weekdayIndex];
-        case 'EEE':
-        case 'E':
-          return weekdaysShort[weekdayIndex];
-        case 'dd':
-          return String(shifted.getUTCDate()).padStart(2, '0');
-        case 'd':
-          return String(shifted.getUTCDate());
-        case 'HH':
-          return String(hours).padStart(2, '0');
-        case 'H':
-          return String(hours);
-        case 'hh':
-          return String(hours12).padStart(2, '0');
-        case 'h':
-          return String(hours12);
-        case 'mm':
-          return String(shifted.getUTCMinutes()).padStart(2, '0');
-        case 'm':
-          return String(shifted.getUTCMinutes());
-        case 'ss':
-          return String(shifted.getUTCSeconds()).padStart(2, '0');
-        case 's':
-          return String(shifted.getUTCSeconds());
-        case 'a':
-          return hours < 12 ? 'AM' : 'PM';
-        default:
-          return token;
-      }
-    });
-  });
+      return pattern.replace(DATE_TOKENS, token => {
+        if (token.startsWith("'")) {
+          return token === "''" ? "'" : token.slice(1, -1).replace(/''/g, "'");
+        }
+        switch (token) {
+          case 'yyyy':
+            return String(shifted.getUTCFullYear());
+          case 'yy':
+            return String(shifted.getUTCFullYear()).slice(-2);
+          case 'MMMM':
+            return monthsLong[shifted.getUTCMonth()];
+          case 'MMM':
+            return monthsShort[shifted.getUTCMonth()];
+          case 'MM':
+            return String(shifted.getUTCMonth() + 1).padStart(2, '0');
+          case 'M':
+            return String(shifted.getUTCMonth() + 1);
+          case 'EEEE':
+            return weekdaysLong[weekdayIndex];
+          case 'EEE':
+          case 'E':
+            return weekdaysShort[weekdayIndex];
+          case 'dd':
+            return String(shifted.getUTCDate()).padStart(2, '0');
+          case 'd':
+            return String(shifted.getUTCDate());
+          case 'HH':
+            return String(hours).padStart(2, '0');
+          case 'H':
+            return String(hours);
+          case 'hh':
+            return String(hours12).padStart(2, '0');
+          case 'h':
+            return String(hours12);
+          case 'mm':
+            return String(shifted.getUTCMinutes()).padStart(2, '0');
+          case 'm':
+            return String(shifted.getUTCMinutes());
+          case 'ss':
+            return String(shifted.getUTCSeconds()).padStart(2, '0');
+          case 's':
+            return String(shifted.getUTCSeconds());
+          case 'a':
+            return hours < 12 ? 'AM' : 'PM';
+          default:
+            return token;
+        }
+      });
+    }),
+    ['value'],
+  );
 }
 
 /**
@@ -360,14 +386,17 @@ export function createFormatDateImplementation(locale?: string): FunctionImpleme
 export function createPluralizeImplementation(locale?: string): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
   const rules = new Intl.PluralRules(resolvedLocale);
-  return createFunctionImplementation(PluralizeFunctionApi, (args: Record<string, unknown>) => {
-    const num = parseNumericValue(args['value']);
-    let category: string;
-    if (num === 0 && args['zero'] !== undefined) category = 'zero';
-    else if (num === 1 && args['one'] !== undefined) category = 'one';
-    else if (num === 2 && args['two'] !== undefined) category = 'two';
-    else if (!Number.isFinite(num)) category = 'other';
-    else category = rules.select(num);
-    return String(args[category] ?? args['other'] ?? '');
-  });
+  return withStringValue(
+    createFunctionImplementation(PluralizeFunctionApi, (args: Record<string, unknown>) => {
+      const num = parseNumericValue(args['value']);
+      let category: string;
+      if (num === 0 && args['zero'] !== undefined) category = 'zero';
+      else if (num === 1 && args['one'] !== undefined) category = 'one';
+      else if (num === 2 && args['two'] !== undefined) category = 'two';
+      else if (!Number.isFinite(num)) category = 'other';
+      else category = rules.select(num);
+      return String(args[category] ?? args['other'] ?? '');
+    }),
+    ['value'],
+  );
 }

@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
-import {createFunctionImplementation, type FunctionImplementation} from '@a2ui/web_core/catalog';
+import {
+  createFunctionImplementation,
+  type FunctionImplementation,
+  withStringValue,
+} from '@a2ui/web_core/catalog';
 import {A2uiExpressionError} from '@a2ui/web_core/errors';
 
 import {
@@ -105,18 +109,19 @@ export const NotImplementation: FunctionImplementation = createFunctionImplement
  * Performs cycle-safe deep equality comparison between `a` and `b`, handling arrays, plain
  * objects, `Date` instances, and `NaN`.
  */
-export const EqualsImplementation: FunctionImplementation = createFunctionImplementation(
-  EqualsFunctionApi,
-  (args: Record<string, unknown>) => deepEqual(args['a'], args['b']),
+export const EqualsImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(EqualsFunctionApi, (args: Record<string, unknown>) =>
+    deepEqual(args['a'], args['b']),
+  ),
+  ['a', 'b'],
 );
 
 /**
  * Compares two numeric values using `gt`, `gte`, `lt`, `lte`, `eq`, or `neq`, returning `false`
  * for non-finite inputs or unknown operators.
  */
-export const CompareImplementation: FunctionImplementation = createFunctionImplementation(
-  CompareFunctionApi,
-  (args: Record<string, unknown>) => {
+export const CompareImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(CompareFunctionApi, (args: Record<string, unknown>) => {
     const a = parseNumericValue(args['a']);
     const b = parseNumericValue(args['b']);
     if (!Number.isFinite(a) || !Number.isFinite(b)) {
@@ -138,15 +143,17 @@ export const CompareImplementation: FunctionImplementation = createFunctionImple
       default:
         return false;
     }
-  },
+  }),
+  ['a', 'b'],
 );
 
 /**
  * Evaluates `condition` as a boolean or `ValidationResult` and returns `then` when truthy or
  * `else` otherwise.
  */
-export const SelectImplementation: FunctionImplementation = createFunctionImplementation(
-  SelectFunctionApi,
-  (args: Record<string, unknown>) =>
+export const SelectImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(SelectFunctionApi, (args: Record<string, unknown>) =>
     coerceBooleanOrValid(args['condition']) ? args['then'] : args['else'],
+  ),
+  ['then', 'else'],
 );

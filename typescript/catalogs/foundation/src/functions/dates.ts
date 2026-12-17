@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
-import {createFunctionImplementation, type FunctionImplementation} from '@a2ui/web_core/catalog';
+import {
+  createFunctionImplementation,
+  type FunctionImplementation,
+  withStringValue,
+} from '@a2ui/web_core/catalog';
 
 import {
   DateEqualsFunctionApi,
@@ -51,34 +55,36 @@ function parseIsoDateKey(value: unknown): string | undefined {
 /**
  * Returns `true` when `a` and `b` represent the same valid ISO calendar date (`YYYY-MM-DD`).
  */
-export const DateEqualsImplementation: FunctionImplementation = createFunctionImplementation(
-  DateEqualsFunctionApi,
-  (args: Record<string, unknown>) => {
+export const DateEqualsImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(DateEqualsFunctionApi, (args: Record<string, unknown>) => {
     const a = parseIsoDateKey(args['a']);
     const b = parseIsoDateKey(args['b']);
     return Boolean(a && b && a === b);
-  },
+  }),
+  ['a', 'b'],
 );
 
 /**
  * Returns `true` when valid ISO calendar date `a` precedes valid ISO calendar date `b`.
  */
-export const DateIsBeforeImplementation: FunctionImplementation = createFunctionImplementation(
-  DateIsBeforeFunctionApi,
-  (args: Record<string, unknown>) => {
+export const DateIsBeforeImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(DateIsBeforeFunctionApi, (args: Record<string, unknown>) => {
     const a = parseIsoDateKey(args['a']);
     const b = parseIsoDateKey(args['b']);
     return Boolean(a && b && a < b);
-  },
+  }),
+  ['a', 'b'],
 );
 
 /**
  * Returns `true` when valid ISO calendar date `a` is the same as or precedes valid ISO calendar
  * date `b`.
  */
-export const DateIsBeforeOrEqualImplementation: FunctionImplementation =
+export const DateIsBeforeOrEqualImplementation: FunctionImplementation = withStringValue(
   createFunctionImplementation(DateIsBeforeOrEqualFunctionApi, (args: Record<string, unknown>) => {
     const a = parseIsoDateKey(args['a']);
     const b = parseIsoDateKey(args['b']);
     return Boolean(a && b && a <= b);
-  });
+  }),
+  ['a', 'b'],
+);

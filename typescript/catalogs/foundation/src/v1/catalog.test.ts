@@ -214,6 +214,10 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     const canonicalParsed = JSON.parse(canonicalRaw) as Record<string, unknown>;
     assert.deepEqual(JSON.parse(distCatalogJson), canonicalParsed);
     assert.deepEqual(FOUNDATION_V1_SCHEMA_CATALOG.toJson(), canonicalParsed);
+    assert.deepEqual(
+      FOUNDATION_V1_SCHEMA_CATALOG.withEntries([], [...FOUNDATION_FUNCTIONS]).toJson()['functions'],
+      canonicalParsed['functions'],
+    );
 
     // Built-in Lucide icon shapes must preserve ISC attribution in dist/ and THIRD_PARTY_LICENSES.
     const distGeneratedIconsJs = readFileSync(

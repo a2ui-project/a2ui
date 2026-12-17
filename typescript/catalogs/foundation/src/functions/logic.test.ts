@@ -52,4 +52,38 @@ describe('Foundation Catalog (v1) logic and comparison functions', () => {
     assert.equal(EqualsImplementation.execute({a: new Date(1000), b: new Date(1000)}, ctx), true);
     assert.equal(invoke('equals', {a: 0, b: -0}), true);
   });
+
+  it('handles unset, null, and numeric-string @path bindings through invoke()', () => {
+    const {invoke} = createFunctionTestContext({
+      nullVal: null,
+      aStr: '10',
+      bStr: '5',
+      fallbackStr: 'none',
+    });
+
+    assert.equal(invoke('equals', {a: {'@path': '/missing'}, b: {'@path': '/missing'}}), true);
+    assert.equal(invoke('equals', {a: {'@path': '/nullVal'}, b: null}), true);
+    assert.equal(invoke('equals', {a: {'@path': '/nullVal'}, b: {'@path': '/missing'}}), false);
+
+    assert.equal(invoke('compare', {a: {'@path': '/aStr'}, b: {'@path': '/bStr'}, op: 'gt'}), true);
+    assert.equal(invoke('compare', {a: {'@path': '/missing'}, b: 0, op: 'eq'}), false);
+    assert.equal(invoke('compare', {a: {'@path': '/nullVal'}, b: 0, op: 'eq'}), false);
+
+    assert.equal(
+      invoke('select', {
+        condition: true,
+        then: {'@path': '/missing'},
+        else: {'@path': '/fallbackStr'},
+      }),
+      undefined,
+    );
+    assert.equal(
+      invoke('select', {
+        condition: false,
+        then: 'yes',
+        else: {'@path': '/nullVal'},
+      }),
+      null,
+    );
+  });
 });

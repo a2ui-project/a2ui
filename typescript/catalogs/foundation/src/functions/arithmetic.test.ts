@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {ClampImplementation} from './arithmetic.js';
+import {AggregateImplementation, ClampImplementation} from './arithmetic.js';
 import {createFunctionTestContext} from './testing/context.js';
 
 describe('Foundation Catalog (v1) arithmetic and aggregation functions', () => {
@@ -104,6 +104,29 @@ describe('Foundation Catalog (v1) arithmetic and aggregation functions', () => {
       invoke('aggregate', {items: {'@path': '/items'}, op: 'max', field: 'unitPrice'}),
       20,
     );
+    // Zero-weighted items are excluded from min/max when weightField is set.
+    assert.equal(
+      invoke('aggregate', {
+        items: {'@path': '/items'},
+        op: 'min',
+        field: 'unitPrice',
+        weightField: 'selected',
+      }),
+      10,
+    );
+    assert.equal(
+      invoke('aggregate', {
+        items: [
+          {delta: -10, selected: true},
+          {delta: -5, selected: false},
+          {delta: -20, selected: true},
+        ],
+        op: 'max',
+        field: 'delta',
+        weightField: 'selected',
+      }),
+      -10,
+    );
     assert.equal(invoke('aggregate', {items: [], op: 'sum'}), 0);
   });
 
@@ -113,5 +136,57 @@ describe('Foundation Catalog (v1) arithmetic and aggregation functions', () => {
       invoke('aggregate', {items: {'@path': '/items'}, op: 'count', field: 'toString'}),
       0,
     );
+  });
+
+  it('does not re-interpret already-resolved objects containing a path key in aggregate', () => {
+    const {invoke, ctx} = createFunctionTestContext({
+      items: [{a: 1}, {a: 2}],
+      bindingShaped: {'@path': '/items'},
+    });
+
+    assert.equal(invoke('aggregate', {items: {'@path': '/bindingShaped'}, op: 'count'}), 0);
+    assert.equal(AggregateImplementation.execute({items: {path: '/items'}, op: 'count'}, ctx), 0);
+  });
+
+  it('handles unset, null, and numeric-string @path bindings through invoke()', () => {
+    const {invoke} = createFunctionTestContext({
+      nullVal: null,
+      aStr: '10',
+      bStr: '2',
+      valStr: '3.14159',
+      decStr: '2',
+      minStr: '0',
+      maxStr: '5',
+    });
+
+    assert.equal(invoke('add', {a: {'@path': '/aStr'}, b: {'@path': '/bStr'}}), 12);
+    assert.equal(Number.isNaN(invoke('add', {a: {'@path': '/missing'}, b: 5})), true);
+    assert.equal(Number.isNaN(invoke('add', {a: {'@path': '/nullVal'}, b: 5})), true);
+
+    assert.equal(invoke('subtract', {a: {'@path': '/aStr'}, b: {'@path': '/bStr'}}), 8);
+    assert.equal(invoke('multiply', {a: {'@path': '/aStr'}, b: {'@path': '/bStr'}}), 20);
+    assert.equal(invoke('divide', {a: {'@path': '/aStr'}, b: {'@path': '/bStr'}}), 5);
+    assert.equal(invoke('divide', {a: {'@path': '/aStr'}, b: {'@path': '/nullVal'}}), 0);
+
+    assert.equal(
+      invoke('round', {value: {'@path': '/valStr'}, decimals: {'@path': '/decStr'}}),
+      3.14,
+    );
+    assert.equal(invoke('round', {value: {'@path': '/missing'}}), 0);
+    assert.equal(invoke('round', {value: {'@path': '/nullVal'}}), 0);
+
+    assert.equal(
+      invoke('clamp', {
+        value: {'@path': '/aStr'},
+        min: {'@path': '/minStr'},
+        max: {'@path': '/maxStr'},
+      }),
+      5,
+    );
+    assert.equal(invoke('clamp', {value: {'@path': '/missing'}, min: 0, max: 10}), 0);
+    assert.equal(invoke('clamp', {value: 5, min: {'@path': '/nullVal'}, max: 10}), 5);
+
+    assert.equal(invoke('aggregate', {items: {'@path': '/missing'}, op: 'count'}), 0);
+    assert.equal(invoke('aggregate', {items: {'@path': '/nullVal'}, op: 'sum'}), 0);
   });
 });

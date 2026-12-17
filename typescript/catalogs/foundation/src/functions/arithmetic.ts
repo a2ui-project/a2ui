@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
-import {createFunctionImplementation, type FunctionImplementation} from '@a2ui/web_core/catalog';
+import {
+  createFunctionImplementation,
+  type FunctionImplementation,
+  withStringValue,
+} from '@a2ui/web_core/catalog';
 
 import {
   AddFunctionApi,
@@ -70,48 +74,56 @@ function toAggregationNumber(val: unknown): number | undefined {
 /**
  * Returns the sum of `a` and `b` coerced to numbers.
  */
-export const AddImplementation: FunctionImplementation = createFunctionImplementation(
-  AddFunctionApi,
-  (args: Record<string, unknown>) => Number(args['a']) + Number(args['b']),
+export const AddImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(
+    AddFunctionApi,
+    (args: Record<string, unknown>) => parseNumericValue(args['a']) + parseNumericValue(args['b']),
+  ),
+  ['a', 'b'],
 );
 
 /**
  * Returns the difference `a - b` coerced to numbers.
  */
-export const SubtractImplementation: FunctionImplementation = createFunctionImplementation(
-  SubtractFunctionApi,
-  (args: Record<string, unknown>) => Number(args['a']) - Number(args['b']),
+export const SubtractImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(
+    SubtractFunctionApi,
+    (args: Record<string, unknown>) => parseNumericValue(args['a']) - parseNumericValue(args['b']),
+  ),
+  ['a', 'b'],
 );
 
 /**
  * Returns the product of `a` and `b` coerced to numbers.
  */
-export const MultiplyImplementation: FunctionImplementation = createFunctionImplementation(
-  MultiplyFunctionApi,
-  (args: Record<string, unknown>) => Number(args['a']) * Number(args['b']),
+export const MultiplyImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(
+    MultiplyFunctionApi,
+    (args: Record<string, unknown>) => parseNumericValue(args['a']) * parseNumericValue(args['b']),
+  ),
+  ['a', 'b'],
 );
 
 /**
  * Divides `a` by `b`, returning `0` when the divisor is `0` or non-finite.
  */
-export const DivideImplementation: FunctionImplementation = createFunctionImplementation(
-  DivideFunctionApi,
-  (args: Record<string, unknown>) => {
-    const divisor = Number(args['b']);
+export const DivideImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(DivideFunctionApi, (args: Record<string, unknown>) => {
+    const divisor = parseNumericValue(args['b']);
     if (divisor === 0 || !Number.isFinite(divisor)) {
       return 0;
     }
-    return Number(args['a']) / divisor;
-  },
+    return parseNumericValue(args['a']) / divisor;
+  }),
+  ['a', 'b'],
 );
 
 /**
  * Rounds `value` to `decimals` decimal places (clamped to `0`–`15`, default `0`), returning `0`
  * for non-finite inputs.
  */
-export const RoundImplementation: FunctionImplementation = createFunctionImplementation(
-  RoundFunctionApi,
-  (args: Record<string, unknown>) => {
+export const RoundImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(RoundFunctionApi, (args: Record<string, unknown>) => {
     const val = parseNumericValue(args['value']);
     if (!Number.isFinite(val)) return 0;
     const rawDecimals = args['decimals'] != null ? parseNumericValue(args['decimals']) : 0;
@@ -120,15 +132,15 @@ export const RoundImplementation: FunctionImplementation = createFunctionImpleme
       : 0;
     const factor = 10 ** decimals;
     return Math.round(val * factor) / factor;
-  },
+  }),
+  ['value', 'decimals'],
 );
 
 /**
  * Clamps `value` within optional `min` and `max` bounds, returning `0` if `value` is not finite.
  */
-export const ClampImplementation: FunctionImplementation = createFunctionImplementation(
-  ClampFunctionApi,
-  (args: Record<string, unknown>) => {
+export const ClampImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(ClampFunctionApi, (args: Record<string, unknown>) => {
     let val = parseNumericValue(args['value']);
     if (!Number.isFinite(val)) {
       return 0;
@@ -142,25 +154,17 @@ export const ClampImplementation: FunctionImplementation = createFunctionImpleme
       val = Math.min(max, val);
     }
     return val;
-  },
+  }),
+  ['value', 'min', 'max'],
 );
 
 /**
  * Aggregates `items` using `count`, `sum`, `avg`, `min`, or `max` over an optional `field` and
  * `weightField`.
  */
-export const AggregateImplementation: FunctionImplementation = createFunctionImplementation(
-  AggregateFunctionApi,
-  (args: Record<string, unknown>, context) => {
-    let rawItems = args['items'];
-    if (
-      rawItems &&
-      typeof rawItems === 'object' &&
-      !Array.isArray(rawItems) &&
-      ('@path' in rawItems || 'path' in rawItems)
-    ) {
-      rawItems = context.resolveDynamicValue(rawItems);
-    }
+export const AggregateImplementation: FunctionImplementation = withStringValue(
+  createFunctionImplementation(AggregateFunctionApi, (args: Record<string, unknown>) => {
+    const rawItems = args['items'];
     const items = Array.isArray(rawItems) ? rawItems : [];
     const op = args['op'];
     const field = typeof args['field'] === 'string' ? args['field'] : undefined;
@@ -188,6 +192,9 @@ export const AggregateImplementation: FunctionImplementation = createFunctionImp
       if (baseNum === undefined) continue;
       if (weightField) {
         const w = toAggregationNumber(extractFieldValue(item, weightField)) ?? 0;
+        if (w === 0 && (op === 'min' || op === 'max')) {
+          continue;
+        }
         nums.push(baseNum * w);
         totalWeight += w;
       } else {
@@ -226,5 +233,6 @@ export const AggregateImplementation: FunctionImplementation = createFunctionImp
       default:
         return 0;
     }
-  },
+  }),
+  ['items'],
 );

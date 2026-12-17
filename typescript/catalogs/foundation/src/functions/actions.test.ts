@@ -36,12 +36,118 @@ describe('Foundation Catalog (v1) action functions', () => {
 
     invoke('toggleValue', {path: '/flag'}, true);
     assert.equal(surface.dataModel.get('/flag'), true);
+    invoke('toggleValue', {path: '/flag'}, true);
+    assert.equal(surface.dataModel.get('/flag'), false);
 
     invoke('adjustValue', {path: '/count', delta: 10, min: 0, max: 12}, true);
     assert.equal(surface.dataModel.get('/count'), 12);
 
     invoke('adjustValue', {path: '/count', delta: -20, min: 1, max: 12}, true);
     assert.equal(surface.dataModel.get('/count'), 1);
+  });
+
+  it('rejects passive evaluation of requiresUserActivation actions without side effects', () => {
+    const {surface, ctx, errors} = createFunctionTestContext({
+      flag: false,
+      count: 5,
+      label: 'old',
+    });
+    const prevWindow = (globalThis as {window?: unknown}).window;
+    let openedUrl: string | undefined;
+    (globalThis as {window?: unknown}).window = {
+      location: {href: 'https://a2ui.org/'},
+      open: (url: string) => {
+        openedUrl = url;
+      },
+    };
+    try {
+      const checkPassiveRejection = (call: Record<string, unknown>) => {
+        const before = errors.length;
+        const sig = ctx.resolveSignal(call);
+        sig.unsubscribe?.();
+        assert.ok(errors.length > before, `Expected surface.onError for passive ${call['@call']}`);
+      };
+
+      checkPassiveRejection({'@call': 'setValue', args: {path: '/label', value: 'hacked'}});
+      assert.equal(surface.dataModel.get('/label'), 'old');
+
+      checkPassiveRejection({'@call': 'toggleValue', args: {path: '/flag'}});
+      assert.equal(surface.dataModel.get('/flag'), false);
+
+      checkPassiveRejection({'@call': 'adjustValue', args: {path: '/count', delta: 10}});
+      assert.equal(surface.dataModel.get('/count'), 5);
+
+      checkPassiveRejection({'@call': 'openUrl', args: {url: 'https://a2ui.org/docs'}});
+      assert.equal(openedUrl, undefined);
+    } finally {
+      (globalThis as {window?: unknown}).window = prevWindow;
+    }
+  });
+
+  it('resolves relative paths inside nested DataContext scopes', () => {
+    const {surface, errors} = createFunctionTestContext({
+      items: [
+        {name: 'first', active: false, qty: 2},
+        {name: 'second', active: true, qty: 10},
+      ],
+    });
+    const itemCtx = new DataContext(surface, '/items/0');
+
+    itemCtx.resolveDynamicValue(
+      {'@call': 'setValue', args: {path: 'name', value: 'updated'}},
+      0,
+      true,
+    );
+    itemCtx.resolveDynamicValue({'@call': 'toggleValue', args: {path: 'active'}}, 0, true);
+    itemCtx.resolveDynamicValue(
+      {'@call': 'adjustValue', args: {path: 'qty', delta: 3, min: 0, max: 10}},
+      0,
+      true,
+    );
+
+    assert.deepEqual(errors, []);
+    assert.equal(surface.dataModel.get('/items/0/name'), 'updated');
+    assert.equal(surface.dataModel.get('/items/0/active'), true);
+    assert.equal(surface.dataModel.get('/items/0/qty'), 5);
+    assert.equal(surface.dataModel.get('/items/1/name'), 'second');
+    assert.equal(surface.dataModel.get('/items/1/active'), true);
+    assert.equal(surface.dataModel.get('/items/1/qty'), 10);
+  });
+
+  it('handles unset, null, and numeric-string @path bindings through invoke()', () => {
+    const {surface, invoke} = createFunctionTestContext({
+      nullVal: null,
+      deltaStr: '4',
+      minStr: '0',
+      maxStr: '7',
+      count: 5,
+      target: 'initial',
+    });
+
+    // In v1.0, setting a path to null or undefined removes the entry.
+    invoke('setValue', {path: '/target', value: {'@path': '/nullVal'}}, true);
+    assert.equal(surface.dataModel.get('/target'), undefined);
+
+    invoke('setValue', {path: '/target', value: 'restored'}, true);
+    assert.equal(surface.dataModel.get('/target'), 'restored');
+
+    invoke('setValue', {path: '/target', value: {'@path': '/missing'}}, true);
+    assert.equal(surface.dataModel.get('/target'), undefined);
+
+    invoke(
+      'adjustValue',
+      {
+        path: '/count',
+        delta: {'@path': '/deltaStr'},
+        min: {'@path': '/minStr'},
+        max: {'@path': '/maxStr'},
+      },
+      true,
+    );
+    assert.equal(surface.dataModel.get('/count'), 7);
+
+    invoke('adjustValue', {path: '/count', delta: {'@path': '/missing'}}, true);
+    assert.equal(surface.dataModel.get('/count'), 7);
   });
 
   it('ignores missing, null, or empty paths without mutating the data model', () => {
