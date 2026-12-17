@@ -22,6 +22,9 @@ on:
       - "blueprints/skills/**"
       - "eval/iterative_format_optimizer/skills/**"
       - "skills/**"
+      - "catalogs/**"
+      - "specification/**/json/**"
+      - "tools/catalog_skills/**"
       - "skills_lint.yaml"
       - ".github/workflows/validate_skills.yml"
   pull_request:
@@ -61,3 +64,23 @@ jobs:
 
       - name: Run skills_lint
         run: skills_lint
+
+  check-catalog-skills-sync:
+    name: Check Generated Catalog Skills Sync
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-python
+
+      - name: Install a2ui-agent-sdk
+        run: uv sync --package a2ui-agent-sdk
+
+      - name: Verify generated catalog skills are up to date
+        run: uv run --package a2ui-agent-sdk python tools/catalog_skills/generate_catalog_skills.py --check
+
+      - name: Run catalog skill generator unit tests
+        run: uv run --package a2ui-agent-sdk python -m unittest discover -s tools/catalog_skills/tests

@@ -675,7 +675,9 @@ describe('Catalog.validationSchema & schema_generator', () => {
       assertRefsLocalAndResolvable(withoutFunctions);
       const defs = withoutFunctions['$defs'] as Record<string, unknown>;
       assert.ok(defs['FunctionCall'], `FunctionCall is bundled for ${version}`);
-      assert.deepStrictEqual(defs['anyFunction'], {not: {}}, `empty union for ${version}`);
+      if (version === '0.9') {
+        assert.deepStrictEqual(defs['anyFunction'], {not: {}}, `empty union for ${version}`);
+      }
     }
 
     const published = Catalog.fromJson({
@@ -729,11 +731,11 @@ describe('Catalog.validationSchema & schema_generator', () => {
     });
 
     // A call carrying `catalogId` is valid: the entry does not close the call,
-    // the bundled FunctionCall does, after FunctionCommon declares `catalogId`.
+    // the bundled FunctionCall closes it via its oneOf branches after FunctionCommon declares `catalogId`.
     const defs = schema['$defs'] as Record<string, any>;
     assert.deepStrictEqual(defs['FunctionCall'].allOf[0], {$ref: '#/$defs/FunctionCommon'});
     assert.ok(defs['FunctionCommon'].properties.catalogId);
-    assert.strictEqual(defs['FunctionCall'].unevaluatedProperties, false);
+    assert.strictEqual(defs['FunctionCall'].allOf[1].oneOf[1].additionalProperties, false);
   });
 
   it('keeps an authored open theme open and a closed one closed', () => {

@@ -1763,12 +1763,19 @@ void main() {
         final defs = schema[r'$defs']! as Map<String, Object?>;
 
         expect(jsonEncode(schema), isNot(contains('catalog.json#')));
-        expect(
-          jsonEncode(defs['FunctionCall']),
-          contains(r'"#/$defs/anyFunction"'),
-        );
-        // The label catalog has no functions, so its union matches nothing.
-        expect(defs['anyFunction'], {'not': <String, Object?>{}});
+        if (version == '0.9') {
+          expect(
+            jsonEncode(defs['FunctionCall']),
+            contains(r'"#/$defs/anyFunction"'),
+          );
+          // The label catalog has no functions, so its union matches nothing.
+          expect(defs['anyFunction'], {'not': <String, Object?>{}});
+        } else {
+          expect(
+            jsonEncode(defs['FunctionCall']),
+            contains(r'"#/$defs/IndexSystemFunction"'),
+          );
+        }
       });
     }
 

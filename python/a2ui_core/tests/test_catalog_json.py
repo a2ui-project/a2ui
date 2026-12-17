@@ -1050,9 +1050,12 @@ def test_validation_schema_bundles_published_common_types(
     schema = catalog.validation_schema
     defs = schema["$defs"]
 
-    # The published `FunctionCall` admits the catalog's functions through
-    # `anyFunction`, and its cross-document references become local.
-    assert "anyFunction" in json.dumps(defs["FunctionCall"])
+    # v0.9 FunctionCall admits the catalog's functions through `anyFunction`;
+    # v1.0 FunctionCall is catalog-agnostic and validates against the resolved catalog.
+    if version == "v0.9":
+        assert "anyFunction" in json.dumps(defs["FunctionCall"])
+    else:
+        assert "IndexSystemFunction" in json.dumps(defs["FunctionCall"])
     assert "common_types.json" not in json.dumps(schema)
     for ref in _local_refs(schema):
         section, name = ref.removeprefix("#/").split("/")

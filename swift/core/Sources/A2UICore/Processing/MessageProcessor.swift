@@ -125,9 +125,13 @@ public final class MessageProcessor: ObservableObject {
 
   /// Adds a catalog to the ones this processor holds.
   ///
-  /// `createSurface` messages, renderer function calls and `getRendererCapabilities(options:)`
-  /// see the catalog from this call on. Surfaces created before the call keep the catalogs they
-  /// were created with.
+  /// Existing active surfaces whose protocol version is compatible with the added catalog,
+  /// future `createSurface` messages, renderer function calls, and
+  /// `getRendererCapabilities(options:)` see the catalog from this call on.
+  ///
+  /// - Note: SwiftUI hosts render components from the `CatalogRegistry` passed to `Surface`,
+  ///   so callers that add a catalog at runtime should also register matching view builders
+  ///   in that registry.
   ///
   /// - Parameter catalog: The catalog to add.
   /// - Throws: `A2UICatalogError` if the processor already holds a catalog with the same ID.
@@ -138,6 +142,11 @@ public final class MessageProcessor: ObservableObject {
     }
     registeredCatalogs.append(anyCatalog)
     catalogsByID[anyCatalog.id] = anyCatalog
+    for surface in surfaceGroupModel.surfacesMap.values {
+      if isCatalogCompatible(anyCatalog, with: surface.protocolVersion) {
+        surface.addCatalog(anyCatalog)
+      }
+    }
   }
 
   /// Returns the aggregated data model for active surfaces with `sendDataModel` enabled.
@@ -1990,16 +1999,30 @@ public final class MessageProcessor: ObservableObject {
   fileprivate func forwardAction(_ action: ResolvedAction, from surfaceID: String) {
     actionHandler?.handle(action: action, from: surfaceID)
     if case .event(let name, let context, let userMessage) = action.identity {
+      let surface = surfaceGroupModel[surfaceID]
       let version =
-        surfaceGroupModel[surfaceID]?.protocolVersion
+        surface?.protocolVersion
         ?? registeredCatalogs.first?.a2uiProtocolVersion
         ?? .v10
+      let sourceCatalogID: String?
+      let compCatalogID =
+        action.sourceCatalogID
+        ?? action.sourceComponentID.flatMap { surface?.componentsModel.get($0)?.catalogID }
+      if let compCatalogID,
+        !compCatalogID.isEmpty,
+        compCatalogID != surface?.defaultCatalogID
+      {
+        sourceCatalogID = compCatalogID
+      } else {
+        sourceCatalogID = nil
+      }
       let rendererAction = RendererAction(
         name: name,
         surfaceID: surfaceID,
         sourceComponentID: action.sourceComponentID ?? "",
         timestamp: ISO8601DateFormatter().string(from: Date()),
         context: context ?? [:],
+        catalogID: sourceCatalogID,
         userMessage: userMessage,
         metadata: action.metadata,
         version: version

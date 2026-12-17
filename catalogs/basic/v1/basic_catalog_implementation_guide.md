@@ -300,7 +300,7 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 **Description:** Returns a localized pluralized string.
 
-**Logic:** Resolve the plural category for the numeric `args.value` based on the current locale (e.g., using `Intl.PluralRules` on the web). Map the resulting category (`zero`, `one`, `two`, `few`, `many`, `other`) to the corresponding string provided in the `args` object. If the specific category string is missing from `args`, fallback to `args.other`.
+**Logic:** If `args.value === 0` and `args.zero` is provided, return `args.zero`. If `args.value === 1` and `args.one` is provided, return `args.one`. If `args.value === 2` and `args.two` is provided, return `args.two`. Otherwise, resolve the plural category for the numeric `args.value` based on the current locale (e.g., using `Intl.PluralRules` on the web) and map the resulting category (`zero`, `one`, `two`, `few`, `many`, `other`) to the corresponding string in `args`, falling back to `args.other` if omitted. An explicit empty string (`""`) for a matching category MUST be preserved rather than falling back to `args.other`.
 
 ### `openUrl`
 

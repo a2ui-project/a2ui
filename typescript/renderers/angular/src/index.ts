@@ -19,6 +19,7 @@ export {
   A2UI_RENDERER_CONFIG,
   A2uiRendererService,
   provideA2Ui,
+  provideA2UI,
   type RendererConfiguration,
 } from './core/a2ui-renderer.service';
 export {ComponentHostComponent, type ComponentKey} from './core/component-host.component';
@@ -40,14 +41,17 @@ export {DefaultMarkdownRenderer, MarkdownRenderer, provideMarkdownRenderer} from
 // Catalog Types and Web Component utilities
 export {
   AngularCatalog,
+  type AngularCatalogComponent,
   type AngularComponentImplementation,
+  type AngularWebComponentImplementation,
   type AnyDuringSchemaAlignment,
+  type OnElementConnectedCallback,
   createComponentImplementation,
 } from './catalog/types';
+export {isAngularComponentImplementation} from './catalog/is_angular_component_implementation';
 export {toWebComponent} from './catalog/to_web_component';
-export {UniversalOnlyComponent} from './catalog/universal_only.component';
 
-// Providers and v1.0 BasicCatalog
+// v1.0 BasicCatalog
 export {
   BASIC_CATALOG_OPTIONS,
   BASIC_COMPONENTS,
@@ -55,5 +59,4 @@ export {
   BasicCatalog,
   BasicCatalogBase,
   type BasicCatalogOptions,
-  provideA2UI,
 } from './basic-catalog';

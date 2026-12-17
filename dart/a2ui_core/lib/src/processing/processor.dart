@@ -300,9 +300,9 @@ class MessageProcessor<T extends ComponentApi> {
 
   /// Adds [catalog] to the ones this processor holds.
   ///
-  /// `createSurface` messages, renderer function calls and
-  /// [getRendererCapabilities] see the catalog from this call on. Surfaces
-  /// created before the call keep the catalogs they were created with.
+  /// Existing active surfaces whose protocol version is compatible with
+  /// [catalog], future `createSurface` messages, renderer function calls, and
+  /// [getRendererCapabilities] see the catalog from this call on.
   ///
   /// Throws [A2uiCatalogError] when this processor already holds a catalog
   /// with the same id.
@@ -313,8 +313,30 @@ class MessageProcessor<T extends ComponentApi> {
         catalogId: catalog.id,
       );
     }
+    final compatibleSurfaces = <SurfaceModel<T>>[];
+    for (final SurfaceModel<T> surface in model.allSurfaces) {
+      if (surface.protocolVersion != null &&
+          isCatalogVersionCompatible(
+            catalog.protocolVersion?.jsonValue,
+            surface.protocolVersion!,
+          )) {
+        final Catalog<T, FunctionImplementation>? existing =
+            surface.availableCatalogs[catalog.id];
+        if (existing != null && !identical(existing, catalog)) {
+          throw A2uiCatalogError(
+            "Surface '${surface.id}' was given two catalogs with id "
+            "'${catalog.id}'.",
+            catalogId: catalog.id,
+          );
+        }
+        compatibleSurfaces.add(surface);
+      }
+    }
     // The RPC handler holds a view of this same list, so it sees the catalog.
     _catalogs.add(catalog);
+    for (final surface in compatibleSurfaces) {
+      surface.addCatalog(catalog);
+    }
   }
 
   /// The validator for [catalog].
