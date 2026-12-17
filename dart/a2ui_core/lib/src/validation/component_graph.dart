@@ -29,6 +29,10 @@ const String _rootComponentId = 'root';
 @internal
 const int maxComponentDepth = 50;
 
+/// The maximum expanded component tree node count permitted during topology
+/// validation and node resolution.
+const int maxExpandedComponentNodes = 10000;
+
 /// The most arguments a single function call may pass.
 ///
 /// Checked when a payload is validated and again when a call is evaluated,
@@ -436,14 +440,17 @@ Set<String> detectComponentCycles(
 ///
 /// In order: the root, unless [ValidationConfig.allowMissingRoot]; references
 /// that resolve, unless [ValidationConfig.allowDanglingReferences];
-/// self-references, cycles and depth, always; and components reachable from
-/// the root, unless [ValidationConfig.allowOrphanComponents] or
-/// [ValidationConfig.allowMissingRoot]. The root is [ValidationConfig.rootId],
-/// or [defaultRootId] when that is null. An empty surface passes.
+/// self-references, cycles and depth, always; components reachable from the
+/// root, unless [ValidationConfig.allowOrphanComponents] or
+/// [ValidationConfig.allowMissingRoot]; and the expanded component tree node
+/// count, always. The root is [ValidationConfig.rootId], or [defaultRootId]
+/// when that is null. An empty surface passes.
 ///
 /// Throws [A2uiIntegrityError] for a missing root, a dangling reference, a
-/// self-reference, a cycle, or an unreachable component, and
-/// [A2uiRecursionError] for an over-deep chain.
+/// self-reference, a cycle, or an unreachable component; [A2uiRecursionError]
+/// for an over-deep chain or an expanded node count above
+/// [ValidationConfig.maxExpandedNodes]; and [RangeError] if
+/// [ValidationConfig.maxExpandedNodes] is less than 1.
 void checkComponentGraph(
   Set<String> ids,
   Iterable<ComponentReference> Function(String id) referencesOf,
@@ -489,6 +496,67 @@ void checkComponentGraph(
         componentIds: orphans,
       );
     }
+  }
+
+  _checkExpandedNodeLimit(
+    ids,
+    referencesOf,
+    rootId: rootId,
+    allowMissingRoot: config.allowMissingRoot,
+    maxExpandedNodes: config.maxExpandedNodes,
+  );
+}
+
+/// Computes memoized bottom-up expanded subtree node counts in O(V + E) and
+/// throws [A2uiRecursionError] as soon as the expanded count exceeds
+/// [maxExpandedNodes] (which defaults to [maxExpandedComponentNodes]).
+void _checkExpandedNodeLimit(
+  Set<String> ids,
+  Iterable<ComponentReference> Function(String id) referencesOf, {
+  required String rootId,
+  required bool allowMissingRoot,
+  int? maxExpandedNodes,
+}) {
+  final int limit = maxExpandedNodes ?? maxExpandedComponentNodes;
+  if (limit < 1) {
+    throw RangeError.value(
+      limit,
+      'maxExpandedNodes',
+      'must be a positive integer',
+    );
+  }
+
+  final memo = <String, int>{};
+
+  int countSubtree(String nodeId) {
+    final int? cached = memo[nodeId];
+    if (cached != null) return cached;
+    var total = 1;
+    if (total > limit) {
+      throw A2uiRecursionError(
+        'Expanded component tree limit exceeded: node count > $limit',
+      );
+    }
+    for (final ComponentReference reference in referencesOf(nodeId)) {
+      final String childId = reference.id;
+      final int childCount = ids.contains(childId) ? countSubtree(childId) : 1;
+      if (childCount > limit - total) {
+        throw A2uiRecursionError(
+          'Expanded component tree limit exceeded: node count > $limit',
+        );
+      }
+      total += childCount;
+    }
+    memo[nodeId] = total;
+    return total;
+  }
+
+  if (allowMissingRoot) {
+    for (final id in ids) {
+      countSubtree(id);
+    }
+  } else if (ids.contains(rootId)) {
+    countSubtree(rootId);
   }
 }
 

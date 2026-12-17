@@ -25,6 +25,7 @@ import '../core/surface_model.dart';
 import '../primitives/errors.dart';
 import '../primitives/event_notifier.dart';
 import '../primitives/reactivity.dart';
+import '../validation/component_graph.dart';
 import 'component_context.dart';
 import 'component_node.dart';
 import 'data_context.dart';
@@ -116,6 +117,7 @@ class _NodeRecord<T extends ComponentApi> {
 /// the resolver drops none of them.
 class NodeResolver<T extends ComponentApi> {
   final SurfaceModel<T> _surface;
+  final int _maxNodes;
 
   final Signal<ComponentNode<T>?> _rootNode = signal(null);
 
@@ -126,6 +128,10 @@ class NodeResolver<T extends ComponentApi> {
   final Map<_EdgeKey, MutableComponentNode<T>> _nodesByEdge = {};
   final Map<String, Set<MutableComponentNode<T>>> _nodesByComponentId = {};
 
+  /// Nodes scheduled for disposal at the end of the current materialization
+  /// pass because a replacement is being created on the same edge.
+  final Set<MutableComponentNode<T>> _retiringNodes = {};
+
   /// Parents holding a placeholder for a component id, awaiting its arrival.
   final Map<String, Set<MutableComponentNode<T>>> _pendingParents = {};
 
@@ -134,6 +140,8 @@ class NodeResolver<T extends ComponentApi> {
   _NodeRecord<T>? _rootRecord;
   bool _disposed = false;
   bool _disposeRequested = false;
+  bool _nodeLimitReported = false;
+  int _materializeDepth = 0;
   int _updateDepth = 0;
   final Map<_DiagnosticScope, Set<String>> _dispatchedErrors = {};
   final Set<String> _warnedReferencePaths = {};
@@ -150,11 +158,27 @@ class NodeResolver<T extends ComponentApi> {
   /// When given, [catalog] must be the surface's
   /// [SurfaceModel.defaultCatalog]; each component still resolves against the
   /// catalog it names. Throws [A2uiStateError] for any other catalog.
-  NodeResolver(this._surface, {Catalog<T, FunctionImplementation>? catalog}) {
+  ///
+  /// [maxNodes] caps the total number of live [ComponentNode] instances
+  /// (including placeholders) the resolver may hold at once, defaulting to
+  /// [maxExpandedComponentNodes]. Throws [RangeError] if [maxNodes] is less
+  /// than 1.
+  NodeResolver(
+    this._surface, {
+    Catalog<T, FunctionImplementation>? catalog,
+    int? maxNodes,
+  }) : _maxNodes = maxNodes ?? maxExpandedComponentNodes {
     if (catalog != null && !identical(catalog, _surface.defaultCatalog)) {
       throw A2uiStateError(
         'NodeResolver requires the default catalog of surface '
         "'${_surface.id}', not catalog '${catalog.id}'.",
+      );
+    }
+    if (_maxNodes < 1) {
+      throw RangeError.value(
+        _maxNodes,
+        'maxNodes',
+        'must be a positive integer',
       );
     }
     _onCreatedSub = _surface.componentsModel.onCreated.subscribe((component) {
@@ -216,6 +240,42 @@ class NodeResolver<T extends ComponentApi> {
     _surface.dispatchWarning(missingDataBindingWarning(path));
   }
 
+  int get _effectiveNodeCount => _records.length - _retiringNodes.length;
+
+  void _reportNodeLimitExceeded() {
+    if (_nodeLimitReported) return;
+    _nodeLimitReported = true;
+    _surface.dispatchError(
+      A2uiRendererError(
+        code: 'MAX_NODES_EXCEEDED',
+        surfaceId: _surface.id,
+        message:
+            'NodeResolver exceeded maximum active node count of $_maxNodes.',
+      ),
+    );
+  }
+
+  void _maybeResetNodeLimit() {
+    if (_materializeDepth == 0 &&
+        _nodeLimitReported &&
+        _records.length < _maxNodes) {
+      _nodeLimitReported = false;
+    }
+  }
+
+  List<MutableComponentNode<T>> _collectSubtree(MutableComponentNode<T> root) {
+    final result = <MutableComponentNode<T>>[];
+    final stack = <MutableComponentNode<T>>[root];
+    while (stack.isNotEmpty) {
+      final MutableComponentNode<T> current = stack.removeLast();
+      final _NodeRecord<T>? record = _records[current];
+      if (record == null) continue;
+      result.add(current);
+      stack.addAll(record.childEdges.values);
+    }
+    return result;
+  }
+
   /// Number of live nodes (including placeholders). Exposed for tests and
   /// devtools.
   int get activeNodeCount => _records.length;
@@ -244,9 +304,11 @@ class NodeResolver<T extends ComponentApi> {
         _disposeNode(node);
       }
       _pendingParents.clear();
+      _retiringNodes.clear();
       _dispatchedErrors.clear();
       _warnedReferencePaths.clear();
       _warnedMissingDataPaths.clear();
+      _nodeLimitReported = false;
     });
   }
 
@@ -290,6 +352,7 @@ class NodeResolver<T extends ComponentApi> {
         }
       }
     }
+    _maybeResetNodeLimit();
   }
 
   void _onComponentDeleted(String id) {
@@ -335,6 +398,7 @@ class NodeResolver<T extends ComponentApi> {
         _materialize(record);
       }
     }
+    _maybeResetNodeLimit();
   }
 
   /// Creates a node for one (componentId, dataPath) edge. A missing
@@ -539,8 +603,9 @@ class NodeResolver<T extends ComponentApi> {
 
   /// Returns the node for a child edge, reusing the cached node when the
   /// edge is unchanged and replacing it (placeholder upgrade or downgrade,
-  /// id change, type change) when it is not.
-  MutableComponentNode<T> _childNode(
+  /// id change, type change) when it is not. Returns null if creating the node
+  /// would exceed [_maxNodes].
+  MutableComponentNode<T>? _childNode(
     String componentId,
     String dataPath,
     _EdgeKey edgeKey,
@@ -558,6 +623,15 @@ class NodeResolver<T extends ComponentApi> {
           _records[existing]?.occurrence == occurrence) {
         return existing;
       }
+      final List<MutableComponentNode<T>> replacing =
+          existing != null && !existing.disposed
+          ? _collectSubtree(existing)
+          : const [];
+      if (_effectiveNodeCount - replacing.length >= _maxNodes) {
+        _reportNodeLimitExceeded();
+        return null;
+      }
+      _retiringNodes.addAll(replacing);
       _reportOnce(
         'CYCLIC_REFERENCE',
         componentId,
@@ -611,14 +685,31 @@ class NodeResolver<T extends ComponentApi> {
         return existing;
       }
     }
-    return _createNode(
-      componentId,
-      dataPath,
-      edgeKey,
-      parent,
-      occurrence: occurrence,
-      index: index,
-    );
+    final List<MutableComponentNode<T>> replacing =
+        existing != null && !existing.disposed
+        ? _collectSubtree(existing)
+        : const [];
+    if (_effectiveNodeCount - replacing.length >= _maxNodes) {
+      _reportNodeLimitExceeded();
+      return null;
+    }
+    final newlyRetiring = <MutableComponentNode<T>>[
+      for (final node in replacing)
+        if (_retiringNodes.add(node)) node,
+    ];
+    try {
+      return _createNode(
+        componentId,
+        dataPath,
+        edgeKey,
+        parent,
+        occurrence: occurrence,
+        index: index,
+      );
+    } catch (_) {
+      _retiringNodes.removeAll(newlyRetiring);
+      rethrow;
+    }
   }
 
   /// True when (componentId, dataPath) already appears in the parent chain.
@@ -639,6 +730,71 @@ class NodeResolver<T extends ComponentApi> {
     return false;
   }
 
+  /// Collects the set of child edge keys that [_materializeInner] will
+  /// reference for [record], without allocating any nodes. Disposing stale
+  /// edges absent from this set first ensures replacing a child at
+  /// `activeNodeCount == _maxNodes` frees the old node's slot before
+  /// allocating the new one.
+  Set<_EdgeKey> _collectPlannedEdgeKeys(
+    _NodeRecord<T> record,
+    Map<String, Object?> next,
+  ) {
+    final planned = <_EdgeKey>{};
+    final occurrences = <(String, String), int>{};
+    void planEdge(_ChildSlot slot, String componentId, String dataPath) {
+      final occurrenceKey = (componentId, dataPath);
+      final int occurrence = (occurrences[occurrenceKey] ?? 0) + 1;
+      occurrences[occurrenceKey] = occurrence;
+      planned.add((
+        record.node,
+        (slot.$1, slot.$2 ?? occurrence, slot.$3),
+        componentId,
+        dataPath,
+      ));
+    }
+
+    for (final MapEntry<String, RefKind> field in record.refFields.entries) {
+      final String key = field.key;
+      final Object? value = next[key];
+      switch (field.value) {
+        case SingleRef():
+          if (value is String && value.isNotEmpty) {
+            planEdge((key, null, null), value, record.node.dataPath);
+          }
+        case ListRef():
+          if (value is! List) break;
+          final int count = value.length > maxDynamicChildListSize
+              ? maxDynamicChildListSize
+              : value.length;
+          for (var index = 0; index < count; index++) {
+            final Object? item = value[index];
+            if (item is ChildNode) {
+              planEdge((key, item.index, null), item.id, item.basePath);
+            } else if (item is String && item.isNotEmpty) {
+              planEdge((key, null, null), item, record.node.dataPath);
+            }
+          }
+        case NestedRef(:final Set<String> keys, :final bool includesIds):
+          if (value is! List) break;
+          for (var index = 0; index < value.length; index++) {
+            final Object? item = value[index];
+            if (includesIds && item is String && item.isNotEmpty) {
+              planEdge((key, index, null), item, record.node.dataPath);
+              continue;
+            }
+            if (item is! Map) continue;
+            for (final subKey in keys) {
+              final Object? childId = item[subKey];
+              if (childId is String && childId.isNotEmpty) {
+                planEdge((key, index, subKey), childId, record.node.dataPath);
+              }
+            }
+          }
+      }
+    }
+    return planned;
+  }
+
   /// Rebuilds a node's resolved props from its binder output: child
   /// reference properties become live [ComponentNode]s, children this parent
   /// no longer references are disposed, and unchanged values keep reference
@@ -648,14 +804,49 @@ class NodeResolver<T extends ComponentApi> {
     if (record.node.disposed || !identical(_records[record.node], record)) {
       return;
     }
+    _materializeDepth++;
+    try {
+      _materializeInner(record);
+    } finally {
+      _materializeDepth--;
+      _maybeResetNodeLimit();
+    }
+  }
+
+  void _materializeInner(_NodeRecord<T> record) {
     final Map<String, Object?> raw =
         record.binder?.resolvedProps.peek() ?? const {};
     final next = Map<String, Object?>.from(raw);
+
+    final disposedPlaceholders = <String>{};
+    final staleRetiring = <MutableComponentNode<T>>[];
+    var plannedExistingCount = 0;
+    if (record.childEdges.isNotEmpty) {
+      final Set<_EdgeKey> plannedEdges = _collectPlannedEdgeKeys(record, next);
+      for (final MapEntry<_EdgeKey, MutableComponentNode<T>> entry
+          in record.childEdges.entries) {
+        if (plannedEdges.contains(entry.key)) {
+          plannedExistingCount++;
+        } else {
+          for (final MutableComponentNode<T> node in _collectSubtree(
+            entry.value,
+          )) {
+            if (_retiringNodes.add(node)) {
+              staleRetiring.add(node);
+            }
+          }
+        }
+      }
+    }
+
     final newEdges = <_EdgeKey, MutableComponentNode<T>>{};
+    var matchedExisting = 0;
+    bool canBreakOnCap() => matchedExisting >= plannedExistingCount;
+
     // Ordinals are local to this parent and recomputed in child order.
     final occurrences = <(String, String), int>{};
 
-    MutableComponentNode<T> resolveChild(
+    MutableComponentNode<T>? resolveChild(
       _ChildSlot slot,
       String componentId,
       String dataPath, {
@@ -670,7 +861,7 @@ class NodeResolver<T extends ComponentApi> {
         componentId,
         dataPath,
       );
-      final MutableComponentNode<T> child;
+      final MutableComponentNode<T>? child;
       try {
         child = _childNode(
           componentId,
@@ -696,11 +887,18 @@ class NodeResolver<T extends ComponentApi> {
           final MutableComponentNode<T>? committed = record.childEdges[key];
           if (committed != null && !committed.disposed) {
             _nodesByEdge[key] = committed;
+            _retiringNodes.removeAll(_collectSubtree(committed));
           }
         }
+        _retiringNodes.removeAll(staleRetiring);
         rethrow;
       }
-      newEdges[edgeKey] = child;
+      if (child != null) {
+        if (record.childEdges.containsKey(edgeKey)) {
+          matchedExisting++;
+        }
+        newEdges[edgeKey] = child;
+      }
       return child;
     }
 
@@ -710,11 +908,16 @@ class NodeResolver<T extends ComponentApi> {
       switch (field.value) {
         case SingleRef():
           if (value is String && value.isNotEmpty) {
-            next[key] = resolveChild(
+            final MutableComponentNode<T>? child = resolveChild(
               (key, null, null),
               value,
               record.node.dataPath,
             );
+            if (child != null) {
+              next[key] = child;
+            } else {
+              next.remove(key);
+            }
           }
         case ListRef():
           if (value is! List) {
@@ -723,59 +926,88 @@ class NodeResolver<T extends ComponentApi> {
           final int count = value.length > maxDynamicChildListSize
               ? maxDynamicChildListSize
               : value.length;
-          next[key] = List<Object?>.generate(count, (index) {
+          final resolved = <Object?>[];
+          for (var index = 0; index < count; index++) {
             final Object? item = value[index];
             if (item is ChildNode) {
-              return resolveChild(
+              final MutableComponentNode<T>? child = resolveChild(
                 (key, item.index, null),
                 item.id,
                 item.basePath,
                 index: item.index,
               );
-            }
-            if (item is String && item.isNotEmpty) {
-              return resolveChild(
+              if (child == null) {
+                if (canBreakOnCap()) break;
+                continue;
+              }
+              resolved.add(child);
+            } else if (item is String && item.isNotEmpty) {
+              final MutableComponentNode<T>? child = resolveChild(
                 (key, null, null),
                 item,
                 record.node.dataPath,
               );
+              if (child == null) {
+                if (canBreakOnCap()) break;
+                continue;
+              }
+              resolved.add(child);
+            } else {
+              resolved.add(item);
             }
-            return item;
-          });
+          }
+          next[key] = resolved;
         case NestedRef(:final Set<String> keys, :final bool includesIds):
           if (value is! List) {
             break;
           }
-          next[key] = List<Object?>.generate(value.length, (index) {
+          final resolvedNested = <Object?>[];
+          for (var index = 0; index < value.length; index++) {
             final Object? item = value[index];
             if (includesIds && item is String && item.isNotEmpty) {
-              return resolveChild(
+              final MutableComponentNode<T>? child = resolveChild(
                 (key, index, null),
                 item,
                 record.node.dataPath,
               );
+              if (child == null) {
+                if (canBreakOnCap()) break;
+                continue;
+              }
+              resolvedNested.add(child);
+              continue;
             }
             if (item is! Map) {
-              return item;
+              resolvedNested.add(item);
+              continue;
             }
             Map<String, Object?>? resolved;
             for (final subKey in keys) {
               final Object? childId = item[subKey];
               if (childId is String && childId.isNotEmpty) {
                 resolved ??= Map<String, Object?>.from(item);
-                resolved[subKey] = resolveChild(
+                final MutableComponentNode<T>? child = resolveChild(
                   (key, index, subKey),
                   childId,
                   record.node.dataPath,
                 );
+                if (child != null) {
+                  resolved[subKey] = child;
+                } else {
+                  resolved.remove(subKey);
+                }
               }
             }
-            return resolved ?? item;
-          });
+            resolvedNested.add(resolved ?? item);
+          }
+          next[key] = resolvedNested;
       }
     }
 
-    if (!identical(_records[record.node], record)) return;
+    if (!identical(_records[record.node], record)) {
+      _retiringNodes.removeAll(staleRetiring);
+      return;
+    }
     final retired = <MutableComponentNode<T>>[];
     for (final MapEntry<_EdgeKey, MutableComponentNode<T>> edge
         in record.childEdges.entries) {
@@ -783,22 +1015,27 @@ class NodeResolver<T extends ComponentApi> {
         continue;
       }
       final MutableComponentNode<T> child = edge.value;
+      final bool wasPlaceholder = child.isPlaceholder;
+      final String childComponentId = child.componentId;
       retired.add(child);
-      if (child.isPlaceholder) {
-        final bool stillWaiting = newEdges.values.any(
-          (other) =>
-              other.isPlaceholder && other.componentId == child.componentId,
-        );
-        if (!stillWaiting) {
-          final Set<MutableComponentNode<T>>? waiting =
-              _pendingParents[child.componentId];
-          if (waiting != null) {
-            waiting.remove(record.node);
-            if (waiting.isEmpty) {
-              _pendingParents.remove(child.componentId);
-            }
+      if (wasPlaceholder) {
+        disposedPlaceholders.add(childComponentId);
+      }
+    }
+    for (final componentId in disposedPlaceholders) {
+      final bool stillWaiting = newEdges.values.any(
+        (other) => other.isPlaceholder && other.componentId == componentId,
+      );
+      if (!stillWaiting) {
+        final Set<MutableComponentNode<T>>? waiting =
+            _pendingParents[componentId];
+        if (waiting != null) {
+          waiting.remove(record.node);
+          if (waiting.isEmpty) {
+            _pendingParents.remove(componentId);
           }
         }
+        record.registeredPendingChildIds.remove(componentId);
       }
     }
     record.childEdges = newEdges;
@@ -860,6 +1097,7 @@ class NodeResolver<T extends ComponentApi> {
       return;
     }
     final _NodeRecord<T>? record = _records.remove(node);
+    _retiringNodes.remove(node);
     if (record == null) return;
     final List<MutableComponentNode<T>> children = List.of(
       record.childEdges.values,
