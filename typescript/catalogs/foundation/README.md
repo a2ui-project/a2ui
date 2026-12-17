@@ -206,7 +206,7 @@ setMarkdownRenderer(renderMarkdown);
 
 ### Built-in and custom icons
 
-Icons render from a built-in inline SVG registry covering all 82 `sys-icon-*` tokens, constructed with `document.createElementNS` for Trusted Types compatibility. Call `setIconRenderer` to render `custom:<name>` icons or override built-in `sys-icon-*` tokens with an icon font or your own SVG sprite:
+Icons render from a built-in inline SVG registry generated at build time from [Lucide](https://lucide.dev/) (ISC license; portions derived from Feather under the MIT license—see `THIRD_PARTY_LICENSES` in the published package) covering all 82 `sys-icon-*` tokens, constructed with `document.createElementNS` for Trusted Types compatibility. Call `setIconRenderer` to render `custom:<name>` icons or override built-in `sys-icon-*` tokens with an icon font or your own SVG sprite:
 
 ```ts
 import {setIconRenderer} from '@a2ui/catalog-foundation';
