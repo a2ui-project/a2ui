@@ -24,3 +24,9 @@ auto-formatter, for each language, as described in
 - PR descriptions should include the Pre-Review Checklist from
   [the PR template](https://github.com/flutter/genui/blob/main/.github/PULL_REQUEST_TEMPLATE.md),
   with all of the steps completed.
+- PRs should not add new samples under `samples/`. Unless the PR description
+  links a design doc that was discussed with the team, ask the author to
+  contribute the sample to [A2UI Labs](https://github.com/a2ui-project/labs)
+  instead, as
+  [the PR hygiene guide](../.agents/skills/pr-hygiene/SKILL.md#7-send-new-samples-to-a2ui-labs)
+  describes.

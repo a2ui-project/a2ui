@@ -106,6 +106,10 @@ repository, except previous versions of the generated examples.
 5. In addition, use common sense to detect issues of the A2UI SDKs or the
    protocol specification that lowered the quality of the examples, or made
    it hard to create examples of good quality.
-6. File the issues on GitHub, and cross-link them with the refresh PR.
+6. File the issues on GitHub, and cross-link them with the refresh PR. Give
+   every issue found this way the labels `P2` and `agent-detected-friction`.
+   If an open issue already describes a problem, add the labels to it instead
+   of filing a duplicate, but add `P2` only when the issue has no priority
+   label (`P0` to `P3`) yet.
 7. Re-generate the samples, improving their quality if needed.
 8. Make the PR ready for review.

@@ -12,8 +12,8 @@ A Specification for a JSON-Based, Streaming UI Protocol.
 
 **Version:** 1.0
 **Status:** Current
-**Created:** Nov 20, 2025
-**Last Updated:** Jun 8, 2026
+**Created:** Jun 8, 2026
+**Last Updated:** Dec 15, 2026
 
 A Specification for a JSON-Based, Streaming UI Protocol
 
@@ -21,12 +21,16 @@ A Specification for a JSON-Based, Streaming UI Protocol
 
 The A2UI Protocol is designed for dynamically rendering user interfaces from a stream of JSON objects sent from an agent. Its core philosophy emphasizes a clean separation of UI structure and application data, enabling progressive rendering as the renderer processes each message.
 
-Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines four message types:
+Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines six message types:
 
 - `createSurface`: Signals the renderer to create a new surface and begin rendering it.
 - `updateComponents`: Provides a list of component definitions to be added to or updated in a specific surface.
 - `updateDataModel`: Provides new data to be inserted into or to replace a surface's data model.
 - `deleteSurface`: Explicitly removes a surface and its contents from the UI.
+- `callRendererFunction`: Asks the renderer to execute a function from its catalog. The renderer answers with a `rendererFunctionResponse`.
+- `agentFunctionResponse`: Returns the result or error of a function that the renderer called with `callAgentFunction`.
+
+The renderer-to-agent protocol defines four message types: `action`, `callAgentFunction`, `rendererFunctionResponse`, and `error`.
 
 End of agent turn is signaled by [transport layer](../../../docs/site/src/content/docs/concepts/messages.mdx).
 
@@ -44,7 +48,7 @@ See [the evolution guide](evolution_guide.md) for a detailed explanation of the 
 
 ## Protocol overview & data flow
 
-The A2UI protocol uses a unidirectional stream of JSON messages from the agent to the renderer to describe and update the UI. The renderer consumes this stream, builds the UI, and renders it. User interactions are handled separately, typically by sending events to a different endpoint, which may in turn trigger new messages on the UI stream.
+The agent describes and updates the UI with a stream of JSON messages to the renderer. The renderer consumes this stream, builds the UI, and renders it. Messages also flow from the renderer to the agent: user interactions (`action`), function calls the renderer makes (`callAgentFunction`), its responses to the agent's calls (`rendererFunctionResponse`), and errors (`error`). These may in turn trigger new messages on the UI stream.
 
 Here is an example sequence of events (which don't have to be in exactly this order):
 
@@ -91,15 +95,15 @@ To support A2UI, a transport layer must fulfill the following contract:
 3.  **Metadata support**: The transport must provide a mechanism to associate metadata with messages. This is critical for:
     - **Data model synchronization**: The `sendDataModel` feature requires the renderer to send the current data model state as metadata alongside user actions.
     - **Capabilities exchange**: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific mechanisms (like Agent Cards in A2A, or `server/discover`, per-request `_meta`, and session initialization in MCP).
-4.  **Bidirectional capability (optional)**: While the rendering stream is unidirectional (Agent -> Renderer), interactive applications require a return channel for `action` messages (Renderer -> Agent).
+4.  **Bidirectional capability (optional)**: The UI is rendered from messages that flow from the agent to the renderer. Interactive applications also require a return channel (Renderer -> Agent) for `action` and `error` messages, for renderer-initiated function calls (`callAgentFunction`), and for responses to agent-initiated calls (`rendererFunctionResponse`).
 
 ### Transport bindings
 
 While A2UI is transport agnostic, it is most commonly used with the following transports.
 
-#### AG-UI (Agent-to-User Interface) binding
+#### AG-UI (Agent–User Interaction) binding
 
-**[AG-UI](https://docs.ag-ui.com/introduction)** is the standard transport binding for Agent-to-User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.
+**[AG-UI](https://docs.ag-ui.com/introduction)** is the standard transport binding for Agent–User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.
 
 #### A2A (Agent-to-Agent) binding
 
