@@ -211,9 +211,9 @@ Icons render from a built-in inline SVG registry generated at build time from [L
 ```ts
 import {setIconRenderer} from '@a2ui/catalog-foundation';
 
-setIconRenderer((name, sizePx) => {
+setIconRenderer((name, sizePx, doc) => {
   if (name.startsWith('custom:')) {
-    const span = document.createElement('span');
+    const span = doc.createElement('span');
     span.className = 'material-symbols-outlined';
     span.style.fontSize = `${sizePx}px`;
     span.textContent = name.slice('custom:'.length);
@@ -223,7 +223,7 @@ setIconRenderer((name, sizePx) => {
 });
 ```
 
-Return `null` to fall back to the built-in `sys-icon-*` SVG renderer, and pass `undefined` to `setIconRenderer` to restore the default renderer.
+Return `null` to fall back to the built-in `sys-icon-*` SVG renderer, and pass `undefined` to `setIconRenderer` to restore the default renderer. Foundation automatically adds the `a2ui-f-icon` class (styled at zero specificity via `:where(.a2ui-f-icon)` so host classes override cleanly) and `data-icon-name` when absent.
 
 ### Locale formatting
 
