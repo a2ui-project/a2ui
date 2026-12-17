@@ -20,7 +20,7 @@ import {
   isWebComponentImplementation,
   registerUniversalElement,
   type A2uiWebComponentElement,
-} from '@a2ui/web_core/universal';
+} from '@a2ui/web_core/universal/host';
 import {type HostOwner, markReactRendered} from './host_registry';
 
 interface ControllableElement extends Element {
@@ -103,7 +103,11 @@ export const WebComponentNode = memo(
       };
     }, [node]);
 
-    return React.createElement(implementation.tagName, {ref: setRef}, children);
+    return React.createElement(
+      implementation.tagName,
+      {ref: setRef, 'data-a2ui-id': node.componentId},
+      children,
+    );
   },
 );
 WebComponentNode.displayName = 'WebComponentNode';

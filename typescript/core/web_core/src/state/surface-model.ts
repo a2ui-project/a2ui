@@ -28,7 +28,8 @@ import {
 } from '../common/metadata.js';
 import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
 import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.js';
-import {A2uiExpressionError, A2uiRpcError, RpcErrorCode} from '../errors.js';
+import {A2uiCatalogError, A2uiExpressionError, A2uiRpcError, RpcErrorCode} from '../errors.js';
+import {isCatalogVersionCompatible} from '../processing/adapters/base.js';
 import {computed, getValue, peekValue, setValue, signal, Signal} from '../reactivity/signals.js';
 import {resolveSurfaceCatalog} from './resolve-surface-catalog.js';
 
@@ -39,7 +40,7 @@ import {resolveSurfaceCatalog} from './resolve-surface-catalog.js';
  * Unparseable versions are kept as is.
  *
  * @param version Protocol version to normalize.
- * @returns The canonical version, or `undefined` when none was given.
+ * @return The canonical version, or `undefined` when none was given.
  */
 function canonicalProtocolVersion(version: string | undefined): string | undefined {
   if (!version) return undefined;
@@ -61,9 +62,10 @@ export interface ActionPayload {
   /** Context parameters or arguments passed with the action. */
   context: Record<string, unknown>;
   /**
-   * Identifier of the catalog that declares the invoked function, when the
-   * payload named one explicitly. Absent when the surface's default catalog
-   * resolved the call.
+   * Identifier of the catalog associated with the action, emitted when named
+   * explicitly in the payload or when the source component belongs to a catalog
+   * other than the surface's default catalog. Absent when resolved to the
+   * surface's default catalog.
    */
   catalogId?: string;
   /** Optional user-facing message explaining the action. */
@@ -189,6 +191,9 @@ export class SurfaceModel<
 
   /** Read-only reactive signal reflecting the current surface metadata. */
   readonly metadataSignal: Signal<A2uiMetadata | undefined>;
+
+  /** Mutable backing map exposed as {@link availableCatalogs}. */
+  private readonly _availableCatalogs: Map<string, Catalog<T, F>>;
 
   /**
    * Catalogs available to this surface, keyed by catalog ID.
@@ -411,9 +416,38 @@ export class SurfaceModel<
     if (defaultCatalog?.id && !catalogs.has(defaultCatalog.id)) {
       catalogs.set(defaultCatalog.id, defaultCatalog);
     }
+    this._availableCatalogs = catalogs;
     this.availableCatalogs = catalogs;
     this.dataModel = dataModel ?? new DataModel({});
     this.componentsModel = new SurfaceComponentsModel(defaultCatalog);
+  }
+
+  /**
+   * Adds a version-compatible catalog to this surface's available catalogs.
+   *
+   * Throws {@link A2uiCatalogError} when `availableCatalogs` already contains a
+   * different catalog with the same ID, or when the catalog's protocol version
+   * is incompatible with this surface's `protocolVersion`.
+   *
+   * @internal Called by {@link MessageProcessor.addCatalog}.
+   */
+  addCatalog(catalog: Catalog<T, F>): void {
+    const existing = this._availableCatalogs.get(catalog.id);
+    if (existing !== undefined) {
+      if (existing === catalog) return;
+      throw new A2uiCatalogError(
+        `Surface '${this.id}' already has a different catalog with id '${catalog.id}'.`,
+      );
+    }
+    if (
+      this.protocolVersion !== undefined &&
+      !isCatalogVersionCompatible(catalog.protocolVersion, this.protocolVersion)
+    ) {
+      throw new A2uiCatalogError(
+        `Protocol version mismatch: cannot add catalog '${catalog.id}' (${catalog.protocolVersion}) to surface '${this.id}' (${this.protocolVersion}).`,
+      );
+    }
+    this._availableCatalogs.set(catalog.id, catalog);
   }
 
   /**
@@ -439,7 +473,7 @@ export class SurfaceModel<
    * @param catalogId Catalog the item names, or `undefined` when it names none.
    * @param subject Description of the item for error messages, such as
    *   `Function call 'formatDate'`.
-   * @returns The catalog the item resolves to.
+   * @return The catalog the item resolves to.
    * @throws {A2uiCatalogError} If the named catalog is not available on this
    *   surface, or if the item names none and the surface has no default
    *   catalog.
@@ -466,7 +500,7 @@ export class SurfaceModel<
    * @param call The call to send, naming the catalog it resolved to.
    * @param options Optional settings: an `abortSignal`, and `bypassCache` for
    *   imperative action calls.
-   * @returns A promise resolving to the agent's result.
+   * @return A promise resolving to the agent's result.
    * @throws {A2uiRpcError} Through the returned promise, with code
    *   `CANCELLED`, if the surface is disposed, or is disposed or given another
    *   caller before the call is sent.
@@ -652,8 +686,9 @@ export class SurfaceModel<
   /**
    * Dispatches an action from this surface to registered listeners.
    *
-   * Resolves event action payload details, propagates any explicit `catalogId`
-   * and `metadata`, and emits an `ActionPayload` via `onAction`. Local function
+   * Resolves event action payload details, derives `catalogId` from the source
+   * component's catalog when it differs from the surface's default catalog,
+   * propagates `metadata`, and emits an `ActionPayload` via `onAction`. Local function
    * actions (`functionCall`) are executed locally and are not emitted as agent actions.
    *
    * `payload` may be pending, as the result of `DataContext.resolveAction` is
@@ -671,13 +706,17 @@ export class SurfaceModel<
    * @param payload Action payload (name and context) to dispatch.
    * @param sourceComponentId Identifier of the component that triggered the action.
    * @param metadata Optional metadata envelope to attach to the outbound action.
-   * @returns A promise that resolves once all registered listeners have processed the action.
+   * @param sourceCatalogId Optional catalog ID captured from the firing component before async resolution.
+   * @return A promise that resolves once all registered listeners have processed the action.
    */
   async dispatchAction(
     payload: any,
     sourceComponentId: string,
     metadata?: A2uiMetadata,
+    sourceCatalogId?: string,
   ): Promise<void> {
+    const resolvedSourceCatalogId =
+      sourceCatalogId ?? this.componentsModel.get(sourceComponentId)?.catalog?.id;
     try {
       if (isThenable(payload)) {
         payload = await payload;
@@ -732,11 +771,14 @@ export class SurfaceModel<
       context,
     };
 
-    // Only set the key when the payload named a catalog, so listeners can
-    // distinguish an explicit override from default-catalog resolution.
-    const catalogId = eventPayload.catalogId ?? payload.catalogId;
-    if (typeof catalogId === 'string' && catalogId) {
-      actionToDispatch.catalogId = catalogId;
+    // Emit catalogId when the source component belongs to a catalog other than
+    // the surface's default catalog.
+    if (
+      typeof resolvedSourceCatalogId === 'string' &&
+      resolvedSourceCatalogId &&
+      resolvedSourceCatalogId !== this.defaultCatalog?.id
+    ) {
+      actionToDispatch.catalogId = resolvedSourceCatalogId;
     }
 
     if (typeof resolvedUserMessage === 'string' && resolvedUserMessage.length > 0) {
@@ -771,7 +813,7 @@ export class SurfaceModel<
    * Dispatches an error from this surface to registered listeners.
    *
    * @param error Error payload to dispatch, conforming to the renderer-to-agent schema.
-   * @returns A promise that resolves once all registered listeners have processed the error.
+   * @return A promise that resolves once all registered listeners have processed the error.
    */
   async dispatchError(error: A2uiErrorPayload): Promise<void> {
     await this._onError.emit({
@@ -784,7 +826,7 @@ export class SurfaceModel<
    * Dispatches a non-fatal warning from this surface to registered listeners.
    *
    * @param warning The warning payload to dispatch.
-   * @returns Promise that resolves once listeners have handled the warning.
+   * @return Promise that resolves once listeners have handled the warning.
    */
   async dispatchWarning(warning: A2uiWarningPayload): Promise<void> {
     await this._onWarning.emit({
@@ -848,7 +890,7 @@ function isCancellation(e: unknown): boolean {
  * Extracts the inner action target payload (`event` or direct action payload).
  *
  * @param payload Raw action payload object.
- * @returns The unwrapped action object, or `null` if none is present.
+ * @return The unwrapped action object, or `null` if none is present.
  */
 function extractActionTarget(payload: Record<string, any>): Record<string, any> | null {
   if ('event' in payload && payload.event && typeof payload.event === 'object') {

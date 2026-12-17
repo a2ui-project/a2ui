@@ -240,6 +240,86 @@
       - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
   expect_contains: ["Text(", "Button(", "Card(", "Column("]
 
+- name: test_express_snippet_teaches_raw_triple_quoted_strings_for_code
+  features: [F-AGT-04, F-AGT-21]
+  description: An Express snippet instructs the model to write code and long multi-line text as an inline raw triple-quoted string (`r"""..."""`), falling back to an escaped `"""..."""` string when the text contains `"""` or ends with `"`.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - 'For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain `"""` or end with `"` (use a standard `"""..."""` string with `\"` and `\\` escapes instead):'
+    - 'snippet = ComponentA(r"""if (ok) {'
+
+- name: test_express_snippet_allows_plain_text_when_no_ui_needed
+  features: [F-AGT-04, F-AGT-21]
+  description: The Express output contract permits plain-text responses when no user interface is warranted instead of unconditionally forcing UI output on every turn.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - "reply in plain text when no user interface is needed"
+  expect_absent:
+    - "You must output the user interface using A2UI Express."
+
+- name: test_express_snippet_teaches_placeholder_instead_of_null
+  features: [F-AGT-04, F-AGT-21]
+  description: The Express grammar rules tell the model to use `_` (or keyword arguments) rather than `null` when skipping optional positional arguments in component, function, and check calls.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - "never pass `null` as a placeholder"
+    - "Use `_` to skip optional positional arguments before the message (never pass `null`)."
+
+- name: test_express_snippet_teaches_surface_update_true
+  features: [F-AGT-04, F-AGT-21]
+  description: The Express surface targeting rule teaches `surface(surfaceId, update=true)` for updating an existing surface including `root`.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - 'surface("dashboard-surface-1", update=true)'
+
+- name: test_express_snippet_teaches_update_true_when_create_surface_disallowed
+  features: [F-AGT-04, F-AGT-21]
+  description: When `allowed_messages` allows `updateComponents` and `updateDataModel` without `createSurface`, the snippet teaches `surface(surfaceId, update=true)` without requiring a new surface `root` rule.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    allowed_messages: ["updateComponents", "updateDataModel"]
+  expect_contains:
+    - 'surface("dashboard-surface-1", update=true)'
+  expect_absent:
+    - "reserved variable 'root'"
+    - "creates a new surface"
+    - "deleteSurface("
+
+- name: test_express_snippet_omits_update_true_when_only_create_surface_allowed
+  features: [F-AGT-04, F-AGT-21]
+  description: When `allowed_messages` allows only `createSurface`, the snippet teaches creating a new surface and omits `update=true`, which compiles to `updateComponents`.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    allowed_messages: ["createSurface"]
+  expect_contains:
+    - 'surface("dashboard-surface-1")'
+    - "creates a new surface"
+  expect_absent:
+    - "update=true"
+    - "deleteSurface("
+
 - name: test_express_snippet_teaches_event_user_message_from_v1_0
   features: [F-AGT-04, F-AGT-21]
   description: From v1.0, Action.event carries an optional userMessage field, and the Express snippet teaches the userMessage= keyword argument on Event(...).
@@ -287,7 +367,9 @@
     catalogs:
       - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
     allowed_messages: ["createSurface", "updateComponents"]
-  expect_contains: ["surface("]
+  expect_contains:
+    - "surface("
+    - 'surface("dashboard-surface-1", update=true)'
   expect_absent: ["deleteSurface("]
 
 - name: test_express_snippet_describes_only_deletion_when_only_deletion_is_allowed
@@ -310,7 +392,11 @@
       - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
     allowed_messages: ["updateDataModel"]
   expect_contains: ["surface(", "$/"]
-  expect_absent: ["deleteSurface("]
+  expect_absent:
+    - "deleteSurface("
+    - "update=true"
+    - "creates a new surface"
+    - "reserved variable 'root'"
 
 - name: test_express_snippet_describes_every_envelope_without_an_allowlist
   description: Without an allowlist the snippet describes the envelopes of its protocol version, so leaving the allowlist out is how an agent asks for all of them.
@@ -357,6 +443,65 @@
       - "test_data/examples/greeting_surface.json"
   expect_contains: ["Text(", "Chart("]
   expect_deterministic: true
+
+- name: test_express_snippet_introspects_one_of_and_any_of_unions
+  features: [F-AGT-04, F-AGT-21]
+  description: Express prompt generation traverses oneOf, anyOf, and local $defs for object and array-of-objects properties while omitting wire-envelope keys.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/union_express_catalog_v1_0.json"
+  expect_contains:
+    - "• LineChart(series, points?, config?)"
+    - "    List of maps keys:\n    * name - Name of the series\n    * color - Hex color code\n    * data - Points along the line"
+    - "  - points: List of maps with keys:\n    * x - X coordinate\n    * y - Y coordinate"
+    - "    Map keys:\n    * showLegend - Whether to show the legend\n    * yAxisLabel"
+  expect_absent:
+    - "* @path"
+    - "* path"
+
+- name: test_express_snippet_introspects_all_of_and_local_defs_in_unions
+  features: [F-AGT-04, F-AGT-21]
+  description: Express prompt generation merges allOf object properties, handles enum unions without emitting object keys, and dereferences local $defs.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/union_express_catalog_v1_0.json"
+  expect_contains:
+    - "• CompositeWidget(title, iconName? (static), settings? (static), rows? (static))"
+    - "  - iconName: Icon identifier. Must be one of: 'home', 'search', 'settings'"
+    - "    Map keys:\n    * compact - Use compact spacing\n    * theme - Color theme"
+    - "  - rows: List of maps with keys:\n    * id - Row identifier\n    * badge - Optional row badge"
+  expect_absent:
+    - "svgPath"
+    - "* @path"
+    - "* path"
+
+- name: test_express_snippet_deduplicates_common_component_properties
+  features: [F-AGT-04, F-AGT-21]
+  description: Express prompt generation documents shared component property descriptions once in a Common Component Properties section while keeping each component's full positional signature and preserving per-component description overrides.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/common_props_catalog_v1_0.json"
+  expect_contains:
+    - |-
+      ## Common Component Properties
+
+      Properties shared across components (listed in component signatures below when supported; component-specific notes override these):
+        - hint: Short helper hint shown beside the component.
+        - weight: Relative layout weight within a container.
+    - |-
+      • Alpha(title, hint? (static), weight? (static))
+        - title: Alpha title.
+      • Beta(label, hint? (static), weight? (static))
+        - label: Beta label.
+      • Gamma(name, weight? (static))
+        - name: Gamma name.
+        - weight: Custom weight override for Gamma.
 
 # --- Errors ---
 

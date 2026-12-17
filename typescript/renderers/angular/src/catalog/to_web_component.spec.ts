@@ -14,12 +14,11 @@
  * limitations under the License.
  */
 
-import {Component, InjectionToken, Injector, inject} from '@angular/core';
+import {Component, InjectionToken, Injector, OnDestroy, inject} from '@angular/core';
 
 import {TestBed} from '@angular/core/testing';
 import {z} from 'zod';
 import {
-  Catalog,
   ComponentApi,
   ComponentContext,
   ComponentModel,
@@ -34,7 +33,8 @@ import {
   WebComponentImplementation,
 } from '@a2ui/web_core/universal';
 import {DynamicStringSchema} from '@a2ui/web_core/v0_9';
-import {toWebComponent} from './to_web_component';
+import {A2uiText} from '@a2ui/web_core/v0_9/basic_catalog';
+import {isAngularWcHostImplementation, toWebComponent} from './to_web_component';
 import {
   AngularWcHost,
   clearDefaultUniversalInjector,
@@ -46,6 +46,7 @@ import {ComponentBinder} from '../core/component-binder.service';
 import {CatalogComponent} from '../core/catalog_component';
 import {
   AngularCatalog,
+  type AngularCatalogComponent,
   AngularComponentImplementation,
   createComponentImplementation,
 } from './types';
@@ -150,6 +151,55 @@ describe('toWebComponent', () => {
     expect(typeof impl.element).toBe('function');
   });
 
+  it('identifies AngularWcHost-backed Web Component implementations', () => {
+    class ForeignElement extends HTMLElement {}
+    // Own component classes: `toWebComponent` caches its element per class.
+    @Component({selector: 'test-wc-host-check', template: '', standalone: true})
+    class WcHostCheckComponent extends CatalogComponent<ComponentApi> {}
+    @Component({selector: 'test-wc-host-created', template: '', standalone: true})
+    class WcHostCreatedComponent extends CatalogComponent<ComponentApi> {}
+
+    const wrapped = toWebComponent({
+      name: 'WcHostCheck',
+      schema: z.object({}),
+      component: WcHostCheckComponent,
+    });
+    const created = createComponentImplementation(
+      {name: 'WcHostCreated', schema: z.object({})},
+      WcHostCreatedComponent,
+    );
+
+    expect(isAngularWcHostImplementation(wrapped)).toBeTrue();
+    expect(isAngularWcHostImplementation(created)).toBeTrue();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'DirectHost',
+        schema: z.object({}),
+        tagName: 'a2ui-direct-host',
+        element: AngularWcHost,
+      }),
+    ).toBeTrue();
+
+    expect(isAngularWcHostImplementation(A2uiText)).toBeFalse();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'Foreign',
+        schema: z.object({}),
+        tagName: 'foreign-element',
+        element: ForeignElement,
+      }),
+    ).toBeFalse();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'PlainAngular',
+        schema: z.object({}),
+        component: WcHostCheckComponent,
+      }),
+    ).toBeFalse();
+    expect(isAngularWcHostImplementation(null)).toBeFalse();
+    expect(isAngularWcHostImplementation(undefined)).toBeFalse();
+  });
+
   it('keeps allowedParents and allowedChildren', () => {
     @Component({
       selector: 'test-constrained-wc',
@@ -205,7 +255,7 @@ describe('toWebComponent', () => {
     expect(impl1).toBe(impl2);
   });
 
-  it('instantiates custom element and sets up display: contents', () => {
+  it('instantiates custom element, sets up display: contents, and mounts the selector element as a child', () => {
     const impl = createUniversalImplementation(
       {name: 'DisplayContentsTest', schema: z.object({})},
       TestDisplayContentsComponent,
@@ -223,7 +273,11 @@ describe('toWebComponent', () => {
     el.context = new ComponentContext(surface, 'comp-0', '/');
     document.body.appendChild(el);
     expect(el.style.display).toBe('contents');
+    expect(el.children.length).toBe(1);
+    expect(el.firstElementChild?.localName).toBe('test-display-wc');
+    expect(el.querySelector('test-display-wc')?.textContent).toBe('Display');
     document.body.removeChild(el);
+    expect(el.children.length).toBe(0);
   });
 
   it('binds component context, props, and metadata to the underlying Angular component', () => {
@@ -346,17 +400,103 @@ describe('toWebComponent', () => {
     el.context = context;
 
     document.body.appendChild(el);
+    expect(el.querySelectorAll('test-lifecycle-wc').length).toBe(1);
     expect(el.querySelector('.test-text')!.textContent).toBe('First Attach');
 
     // Disconnect
     document.body.removeChild(el);
+    expect(el.querySelectorAll('test-lifecycle-wc').length).toBe(0);
 
     // Reconnect
     document.body.appendChild(el);
     componentModel.properties = {text: 'Second Attach'};
 
+    expect(el.querySelectorAll('test-lifecycle-wc').length).toBe(1);
     expect(el.querySelector('.test-text')!.textContent).toBe('Second Attach');
     document.body.removeChild(el);
+  });
+
+  it('survives re-entrant disconnectedCallback during component destroy without throwing', () => {
+    let destroyCount = 0;
+    const hostRef: {el?: AngularWcHost} = {};
+
+    @Component({
+      selector: 'test-reentrant-destroy-wc',
+      template: '<span>Reentrant</span>',
+      standalone: true,
+    })
+    class TestReentrantDestroyComponent
+      extends CatalogComponent<ComponentApi>
+      implements OnDestroy
+    {
+      ngOnDestroy(): void {
+        destroyCount += 1;
+        hostRef.el!.disconnectedCallback();
+      }
+    }
+
+    const impl = createUniversalImplementation(
+      {name: 'ReentrantDestroyTest', schema: z.object({})},
+      TestReentrantDestroyComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-reentrant', catalog);
+    surface.componentsModel.addComponent(
+      new ComponentModel('comp-reentrant', 'ReentrantDestroyTest', {}, catalog),
+    );
+
+    registerUniversalElement(impl);
+    const hostEl = document.createElement(impl.tagName) as AngularWcHost;
+    hostRef.el = hostEl;
+    hostEl.injector = injector;
+    hostEl.context = new ComponentContext(surface, 'comp-reentrant', '/');
+    document.body.appendChild(hostEl);
+    expect(hostEl.querySelectorAll('test-reentrant-destroy-wc').length).toBe(1);
+
+    expect(() => hostEl.disconnectedCallback()).not.toThrow();
+    expect(destroyCount).toBe(1);
+    expect(hostEl.querySelectorAll('test-reentrant-destroy-wc').length).toBe(0);
+    document.body.removeChild(hostEl);
+  });
+
+  it('removes the child element on disconnect even if ngOnDestroy throws', () => {
+    @Component({
+      selector: 'test-throwing-destroy-wc',
+      template: '<span>Throwing</span>',
+      standalone: true,
+    })
+    class TestThrowingDestroyComponent extends CatalogComponent<ComponentApi> implements OnDestroy {
+      ngOnDestroy(): void {
+        throw new Error('destroy failed');
+      }
+    }
+
+    const impl = createUniversalImplementation(
+      {name: 'ThrowingDestroyTest', schema: z.object({})},
+      TestThrowingDestroyComponent,
+    );
+    const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
+    const surface = new SurfaceModel('surface-throwing-destroy', catalog);
+    surface.componentsModel.addComponent(
+      new ComponentModel('comp-throwing-destroy', 'ThrowingDestroyTest', {}, catalog),
+    );
+
+    registerUniversalElement(impl);
+    const hostEl = document.createElement(impl.tagName) as AngularWcHost;
+    hostEl.injector = injector;
+    hostEl.context = new ComponentContext(surface, 'comp-throwing-destroy', '/');
+    document.body.appendChild(hostEl);
+    expect(hostEl.querySelectorAll('test-throwing-destroy-wc').length).toBe(1);
+
+    expect(() => hostEl.disconnectedCallback()).toThrowError('destroy failed');
+    expect(hostEl.querySelectorAll('test-throwing-destroy-wc').length).toBe(0);
+
+    document.body.removeChild(hostEl);
+    document.body.appendChild(hostEl);
+    expect(hostEl.querySelectorAll('test-throwing-destroy-wc').length).toBe(1);
+    expect(() => hostEl.disconnectedCallback()).toThrowError('destroy failed');
+    expect(hostEl.querySelectorAll('test-throwing-destroy-wc').length).toBe(0);
+    document.body.removeChild(hostEl);
   });
 
   it('disambiguates tag names when two different component classes share the same name', () => {
@@ -463,17 +603,13 @@ describe('toWebComponent', () => {
       schema: z.object({}),
       component: TestNoInputsComponent,
     });
-    // `AngularCatalog` would give this entry a placeholder component; use the base class to keep
-    // exercising the runtime guard.
     const wcOnlyEntry: WebComponentImplementation = {
       name: 'OwningEntryTest',
       schema: z.object({}),
       tagName: impl.tagName,
       element: impl.element,
     };
-    const catalog = new Catalog<AngularComponentImplementation>('test-catalog', '0.9', [
-      wcOnlyEntry as unknown as AngularComponentImplementation,
-    ]);
+    const catalog = new AngularCatalog('test-catalog', '0.9', [wcOnlyEntry]);
     const surface = new SurfaceModel('surface-1', catalog);
     surface.componentsModel.addComponent(
       new ComponentModel('comp-6', 'OwningEntryTest', {}, catalog),
@@ -592,8 +728,8 @@ describe('toWebComponent', () => {
       TestScopedInjectorComponent,
     );
     const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
-    const groupA = new SurfaceGroupModel<AngularComponentImplementation>();
-    const groupB = new SurfaceGroupModel<AngularComponentImplementation>();
+    const groupA = new SurfaceGroupModel<AngularCatalogComponent>();
+    const groupB = new SurfaceGroupModel<AngularCatalogComponent>();
     const surfaceA = new SurfaceModel('surf-a', catalog);
     const surfaceB = new SurfaceModel('surf-b', catalog);
     surfaceA.componentsModel.addComponent(

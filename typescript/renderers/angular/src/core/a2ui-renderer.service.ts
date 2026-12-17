@@ -33,14 +33,12 @@ import {
   SurfaceGroupModel,
   ActionListener,
 } from '@a2ui/web_core';
-import {AngularComponentImplementation, AngularCatalog} from '../catalog/types';
+import {AngularCatalog, type AngularCatalogComponent} from '../catalog/types';
 import {
   clearDefaultUniversalInjector,
   registerSurfaceGroupInjector,
   setDefaultUniversalInjector,
 } from '../catalog/angular_wc_host';
-import {setMarkdownRenderer} from '@a2ui/web_core/universal';
-import {MarkdownRenderer} from './markdown';
 import {initializeAngularReactivity} from './reactivity';
 
 /**
@@ -49,16 +47,6 @@ import {initializeAngularReactivity} from './reactivity';
 export interface RendererConfiguration {
   /** The catalogs containing the available components and functions. */
   catalogs: AngularCatalog[];
-  /**
-   * When true, catalog entries that are both an Angular component and a Web Component (see
-   * `createComponentImplementation`) render as W3C universal Web Components application-wide.
-   * When false (default), they render as native Angular components.
-   *
-   * This only affects components rendered directly by the Angular renderer. Children of a
-   * universal container component are always rendered as Web Components, because the container
-   * resolves them by tag name.
-   */
-  useUniversalComponents?: boolean;
   /**
    * Optional handler for actions dispatched from any surface.
    *
@@ -87,7 +75,7 @@ export const A2UI_RENDERER_CONFIG = new InjectionToken<RendererConfiguration>(
  * Provides the A2UI renderer configuration.
  *
  * @param configOrFactory The configuration or a factory function that returns the configuration.
- * @returns The providers for the A2UI renderer.
+ * @return The providers for the A2UI renderer.
  */
 export function provideA2Ui(
   configOrFactory: RendererConfiguration | (() => RendererConfiguration),
@@ -105,6 +93,8 @@ export function provideA2Ui(
   ]);
 }
 
+export {provideA2Ui as provideA2UI};
+
 /**
  * Manages A2UI rendering sessions by bridging the MessageProcessor to Angular.
  *
@@ -114,28 +104,17 @@ export function provideA2Ui(
  */
 @Injectable({providedIn: 'root'})
 export class A2uiRendererService implements OnDestroy {
-  private _messageProcessor: MessageProcessor<AngularComponentImplementation>;
-  private _catalogs: AngularCatalog[] = [];
+  private _messageProcessor: MessageProcessor<AngularCatalogComponent>;
   private readonly _injector = inject(Injector);
   private readonly _config = inject(A2UI_RENDERER_CONFIG, {optional: true});
-  private readonly _useUniversalComponents = this._config?.useUniversalComponents ?? false;
 
   constructor() {
     initializeAngularReactivity(this._injector.get(EnvironmentInjector));
     // Angular components wrapped as Web Components need an injector when a universal container
     // creates them outside of ComponentHostComponent.
     setDefaultUniversalInjector(this._injector);
-    if (this._useUniversalComponents) {
-      // Universal basic catalog elements render markdown through web_core's global renderer;
-      // native Angular components inject `MarkdownRenderer` directly.
-      const markdownRenderer = this._injector.get(MarkdownRenderer, null);
-      if (markdownRenderer) {
-        setMarkdownRenderer((markdown, options) => markdownRenderer.render(markdown, options));
-      }
-    }
-    this._catalogs = this._config?.catalogs ?? [];
-    this._messageProcessor = new MessageProcessor<AngularComponentImplementation>(
-      this._catalogs,
+    this._messageProcessor = new MessageProcessor<AngularCatalogComponent>(
+      this._config?.catalogs ?? [],
       this._config?.actionHandler,
       this._config?.processorOptions,
     );
@@ -195,7 +174,7 @@ export class A2uiRendererService implements OnDestroy {
   /**
    * The underlying MessageProcessor instance.
    */
-  get processor(): MessageProcessor<AngularComponentImplementation> {
+  get processor(): MessageProcessor<AngularCatalogComponent> {
     return this._messageProcessor;
   }
 
@@ -204,15 +183,8 @@ export class A2uiRendererService implements OnDestroy {
    *
    * Surfaces can be retrieved from this group using their `surfaceId`.
    */
-  get surfaceGroup(): SurfaceGroupModel<AngularComponentImplementation> {
+  get surfaceGroup(): SurfaceGroupModel<AngularCatalogComponent> {
     return this._messageProcessor.model;
-  }
-
-  /**
-   * Whether universal web components rendering is enabled application-wide.
-   */
-  get useUniversalComponents(): boolean {
-    return this._useUniversalComponents;
   }
 
   ngOnDestroy(): void {

@@ -18,7 +18,7 @@ import type {ZodTypeAny} from 'zod';
 import {
   isWebComponentImplementation,
   type WebComponentImplementation,
-} from '@a2ui/web_core/universal';
+} from '@a2ui/web_core/universal/host';
 import type {ReactComponentImplementation} from '../react_component_implementation';
 import {ReactWcHost} from './react_host_element';
 

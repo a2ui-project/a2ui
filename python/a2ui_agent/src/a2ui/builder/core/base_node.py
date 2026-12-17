@@ -17,7 +17,8 @@
 from __future__ import annotations
 
 from typing import Any, Optional
-from pydantic import ConfigDict
+
+from pydantic import ConfigDict, Field
 
 from .base_model import BuilderBaseModel
 
@@ -49,3 +50,14 @@ class ComponentRef(ComponentBuilderNode):
 
     def __init__(self, id: str, **kwargs: Any):
         super().__init__(id=id, **kwargs)
+
+
+class UnknownComponent(ComponentBuilderNode):
+    """Fallback builder node preserving unrecognized wire components and their properties."""
+
+    model_config = ConfigDict(
+        extra="allow",
+        validate_assignment=True,
+    )
+
+    component: str = Field(..., min_length=1)

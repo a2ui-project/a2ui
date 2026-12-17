@@ -71,7 +71,10 @@ class ValidationConfig {
   /// whichever version it defaults to.
   ///
   /// `MessageProcessor` throws `A2uiValidationError` on construction when this
-  /// and its `defaultVersion` are both set and differ.
+  /// and its `defaultVersion` are both set and differ. A config passed to one
+  /// call is not checked that way: there it only sets the `version` of the
+  /// error messages reported for a payload that states no known version, and
+  /// only when the processor has no `defaultVersion`.
   final A2uiProtocolVersion? targetVersion;
 
   /// The message names a payload may contain, such as `createSurface` or

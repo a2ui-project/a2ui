@@ -22,28 +22,16 @@ import {CatalogApi} from '../internal/web-core.js';
 import {RendererState} from './renderer-state.js';
 
 /**
- * The state of a renderer that `validatePayload` knows nothing about.
- *
- * A surface the payload updates without creating is assumed to exist, holding components
- * the check never saw. The state creates an empty placeholder for it, on the first catalog
- * that defines the update's components and accepts it. Each component is still checked
- * against that catalog, but the surface's tree is not: references to components outside
- * the payload, a missing root and unreachable components are accepted there.
- */
-class PayloadState extends RendererState {
-  protected override get assumesUnknownSurfaces(): boolean {
-    return true;
-  }
-}
-
-/**
  * Checks a payload the way a renderer holding the catalogs would.
  *
  * The check is stateless: it sees one payload, with no record of what earlier payloads
  * sent. A surface that the payload creates with `createSurface` is checked in full, so its
  * components must be valid and reachable from the root, and their references must resolve
  * once every message in the payload is applied: a component may name a child that a later
- * message adds. A surface that the payload only updates may already hold components, so
+ * message adds. On a v1.0 surface that the payload creates, no component reachable from the
+ * root without crossing a list template may contain a `{"@call": "@index"}` function call
+ * (string arguments evaluated at render time by catalog functions such as `formatString` are
+ * not parsed). A surface that the payload only updates may already hold components, so
  * references to components outside the payload and a missing root are accepted there. Each
  * of its components is still checked against a catalog that defines all of them, and the
  * surface passes if one such catalog accepts it.
@@ -51,7 +39,7 @@ class PayloadState extends RendererState {
  * A v1.0 `callRendererFunction` is checked against the catalogs, never run: its catalog must
  * be active and declare the function, the agent must be allowed to call the function, which
  * must not require a user activation, its arguments must match the function's schema, and
- * the calls nested in them must be calls the renderer can make. The arguments are resolved
+ * the calls nested in them must also be calls the agent can make. The arguments are resolved
  * outside any list template, so they may not call `@index`, and each data binding in them
  * must hold a string `@path` and nothing else. A surface it names must exist when it
  * arrives, or be one the payload never named before, which an earlier payload may have
@@ -75,6 +63,6 @@ class PayloadState extends RendererState {
  *     versions, for example v0.9 and v1.0 catalogs.
  */
 export function validatePayload(catalogs: CatalogApi[], payload: unknown): void {
-  const state = new PayloadState(catalogs);
+  const state = new RendererState(catalogs, {assumeUnknownSurfaces: true});
   state.checkTopology(state.apply(payload));
 }

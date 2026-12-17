@@ -17,7 +17,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {fileURLToPath} from 'url';
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
 import {AgentToRendererMessage} from '../../../../src/internal/web-core.js';
 import {loadBasicCatalog} from '../../../helpers/basic-catalogs.js';
 import {
@@ -28,6 +28,7 @@ import {
 import {compileSurfaces, surface, text} from '../../../helpers/express.js';
 import {A2uiCatalogError} from '../../../../src/errors.js';
 import {ExpressPromptGenerator} from '../../../../src/inference-formats/express/prompt-generator.js';
+import {CatalogSchemaHelper} from '../../../../src/inference-formats/express/schema-helper.js';
 
 const basicCatalogV10 = loadBasicCatalog('1.0');
 const basicCatalogV09 = loadBasicCatalog('v0.9');
@@ -713,6 +714,27 @@ describe('ExpressPromptGenerator', () => {
       expect(withoutCall).not.toContain('Only these functions can be called this way');
     });
 
+    it('accepts PascalCase message names in allowedMessages', () => {
+      const simplified = loadConformanceCatalog('simplified_catalog_v1_0.json');
+      const rulesFor = (allowedMessages?: string[]) =>
+        new ExpressPromptGenerator([simplified], undefined, allowedMessages).generateBaseRules();
+      const equivalents: Array<[string[], string[]]> = [
+        [['createSurface'], ['CreateSurfaceMessage']],
+        [['updateComponents'], ['UpdateComponentsMessage']],
+        [['updateDataModel'], ['UpdateDataModelMessage']],
+        [
+          ['createSurface', 'updateComponents'],
+          ['CreateSurfaceMessage', 'UpdateComponentsMessage'],
+        ],
+      ];
+      for (const [camel, pascal] of equivalents) {
+        expect(rulesFor(pascal)).toBe(rulesFor(camel));
+      }
+      // The filtered rules differ from the unfiltered ones, so the equalities
+      // above do not hold only because the names were ignored.
+      expect(rulesFor(['CreateSurfaceMessage'])).not.toBe(rulesFor());
+    });
+
     it('numbers multi-catalog rules sequentially alongside standalone function call rules and allowedMessages', () => {
       const cat1 = loadConformanceCatalog('agent_functions_catalog_v1_0.json');
       const cat2 = loadConformanceCatalog('custom_catalog_v1_0.json');
@@ -782,6 +804,744 @@ describe('ExpressPromptGenerator', () => {
       expect(snippet).toContain('root = CatalogBadge("custom-prop-val")');
       expect(snippet).toContain('$/info = {component: "NotAComponent"}');
       expect(snippet).not.toContain('@catalogId');
+    });
+
+    it('introspects oneOf and anyOf unions for object and array-of-objects property details', () => {
+      const cat = catalogFromTestDocument({
+        catalogId: 'https://example.com/charts.json',
+        protocolVersion: '1.0',
+        components: {
+          LineChart: {
+            type: 'object',
+            description: 'Renders a line chart.',
+            properties: {
+              component: {const: 'LineChart'},
+              series: {
+                description:
+                  'Array of data series, where each series represents a package or metric line.',
+                oneOf: [
+                  {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        name: {type: 'string', description: 'Name of the series'},
+                        color: {type: 'string', description: 'Hex color code'},
+                        data: {
+                          type: 'array',
+                          description: 'Points along the line',
+                          items: {
+                            type: 'object',
+                            properties: {
+                              date: {type: 'string'},
+                              value: {type: 'number'},
+                            },
+                            required: ['value'],
+                          },
+                        },
+                      },
+                      required: ['name', 'data'],
+                    },
+                  },
+                  {
+                    $ref: 'common_types.json#/$defs/DataBinding',
+                  },
+                ],
+              },
+              points: {
+                anyOf: [
+                  {
+                    $ref: 'common_types.json#/$defs/DataBinding',
+                  },
+                  {
+                    type: 'array',
+                    items: {
+                      $ref: '#/$defs/PointItem',
+                    },
+                  },
+                ],
+              },
+              config: {
+                description: 'Chart configuration object.',
+                oneOf: [
+                  {
+                    type: 'object',
+                    properties: {
+                      showLegend: {type: 'boolean', description: 'Whether to show the legend'},
+                      yAxisLabel: {type: 'string'},
+                    },
+                  },
+                  {
+                    $ref: 'common_types.json#/$defs/DataBinding',
+                  },
+                ],
+              },
+              center: {
+                anyOf: [
+                  {
+                    type: 'object',
+                    properties: {
+                      lat: {type: 'number'},
+                      lng: {type: 'number'},
+                    },
+                  },
+                  {
+                    $ref: 'common_types.json#/$defs/DataBinding',
+                  },
+                ],
+              },
+            },
+            required: ['component', 'series'],
+          },
+        },
+        $defs: {
+          PointItem: {
+            type: 'object',
+            properties: {
+              x: {type: 'number', description: 'X coordinate'},
+              y: {type: 'number', description: 'Y coordinate'},
+            },
+            required: ['x', 'y'],
+          },
+        },
+      });
+
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain(
+        '• LineChart(series, points?, config?, center?)\n' +
+          '  - Description: Renders a line chart.\n' +
+          '  - series: Array of data series, where each series represents a package or metric line.\n' +
+          '    List of maps keys:\n' +
+          '    * name - Name of the series\n' +
+          '    * color - Hex color code\n' +
+          '    * data - Points along the line\n' +
+          '  - points: List of maps with keys:\n' +
+          '    * x - X coordinate\n' +
+          '    * y - Y coordinate\n' +
+          '  - config: Chart configuration object.\n' +
+          '    Map keys:\n' +
+          '    * showLegend - Whether to show the legend\n' +
+          '    * yAxisLabel\n' +
+          '  - center: Map with keys:\n' +
+          '    * lat\n' +
+          '    * lng',
+      );
+    });
+
+    it('handles locally flattened wire envelopes, allOf composition, local enum $defs, and local $ref aliases to common_types', () => {
+      const cat = catalogFromTestDocument({
+        catalogId: 'https://example.com/flattened.json',
+        protocolVersion: '1.0',
+        components: {
+          CompositeWidget: {
+            type: 'object',
+            description: 'Widget exercising flattened common_types and allOf schemas.',
+            properties: {
+              component: {const: 'CompositeWidget'},
+              title: {
+                description: 'Display title.',
+                $ref: '#/$defs/common_types_DynamicString',
+              },
+              iconName: {
+                description: 'Icon identifier.',
+                oneOf: [
+                  {$ref: '#/$defs/StandardIconEnum'},
+                  {
+                    type: 'object',
+                    properties: {
+                      svgPath: {type: 'string'},
+                    },
+                  },
+                ],
+              },
+              settings: {
+                description: 'Merged settings object.',
+                allOf: [
+                  {$ref: '#/$defs/BaseSettings'},
+                  {
+                    type: 'object',
+                    properties: {
+                      theme: {type: 'string', description: 'Color theme'},
+                    },
+                  },
+                ],
+              },
+              rows: {
+                type: 'array',
+                items: {
+                  allOf: [
+                    {$ref: '#/$defs/BaseRow'},
+                    {
+                      properties: {
+                        badge: {type: 'string', description: 'Optional row badge'},
+                      },
+                    },
+                  ],
+                },
+              },
+              onTap: {
+                $ref: '#/$defs/LocalActionAlias',
+              },
+              content: {
+                $ref: '#/$defs/LocalChildAlias',
+              },
+            },
+            required: ['component', 'title'],
+          },
+        },
+        $defs: {
+          common_types_DataBinding: {
+            type: 'object',
+            properties: {
+              '@path': {type: 'string'},
+            },
+            required: ['@path'],
+          },
+          common_types_FunctionCall: {
+            type: 'object',
+            properties: {
+              '@call': {type: 'string'},
+              args: {type: 'object'},
+              returnType: {type: 'string'},
+            },
+            required: ['@call'],
+          },
+          common_types_DynamicString: {
+            oneOf: [
+              {$ref: '#/$defs/common_types_DataBinding'},
+              {
+                allOf: [
+                  {$ref: '#/$defs/common_types_FunctionCall'},
+                  {properties: {returnType: {const: 'string'}}},
+                ],
+              },
+              {
+                allOf: [
+                  {$ref: 'common_types.json#/$defs/FunctionCall'},
+                  {properties: {returnType: {const: 'string'}}},
+                ],
+              },
+              {type: 'string'},
+            ],
+          },
+          StandardIconEnum: {
+            type: 'string',
+            enum: ['home', 'search', 'settings'],
+          },
+          BaseSettings: {
+            type: 'object',
+            properties: {
+              compact: {type: 'boolean', description: 'Use compact spacing'},
+            },
+          },
+          BaseRow: {
+            type: 'object',
+            properties: {
+              id: {type: 'string', description: 'Row identifier'},
+            },
+          },
+          LocalActionAlias: {
+            $ref: 'common_types.json#/$defs/Action',
+          },
+          LocalChildAlias: {
+            $ref: 'common_types.json#/$defs/ComponentId',
+          },
+        },
+      });
+
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain(
+        '• CompositeWidget(title, iconName? (static), settings? (static), rows? (static), onTap? (static), content? (component ID))\n' +
+          '  - Description: Widget exercising flattened common_types and allOf schemas.\n' +
+          '  - title: Display title.\n' +
+          "  - iconName: Icon identifier. Must be one of: 'home', 'search', 'settings'\n" +
+          '  - settings: Merged settings object.\n' +
+          '    Map keys:\n' +
+          '    * compact - Use compact spacing\n' +
+          '    * theme - Color theme\n' +
+          '  - rows: List of maps with keys:\n' +
+          '    * id - Row identifier\n' +
+          '    * badge - Optional row badge',
+      );
+      expect(instructions).not.toContain('@path');
+      expect(instructions).not.toContain('@call');
+      expect(instructions).not.toContain('returnType');
+      expect(instructions).not.toContain('svgPath');
+    });
+
+    it('preserves domain map keys with path or primitive event, annotates flattened actions, and handles cyclic $defs', () => {
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/domain_maps_and_cycles',
+        protocolVersion: '1.0',
+        components: {
+          FileLogWidget: {
+            type: 'object',
+            properties: {
+              component: {const: 'FileLogWidget'},
+              file: {
+                type: 'object',
+                properties: {
+                  path: {type: 'string', description: 'File path'},
+                },
+              },
+              log: {
+                type: 'object',
+                properties: {
+                  event: {type: 'string', description: 'Log event name'},
+                },
+                required: ['event'],
+              },
+              onFlatTap: {
+                oneOf: [
+                  {
+                    type: 'object',
+                    properties: {
+                      event: {
+                        type: 'object',
+                        properties: {name: {type: 'string'}},
+                        required: ['name'],
+                      },
+                    },
+                    required: ['event'],
+                  },
+                  {
+                    type: 'object',
+                    properties: {
+                      functionCall: {
+                        type: 'object',
+                        properties: {'@call': {type: 'string'}},
+                        required: ['@call'],
+                      },
+                    },
+                    required: ['functionCall'],
+                  },
+                ],
+              },
+              node: {$ref: '#/$defs/CycleNode'},
+            },
+            required: ['component'],
+          },
+        },
+        $defs: {
+          CycleNode: {
+            oneOf: [{$ref: '#/$defs/CycleNode'}, {type: 'string'}],
+          },
+        },
+      });
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain(
+        '• FileLogWidget(file? (static), log? (static), onFlatTap? (static), node? (static))',
+      );
+      expect(instructions).toContain('* path - File path');
+      expect(instructions).toContain('* event - Log event name');
+      expect(instructions).not.toContain('functionCall');
+    });
+
+    it('handles cyclic allOf $defs without stack overflow', () => {
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/cyclic_allof',
+        protocolVersion: '1.0',
+        components: {
+          CyclicAllOfWidget: {
+            type: 'object',
+            properties: {
+              component: {const: 'CyclicAllOfWidget'},
+              node: {$ref: '#/$defs/SelfAllOf'},
+            },
+            required: ['component'],
+          },
+        },
+        $defs: {
+          SelfAllOf: {
+            allOf: [{$ref: '#/$defs/SelfAllOf'}, {type: 'string'}],
+          },
+        },
+      });
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain('• CyclicAllOfWidget(node? (static))');
+    });
+
+    it('treats inline (non-$ref) allOf wire-envelope branches as wire envelopes', () => {
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/inline_allof_wire',
+        protocolVersion: '1.0',
+        components: {
+          InlineAllOfWireWidget: {
+            type: 'object',
+            properties: {
+              component: {const: 'InlineAllOfWireWidget'},
+              label: {
+                allOf: [
+                  {
+                    type: 'object',
+                    properties: {'@path': {type: 'string'}},
+                    required: ['@path'],
+                  },
+                  {
+                    type: 'object',
+                    properties: {extra: {type: 'string'}},
+                  },
+                ],
+              },
+            },
+            required: ['component'],
+          },
+        },
+      });
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain('• InlineAllOfWireWidget(label?)');
+      expect(instructions).not.toContain('Map with keys:');
+    });
+
+    it.each(['oneOf', 'anyOf', 'allOf'] as const)(
+      'resolves %s chains of shared local $defs in linear work',
+      keyword => {
+        // Each definition references the next one twice, so the number of paths to the last
+        // definition doubles at every level while the number of definitions grows by one.
+        // A union stops at its first branch with properties, so only a last definition
+        // without any makes it try every path. An `allOf` merges every branch either way.
+        const leaf =
+          keyword === 'allOf'
+            ? {type: 'object', properties: {leaf: {type: 'string', description: 'Leaf key'}}}
+            : {type: 'string'};
+        const expected =
+          keyword === 'allOf'
+            ? '  - node: Map with keys:\n    * leaf - Leaf key'
+            : '\u2022 ChainWidget(node? (static))';
+        const chainCatalog = (depth: number) => {
+          const defs: Record<string, unknown> = {[`D${depth}`]: leaf};
+          for (let i = 0; i < depth; i++) {
+            defs[`D${i}`] = {
+              [keyword]: [{$ref: `#/$defs/D${i + 1}`}, {$ref: `#/$defs/D${i + 1}`}],
+            };
+          }
+          return catalogFromTestDocument({
+            catalogId: `test/shared_defs_${keyword}_${depth}`,
+            protocolVersion: '1.0',
+            components: {
+              ChainWidget: {
+                type: 'object',
+                properties: {
+                  component: {const: 'ChainWidget'},
+                  node: {$ref: '#/$defs/D0'},
+                },
+                required: ['component'],
+              },
+            },
+            $defs: defs,
+          });
+        };
+
+        const dereference = vi.spyOn(CatalogSchemaHelper.prototype, 'dereferenceLocalSchema');
+        try {
+          const callsAt = (depth: number): number => {
+            const cat = chainCatalog(depth);
+            const generator = new ExpressPromptGenerator([cat]);
+            dereference.mockClear();
+            const instructions = generator.generateCatalogInstructions(cat);
+            expect(instructions).toContain(expected);
+            return dereference.mock.calls.length;
+          };
+          const shallow = callsAt(6);
+          const deep = callsAt(12);
+          // Doubling the depth doubles the definitions. Resolving a definition once per path
+          // instead of once per call multiplies the work by 58 or more.
+          expect(shallow).toBeGreaterThan(0);
+          expect(deep).toBeLessThanOrEqual(3 * shallow);
+        } finally {
+          dereference.mockRestore();
+        }
+      },
+    );
+
+    it('keeps the properties of a local $def that two branches share', () => {
+      const cat = catalogFromTestDocument({
+        catalogId: 'test/shared_def_two_branches',
+        protocolVersion: '1.0',
+        components: {
+          SharedWidget: {
+            type: 'object',
+            properties: {
+              component: {const: 'SharedWidget'},
+              settings: {allOf: [{$ref: '#/$defs/A'}, {$ref: '#/$defs/B'}]},
+            },
+            required: ['component'],
+          },
+        },
+        $defs: {
+          A: {
+            allOf: [{$ref: '#/$defs/Shared'}, {type: 'object', properties: {a: {type: 'string'}}}],
+          },
+          B: {
+            oneOf: [{$ref: '#/$defs/Shared'}, {type: 'object', properties: {z: {type: 'string'}}}],
+          },
+          Shared: {
+            oneOf: [{type: 'object', properties: {shared: {type: 'string'}}}],
+          },
+        },
+      });
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      // `B` resolves to its first branch, `Shared`, although `A` already resolved it.
+      expect(instructions).toContain('  - settings: Map with keys:\n    * shared\n    * a');
+      expect(instructions).not.toContain('* z');
+    });
+  });
+
+  describe('Common component property deduplication', () => {
+    const countOccurrences = (text: string, needle: string): number =>
+      text.split(needle).length - 1;
+
+    it('deduplicates weight once on v1.0 and v0.9 basic catalogs while keeping all signatures and standalone generateComponentSignatures intact', () => {
+      for (const cat of [basicCatalogV10, basicCatalogV09]) {
+        const generator = new ExpressPromptGenerator([cat]);
+        const instructions = generator.generateCatalogInstructions(cat);
+
+        expect(instructions).toContain('## Common Component Properties');
+        expect(instructions.indexOf('## Common Component Properties')).toBeLessThan(
+          instructions.indexOf('## Positional Component Signatures'),
+        );
+        expect(
+          countOccurrences(instructions, '  - weight: The relative weight of this component'),
+        ).toBe(1);
+        expect(countOccurrences(instructions, 'weight? (static)')).toBe(cat.components.size);
+      }
+
+      // Single-component pruned catalog omits the Common Component Properties section.
+      const textOnly = basicCatalogV10.withEntries([basicCatalogV10.components.get('Text')!], []);
+      const prunedInstructions = new ExpressPromptGenerator([textOnly]).generateCatalogInstructions(
+        textOnly,
+      );
+      expect(prunedInstructions).not.toContain('## Common Component Properties');
+      expect(
+        countOccurrences(prunedInstructions, '  - weight: The relative weight of this component'),
+      ).toBe(1);
+
+      // Direct generateComponentSignatures() keeps full per-component details.
+      const v10Generator = new ExpressPromptGenerator([basicCatalogV10]);
+      const directSigs = v10Generator.generateComponentSignatures(
+        (v10Generator as unknown as {helpers: Map<string, never>}).helpers.get(basicCatalogV10.id)!,
+      );
+      expect(
+        countOccurrences(directSigs, '  - weight: The relative weight of this component'),
+      ).toBe(basicCatalogV10.components.size);
+    });
+
+    it('keeps sub-majority (2/4) properties inline and handles overrides, sorting, empty details, and multi-catalog isolation', () => {
+      const subMajority = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/sub_majority',
+        protocolVersion: '1.0',
+        components: {
+          CompA: {
+            type: 'object',
+            properties: {
+              component: {const: 'CompA'},
+              tag: {type: 'string', description: 'Shared tag.'},
+            },
+            required: ['component'],
+          },
+          CompB: {
+            type: 'object',
+            properties: {
+              component: {const: 'CompB'},
+              tag: {type: 'string', description: 'Shared tag.'},
+            },
+            required: ['component'],
+          },
+          CompC: {
+            type: 'object',
+            properties: {component: {const: 'CompC'}, title: {type: 'string'}},
+            required: ['component'],
+          },
+          CompD: {
+            type: 'object',
+            properties: {component: {const: 'CompD'}, label: {type: 'string'}},
+            required: ['component'],
+          },
+        },
+      });
+      const subInstructions = new ExpressPromptGenerator([subMajority]).generateCatalogInstructions(
+        subMajority,
+      );
+      expect(subInstructions).not.toContain('## Common Component Properties');
+      expect(countOccurrences(subInstructions, '  - tag: Shared tag.')).toBe(2);
+
+      const sharedCat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/shared_props',
+        protocolVersion: '1.0',
+        components: {
+          Box: {
+            type: 'object',
+            properties: {
+              component: {const: 'Box'},
+              zOrder: {type: 'number', description: 'Stacking order.'},
+              alpha: {type: 'number', description: 'Opacity level.'},
+              undocumented: {type: 'string'},
+            },
+            required: ['component'],
+          },
+          Panel: {
+            type: 'object',
+            properties: {
+              component: {const: 'Panel'},
+              zOrder: {type: 'number', description: 'Stacking order.'},
+              alpha: {type: 'number', description: 'Opacity level.'},
+              undocumented: {type: 'string'},
+            },
+            required: ['component'],
+          },
+          Sheet: {
+            type: 'object',
+            properties: {
+              component: {const: 'Sheet'},
+              zOrder: {type: 'number', description: 'Sheet-specific stacking order.'},
+              alpha: {type: 'number', description: 'Opacity level.'},
+              undocumented: {type: 'string'},
+            },
+            required: ['component'],
+          },
+        },
+      });
+      const plainCat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/plain_props',
+        protocolVersion: '1.0',
+        components: {
+          Only: {
+            type: 'object',
+            properties: {
+              component: {const: 'Only'},
+              text: {type: 'string', description: 'Text value.'},
+            },
+            required: ['component'],
+          },
+        },
+      });
+
+      const multiInstructions = new ExpressPromptGenerator([
+        sharedCat,
+        plainCat,
+      ]).generateCatalogInstructions();
+      const [sharedSection, plainSection] = multiInstructions.split('# Catalog: test/plain_props');
+      expect(sharedSection).toContain(
+        '## Common Component Properties\n\n' +
+          'Properties shared across components (listed in component signatures below when supported; component-specific notes override these):\n' +
+          '  - alpha: Opacity level.\n' +
+          '  - zOrder: Stacking order.',
+      );
+      expect(sharedSection).not.toContain('  - undocumented:');
+      expect(countOccurrences(sharedSection, '  - alpha: Opacity level.')).toBe(1);
+      expect(countOccurrences(sharedSection, '  - zOrder: Stacking order.')).toBe(1);
+      expect(sharedSection).toContain('  - zOrder: Sheet-specific stacking order.');
+      expect(plainSection).not.toContain('## Common Component Properties');
+      expect(plainSection).toContain('  - text: Text value.');
+    });
+
+    it('promotes 2/2 structured properties, blocks promotion when another component leaves the property undocumented, and honors generateComponentSignatures subclass overrides', () => {
+      const twoComp = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/two_comp',
+        protocolVersion: '1.0',
+        components: {
+          CardA: {
+            type: 'object',
+            properties: {
+              component: {const: 'CardA'},
+              layout: {
+                type: 'object',
+                description: 'Layout config.',
+                properties: {
+                  gap: {type: 'number', description: 'Spacing in px'},
+                },
+              },
+              solo: {type: 'string', description: 'Only on CardA.'},
+            },
+            required: ['component'],
+          },
+          CardB: {
+            type: 'object',
+            properties: {
+              component: {const: 'CardB'},
+              layout: {
+                type: 'object',
+                description: 'Layout config.',
+                properties: {
+                  gap: {type: 'number', description: 'Spacing in px'},
+                },
+              },
+            },
+            required: ['component'],
+          },
+        },
+      });
+      const twoInstructions = new ExpressPromptGenerator([twoComp]).generateCatalogInstructions(
+        twoComp,
+      );
+      expect(twoInstructions).toContain(
+        '## Common Component Properties\n\n' +
+          'Properties shared across components (listed in component signatures below when supported; component-specific notes override these):\n' +
+          '  - layout: Layout config.\n' +
+          '    Map keys:\n' +
+          '    * gap - Spacing in px',
+      );
+      expect(countOccurrences(twoInstructions, '  - layout: Layout config.')).toBe(1);
+      expect(twoInstructions).toContain(
+        '• CardA(layout? (static), solo? (static))\n' +
+          '  - solo: Only on CardA.\n' +
+          '• CardB(layout? (static))',
+      );
+
+      const undocCat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/undoc_prop',
+        protocolVersion: '1.0',
+        components: {
+          CompA: {
+            type: 'object',
+            properties: {
+              component: {const: 'CompA'},
+              size: {type: 'number', description: 'Font size in px.'},
+            },
+            required: ['component'],
+          },
+          CompB: {
+            type: 'object',
+            properties: {
+              component: {const: 'CompB'},
+              size: {type: 'number', description: 'Font size in px.'},
+            },
+            required: ['component'],
+          },
+          CompC: {
+            type: 'object',
+            properties: {
+              component: {const: 'CompC'},
+              size: {type: 'string'},
+            },
+            required: ['component'],
+          },
+        },
+      });
+      const undocInstructions = new ExpressPromptGenerator([undocCat]).generateCatalogInstructions(
+        undocCat,
+      );
+      expect(undocInstructions).not.toContain('## Common Component Properties');
+      expect(countOccurrences(undocInstructions, '  - size: Font size in px.')).toBe(2);
+
+      class CustomPromptGenerator extends ExpressPromptGenerator {
+        override generateComponentSignatures(): string {
+          return '• CustomOverride()';
+        }
+      }
+      const customInstructions = new CustomPromptGenerator([
+        basicCatalogV10,
+      ]).generateCatalogInstructions(basicCatalogV10);
+      expect(customInstructions).toContain('• CustomOverride()');
+      expect(customInstructions).not.toContain('## Common Component Properties');
     });
   });
 });

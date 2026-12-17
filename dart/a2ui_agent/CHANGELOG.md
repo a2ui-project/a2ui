@@ -1,6 +1,61 @@
 # [a2ui_agent](https://pub.dev/packages/a2ui_agent) Changelog
 
-## Unreleased
+## 0.7.0
+
+<!-- release-notes: dart-a2ui_agent 0.7.0 range dart/a2ui_agent/v0.6.0..f247affbfb1aaa5e2adb3f57c8fa5102fbfa8701 -->
+
+- Breaking: Requires `a2ui_core` `^0.11.0` (`a2ui_agent` exposes `a2ui_core` types in its public API). Migration: update `a2ui_core: ^0.10.0` -> `a2ui_core: ^0.11.0` in `pubspec.yaml` and apply the `a2ui_core` `0.11.0` breaking changes.
+- Breaking: (v1_0) `RendererState.checkTopology` and `validatePayload` on created surfaces (and therefore `Parser.parseResponse` and `ResponseStream`) now reject v1.0 `{"@call": "@index"}` calls on components reachable from the surface root without crossing a `{componentId, path}` list template, throwing `A2uiValidationError`. Migration: move `{"@call": "@index"}` calls onto components rendered inside a `{componentId, path}` list template (`root -> Component(@index)` -> `root -> List(template: {componentId, path}) -> Component(@index)`). ([#4358](https://github.com/a2ui-project/a2ui/pull/4358))
+- Add `assumeUnknownSurfaces` and `surfaceCatalogIds` parameters to `RendererState` so an agent can validate updates targeting surfaces created by another agent. ([#4331](https://github.com/a2ui-project/a2ui/pull/4331))
+- Add `RendererState.commit`, `RendererState.surfaceCatalogs`, optional `{String? surfaceId}` on `ExpressCompiler.compile`, and `package:a2ui_agent/experimental.dart` exporting `CatalogSchemaInspector`, `PropertyInfo`, `PropertyKind`, `PropertyValueType`, and `resolveDefaultCatalogId`. ([#4679](https://github.com/a2ui-project/a2ui/pull/4679))
+- Write multi-line strings as raw triple-quoted strings (`r"""..."""`) in the Express decompiler (falling back to escaped `"""..."""` when a value contains `"""` or ends with `"`), update Express prompt guidance to match, and preserve `r`/`R` raw-string prefixes across chunk boundaries in `ExpressResponseStream` so trailing backslashes do not swallow closing `</a2ui>` tags. ([#4480](https://github.com/a2ui-project/a2ui/pull/4480))
+- Deduplicate component property details shared by a strict majority of components into a `Common Component Properties` section in `ExpressPromptGenerator` prompts for catalogs with two or more components. ([#4421](https://github.com/a2ui-project/a2ui/pull/4421))
+- Update `DirectJsonPromptGenerator.generateBaseRules` for v1.0+ catalogs to state the UAX #31 component-ID rule. ([#4615](https://github.com/a2ui-project/a2ui/pull/4615))
+- Clarify A2UI Express prompt rules for plain-text responses without `<a2ui>` blocks, `_` placeholders instead of `null` for optional positional arguments, and `surface(surfaceId, update=true)` for updating existing surfaces. ([#4692](https://github.com/a2ui-project/a2ui/pull/4692))
+- Fix `RendererState.of` held function call delivery to use `MessageProcessor.processMessagesWithErrors` under the processor's own config so a call whose target surface is deleted in the same frame does not throw after commit or drop subsequent held calls. ([#4689](https://github.com/a2ui-project/a2ui/pull/4689))
+
+## 0.6.0
+
+- **Breaking:** Requires `a2ui_core` `^0.10.0`, whose types this library
+  re-exports.
+
+- **Breaking:** (v1_0) With the updated `a2ui_core`, `validatePayload`, `RendererState.apply`, and the inference format parsers check function calls nested in `callRendererFunction.callFunction.args` under the agent's caller boundary instead of the renderer's, rejecting `rendererOnly` functions while accepting `agentOnly` and `rendererOrAgent` functions. Set `allowedCallers` to `rendererOrAgent` or `agentOnly` on functions nested inside `callRendererFunction` arguments ([#3774](https://github.com/a2ui-project/a2ui/issues/3774), [#4336](https://github.com/a2ui-project/a2ui/pull/4336)).
+- **Breaking:** `resolveCatalogs` and `readRendererCapabilities` reject inline catalogs whose local `#...` `$ref` pointers do not resolve against the inline catalog document or the protocol version's `common_types.json`, throwing `A2uiCatalogError` naming the inline `catalogId` and `$ref` even when `acceptsInlineCatalogs` is `false`. `resolveCatalogs` also emits a `dart:developer` warning log when an accepted inline catalog is dropped because its `catalogId` is already active. Recommended migration: point each local `$ref` in an inline catalog to a definition declared in that inline catalog or in the target protocol version's `common_types.json` ([#3165](https://github.com/a2ui-project/a2ui/issues/3165), [#4367](https://github.com/a2ui-project/a2ui/pull/4367)).
+- **Breaking:** `PromptGenerator` declares `catalogs` and renders its snippet
+  from three sections, `generateBaseRules()`,
+  `generateCatalogInstructions({catalog})` and `generateExamples({catalog})`,
+  which `generate()` joins with the new `assembleInstructions`. `generate()`
+  is `@nonVirtual`, so a custom format implements `catalogs` and the sections
+  instead of overriding it. The Express prompt now introduces its examples
+  with `### Examples:`, like the direct JSON prompt, instead of `## Examples`
+  ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- `ExpressPromptGenerator` (`promptSnippet`) now documents component property
+  descriptions shared by a strict majority of a catalog's components once in a
+  `Common Component Properties` section while keeping full positional component
+  signatures and preserving per-component description overrides
+  ([#3403](https://github.com/a2ui-project/a2ui/issues/3403), [#4421](https://github.com/a2ui-project/a2ui/pull/4421)).
+- `ExpressPromptGenerator` (`promptSnippet`) now traverses `oneOf`, `anyOf`,
+  `allOf`, and locally flattened `DataBinding`, `FunctionCall`, `ChildList`, and
+  `Action` wire envelopes when generating property map-key instructions and
+  `(static)` / `(component ID)` / `(action)` annotations, and aligns
+  post-description indented headings to `Map keys:` and `List of maps keys:`
+  ([#3400](https://github.com/a2ui-project/a2ui/issues/3400),
+  [#4184](https://github.com/a2ui-project/a2ui/pull/4184)).
+- (v0_9_1) `DirectJsonPromptGenerator` gives the v0.9.1 agent-to-renderer schema the `$id` `https://a2ui.org/specification/v0_9_1/server_to_client.json`, which `specification/v0_9_1/json/server_to_client.json` declares. It gave it v0.9's `$id` ([#3974](https://github.com/a2ui-project/a2ui/issues/3974), [#3975](https://github.com/a2ui-project/a2ui/pull/3975)).
+- Add `Skill`, `SkillSet` and `SkillGenerator`, which build `SKILL.md` skill
+  packages from an inference format and its catalogs: one monolithic skill, a
+  core skill with the format's rules, a skill per catalog, or a `SkillSet` of
+  all of them that `exportToDirectory` writes to disk
+  ([#4217](https://github.com/a2ui-project/a2ui/pull/4217)).
+- Express format rejects binding multiple catalogs targeting a protocol version
+  before v1.0 with an `A2uiCatalogError`, matching the v1.0 multi-catalog
+  specification ([#3341](https://github.com/a2ui-project/a2ui/issues/3341),
+  [#4277](https://github.com/a2ui-project/a2ui/pull/4277)).
+
+## 0.5.0
+
+- **Breaking:** Requires `a2ui_core` `^0.9.0`, whose types this library
+  re-exports.
 
 - **Breaking:** Raises the minimum Dart SDK bound from `sdk: ">=3.10.0 <4.0.0"` to `sdk: ">=3.13.0 <4.0.0"`. Upgrade to Dart 3.13.0+ before updating to this release ([#4305](https://github.com/a2ui-project/a2ui/pull/4305)).
 

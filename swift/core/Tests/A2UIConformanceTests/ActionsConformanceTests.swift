@@ -20,61 +20,17 @@ import OrderedCollections
 import OrderedJSON
 import Testing
 
-@MainActor
-private final class ConformanceActionFunctionHandler: FunctionHandler {
-  private let functionsMap: [String: any FunctionImplementation]
-  var capturedErrors: [RendererError] = []
-  let surfaceID: String
-  let protocolVersion: A2UIProtocolVersion
+private final class RecordingOpenURLHandler: OpenURLHandler, @unchecked Sendable {
+  var openedURLs: [URL] = []
 
-  init(surfaceID: String, protocolVersion: A2UIProtocolVersion, userActivation: Bool) {
-    self.surfaceID = surfaceID
-    self.protocolVersion = protocolVersion
-    var map = Dictionary(
-      uniqueKeysWithValues: BasicFunctions.allFunctions.map { ($0.api.name, $0) }
-    )
-    map["incrementCounter"] = ActionTestFunction(name: "incrementCounter") { args, context in
-      guard let path = args["path"]?.stringValue else { return .null }
-      let step = args["step"]?.intValue ?? 1
-      let current = context.dataModel.get(path)?.intValue ?? 0
-      context.set(path, value: .integer(current + step))
-      return .integer(current + step)
-    }
-    map["failingAction"] = ActionTestFunction(name: "failingAction") { _, _ in
-      throw FunctionError.executionFailed(name: "failingAction", message: "Simulated action error")
-    }
-    if !userActivation {
-      map["openUrl"] = ActionTestFunction(name: "openUrl") { _, _ in
-        throw FunctionError.executionFailed(
-          name: "openUrl",
-          message: "Function 'openUrl' requires user activation."
-        )
-      }
-    }
-    self.functionsMap = map
+  func open(_ url: URL) {
+    openedURLs.append(url)
   }
+}
 
-  func function(named name: String, catalogID: String?) -> (any FunctionImplementation)? {
-    if name == "@index" {
-      return IndexFunction()
-    }
-    return functionsMap[name]
-  }
-
-  func handleFunctionError(_ error: any Error, functionName: String) {
-    let msg = (error as? (any A2UIError))?.message ?? String(describing: error)
-    capturedErrors.append(
-      .generic(
-        GenericError(
-          code: "EXECUTION_ERROR",
-          surfaceID: surfaceID,
-          message: msg,
-          expression: functionName,
-          version: protocolVersion
-        )
-      )
-    )
-  }
+private final class OutboundCapture: @unchecked Sendable {
+  var actions: [RendererAction] = []
+  var errors: [RendererError] = []
 }
 
 private final class ActionTestFunction: FunctionImplementation, Sendable {
@@ -84,10 +40,8 @@ private final class ActionTestFunction: FunctionImplementation, Sendable {
   init(
     name: String,
     block: @escaping @MainActor @Sendable ([String: JSONValue], DataContext) throws -> JSONValue
-  ) {
-    let emptySchema =
-      (try? Schema(instance: "{}"))
-      ?? (try! Schema(rawSchema: .object([:]), context: Context(dialect: .draft2020_12)))
+  ) throws {
+    let emptySchema = try Schema(instance: "{}")
     self.api = FunctionAPI(
       name: name,
       returnType: .any,
@@ -170,34 +124,55 @@ struct ActionsConformanceTests {
       (testCase["dataModel"] ?? testCase["data_model"]).map {
         ConformanceTestHelper.toJSONValue($0)
       } ?? .object([:])
-    let model = DataModel(initial: initialData)
-    let handler = ConformanceActionFunctionHandler(
-      surfaceID: surfaceID,
-      protocolVersion: protocolVersion,
-      userActivation: userActivation
-    )
-    let context = DataContext(
-      dataModel: model,
-      path: scope,
-      functionHandler: handler,
-      protocolVersion: protocolVersion,
-      index: index
-    )
-
     let rawAction =
       (testCase["actionPayload"] ?? testCase["action_data"]).map {
         ConformanceTestHelper.toJSONValue($0)
       } ?? .null
     let callMetadataJSON = testCase["metadata"].map { ConformanceTestHelper.toJSONValue($0) }
-    let payloadMetaJSON =
-      rawAction.objectValue?["event"]?.objectValue?["metadata"]
-      ?? rawAction.objectValue?["metadata"]
-    let baseMeta = payloadMetaJSON?.objectValue.map {
-      Dictionary(uniqueKeysWithValues: $0.map { ($0.key, $0.value) })
-    }
     let overrideMeta = callMetadataJSON?.objectValue.map {
       Dictionary(uniqueKeysWithValues: $0.map { ($0.key, $0.value) })
     }
+
+    let openURLHandler = RecordingOpenURLHandler()
+    let baseCatalog = BasicCatalog.makeCatalog(
+      version: protocolVersion,
+      openURLHandler: openURLHandler
+    )
+    let testFunctions = try makeConformanceFunctions(baseFunctions: baseCatalog.functions.values)
+    let catalog = Catalog(
+      id: baseCatalog.id,
+      protocolVersion: baseCatalog.protocolVersion,
+      components: Array(baseCatalog.components.values),
+      functions: testFunctions,
+      themeSchema: baseCatalog.themeSchema
+    )
+    let processor = MessageProcessor(catalog: catalog)
+    let capture = OutboundCapture()
+    processor.outboundListener = { message in
+      switch message {
+      case .action(let action):
+        capture.actions.append(action)
+      case .error(let error):
+        capture.errors.append(error)
+      case .callAgentFunction, .rendererFunctionResponse:
+        break
+      }
+    }
+
+    let createMessage: JSONValue = .object([
+      "version": .string(protocolVersion.rawValue),
+      "createSurface": .object([
+        "surfaceId": .string(surfaceID),
+        "catalogId": .string(catalog.id),
+      ]),
+    ])
+    try processor.processMessages(createMessage)
+    let surface = try #require(
+      processor.surfaceGroupModel[surfaceID],
+      "\(name): expected surface '\(surfaceID)' to be created"
+    )
+    surface.dataModel.set("/", value: initialData)
+
     if let expectErrorDict = testCase["expectError"] as? [String: Any],
       expectErrorDict["category"] as? String == "ValidationError"
     {
@@ -208,32 +183,61 @@ struct ActionsConformanceTests {
         allowMetadata: false
       )
       #expect(throws: A2UIValidationError.self, "\(name): expected metadata validation error") {
-        _ = try MetadataValidator.mergeActionMetadata(base: baseMeta, override: overrideMeta)
+        try surface.dispatchAction(
+          rawAction,
+          sourceComponentID: sourceComponentID,
+          scope: scope,
+          index: index,
+          metadata: overrideMeta,
+          userActivation: userActivation
+        )
       }
+      #expect(capture.actions.isEmpty, "\(name): invalid metadata must dispatch nothing")
+      #expect(capture.errors.isEmpty, "\(name): invalid metadata must not emit outbound error")
       return
     }
-    let mergedMeta = try MetadataValidator.mergeActionMetadata(
-      base: baseMeta,
-      override: overrideMeta
-    )
 
-    let dispatched = executeActionPayload(
+    try surface.dispatchAction(
       rawAction,
-      context: context,
-      handler: handler,
-      surfaceID: surfaceID,
       sourceComponentID: sourceComponentID,
-      metadata: mergedMeta,
-      protocolVersion: protocolVersion
+      scope: scope,
+      index: index,
+      metadata: overrideMeta,
+      userActivation: userActivation
     )
 
     try verifyActionOutcome(
       testCase: testCase,
-      dispatched: dispatched,
-      model: model,
-      capturedErrors: handler.capturedErrors,
+      dispatchedActions: capture.actions,
+      model: surface.dataModel,
+      capturedErrors: capture.errors,
+      openURLHandler: openURLHandler,
+      userActivation: userActivation,
+      rawAction: rawAction,
       name: name
     )
+  }
+
+  private func makeConformanceFunctions(
+    baseFunctions: some Sequence<any FunctionImplementation>
+  ) throws -> [any FunctionImplementation] {
+    var functions = Array(baseFunctions)
+    functions.append(
+      try ActionTestFunction(name: "incrementCounter") { args, context in
+        guard let path = args["path"]?.stringValue else { return .null }
+        let step = args["step"]?.intValue ?? 1
+        let current = context.dataModel.get(path)?.intValue ?? 0
+        context.set(path, value: .integer(current + step))
+        return .integer(current + step)
+      }
+    )
+    functions.append(
+      try ActionTestFunction(name: "failingAction") { _, _ in
+        throw FunctionError.executionFailed(
+          name: "failingAction", message: "Simulated action error")
+      }
+    )
+    return functions
   }
 
   private func extractTrailingIndex(from scope: String) -> Int? {
@@ -241,112 +245,36 @@ struct ActionsConformanceTests {
     return Int(lastSegment)
   }
 
-  private func executeActionPayload(
-    _ rawAction: JSONValue,
-    context: DataContext,
-    handler: ConformanceActionFunctionHandler,
-    surfaceID: String,
-    sourceComponentID: String,
-    metadata: [String: JSONValue]?,
-    protocolVersion: A2UIProtocolVersion
-  ) -> RendererAction? {
-    guard case .object(let dict) = rawAction else { return nil }
-
-    if let funcCallVal = dict["functionCall"] {
-      _ = context.resolveDynamicValue(funcCallVal)
-      return nil
-    }
-
-    let eventDict: OrderedDictionary<String, JSONValue>?
-    if let eventVal = dict["event"], case .object(let inner) = eventVal {
-      eventDict = inner
-    } else if dict["name"] != nil {
-      eventDict = dict
-    } else {
-      eventDict = nil
-    }
-
-    guard let eventDict else { return nil }
-    return dispatchEventAction(
-      eventDict,
-      context: context,
-      handler: handler,
-      surfaceID: surfaceID,
-      sourceComponentID: sourceComponentID,
-      metadata: metadata,
-      protocolVersion: protocolVersion
-    )
-  }
-
-  private func dispatchEventAction(
-    _ eventDict: OrderedDictionary<String, JSONValue>,
-    context: DataContext,
-    handler: ConformanceActionFunctionHandler,
-    surfaceID: String,
-    sourceComponentID: String,
-    metadata: [String: JSONValue]?,
-    protocolVersion: A2UIProtocolVersion
-  ) -> RendererAction? {
-    guard let eventName = eventDict["name"]?.stringValue, !eventName.isEmpty else {
-      handler.capturedErrors.append(
-        .generic(
-          GenericError(
-            code: "INVALID_ACTION",
-            surfaceID: surfaceID,
-            message: "Event action is missing a valid string 'name'.",
-            version: protocolVersion
-          )
-        )
-      )
-      return nil
-    }
-
-    var resolvedUserMessage: String?
-    if let rawMsg = eventDict["userMessage"] {
-      let evaluatedMsg = context.resolveDynamicValue(rawMsg)
-      guard let msgStr = evaluatedMsg.stringValue else {
-        handler.capturedErrors.append(
-          .generic(
-            GenericError(
-              code: "INVALID_ACTION",
-              surfaceID: surfaceID,
-              message: "Event 'userMessage' must resolve to a string.",
-              version: protocolVersion
-            )
-          )
-        )
-        return nil
-      }
-      resolvedUserMessage = msgStr
-    }
-
-    var resolvedContext: [String: JSONValue] = [:]
-    if let ctxObj = eventDict["context"]?.objectValue {
-      for (key, val) in ctxObj {
-        let outKey = protocolVersion.isAtLeastV10 ? DataContext.unescapeObjectKey(key) : key
-        resolvedContext[outKey] = context.resolveDynamicValue(val)
-      }
-    }
-
-    return RendererAction(
-      name: eventName,
-      surfaceID: surfaceID,
-      sourceComponentID: sourceComponentID,
-      timestamp: ISO8601DateFormatter().string(from: Date()),
-      context: resolvedContext,
-      userMessage: resolvedUserMessage,
-      metadata: metadata,
-      version: protocolVersion
-    )
-  }
-
   private func verifyActionOutcome(
     testCase: [String: Any],
-    dispatched: RendererAction?,
+    dispatchedActions: [RendererAction],
     model: DataModel,
     capturedErrors: [RendererError],
+    openURLHandler: RecordingOpenURLHandler,
+    userActivation: Bool,
+    rawAction: JSONValue,
     name: String
   ) throws {
+    if rawAction["functionCall"]?["@call"]?.stringValue == "openUrl"
+      || rawAction["functionCall"]?["call"]?.stringValue == "openUrl"
+    {
+      if userActivation && testCase["expectError"] == nil {
+        if let expectedURL = rawAction["functionCall"]?["args"]?["url"]?.stringValue
+          .flatMap(URL.init(string:))
+        {
+          #expect(
+            openURLHandler.openedURLs == [expectedURL],
+            "\(name): expected real OpenURLFunction handler to open URL"
+          )
+        }
+      } else {
+        #expect(
+          openURLHandler.openedURLs.isEmpty,
+          "\(name): denied or failing openUrl must not invoke OpenURLHandler"
+        )
+      }
+    }
+
     if let expectDataModel = testCase["expectDataModel"] {
       #expect(
         model.data == ConformanceTestHelper.toJSONValue(expectDataModel),
@@ -372,8 +300,8 @@ struct ActionsConformanceTests {
 
     if testCase["expectDispatched"] is NSNull {
       #expect(
-        dispatched == nil,
-        "\(name): expected no dispatched action, got \(String(describing: dispatched))"
+        dispatchedActions.isEmpty,
+        "\(name): expected no dispatched action, got \(dispatchedActions)"
       )
       return
     }
@@ -389,7 +317,12 @@ struct ActionsConformanceTests {
       "actions.yaml expectDispatched in '\(name)'",
       allowMetadata: false
     )
-    try assertDispatchedActionMatches(dispatched: dispatched, expected: expDict, name: name)
+    #expect(dispatchedActions.count == 1, "\(name): expected exactly one dispatched action")
+    try assertDispatchedActionMatches(
+      dispatched: dispatchedActions.first,
+      expected: expDict,
+      name: name
+    )
   }
 
   private func assertActionErrorMatches(
@@ -430,13 +363,19 @@ struct ActionsConformanceTests {
       #expect(dispatched.sourceComponentID == expSourceID, "\(name): sourceComponentId mismatch")
     }
     if expDict["timestampIso8601"]?.boolValue == true {
-      #expect(!dispatched.timestamp.isEmpty, "\(name): expected non-empty ISO8601 timestamp")
+      let parsed = ISO8601DateFormatter().date(from: dispatched.timestamp)
+      #expect(
+        parsed != nil, "\(name): expected valid ISO8601 timestamp, got '\(dispatched.timestamp)'")
     }
     if let expCtx = expDict["context"]?.objectValue {
       var actualOrdered: OrderedDictionary<String, JSONValue> = [:]
       for key in expCtx.keys {
         actualOrdered[key] = dispatched.context[key]
       }
+      #expect(
+        dispatched.context.count == expCtx.count,
+        "\(name): event context key count mismatch: got \(dispatched.context), expected \(expCtx)"
+      )
       #expect(
         JSONValue.object(actualOrdered) == JSONValue.object(expCtx),
         "\(name): event context mismatch: got \(dispatched.context), expected \(expCtx)"

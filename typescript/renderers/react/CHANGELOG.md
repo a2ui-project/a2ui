@@ -1,4 +1,17 @@
-## Unreleased
+## 0.17.1
+
+<!-- release-notes: react 0.17.1 range npm/react/v0.17.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
+
+- Fix `@a2ui/react` and `@a2ui/react/v0_9` to import Web Component host and Markdown registration helpers from `@a2ui/web_core/universal/host` so importing React entry points no longer loads Lit when the Basic Catalog is not imported ([#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.18.0` and `@a2ui/markdown-it: ^0.2.6`.
+
+## 0.17.0
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.17.0`.
+
+## 0.16.1
+
+- (v0_9) Fix `@a2ui/react` throwing `ReferenceError: HTMLElement is not defined` when imported without a DOM (server-side rendering, plain Node). The host element base class is now chosen when the module loads, so the import no longer needs `HTMLElement`. Regression in 0.13.0. [#3158](https://github.com/a2ui-project/a2ui/issues/3158), [#3197](https://github.com/a2ui-project/a2ui/pull/3197)
 
 ## 0.16.0
 
@@ -6,7 +19,6 @@
 - **BREAKING CHANGE**: `a2ui-react-<name>` host elements apply the component's `accessibility` attributes: `aria-live`, `aria-hidden`, and `inert` on the host, and `aria-label` and `aria-description` on the host with `role="group"` (unless the host already has a `role`). A component built with `createComponentImplementation` or `createBinderlessComponentImplementation` can pass the new `accessibilityRef` prop to an inner element to receive `aria-label` and `aria-description` instead, along with `aria-invalid="true"` while a check fails. The new `validationErrorsRef` prop marks the element that shows the validation errors; while there are errors, the `accessibilityRef` element gets `aria-describedby` pointing at it. Recommended migration: a component that already sets `aria-label` from `props.accessibility.label` on an inner element should pass `accessibilityRef` to that element, or the label is announced twice. [#3499](https://github.com/a2ui-project/a2ui/issues/3499), [#3869](https://github.com/a2ui-project/a2ui/pull/3869)
 - Widen `react` and `react-dom` peer dependency ranges to `^17.0.0 || ^18.0.0 || ^19.0.0`, with internal fallbacks for `useSyncExternalStore` and `useId` when running on React 17. [#2372](https://github.com/a2ui-project/a2ui/issues/2372), [#3964](https://github.com/a2ui-project/a2ui/pull/3964)
 - Import core and universal symbols from `@a2ui/web_core` and `@a2ui/web_core/universal` instead of `@a2ui/web_core/v0_9/*` in the `@a2ui/react` runtime so v1.0 bundles no longer pull in v0.9 schemas or v0.9 basic catalog custom elements ([#3423](https://github.com/a2ui-project/a2ui/issues/3423), [#4181](https://github.com/a2ui-project/a2ui/pull/4181)).
-- (v0_9) Fix `@a2ui/react` throwing `ReferenceError: HTMLElement is not defined` when imported without a DOM (server-side rendering, plain Node). The host element base class is now chosen when the module loads, so the import no longer needs `HTMLElement`. Regression in 0.13.0. [#3158](https://github.com/a2ui-project/a2ui/issues/3158)
 
 ## 0.15.0
 

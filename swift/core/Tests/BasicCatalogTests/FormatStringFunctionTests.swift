@@ -143,6 +143,22 @@ struct FormatStringFunctionTests {
     #expect(result == .string("Value: \(expected)!"))
   }
 
+  @Test(arguments: [
+    (0.00001, "0.00001"),
+    (1e-7, "1e-7"),
+    (1e19, "10000000000000000000"),
+    (1e21, "1e+21"),
+    (-0.0, "0"),
+    (9_223_372_036_854_775_808.0, "9223372036854776000"),
+    (-2.5, "-2.5"),
+  ])
+  func formatsNumbersLikeJavaScript(value: Double, expected: String) throws {
+    dataModel.set("/amount", value: .number(value))
+    let result = try function.evaluate(
+      arguments: ["value": .string("Amount: ${/amount}")], context: context)
+    #expect(result == .string("Amount: \(expected)"))
+  }
+
   @Test func throwsErrorWhenMissingValueArgument() {
     #expect(throws: FunctionError.self) {
       try function.evaluate(arguments: [:], context: context)
@@ -404,7 +420,7 @@ struct FormatStringFunctionTests {
         catalogID: standaloneID,
         args: [
           "value": .object([
-            "@call": .string("formatString"),
+            "@call": .string("rpcFormatString"),
             "catalogId": .string(standaloneID),
             "args": .object(["value": .string("arg:${activeCat()}")]),
           ])
@@ -501,6 +517,31 @@ struct FormatStringFunctionTests {
     #expect(defaultCatResponse.error == nil)
     #expect(defaultCatResponse.value == .string("Default:\(surfaceCatalogID)"))
     #expect(errorRecorder.capturedErrors.isEmpty)
+
+    // A `@path`-bound `${...}` template invoking a `rendererOnly` function (`formatString`) is
+    // rejected with `INVALID_FUNCTION_CALL`, even when preceded by a failing `${noSuchFn()}`
+    // expression in the same template.
+    surface.dataModel.set(
+      "/forbiddenTpl",
+      value: .string("${noSuchFn()}${formatString(value: 'x')}")
+    )
+    let forbiddenTplMessage = CallRendererFunctionMessage(
+      surfaceID: "s-surface",
+      functionCallID: "rpc-6",
+      callFunction: CallFunctionPayload(
+        call: "rpcFormatString",
+        catalogID: standaloneID,
+        args: ["value": .object(["@path": .string("/forbiddenTpl")])]
+      ),
+      version: .v10
+    )
+    let forbiddenTplResponse = await RPCHandler().handleIncomingCall(
+      forbiddenTplMessage,
+      catalogs: allCatalogs,
+      defaultCatalogID: surfaceCatalogID,
+      dataContext: surfaceContext
+    )
+    #expect(forbiddenTplResponse.error?.code == "INVALID_FUNCTION_CALL")
   }
 }
 
@@ -545,7 +586,8 @@ private struct ActiveCatalogFunction: FunctionImplementation, Sendable {
   let api = FunctionAPI(
     name: "activeCat",
     returnType: .string,
-    schema: try! JSONSchema.Schema(instance: "{}")
+    schema: try! JSONSchema.Schema(instance: "{}"),
+    allowedCallers: .rendererOrAgent
   )
 
   @MainActor

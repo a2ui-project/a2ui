@@ -166,7 +166,7 @@ interface ValueSlot {
 /**
  * Descends a value slot into the items of an array.
  *
- * @returns The item slot, or undefined when the schema is unknown at that position.
+ * @return The item slot, or undefined when the schema is unknown at that position.
  */
 function itemSlot(slot: ValueSlot | undefined): ValueSlot | undefined {
   const schema = slot?.schema ? slot.helper.resolveItemSchema(slot.schema) : undefined;
@@ -176,7 +176,7 @@ function itemSlot(slot: ValueSlot | undefined): ValueSlot | undefined {
 /**
  * Descends a value slot into a property of an object, whatever the property is named.
  *
- * @returns The property's slot, or undefined when the schema is unknown at that position.
+ * @return The property's slot, or undefined when the schema is unknown at that position.
  */
 function propertySlot(slot: ValueSlot | undefined, name: string): ValueSlot | undefined {
   const schema = slot?.schema ? slot.helper.resolvePropertySchema(slot.schema, name) : undefined;
@@ -346,11 +346,16 @@ function classifySchemaRef(ref: unknown): 'Child' | 'ChildList' | 'Action' | und
   return undefined;
 }
 
-function crawlPropertyType(schema: unknown): 'Child' | 'ChildList' | 'Action' | undefined {
-  if (!schema || typeof schema !== 'object') {
+function crawlPropertyType(
+  schema: unknown,
+  helper?: CatalogSchemaHelper,
+  visited: Set<unknown> = new Set(),
+): 'Child' | 'ChildList' | 'Action' | undefined {
+  if (!schema || typeof schema !== 'object' || visited.has(schema)) {
     return undefined;
   }
-  const s = schema as Record<string, unknown>;
+  visited.add(schema);
+  const s = helper?.dereferenceLocalSchema(schema) ?? (schema as Record<string, unknown>);
   const direct = classifySchemaRef(s.$ref);
   if (direct) {
     return direct;
@@ -361,7 +366,7 @@ function crawlPropertyType(schema: unknown): 'Child' | 'ChildList' | 'Action' | 
       continue;
     }
     for (const sub of subList) {
-      const res = crawlPropertyType(sub);
+      const res = crawlPropertyType(sub, helper, visited);
       if (res) {
         return res;
       }
@@ -375,7 +380,7 @@ function resolvePropertyType(
   propName: string,
   propSchema: Record<string, unknown> | undefined,
 ): 'Child' | 'ChildList' | 'Action' | undefined {
-  const fromSchema = crawlPropertyType(propSchema);
+  const fromSchema = crawlPropertyType(propSchema, compHelper);
   if (fromSchema) {
     return fromSchema;
   }
@@ -1871,7 +1876,7 @@ export class ExpressCompiler {
    * @param surfaceId The unique identifier for the compiled surface.
    * @param isFinal Whether this is the final compilation pass.
    * @param version Target version override ("v0.9", "v0.9.1", or "v1.0").
-   * @returns A list of standard A2UI wire JSON message dicts.
+   * @return A list of standard A2UI wire JSON message dicts.
    */
   compile(
     dslText: string,
@@ -2048,7 +2053,7 @@ export class ExpressCompiler {
    * @param compIds Mapping from variable names to resolved component IDs.
    * @param ctx Active compiler execution context.
    * @param targetMajorMinor Target major and minor protocol version numbers.
-   * @returns The compiled component JSON dictionary, or null if not a component.
+   * @return The compiled component JSON dictionary, or null if not a component.
    */
   private _compileAstNode(
     varName: string,
@@ -2258,7 +2263,7 @@ export class ExpressCompiler {
       const propSchema = compHelper.getPropertySchema(compName, propName);
       const propType = resolvePropertyType(compHelper, propName, propSchema);
       // Sanctioned departure §5.2 item 1: action slot via isActionSlot
-      const isAction = isActionSlot(propSchema);
+      const isAction = isActionSlot(propSchema, compHelper);
 
       let mappedVal = this._compileValue(
         arg,
@@ -2276,20 +2281,16 @@ export class ExpressCompiler {
         {schema: propSchema, helper: compHelper},
       );
 
-      // Sanctioned departure §5.2 item 5: forbidden-binding check walking schema.
-      // Gated like Python (compiler.py:547): a property whose schema admits a path
-      // as a whole is not inspected further.
-      if (propSchema && !compHelper.admitsPath(propSchema)) {
+      // Sanctioned departure §5.2 item 5: forbidden-binding check walking schema positionally.
+      if (propSchema) {
         this._checkDataBindings(compName, propName, arg, propSchema, compHelper, rawSymbols);
       }
 
       // Sanctioned departure §5.2 item 2: option-object coercion
-      if (propSchema && !compHelper.admitsPath(propSchema)) {
-        if (Array.isArray(mappedVal) && expectsOptionObjects(propSchema)) {
-          mappedVal = mappedVal.map(opt =>
-            typeof opt === 'string' ? {label: opt, value: opt} : opt,
-          );
-        }
+      if (propSchema && Array.isArray(mappedVal) && expectsOptionObjects(propSchema, compHelper)) {
+        mappedVal = mappedVal.map(opt =>
+          typeof opt === 'string' ? {label: opt, value: opt} : opt,
+        );
       }
 
       // Enum validation (compiler.py:557-565)
@@ -2812,7 +2813,7 @@ export class ExpressCompiler {
    * @param slot The catalog schema declared at this position, when known. Array items
    *   and map entries resolve their own sub-schema from it, so an `Action` slot nested
    *   inside a list item (e.g. `items: [{label, action}]`) is compiled as an action too.
-   * @returns The semantically correct A2UI JSON structure.
+   * @return The semantically correct A2UI JSON structure.
    */
   private _compileValue(
     val: unknown,
@@ -2829,7 +2830,7 @@ export class ExpressCompiler {
     if (Array.isArray(val)) {
       // Resolved once for the array, since every item shares the schema.
       const itemsSlot = itemSlot(slot);
-      const itemIsAction = isAction || isActionSlot(itemsSlot?.schema);
+      const itemIsAction = isAction || isActionSlot(itemsSlot?.schema, itemsSlot?.helper);
       const itemPropType = itemsSlot
         ? resolvePropertyType(
             itemsSlot.helper,
@@ -2927,7 +2928,7 @@ export class ExpressCompiler {
     const dictRes: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(entries)) {
       const entrySlot = propertySlot(slot, k);
-      const entryIsAction = isAction || isActionSlot(entrySlot?.schema);
+      const entryIsAction = isAction || isActionSlot(entrySlot?.schema, entrySlot?.helper);
       const entryPropType = entrySlot
         ? resolvePropertyType(
             entrySlot.helper,

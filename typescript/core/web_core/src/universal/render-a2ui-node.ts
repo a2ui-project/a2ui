@@ -48,6 +48,10 @@ class A2uiElementDirective extends Directive {
     if (!node && context !== undefined) {
       this.element.context = context;
     }
+    const componentId = node?.componentId ?? context?.componentModel.id;
+    if (componentId !== undefined) {
+      this.element.setAttribute('data-a2ui-id', componentId);
+    }
     // `render` runs before Lit inserts the element, so dispatch after the commit.
     const element = this.element;
     queueMicrotask(() => dispatchA2uiElementConnected(element));
@@ -66,7 +70,7 @@ const a2uiElement = directive(A2uiElementDirective);
  *
  * @param context The component context defining the data model and type to render.
  * @param catalog The catalog of component implementations.
- * @returns A Lit directive result rendering the component's custom element, or `nothing` if the component is invalid or unresolvable.
+ * @return A Lit directive result rendering the component's custom element, or `nothing` if the component is invalid or unresolvable.
  */
 export function renderA2uiNode(
   context: ComponentContext,
@@ -77,7 +81,7 @@ export function renderA2uiNode(
  * the element the resolved `ComponentNode`.
  *
  * @param node The resolved node to render.
- * @returns A Lit directive result rendering the component's custom element,
+ * @return A Lit directive result rendering the component's custom element,
  * or `nothing` for a placeholder, a disposed node, or an implementation that
  * is not a Web Component.
  */

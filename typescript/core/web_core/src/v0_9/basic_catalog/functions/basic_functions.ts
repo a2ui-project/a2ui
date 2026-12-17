@@ -63,6 +63,7 @@ import {
   validateLength,
   validateNumeric,
   validateEmail,
+  withStringValue,
 } from '../../../common/basic_functions.js';
 
 export {isSafeRegex, type SafeRegexOptions} from './safe_regex.js';
@@ -238,9 +239,11 @@ export const LengthImplementation = createFunctionImplementation(
   args => validateLength(args.value, args.min, args.max).valid,
 );
 
-export const NumericImplementation = createFunctionImplementation(
-  NumericApi,
-  args => validateNumeric(args.value, args.min, args.max).valid,
+export const NumericImplementation = withStringValue(
+  createFunctionImplementation(
+    NumericApi,
+    args => validateNumeric(args.value, args.min, args.max).valid,
+  ),
 );
 
 export const EmailImplementation = createFunctionImplementation(
@@ -279,7 +282,7 @@ export const OpenUrlImplementation = createOpenUrlImplementation(OpenUrlApi);
  * catalog document.
  *
  * @param options Configuration options containing optional locale.
- * @returns Array of function implementations.
+ * @return Array of function implementations.
  */
 export function createV09SpecFunctions(options?: {locale?: string}): FunctionImplementation[] {
   const locale = options?.locale;
@@ -316,7 +319,7 @@ export const V09_SPEC_FUNCTIONS: FunctionImplementation[] = createV09SpecFunctio
  * that should match the published document uses {@link createV09SpecFunctions}.
  *
  * @param options Configuration options containing optional locale.
- * @returns Array of function implementations.
+ * @return Array of function implementations.
  */
 export function createBasicCatalogFunctions(options?: {locale?: string}): FunctionImplementation[] {
   return [...LEGACY_V09_FUNCTIONS, ...createV09SpecFunctions(options)];

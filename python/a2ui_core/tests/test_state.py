@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import sys
 from typing import Any
+
 import pytest
 
 from a2ui.core.state import (
@@ -23,6 +25,7 @@ from a2ui.core.state import (
     SurfaceComponentsModel,
     SurfaceModel,
     SurfaceGroupModel,
+    validate_recursion_and_paths,
 )
 from a2ui.core.exceptions import (
     A2uiCatalogError,
@@ -177,19 +180,19 @@ def test_surface_model_action_and_error_dispatch():
     assert actions[0]["sourceComponentId"] == "btn1"
     assert "catalogId" not in actions[0]
 
-    # Action with catalogId at root
+    # Explicit catalogId on the action payload is ignored; catalogId is derived
+    # solely from the source component's catalog.
     surface.dispatch_action({"name": "submit", "catalogId": "custom_cat"}, "btn2")
     assert len(actions) == 2
     assert actions[1]["name"] == "submit"
-    assert actions[1]["catalogId"] == "custom_cat"
+    assert "catalogId" not in actions[1]
 
-    # Action with catalogId inside event
     surface.dispatch_action(
         {"event": {"name": "save", "catalogId": "another_cat"}}, "btn3"
     )
     assert len(actions) == 3
     assert actions[2]["name"] == "save"
-    assert actions[2]["catalogId"] == "another_cat"
+    assert "catalogId" not in actions[2]
 
     # Action with non-dict event payload or missing name does not emit
     surface.dispatch_action({"event": "custom_string_event"}, "btn4")
@@ -222,6 +225,66 @@ def test_surface_model_action_and_error_dispatch():
     assert errors[0]["surfaceId"] == "main"
 
     surface.dispose()
+
+
+def test_surface_model_dispatch_action_component_catalog_id():
+    from a2ui.core import Catalog
+
+    cat_a = Catalog(catalog_id="cat_a", protocol_version="1.0", components={})
+    cat_b = Catalog(catalog_id="cat_b", protocol_version="1.0", components={})
+
+    surface = SurfaceModel(
+        "s1",
+        default_catalog=cat_a,
+        available_catalogs={"cat_b": cat_b},
+        protocol_version="1.0",
+    )
+    surface.components_model.add_component(
+        ComponentModel("default_btn", "Button", cat_a, {})
+    )
+    surface.components_model.add_component(
+        ComponentModel("custom_btn", "Button", cat_b, {})
+    )
+
+    actions: list[dict[str, Any]] = []
+    surface.on_action.subscribe(actions.append)
+
+    surface.dispatch_action({"event": {"name": "tap_default"}}, "default_btn")
+    surface.dispatch_action({"event": {"name": "tap_custom"}}, "custom_btn")
+    surface.dispatch_action(
+        {
+            "event": {
+                "name": "tap_ignores_event_catalog_id",
+                "catalogId": "override_cat",
+            }
+        },
+        "custom_btn",
+    )
+
+    assert len(actions) == 3
+    assert "catalogId" not in actions[0]
+    assert actions[1]["catalogId"] == "cat_b"
+    assert actions[2]["catalogId"] == "cat_b"
+
+    # Defaultless v1.0 surface emits the source component's catalogId.
+    defaultless = SurfaceModel(
+        "s2",
+        default_catalog=None,
+        available_catalogs={"cat_b": cat_b},
+        protocol_version="1.0",
+    )
+    defaultless.components_model.add_component(
+        ComponentModel("b_btn", "Button", cat_b, {})
+    )
+    defaultless_actions: list[dict[str, Any]] = []
+    defaultless.on_action.subscribe(defaultless_actions.append)
+
+    defaultless.dispatch_action({"event": {"name": "tap_b"}}, "b_btn")
+    assert len(defaultless_actions) == 1
+    assert defaultless_actions[0]["catalogId"] == "cat_b"
+
+    surface.dispose()
+    defaultless.dispose()
 
 
 def test_surface_group_model_unsubscription():
@@ -416,6 +479,148 @@ def test_data_model_stores_defensive_copies():
     assert dm.get("/arr") is not arr
 
 
+@pytest.mark.parametrize(
+    ("initial", "path"),
+    [
+        ({}, "/newArray/10001"),
+        ({"user": None}, "/user/items/10001"),
+        ({"items": ["a"]}, "/items/5/10001"),
+        ({"map": {}}, "/map/10001/10002"),
+    ],
+)
+def test_data_model_set_excessive_index_leaves_state_unchanged(
+    initial: dict[str, Any], path: str
+):
+    model = DataModel(initial)
+    notifications: list[Any] = []
+    model.subscribe("/", notifications.append)
+
+    with pytest.raises(A2uiDataError, match="exceeds maximum supported index"):
+        model.set(path, "x")
+
+    assert model.get("/") == initial
+    assert notifications == []
+
+
+def test_data_model_set_allows_large_numeric_key_on_existing_dict():
+    model = DataModel({"map": {}})
+    model.set("/map/10001", "x")
+    assert model.get("/map/10001") == "x"
+
+
+def _huge_numeric_segment() -> str:
+    return "9" * (sys.get_int_max_str_digits() + 1)
+
+
+@pytest.mark.parametrize(
+    ("initial", "path_template"),
+    [
+        ({"items": ["a"]}, "/items/{huge}"),
+        ({"items": []}, "/items/{huge}"),
+        ({}, "/newArray/{huge}"),
+        ({"items": ["a"]}, "/items/5/{huge}"),
+    ],
+)
+def test_data_model_huge_numeric_index_raises_data_error_on_set(
+    initial: dict[str, Any], path_template: str
+) -> None:
+    huge = _huge_numeric_segment()
+    path = path_template.format(huge=huge)
+    model = DataModel(initial)
+    notifications: list[Any] = []
+    model.subscribe("/", notifications.append)
+
+    with pytest.raises(A2uiDataError, match="exceeds maximum supported index"):
+        model.set(path, "x")
+
+    assert model.get("/") == initial
+    assert notifications == []
+
+
+def test_data_model_huge_numeric_index_safe_on_read_delete_and_subscribe() -> None:
+    huge = _huge_numeric_segment()
+
+    empty_model = DataModel({"items": []})
+    assert empty_model.get(f"/items/{huge}") is None
+    assert empty_model.has_path(f"/items/{huge}") is False
+    empty_model.delete(f"/items/{huge}")
+    assert empty_model.get("/items") == []
+
+    model = DataModel({"items": ["a"], "map": {}})
+    assert model.get(f"/items/{huge}") is None
+    assert model.has_path(f"/items/{huge}") is False
+    assert model.get("/items/0\n") is None
+    assert model.has_path("/items/0\n") is False
+    with pytest.raises(A2uiDataError, match="non-numeric segment"):
+        model.set("/items/0\n", "x")
+
+    model.delete(f"/items/{huge}")
+    model.set(f"/items/{huge}", None)
+    assert model.get("/items") == ["a"]
+
+    seen: list[Any] = []
+    sub = model.subscribe(f"/items/{huge}", seen.append)
+    assert sub.value is None
+    # Mutate ancestor path so both old_values and _trigger_cascade evaluate the watched path.
+    model.set("/items", ["a", "b"])
+    assert seen == []
+    sub.unsubscribe()
+
+    model.set(f"/map/{huge}", "ok")
+    assert model.has_path(f"/map/{huge}") is True
+    assert model.get(f"/map/{huge}") == "ok"
+
+
+def test_data_model_get_and_has_path_support_lists_larger_than_max_array_index() -> (
+    None
+):
+    items = [None] * 10_002
+    items[10_001] = "target"
+    model = DataModel({"items": items})
+
+    assert model.has_path("/items/10001") is True
+    assert model.get("/items/10001") == "target"
+    assert model.has_path("/items/10002") is False
+    assert model.get("/items/10002") is None
+
+
+def test_message_processor_update_data_model_huge_index_raises_data_error() -> None:
+    from a2ui.core import MessageProcessor
+
+    huge = _huge_numeric_segment()
+    path = f"/items/{huge}"
+    catalog = BasicCatalog("1.0")
+    processor = MessageProcessor([catalog])
+    processor.process_messages([
+        {
+            "version": "1.0",
+            "createSurface": {"surfaceId": "s1", "catalogId": catalog.catalog_id},
+        },
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": "s1",
+                "path": "/items",
+                "value": ["a"],
+            },
+        },
+    ])
+
+    with pytest.raises(A2uiDataError, match="exceeds maximum supported index") as exc:
+        processor.process_messages([{
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": "s1",
+                "path": path,
+                "value": "x",
+            },
+        }])
+
+    assert exc.value.surface_id == "s1"
+    assert exc.value.path == path
+    assert processor.model.get_surface("s1").data_model.get("/items") == ["a"]
+
+
 def test_exception_hierarchy_normalization():
     from a2ui.core.exceptions import (
         A2uiError,
@@ -570,6 +775,37 @@ def test_surface_model_resolve_catalog_without_default():
         ),
     ):
         surface.resolve_catalog(None, subject="Function call 'f'")
+
+
+def test_surface_model_add_catalog_validation():
+    from a2ui.core.catalog import Catalog
+
+    cat1 = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    surface = SurfaceModel("s1", default_catalog=cat1, protocol_version="1.0")
+
+    late = Catalog(catalog_id="late", protocol_version="1.0", components=[])
+    surface.add_catalog(late)
+    assert surface.available_catalogs["late"] is late
+
+    # Re-adding the identical instance is a no-op.
+    surface.add_catalog(late)
+    surface.add_catalog(cat1)
+
+    # A different instance with an existing ID is rejected.
+    with pytest.raises(A2uiCatalogError, match="already has a different catalog"):
+        surface.add_catalog(
+            Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+        )
+    with pytest.raises(A2uiCatalogError, match="already has a different catalog"):
+        surface.add_catalog(
+            Catalog(catalog_id="late", protocol_version="1.0", components=[])
+        )
+
+    # An incompatible protocol version is rejected.
+    with pytest.raises(A2uiCatalogError, match="Protocol version mismatch"):
+        surface.add_catalog(
+            Catalog(catalog_id="old_v09", protocol_version="0.9", components=[])
+        )
 
 
 def test_surface_model_dispatch_warning_and_error():
@@ -789,6 +1025,80 @@ def test_surface_components_model_max_depth_enforcement():
         ValidationConfig(root_id="root", max_depth=5)
     )
     assert len(visited_chain) == 3
+
+
+def _nest_calls(depth: int, call_key: str) -> dict[str, Any]:
+    """Returns `depth` function calls, each nested in the args of the one before."""
+    value: dict[str, Any] = {call_key: "leaf", "args": {}}
+    for _ in range(depth - 1):
+        value = {call_key: "wrap", "args": {"value": value}}
+    return value
+
+
+def _nest_objects(depth: int) -> dict[str, Any]:
+    """Returns `depth` plain objects, each nested in the one before."""
+    value: dict[str, Any] = {}
+    for _ in range(depth - 1):
+        value = {"nested": value}
+    return value
+
+
+@pytest.mark.parametrize("call_key", ["call", "@call"])
+def test_validate_recursion_and_paths_bounds_nested_calls_by_global_depth(
+    call_key: str,
+):
+    # Function call nesting has no limit of its own.
+    validate_recursion_and_paths(_nest_calls(6, call_key))
+    # Each call adds two levels, the call and its args, so the args of the 25th
+    # call are at depth 49 and those of the 26th at depth 51.
+    validate_recursion_and_paths(_nest_calls(25, call_key))
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(_nest_calls(26, call_key))
+
+
+def test_validate_recursion_and_paths_checks_siblings_of_function_call():
+    function_call = {"call": "now", "args": {}}
+
+    validate_recursion_and_paths(
+        {"functionCall": function_call, "sibling": _nest_objects(50)}
+    )
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": _nest_objects(51)}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": {"path": "/bad/~2"}}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": function_call, "sibling": [{"@path": "/bad/~2"}]}
+        )
+
+    # The function call itself is still checked.
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths(
+            {"functionCall": _nest_calls(26, "call"), "sibling": {}}
+        )
+    with pytest.raises(A2uiValidationError, match="Invalid path syntax"):
+        validate_recursion_and_paths(
+            {"functionCall": {"call": "now", "args": {"v": {"path": "/bad/~2"}}}}
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_start_depth",
+    [-1, -100, True, False, 1.5, float("nan"), float("inf"), "0"],
+)
+def test_validate_recursion_and_paths_validates_start_depth(bad_start_depth: Any):
+    with pytest.raises(ValueError, match="start_depth must be a non-negative integer"):
+        validate_recursion_and_paths({}, start_depth=bad_start_depth)
+
+
+def test_validate_recursion_and_paths_start_depth_shifts_bound():
+    validate_recursion_and_paths("leaf", start_depth=50)
+    with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
+        validate_recursion_and_paths({"nested": "x"}, start_depth=50)
 
 
 def test_surface_components_model_collection_helpers_and_topology():
@@ -1294,3 +1604,254 @@ def test_validate_components_update_writes_at_catalog_id_for_non_default_catalog
         [ComponentModel("root", "Label", other, {"text": "Hi"})],
         config=ValidationConfig(),
     )
+
+
+def test_batch_clears_pending_on_callback_exception() -> None:
+    from a2ui.core.common.events import batch, enqueue_or_run
+
+    called: list[str] = []
+
+    def failing() -> None:
+        called.append("failing")
+        raise RuntimeError("boom")
+
+    def stale() -> None:
+        called.append("stale")
+
+    def later() -> None:
+        called.append("later")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with batch():
+            enqueue_or_run(failing)
+            enqueue_or_run(stale)
+
+    with batch():
+        enqueue_or_run(later)
+
+    assert called == ["failing", "later"]
+
+
+def test_validation_config_root_id_defaults_to_none() -> None:
+    from a2ui.core import RELAXED_VALIDATION, STRICT_VALIDATION, ValidationConfig
+
+    assert ValidationConfig().root_id is None
+    assert STRICT_VALIDATION.root_id is None
+    assert RELAXED_VALIDATION.root_id is None
+
+
+def test_validate_components_update_explicit_root_overrides_surface_root_id() -> None:
+    from a2ui.core import A2uiIntegrityError, ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    config = ValidationConfig(root_id="root")
+
+    scm.validate_components_update(
+        [ComponentModel("root", "Text", cat, {"text": "Hi"})],
+        root_id="custom_root",
+        config=config,
+    )
+
+    with pytest.raises(A2uiIntegrityError):
+        scm.validate_components_update(
+            [ComponentModel("custom_root", "Text", cat, {"text": "Hi"})],
+            root_id="custom_root",
+            config=config,
+        )
+
+
+@pytest.mark.parametrize("use_strict_preset", [False, True])
+def test_validate_components_update_omitted_root_id_uses_surface_root_id(
+    use_strict_preset: bool,
+) -> None:
+    from a2ui.core import A2uiIntegrityError, STRICT_VALIDATION, ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    config = STRICT_VALIDATION if use_strict_preset else ValidationConfig()
+
+    scm.validate_components_update(
+        [ComponentModel("custom_root", "Text", cat, {"text": "Hi"})],
+        root_id="custom_root",
+        config=config,
+    )
+
+    with pytest.raises(A2uiIntegrityError):
+        scm.validate_components_update(
+            [ComponentModel("root", "Text", cat, {"text": "Hi"})],
+            root_id="custom_root",
+            config=config,
+        )
+
+
+def test_message_processor_explicit_root_id_overrides_v08_surface_root() -> None:
+    from a2ui.core import (
+        A2uiIntegrityError,
+        MessageProcessor,
+        MessageProcessorOptions,
+        STRICT_VALIDATION,
+        ValidationConfig,
+    )
+
+    cat = BasicCatalog("0.8")
+    begin_rendering = {
+        "beginRendering": {
+            "surfaceId": "s1",
+            "root": "custom_root",
+            "catalogId": cat.catalog_id,
+        }
+    }
+    root_update = {
+        "surfaceUpdate": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "root",
+                "component": {"Text": {"text": {"literalString": "Hi"}}},
+            }],
+        }
+    }
+    custom_root_update = {
+        "surfaceUpdate": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "custom_root",
+                "component": {"Text": {"text": {"literalString": "Hi"}}},
+            }],
+        }
+    }
+
+    override_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(root_id="root")
+        ),
+    )
+    override_processor.process_messages([begin_rendering, root_update])
+
+    override_reject_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(root_id="root")
+        ),
+    )
+    with pytest.raises(A2uiIntegrityError):
+        override_reject_processor.process_messages(
+            [begin_rendering, custom_root_update]
+        )
+
+    strict_processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    strict_processor.process_messages([begin_rendering, custom_root_update])
+
+
+def _header_allowed_parents_catalog() -> Any:
+    from a2ui.core import Catalog
+
+    return Catalog.from_json(
+        {
+            "catalogId": "custom",
+            "components": {
+                "Box": {
+                    "type": "object",
+                    "properties": {"children": {"$ref": "#/$defs/ChildList"}},
+                },
+                "Header": {"type": "object", "allowedParents": ["Box"]},
+            },
+        },
+        catalog_id="custom",
+        protocol_version="1.0",
+    )
+
+
+def test_validate_components_update_surface_parent_rule_follows_explicit_root_id() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    catalog = _header_allowed_parents_catalog()
+    scm = SurfaceComponentsModel(default_catalog=catalog)
+    config = ValidationConfig(root_id="root", allow_orphan_components=True)
+
+    scm.validate_components_update(
+        [
+            ComponentModel("root", "Box", catalog, {}),
+            ComponentModel("custom_root", "Header", catalog, {}),
+        ],
+        root_id="custom_root",
+        config=config,
+    )
+    with pytest.raises(A2uiValidationError) as exc_info:
+        scm.validate_components_update(
+            [ComponentModel("root", "Header", catalog, {})],
+            root_id="custom_root",
+            config=config,
+        )
+    assert any(d.code == "UNALLOWED_PARENT" for d in exc_info.value.details)
+
+
+def test_deferred_validate_components_update_surface_parent_rule_follows_explicit_root_id() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    catalog = _header_allowed_parents_catalog()
+    config = ValidationConfig(
+        root_id="root",
+        allow_dangling_references=True,
+        allow_orphan_components=True,
+        allow_missing_root=True,
+    )
+    scm = SurfaceComponentsModel(default_catalog=catalog)
+
+    def apply_batch(batch: list[ComponentModel]) -> None:
+        scm.validate_components_update(
+            batch,
+            root_id="custom_root",
+            config=config,
+        )
+        for comp in batch:
+            scm.add_component(comp)
+        scm.components_update_applied(batch)
+
+    apply_batch([ComponentModel("root", "Box", catalog, {})])
+    apply_batch([ComponentModel("custom_root", "Header", catalog, {})])
+    with pytest.raises(A2uiValidationError) as exc_info:
+        scm.validate_components_update(
+            [ComponentModel("root", "Header", catalog, {})],
+            root_id="custom_root",
+            config=config,
+        )
+    assert any(d.code == "UNALLOWED_PARENT" for d in exc_info.value.details)
+
+
+def test_detect_cycles_and_validate_topology_default_to_root_when_config_root_id_is_none() -> (
+    None
+):
+    from a2ui.core import ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    scm.add_component(ComponentModel("root", "Text", cat, {"text": "Hi"}))
+
+    assert scm.detect_cycles(ValidationConfig()) == {"root"}
+    scm.validate_topology(ValidationConfig())
+    assert scm.validate_references(ValidationConfig()) == []
+
+
+def test_surface_model_add_catalog() -> None:
+    from a2ui.core import Catalog
+
+    default_cat = Catalog(catalog_id="cat1", protocol_version="1.0", components=[])
+    extra_cat = Catalog(catalog_id="extra", protocol_version="1.0", components=[])
+    surface = SurfaceModel("s1", default_cat)
+
+    with pytest.raises(A2uiCatalogError, match="Catalog not found: extra"):
+        surface.resolve_catalog("extra")
+
+    surface.add_catalog(extra_cat)
+
+    assert surface.available_catalogs["extra"] is extra_cat
+    assert surface.resolve_catalog("extra") is extra_cat

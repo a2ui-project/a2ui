@@ -1763,12 +1763,19 @@ void main() {
         final defs = schema[r'$defs']! as Map<String, Object?>;
 
         expect(jsonEncode(schema), isNot(contains('catalog.json#')));
-        expect(
-          jsonEncode(defs['FunctionCall']),
-          contains(r'"#/$defs/anyFunction"'),
-        );
-        // The label catalog has no functions, so its union matches nothing.
-        expect(defs['anyFunction'], {'not': <String, Object?>{}});
+        if (version == '0.9') {
+          expect(
+            jsonEncode(defs['FunctionCall']),
+            contains(r'"#/$defs/anyFunction"'),
+          );
+          // The label catalog has no functions, so its union matches nothing.
+          expect(defs['anyFunction'], {'not': <String, Object?>{}});
+        } else {
+          expect(
+            jsonEncode(defs['FunctionCall']),
+            contains(r'"#/$defs/IndexSystemFunction"'),
+          );
+        }
       });
     }
 
@@ -2140,6 +2147,143 @@ void main() {
       expect((box['properties'] as Map).containsKey('accessibility'), isTrue);
       expect((box['properties'] as Map).containsKey('metadata'), isFalse);
     });
+
+    test('keeps oneOf and anyOf nested in an inline allOf member', () {
+      final oneOf = [
+        {
+          'properties': {
+            'mode': {'const': 'a'},
+          },
+        },
+        {
+          'properties': {
+            'mode': {'const': 'b'},
+          },
+        },
+      ];
+      final anyOf = [
+        {
+          'properties': {
+            'note': {'type': 'string'},
+          },
+        },
+      ];
+      final Schema pager = Catalog.fromJson({
+        'catalogId': 'combiners',
+        'protocolVersion': '1.0',
+        'components': {
+          'Pager': {
+            'type': 'object',
+            'allOf': [
+              {
+                'type': 'object',
+                'properties': {
+                  'text': {'type': 'string'},
+                },
+                'required': ['text'],
+                'additionalProperties': false,
+                'oneOf': oneOf,
+                'anyOf': anyOf,
+              },
+            ],
+          },
+        },
+      }).resolvedComponentSchema('Pager')!;
+
+      expect(pager.value['properties'], {
+        'text': {'type': 'string'},
+      });
+      expect(pager.value['required'], ['text']);
+      expect(pager.value['allOf'], [
+        {'oneOf': oneOf, 'anyOf': anyOf},
+      ]);
+    });
+
+    test(r'keeps oneOf from a local $defs member and beside a $ref', () {
+      final modes = [
+        {
+          'properties': {
+            'mode': {'const': 'a'},
+          },
+        },
+        {
+          'properties': {
+            'mode': {'const': 'b'},
+          },
+        },
+      ];
+      final sizes = [
+        {
+          'properties': {
+            'size': {'const': 'small'},
+          },
+        },
+      ];
+      final Schema pager = Catalog.fromJson({
+        'catalogId': 'combiners',
+        'protocolVersion': '1.0',
+        r'$defs': {
+          'Modes': {
+            'title': 'Modes',
+            'properties': {
+              'mode': {'type': 'string'},
+            },
+            'oneOf': modes,
+          },
+        },
+        'components': {
+          'Pager': {
+            'type': 'object',
+            'allOf': [
+              {r'$ref': r'#/$defs/Modes', 'anyOf': sizes},
+              {
+                'properties': {
+                  'text': {'type': 'string'},
+                },
+              },
+            ],
+          },
+        },
+      }).resolvedComponentSchema('Pager')!;
+
+      expect((pager.value['properties']! as Map).keys, ['mode', 'text']);
+      expect(pager.value['allOf'], [
+        {'oneOf': modes},
+        {'anyOf': sizes},
+      ]);
+    });
+
+    test('keeps no annotations or reference markers from allOf members', () {
+      final catalog = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'code',
+        protocolVersion: A2uiProtocolVersion.v0_9,
+        components: [
+          ComponentApi(
+            name: 'Field',
+            schema: Schema.combined(
+              allOf: [
+                CommonSchemas.componentCommon,
+                CommonSchemas.checkable,
+                Schema.fromMap({
+                  'title': 'Field',
+                  r'$comment': 'A field.',
+                  'properties': {
+                    'value': {'type': 'string'},
+                  },
+                }),
+              ],
+            ),
+          ),
+        ],
+      );
+
+      final Map<String, Object?> field = catalog
+          .resolvedComponentSchema('Field')!
+          .value;
+      expect(field.containsKey('allOf'), isFalse, reason: '$field');
+      expect(field.containsKey('title'), isFalse);
+      expect((field['properties']! as Map).keys, contains('checks'));
+    });
   });
 
   group('inline catalogs', () {
@@ -2476,6 +2620,275 @@ void main() {
       expect(customOf({'metadata': standardMetadata}, inlineId: false), {
         'metadata',
       });
+    });
+  });
+
+  group('v1.0 catalog metadata and theme omission', () {
+    test(
+      'rejects invalid v1.0 catalog-root metadata with A2uiCatalogError',
+      () {
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/bad-root-meta-key',
+            'protocolVersion': '1.0',
+            'metadata': {
+              'extensions': {'x-invalid': true},
+            },
+            'components': <String, Object?>{},
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/bad-root-meta-field',
+            'protocolVersion': '1.0',
+            'metadata': {'displayName': 'Disallowed'},
+            'components': <String, Object?>{},
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/null-root-meta',
+            'protocolVersion': '1.0',
+            'metadata': null,
+            'components': <String, Object?>{},
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+        expect(
+          () => Catalog.fromJson({
+            'catalogId': 'https://example.com/null-comp-meta',
+            'protocolVersion': '1.0',
+            'components': {
+              'Text': {
+                'type': 'object',
+                'metadata': null,
+                'properties': {
+                  'component': {'const': 'Text'},
+                },
+              },
+            },
+          }),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+      },
+    );
+
+    test(
+      'accepts and validates metadata in the public Catalog constructor',
+      () {
+        final Map<String, Object?> inputMeta = {
+          'extensions': {
+            'com_acme_vendor': {'tier': 'gold'},
+          },
+        };
+        final Catalog<ComponentApi, FunctionApi> catalog = Catalog(
+          id: 'https://example.com/ctor-meta',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+          components: const [],
+          metadata: inputMeta,
+        );
+        expect(catalog.metadata, equals(inputMeta));
+        expect(
+          () => (catalog.metadata!['extensions']! as Map)['injected'] = true,
+          throwsUnsupportedError,
+        );
+        expect(catalog.toJson()['metadata'], equals(inputMeta));
+        expect(catalog.copyWith().metadata, equals(inputMeta));
+        expect(
+          catalog.derive(catalogId: 'https://example.com/derived').metadata,
+          equals(inputMeta),
+        );
+
+        expect(
+          () => Catalog<ComponentApi, FunctionApi>(
+            id: 'https://example.com/ctor-bad-meta',
+            protocolVersion: A2uiProtocolVersion.v1_0,
+            components: const [],
+            metadata: const {
+              'extensions': {'x-invalid': true},
+            },
+          ),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+      },
+    );
+
+    test(
+      'exposes unmodifiable Catalog.metadata and preserves it on derive',
+      () {
+        final Catalog<ComponentApi, FunctionApi> catalog = Catalog.fromJson({
+          'catalogId': 'https://example.com/with-meta',
+          'protocolVersion': '1.0',
+          'metadata': {
+            'extensions': {
+              'com_acme_vendor': {'tier': 'gold'},
+            },
+          },
+          'components': {
+            'Text': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'Text'},
+              },
+            },
+          },
+        });
+
+        expect(catalog.metadata, {
+          'extensions': {
+            'com_acme_vendor': {'tier': 'gold'},
+          },
+        });
+        expect(
+          () => (catalog.metadata!['extensions']! as Map)['injected'] = true,
+          throwsUnsupportedError,
+        );
+        expect(catalog.toJson()['metadata'], equals(catalog.metadata));
+
+        final Catalog<ComponentApi, FunctionApi> derived = catalog.derive(
+          catalogId: 'https://example.com/derived-meta',
+        );
+        expect(derived.metadata, equals(catalog.metadata));
+        expect(derived.toJson()['metadata'], equals(catalog.metadata));
+
+        final Catalog<ComponentApi, FunctionApi> preV10NonMap =
+            Catalog.fromJson({
+              'catalogId': 'https://example.com/non-map-meta',
+              'protocolVersion': '0.9',
+              'metadata': 'not-a-map',
+              'components': <String, Object?>{},
+            });
+        expect(preV10NonMap.metadata, isNull);
+        expect(
+          () =>
+              preV10NonMap.copyWith(protocolVersion: A2uiProtocolVersion.v1_0),
+          throwsA(isA<A2uiCatalogError>()),
+        );
+
+        final Catalog<ComponentApi, FunctionApi> preV10LegacyCompMeta =
+            Catalog.fromJson({
+              'catalogId': 'https://example.com/v09-comp-meta',
+              'protocolVersion': '0.9',
+              'components': {
+                'Card': {
+                  'type': 'object',
+                  'metadata': {'displayName': 'Legacy Card'},
+                  'properties': {
+                    'component': {'const': 'Card'},
+                  },
+                },
+              },
+            });
+        expect(preV10LegacyCompMeta.components.containsKey('Card'), isTrue);
+      },
+    );
+
+    test('strips legacy styles and themeSchema on v1.0 catalogs', () {
+      final Catalog<ComponentApi, FunctionApi> loaded = Catalog.fromJson({
+        'catalogId': 'https://example.com/v10-legacy-keys',
+        'protocolVersion': '1.0',
+        'styles': {
+          'primaryColor': {'type': 'string'},
+        },
+        'themeSchema': {'type': 'object'},
+        'components': <String, Object?>{},
+      });
+      final Map<String, Object?> doc = loaded.toJson();
+      expect(doc.containsKey('styles'), isFalse);
+      expect(doc.containsKey('themeSchema'), isFalse);
+
+      final Catalog<ComponentApi, FunctionApi> v09 = Catalog.fromJson({
+        'catalogId': 'https://example.com/v09-legacy-keys',
+        'protocolVersion': '0.9',
+        'styles': {
+          'primaryColor': {'type': 'string'},
+        },
+        'themeSchema': {'type': 'object'},
+        'components': <String, Object?>{},
+      });
+      final Map<String, Object?> upgradedDoc = v09
+          .copyWith(protocolVersion: A2uiProtocolVersion.v1_0)
+          .toJson();
+      expect(upgradedDoc.containsKey('styles'), isFalse);
+      expect(upgradedDoc.containsKey('themeSchema'), isFalse);
+    });
+
+    test('omits legacy theme and \$defs.theme on v1.0 catalogs', () {
+      final Catalog<ComponentApi, FunctionApi> fromTopLevel = Catalog.fromJson({
+        'catalogId': 'https://example.com/v10-top-theme',
+        'protocolVersion': '1.0',
+        'theme': {
+          'type': 'object',
+          'properties': {
+            'primaryColor': {'type': 'string'},
+          },
+        },
+        'components': <String, Object?>{},
+      });
+      expect(fromTopLevel.themeSchema, isNull);
+      expect(fromTopLevel.toJson().containsKey('theme'), isFalse);
+      expect(
+        (fromTopLevel.validationSchema[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+
+      final Catalog<ComponentApi, FunctionApi> fromDefs = Catalog.fromJson({
+        'catalogId': 'https://example.com/v10-defs-theme',
+        'protocolVersion': '1.0',
+        r'$defs': {
+          'theme': {
+            'type': 'object',
+            'properties': {
+              'primaryColor': {'type': 'string'},
+            },
+          },
+          'ColorToken': {'type': 'string'},
+        },
+        'components': <String, Object?>{},
+      });
+      expect(fromDefs.themeSchema, isNull);
+      expect(fromDefs.definitions.containsKey('theme'), isFalse);
+      expect(fromDefs.definitions.containsKey('ColorToken'), isTrue);
+      expect(
+        (fromDefs.toJson()[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+      expect(
+        (fromDefs.validationSchema[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+
+      final Catalog<ComponentApi, FunctionApi> codeBuilt = Catalog(
+        id: 'https://example.com/v10-code-theme',
+        protocolVersion: A2uiProtocolVersion.v1_0,
+        components: const [],
+        themeSchema: Schema.object(
+          properties: {'primaryColor': Schema.string()},
+        ),
+      );
+      expect(
+        (codeBuilt.toJson()[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+      expect(
+        (codeBuilt.validationSchema[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+
+      final Catalog<ComponentApi, FunctionApi> upgraded = Catalog.fromJson(
+        _themedDocument(),
+      ).copyWith(protocolVersion: A2uiProtocolVersion.v1_0);
+      expect(upgraded.toJson().containsKey('theme'), isFalse);
+      expect(
+        (upgraded.toJson()[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
+      expect(
+        (upgraded.validationSchema[r'$defs']! as Map).containsKey('theme'),
+        isFalse,
+      );
     });
   });
 }
