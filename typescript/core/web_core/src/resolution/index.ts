@@ -58,6 +58,16 @@ export {
   /** Resolution state of a component node in the rendered tree. */
   type NodeState,
 } from './component-node.js';
+export {
+  buildFallback,
+  fallbackRequestFor,
+  rootPendingRequest,
+  type A2uiErrorInfo,
+  type A2uiFallbackError,
+  type A2uiFallbackRequest,
+  type A2uiFallbacks,
+  type A2uiPendingInfo,
+} from './fallbacks.js';
 export {NodeResolver} from './node-resolver.js';
 export {
   extractRefFields,
