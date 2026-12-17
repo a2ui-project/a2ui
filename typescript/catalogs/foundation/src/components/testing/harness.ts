@@ -33,7 +33,7 @@ import {
   registerUniversalElement,
 } from '@a2ui/web_core/universal/host';
 
-type FoundationModule = typeof import('../../index.js');
+type FoundationModule = typeof import('../../v1/index.js');
 
 const DOM_GLOBAL_KEYS = [
   'window',
@@ -94,7 +94,7 @@ export async function setupFoundationTestEnv(): Promise<FoundationTestEnv> {
     }
   }
   if (!cachedMod) {
-    cachedMod = await import('../../index.js');
+    cachedMod = await import('../../v1/index.js');
     for (const comp of cachedMod.FOUNDATION_COMPONENTS) {
       registerUniversalElement(comp);
     }

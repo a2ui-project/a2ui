@@ -60,15 +60,27 @@ export const foundationV1Catalog: Catalog<WebComponentImplementation> =
 export {FOUNDATION_COMPONENTS} from '../components/index.js';
 export {
   createFoundationCatalogFunctions,
-  FOUNDATION_FUNCTION_APIS,
   FOUNDATION_FUNCTIONS,
   type FoundationCatalogFunctionOptions,
 } from '../functions/index.js';
 export {
-  defineFoundationComponent,
-  type DefineFoundationComponentOptions,
-  FOUNDATION_V1_SCHEMA_CATALOG,
-  type FoundationComponentEntry,
-  type FoundationComponentName,
-  type FoundationFunctionName,
-} from './schema.js';
+  ICON_TOKENS,
+  type CustomIcon,
+  type IconSizePreset,
+  type IconToken,
+  type IconValue,
+} from '../icons/icons.js';
+export {
+  COLOR_TOKENS,
+  CONTAINER_PADDING_TOKENS,
+  SHAPE_TOKENS,
+  SPACING_TOKENS,
+  TYPOGRAPHY_TOKENS,
+  type ColorToken,
+  type ColorValue,
+  type ContainerPaddingToken,
+  type CustomColor,
+  type ShapeToken,
+  type SpacingToken,
+  type TypographyToken,
+} from '../styles/tokens.js';
