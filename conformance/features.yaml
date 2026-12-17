@@ -892,7 +892,7 @@
 - id: F-AGT-54
   title: Builder API cross-surface ComponentRef rejection during build_components
   specAnchor: specification/v1_0/docs/a2ui_protocol.md#ui-composition-the-adjacency-list-model
-  blueprintAnchor: blueprints/features/typesafe_builder_api.blueprint.md#external-surface-references-componentref
+  blueprintAnchor: blueprints/features/typesafe_builder_api.blueprint.md#component-nodes-and-componentref
   claimedBy:
     - python-agent
     - ts-agent
