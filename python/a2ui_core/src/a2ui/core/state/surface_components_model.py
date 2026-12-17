@@ -27,6 +27,7 @@ from ..schema import ProtocolVersion
 from .component_graph_bound import ComponentGraphBound
 from .component_model import ComponentModel
 from .validation_helpers import (
+    MAX_EXPANDED_NODES,
     MAX_GLOBAL_DEPTH,
     ROOT_ID,
     analyze_topology,
@@ -403,10 +404,16 @@ class SurfaceComponentsModel:
                     if config.max_depth is not None
                     else MAX_GLOBAL_DEPTH
                 )
+                max_expanded = (
+                    config.max_expanded_nodes
+                    if config.max_expanded_nodes is not None
+                    else MAX_EXPANDED_NODES
+                )
                 if bound.admits(
                     batch,
                     limit,
                     lambda comp_id: comp_id in batch or comp_id in self._components,
+                    max_expanded_nodes=max_expanded,
                 ):
                     bound.record_batch(batch)
                     self._keep_bound(bound, new_components)

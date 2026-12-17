@@ -2305,3 +2305,215 @@ def test_generic_binder_dynamic_string_coercion_primitives_and_edge_cases() -> N
 
     binder.dispose()
     surface.dispose()
+
+
+def test_node_resolver_halts_dag_bomb_at_max_nodes_and_emits_once() -> None:
+    from a2ui.core import NodeResolver
+
+    cat = BasicCatalog("1.0")
+    surface = SurfaceModel("surf-dag-cap", cat)
+    errors: list[dict[str, Any]] = []
+    surface.on_error.subscribe(errors.append)
+    resolver = NodeResolver(surface, cat, max_nodes=25)
+
+    cm = surface.components_model
+    cm.add_component(ComponentModel("leaf", "Text", cat, {"text": "x"}))
+    cm.add_component(
+        ComponentModel(
+            "L01", "Column", cat, {"children": ["leaf", "leaf", "leaf", "leaf"]}
+        )
+    )
+    for i in range(2, 12):
+        prev = f"L{i - 1:02d}"
+        cm.add_component(
+            ComponentModel(
+                f"L{i:02d}", "Column", cat, {"children": [prev, prev, prev, prev]}
+            )
+        )
+    cm.add_component(
+        ComponentModel(
+            "root", "Column", cat, {"children": ["L11", "L11", "L11", "L11"]}
+        )
+    )
+
+    assert resolver.active_node_count == 25
+    assert [e["code"] for e in errors if e.get("code") == "MAX_NODES_EXCEEDED"] == [
+        "MAX_NODES_EXCEEDED"
+    ]
+
+    resolver.dispose()
+    surface.dispose()
+
+
+def test_node_resolver_caps_dynamic_template_and_recovers() -> None:
+    from a2ui.core import NodeResolver
+
+    cat = BasicCatalog("1.0")
+    surface = SurfaceModel("surf-template-cap", cat)
+    errors: list[str] = []
+    surface.on_error.subscribe(lambda err: errors.append(err.get("code", "")))
+    resolver = NodeResolver(surface, cat, max_nodes=6)
+
+    surface.data_model.set("/items", [{"v": f"item-{i}"} for i in range(20)])
+    cm = surface.components_model
+    cm.add_component(ComponentModel("item-comp", "Text", cat, {"text": {"@path": "v"}}))
+    cm.add_component(
+        ComponentModel(
+            "root",
+            "Column",
+            cat,
+            {"children": {"componentId": "item-comp", "path": "/items"}},
+        )
+    )
+
+    # root (1) + 5 children = 6 active nodes
+    assert resolver.active_node_count == 6
+    assert resolver.root is not None
+    assert len(resolver.root.props["children"]) == 5
+    assert [c for c in errors if c == "MAX_NODES_EXCEEDED"] == ["MAX_NODES_EXCEEDED"]
+
+    # Shrink below max_nodes -> episode resets; growing past max_nodes emits once more.
+    surface.data_model.set("/items", [{"v": "only-one"}])
+    assert resolver.active_node_count == 2
+    assert len(resolver.root.props["children"]) == 1
+
+    surface.data_model.set("/items", [{"v": f"again-{i}"} for i in range(10)])
+    assert resolver.active_node_count == 6
+    assert len([c for c in errors if c == "MAX_NODES_EXCEEDED"]) == 2
+
+    resolver.dispose()
+    surface.dispose()
+
+
+def test_node_resolver_replace_and_upgrade_at_max_nodes() -> None:
+    from a2ui.core import NodeResolver
+
+    cat = BasicCatalog("1.0")
+    surface = SurfaceModel("surf-replace-cap", cat)
+    errors: list[str] = []
+    surface.on_error.subscribe(lambda err: errors.append(err.get("code", "")))
+    resolver = NodeResolver(surface, cat, max_nodes=2)
+
+    cm = surface.components_model
+    # root + pending c1 = 2 nodes (at cap).
+    cm.add_component(ComponentModel("root", "Card", cat, {"child": "c1"}))
+    assert resolver.active_node_count == 2
+    assert errors == []
+
+    # Upgrade pending c1 -> resolved Text in place without false cap error.
+    cm.add_component(ComponentModel("c1", "Text", cat, {"text": "first"}))
+    assert resolver.active_node_count == 2
+    assert errors == []
+    assert resolver.root is not None
+    assert resolver.root.props["child"].component_id == "c1"
+    assert resolver.root.props["child"].state == "resolved"
+
+    # Swap root's child from c1 to c2 while at max_nodes = 2.
+    cm.add_component(ComponentModel("c2", "Text", cat, {"text": "second"}))
+    root_model = cm.get("root")
+    assert root_model is not None
+    root_model.properties = {"child": "c2"}
+    assert resolver.active_node_count == 2
+    assert errors == []
+    assert resolver.root.props["child"].component_id == "c2"
+    assert resolver.root.props["child"].state == "resolved"
+
+    resolver.dispose()
+    surface.dispose()
+
+
+def test_node_resolver_preserves_trailing_children_when_prepending_at_max_nodes() -> (
+    None
+):
+    from a2ui.core import NodeResolver
+
+    cat = BasicCatalog("1.0")
+    surface = SurfaceModel("surf-prepend-cap", cat)
+    errors: list[str] = []
+    surface.on_error.subscribe(lambda err: errors.append(err.get("code", "")))
+    resolver = NodeResolver(surface, cat, max_nodes=4)
+
+    cm = surface.components_model
+    for cid in ("a", "b", "c", "d"):
+        cm.add_component(ComponentModel(cid, "Text", cat, {"text": cid.upper()}))
+    cm.add_component(
+        ComponentModel("root", "Column", cat, {"children": ["a", "c", "d"]})
+    )
+
+    assert resolver.active_node_count == 4
+    assert errors == []
+
+    root_model = cm.get("root")
+    assert root_model is not None
+    root_model.properties = {"children": ["b", "a", "c", "d"]}
+    assert resolver.active_node_count == 4
+    assert resolver.root is not None
+    assert [n.component_id for n in resolver.root.props["children"]] == ["a", "c", "d"]
+    assert [c for c in errors if c == "MAX_NODES_EXCEEDED"] == ["MAX_NODES_EXCEEDED"]
+
+    resolver.dispose()
+    surface.dispose()
+
+
+def test_node_resolver_omits_capped_single_and_nested_refs_without_leaking_ids() -> (
+    None
+):
+    from a2ui.core import NodeResolver
+    from a2ui.core.resolution import is_component_node
+
+    cat = BasicCatalog("1.0")
+    surface = SurfaceModel("surf-nested-cap", cat)
+    resolver = NodeResolver(surface, cat, max_nodes=2)
+
+    cm = surface.components_model
+    cm.add_component(ComponentModel("t1", "Text", cat, {"text": "one"}))
+    cm.add_component(ComponentModel("t2", "Text", cat, {"text": "two"}))
+    cm.add_component(
+        ComponentModel(
+            "root",
+            "Tabs",
+            cat,
+            {
+                "tabs": [
+                    {"title": "First", "child": "t1"},
+                    {"title": "Second", "child": "t2"},
+                ]
+            },
+        )
+    )
+
+    assert resolver.active_node_count == 2
+    assert resolver.root is not None
+    tabs = resolver.root.props["tabs"]
+    assert len(tabs) == 2
+    assert is_component_node(tabs[0]["child"])
+    assert "child" not in tabs[1]
+
+    resolver.dispose()
+    surface.dispose()
+
+    # Single ref capped at max_nodes=1 omits 'child' instead of leaking raw string ID.
+    surface_single = SurfaceModel("surf-single-cap", cat)
+    resolver_single = NodeResolver(surface_single, cat, max_nodes=1)
+    surface_single.components_model.add_component(
+        ComponentModel("c1", "Text", cat, {"text": "one"})
+    )
+    surface_single.components_model.add_component(
+        ComponentModel("root", "Card", cat, {"child": "c1"})
+    )
+    assert resolver_single.active_node_count == 1
+    assert resolver_single.root is not None
+    assert "child" not in resolver_single.root.props
+    resolver_single.dispose()
+    surface_single.dispose()
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, False, 1.5])
+def test_node_resolver_rejects_invalid_max_nodes(bad: Any) -> None:
+    from a2ui.core import NodeResolver
+
+    cat = BasicCatalog("1.0")
+    surface = SurfaceModel("surf-invalid-cap", cat)
+    with pytest.raises(ValueError):
+        NodeResolver(surface, cat, max_nodes=bad)
+    surface.dispose()

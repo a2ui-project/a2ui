@@ -22,6 +22,7 @@ from .surface_components_model import SurfaceComponentsModel
 from .surface_group_model import SurfaceGroupModel
 from .surface_model import AgentFunctionCall, AgentFunctionCaller, SurfaceModel
 from .validation_helpers import (
+    MAX_EXPANDED_NODES,
     analyze_topology,
     validate_component_integrity,
     validate_composition_constraints,
@@ -34,6 +35,7 @@ __all__ = [
     "ComponentModel",
     "DataModel",
     "EventSource",
+    "MAX_EXPANDED_NODES",
     "Signal",
     "SurfaceComponentsModel",
     "SurfaceGroupModel",
