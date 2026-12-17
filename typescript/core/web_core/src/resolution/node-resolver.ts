@@ -718,15 +718,16 @@ export class NodeResolver<
       ? pruneOmittedProps(raw, modelProps, record.behavior)
       : {...raw};
 
-    const disposedPlaceholders: string[] = [];
+    const disposedPlaceholders = new Set<string>();
     if (record.childEdges.size > 0) {
       const plannedEdges = this.collectPlannedEdgeKeys(record, next, modelProps);
       for (const [edgeKey, child] of record.childEdges) {
         if (!plannedEdges.has(edgeKey)) {
+          const {isPlaceholder, componentId} = child;
           this.disposeNode(child);
           record.childEdges.delete(edgeKey);
-          if (child.isPlaceholder) {
-            disposedPlaceholders.push(child.componentId);
+          if (isPlaceholder) {
+            disposedPlaceholders.add(componentId);
           }
         }
       }
@@ -900,9 +901,10 @@ export class NodeResolver<
 
     for (const [edgeKey, child] of record.childEdges) {
       if (!newEdges.has(edgeKey)) {
+        const {isPlaceholder, componentId} = child;
         this.disposeNode(child);
-        if (child.isPlaceholder) {
-          disposedPlaceholders.push(child.componentId);
+        if (isPlaceholder) {
+          disposedPlaceholders.add(componentId);
         }
       }
     }
