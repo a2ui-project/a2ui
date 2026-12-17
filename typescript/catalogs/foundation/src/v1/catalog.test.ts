@@ -264,6 +264,16 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       false,
       'styles.css must not globally override host :root color-scheme',
     );
+    assert.match(
+      distCss,
+      /\.a2ui-f-progress-linear-bar\s*\{[^}]*display:\s*block;/,
+      'styles.css must set display: block on .a2ui-f-progress-linear-bar so span bar renders width/height',
+    );
+    assert.match(
+      distCss,
+      /\.a2ui-f-segmented\s*\{[^}]*border-radius:\s*var\(--a2ui-segmented-radius,\s*var\(--a2ui-sys-shape-medium\)\);/,
+      'styles.css must derive .a2ui-f-segmented border-radius from --a2ui-sys-shape-medium',
+    );
     assert.ok(
       distCss.includes('var(--a2ui-host-radius,'),
       'styles.css must derive shape tokens from namespaced --a2ui-host-radius when present',
@@ -289,6 +299,11 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       distCss,
       /var\(\s*--a2ui-font-family-title,/,
       'styles.css must expose --a2ui-font-family-title for titles and headings',
+    );
+    assert.match(
+      distCss,
+      /var\(\s*--a2ui-font-family-monospace,/,
+      'styles.css must expose --a2ui-font-family-monospace for code and monospace text',
     );
     assert.ok(
       distCss.includes('@media (prefers-contrast: more)'),
