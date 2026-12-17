@@ -142,6 +142,10 @@ describe('Foundation Catalog (v1) Lit Demo Gallery', () => {
         surface?.children.length ?? 0,
         `Empty stage for "${btn.textContent?.trim()}"`,
       ).toBeGreaterThan(0);
+      if (btn.textContent?.trim() === 'Image') {
+        const img = surface?.querySelector('a2ui-foundation-image img');
+        expect(img?.getAttribute('src')).toBe('/sample-image.svg');
+      }
     }
   });
 

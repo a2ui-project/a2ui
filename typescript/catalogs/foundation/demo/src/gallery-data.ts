@@ -84,8 +84,7 @@ const JUSTIFY_OPTIONS = [
 ] as const;
 const ICON_OPTIONS = ['', ...ICON_TOKENS] as const;
 
-const SAMPLE_IMAGE_DATA_URI =
-  'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"%3E%3Crect width="320" height="180" fill="%232563eb"/%3E%3Ccircle cx="90" cy="70" r="36" fill="%2393c5fd"/%3E%3Cpath d="M20 160 L120 80 L200 135 L250 95 L310 160 Z" fill="%231d4ed8"/%3E%3C/svg%3E';
+const SAMPLE_IMAGE_URL = '/sample-image.svg';
 
 function optionalString(val: unknown): string | undefined {
   return typeof val === 'string' && val.length > 0 ? val : undefined;
@@ -1638,7 +1637,7 @@ export const GALLERY_ENTRIES: GalleryEntry[] = [
     category: 'Content & Feedback',
     description: 'Aspect-ratio-preserving image with size presets and corner shapes.',
     controls: [
-      {key: 'url', label: 'url', type: 'text', defaultValue: SAMPLE_IMAGE_DATA_URI},
+      {key: 'url', label: 'url', type: 'text', defaultValue: SAMPLE_IMAGE_URL},
       {
         key: 'altText',
         label: 'altText',
@@ -1658,7 +1657,7 @@ export const GALLERY_ENTRIES: GalleryEntry[] = [
     buildMessages: v =>
       wrapSingle({
         component: 'Image',
-        url: optionalString(v['url']) ?? SAMPLE_IMAGE_DATA_URI,
+        url: optionalString(v['url']) ?? SAMPLE_IMAGE_URL,
         ...(optionalString(v['altText']) ? {altText: v['altText']} : {}),
         size: v['size'],
         ...(optionalString(v['containerShape']) ? {containerShape: v['containerShape']} : {}),
