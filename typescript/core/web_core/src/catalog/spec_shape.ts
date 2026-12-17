@@ -578,7 +578,10 @@ export class SpecShaper {
     } else {
       core = this.coreJson(coreSchema(schema), annotation, catalogDefs);
     }
-    if (effectiveAnnotation.keywords) Object.assign(core, copyJson(effectiveAnnotation.keywords));
+    if (effectiveAnnotation.keywords) {
+      const merged = mergeSpecKeywords(core, copyJson(effectiveAnnotation.keywords));
+      if (merged) Object.assign(core, merged);
+    }
     const result: JsonObject = effectiveAnnotation.allOf
       ? {allOf: [core, ...effectiveAnnotation.allOf.map(s => copyJson(s))]}
       : core;

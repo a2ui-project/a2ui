@@ -161,6 +161,21 @@ export function mergeSpecKeywords(
   return combined;
 }
 
+function resolveLayeredKeywords(
+  schema: z.ZodTypeAny,
+  prev: SpecAnnotation | undefined,
+  incomingKeywords: JsonSchemaObject | undefined,
+): JsonSchemaObject | undefined {
+  assertUrlContextIsString(incomingKeywords);
+  const inheritedUrlCtx =
+    incomingKeywords !== undefined ? readSpecUrlContext(schema._def, false, true) : undefined;
+  const baseKeywords =
+    inheritedUrlCtx !== undefined
+      ? mergeSpecKeywords(prev?.keywords, {[URL_CONTEXT_KEYWORD]: inheritedUrlCtx})
+      : prev?.keywords;
+  return mergeSpecKeywords(baseKeywords, incomingKeywords);
+}
+
 /**
  * Returns a copy of a Zod schema that carries what a catalog document writes
  * about it beyond the schema itself.
@@ -169,9 +184,10 @@ export function mergeSpecKeywords(
  * used wherever `schema` is. Annotating a copy keeps a shared schema, such as
  * a common type, free of the annotations of one of its uses.
  *
- * When layered over an existing annotation or wrapper, `x-a2ui-url-context`
- * merges by precedence (`embed > navigation > media > none`, preserving unknown
- * values for load-time rejection).
+ * When layered over an existing annotation or wrapper, `keywords` objects
+ * merge key-by-key, with `x-a2ui-url-context` resolved by precedence
+ * (`embed > navigation > media > none`, preserving unknown values for
+ * load-time rejection).
  *
  * Note: calling `.describe()` on a `spec()`-annotated schema returns a plain
  * unannotated copy (stripping `mixins` as well as `keywords`, including
@@ -185,16 +201,9 @@ export function mergeSpecKeywords(
  *     `x-a2ui-url-context` that is not a string.
  */
 export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotation): T {
-  assertUrlContextIsString(annotation.keywords);
   const prev = annotations.get(schema);
+  const keywords = resolveLayeredKeywords(schema, prev, annotation.keywords);
   const copy = cloneSchema(schema, schema.description);
-  const inheritedUrlCtx =
-    annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false, true) : undefined;
-  const baseKeywords =
-    inheritedUrlCtx !== undefined
-      ? mergeSpecKeywords(prev?.keywords, {[URL_CONTEXT_KEYWORD]: inheritedUrlCtx})
-      : prev?.keywords;
-  const keywords = mergeSpecKeywords(baseKeywords, annotation.keywords);
   const merged: SpecAnnotation = {
     ...prev,
     ...annotation,
@@ -210,8 +219,9 @@ export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotati
 /**
  * Returns a copy of a Zod model that a catalog document declares under
  * `$defs` as `name`, such as the `CatalogComponentCommon` mixin of the v0.9
- * basic catalog or its `theme`. Layered `x-a2ui-url-context` values merge by
- * precedence (`embed > navigation > media > none`, preserving invalid values).
+ * basic catalog or its `theme`. Layered `keywords` objects merge key-by-key,
+ * with `x-a2ui-url-context` resolved by precedence (`embed > navigation >
+ * media > none`, preserving invalid values).
  *
  * @param name The definition's name.
  * @param schema The definition's model.
@@ -225,15 +235,8 @@ export function specDef<T extends z.ZodTypeAny>(
   schema: T,
   annotation: Omit<SpecAnnotation, 'defName' | 'defModel' | 'mixins'> = {},
 ): T {
-  assertUrlContextIsString(annotation.keywords);
   const prev = annotations.get(schema);
-  const inheritedUrlCtx =
-    annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false, true) : undefined;
-  const baseKeywords =
-    inheritedUrlCtx !== undefined
-      ? mergeSpecKeywords(prev?.keywords, {[URL_CONTEXT_KEYWORD]: inheritedUrlCtx})
-      : prev?.keywords;
-  const keywords = mergeSpecKeywords(baseKeywords, annotation.keywords);
+  const keywords = resolveLayeredKeywords(schema, prev, annotation.keywords);
   const copy = cloneWithDefAnnotation(schema, {
     ...prev,
     ...annotation,
