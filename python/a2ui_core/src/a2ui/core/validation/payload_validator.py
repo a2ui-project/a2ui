@@ -25,7 +25,7 @@ from typing import (
 )
 
 import jsonschema.exceptions
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 import referencing.exceptions
 
 from ..catalog import (
@@ -65,7 +65,7 @@ class ValidationConfig(BaseModel):
     allow_unknown_elements: bool = False
     allowed_messages: list[str] | None = None
     max_depth: int | None = None
-    max_expanded_nodes: int | None = None
+    max_expanded_nodes: int | None = Field(default=None, ge=1)
 
     @field_validator("max_expanded_nodes", mode="before")
     @classmethod

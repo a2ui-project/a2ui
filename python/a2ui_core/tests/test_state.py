@@ -1947,17 +1947,54 @@ def test_validate_topology_counts_dangling_placeholders_and_missing_root() -> No
 
 
 @pytest.mark.parametrize("bad", [0, -1, True, False, 1.5])
-def test_validate_topology_rejects_invalid_max_expanded_nodes(bad: Any) -> None:
+def test_validation_config_rejects_invalid_max_expanded_nodes(bad: Any) -> None:
+    from pydantic import ValidationError
+
+    from a2ui.core import ValidationConfig
+
+    with pytest.raises(ValidationError):
+        ValidationConfig(max_expanded_nodes=bad)
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, False, 1.5])
+def test_validate_topology_rejects_invalid_max_expanded_nodes_via_model_construct(
+    bad: Any,
+) -> None:
     from a2ui.core import ValidationConfig
 
     cat = BasicCatalog("1.0")
     scm = SurfaceComponentsModel(default_catalog=cat)
     scm.add_component(ComponentModel("root", "Text", cat, {"text": "x"}))
 
-    with pytest.raises(ValueError):
-        cfg = ValidationConfig(max_expanded_nodes=bad)
+    cfg = ValidationConfig.model_construct(max_expanded_nodes=bad)
+    with pytest.raises(
+        ValueError, match="max_expanded_nodes must be a positive integer"
+    ):
         scm.validate_topology(cfg)
 
-    with pytest.raises(ValueError):
-        cfg = ValidationConfig.model_construct(max_expanded_nodes=bad)
-        scm.validate_topology(cfg)
+
+def test_leaf_first_deep_chain_under_relaxed_validation_no_recursion_error() -> None:
+    from a2ui.core import MessageProcessor, MessageProcessorOptions
+    from a2ui.core.validation import RELAXED_VALIDATION
+
+    cat = BasicCatalog("1.0")
+    comps: list[dict[str, Any]] = [{"id": "n00000", "component": "Text", "text": "x"}]
+    comps.extend(
+        {"id": f"n{i:05d}", "component": "Card", "child": f"n{i - 1:05d}"}
+        for i in range(1, 5_000)
+    )
+    processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(validation_config=RELAXED_VALIDATION),
+    )
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s", "catalogId": cat.catalog_id},
+    }])
+    processor.process_messages([{
+        "version": "1.0",
+        "updateComponents": {"surfaceId": "s", "components": comps},
+    }])
+    surface = processor.model.get_surface("s")
+    assert surface is not None
+    assert surface.components_model.size == 5_000

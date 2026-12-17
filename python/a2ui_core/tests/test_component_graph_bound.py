@@ -686,3 +686,89 @@ def test_streamed_dag_bomb_rejected_under_deferred_config() -> None:
             )
         ])
     assert "L3" not in processor.model.get_surface("s1").components_model
+
+
+def test_component_graph_bound_incremental_top_down_growth_and_dangling() -> None:
+    config = ValidationConfig(
+        allow_dangling_references=True,
+        allow_missing_root=True,
+        allow_orphan_components=True,
+        max_expanded_nodes=10,
+    )
+
+    # 1. Top-down: root -> [A, A, A], then A -> [l, l, l] expands to 1 + 3 * 4 = 13 > 10.
+    top_down = _processor(config)
+    top_down.process_messages(
+        [_message([{"id": "root", "component": "Box", "children": ["A", "A", "A"]}])]
+    )
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        top_down.process_messages(
+            [_message([{"id": "A", "component": "Box", "children": ["l", "l", "l"]}])]
+        )
+    assert "A" not in top_down.model.get_surface("s1").components_model
+
+    # 2. In-place growth: A -> [], root -> [A, A], then A grows to 5 children (1 + 2 * 6 = 13 > 10).
+    in_place = _processor(config)
+    in_place.process_messages([_message([{"id": "A", "component": "Box"}])])
+    in_place.process_messages(
+        [_message([{"id": "root", "component": "Box", "children": ["A", "A"]}])]
+    )
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        in_place.process_messages([
+            _message([{
+                "id": "A",
+                "component": "Box",
+                "children": ["l1", "l2", "l3", "l4", "l5"],
+            }])
+        ])
+    assert in_place.model.get_surface("s1").components_model.get("A").properties == {}
+
+    # 3. Dangling references each count as 1: root + 10 dangling ids = 11 > 10.
+    dangling = _processor(config)
+    dangling.process_messages([_message([{"id": "seed", "component": "Box"}])])
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        dangling.process_messages([
+            _message([{
+                "id": "root",
+                "component": "Box",
+                "children": [f"missing_{i}" for i in range(10)],
+            }])
+        ])
+    assert "root" not in dangling.model.get_surface("s1").components_model
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_matches_whole_surface_check_with_multi_refs_and_expanded_limit(
+    seed: int,
+) -> None:
+    """Fuzzes incremental vs whole-surface checks with repeated child refs and a small node cap."""
+    config = ValidationConfig(
+        allow_dangling_references=True,
+        allow_missing_root=True,
+        allow_orphan_components=True,
+        max_expanded_nodes=12,
+    )
+    rng = random.Random(seed)
+    incremental = _processor(config)
+    whole = _whole_surface_processor(config)
+    for step in range(30):
+        components: dict[str, dict[str, Any]] = {}
+        for _ in range(rng.randint(1, 3)):
+            comp_id = rng.choice(IDS)
+            comp_type = rng.choice(["Box", "Card", "Item"])
+            comp: dict[str, Any] = {"id": comp_id, "component": comp_type}
+            if comp_type == "Box":
+                comp["children"] = rng.choices(IDS, k=rng.randint(0, 3))
+            elif comp_type == "Card":
+                comp["child"] = rng.choice(IDS)
+            components[comp_id] = comp
+        message = _message(list(components.values()))
+        expected = _outcome(whole, message)
+        assert _outcome(incremental, message) == expected, (seed, step, message)
+        assert _components(incremental) == _components(whole), (seed, step)

@@ -241,32 +241,35 @@ def _check_expanded_node_limit(
         effective_max_expanded = max_expanded_nodes
 
     memo: dict[str, int] = {}
+    roots = (
+        list(all_ids)
+        if allow_missing_root
+        else ([root_id] if root_id in all_ids else [])
+    )
 
-    def count_subtree(node_id: str) -> int:
-        cached = memo.get(node_id)
-        if cached is not None:
-            return cached
-        total = 1
-        if total > effective_max_expanded:
-            raise A2uiRecursionError(
-                "Expanded component tree limit exceeded: node count >"
-                f" {effective_max_expanded}"
-            )
-        for child_id in adj_list.get(node_id, ()):
-            total += count_subtree(child_id) if child_id in all_ids else 1
-            if total > effective_max_expanded:
-                raise A2uiRecursionError(
-                    "Expanded component tree limit exceeded: node count >"
-                    f" {effective_max_expanded}"
-                )
-        memo[node_id] = total
-        return total
-
-    if allow_missing_root:
-        for node_id in all_ids:
-            count_subtree(node_id)
-    elif root_id in all_ids:
-        count_subtree(root_id)
+    for start_id in roots:
+        if start_id in memo:
+            continue
+        stack: list[tuple[str, bool]] = [(start_id, False)]
+        while stack:
+            node_id, expanded = stack.pop()
+            if node_id in memo:
+                continue
+            if expanded:
+                total = 1
+                for child_id in adj_list.get(node_id, ()):
+                    total += memo[child_id] if child_id in all_ids else 1
+                    if total > effective_max_expanded:
+                        raise A2uiRecursionError(
+                            "Expanded component tree limit exceeded: node count >"
+                            f" {effective_max_expanded}"
+                        )
+                memo[node_id] = total
+            else:
+                stack.append((node_id, True))
+                for child_id in adj_list.get(node_id, ()):
+                    if child_id in all_ids and child_id not in memo:
+                        stack.append((child_id, False))
 
 
 def validate_composition_constraints(

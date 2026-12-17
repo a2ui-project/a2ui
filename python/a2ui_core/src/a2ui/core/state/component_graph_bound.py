@@ -356,8 +356,6 @@ class ComponentGraphBound:
                 size += expanded_sizes.get(child, 1) if held(child) else 1
                 if size > max_expanded_nodes:
                     return False
-            if size > max_expanded_nodes:
-                return False
             expanded_sizes[comp_id] = size
             if size > self._max_expanded_size:
                 self._max_expanded_size = size

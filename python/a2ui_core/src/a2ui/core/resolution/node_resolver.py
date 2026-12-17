@@ -324,11 +324,13 @@ class NodeResolver:
         self._nodes_by_edge: dict[str, MutableComponentNode] = {}
         self._nodes_by_component_id: dict[str, set[MutableComponentNode]] = {}
         self._pending_parents: dict[str, set[MutableComponentNode]] = {}
+        self._truncated_parents: set[MutableComponentNode] = set()
         self._dispatched_errors: dict[str, dict[str, set[str]]] = {}
         self._model_subs: list[Subscription] = []
         self._root_record: _NodeRecord | None = None
         self._node_limit_reported = False
         self._materialize_depth = 0
+        self._recovering_truncated = False
         self._disposed = False
         self.on_root_replaced: EventSource = EventSource()
 
@@ -390,10 +392,36 @@ class NodeResolver:
     def _maybe_reset_node_limit(self) -> None:
         if (
             self._materialize_depth == 0
+            and not self._recovering_truncated
             and self._node_limit_reported
-            and len(self._records) < self._max_nodes
+            and not self._truncated_parents
         ):
             self._node_limit_reported = False
+
+    def _recover_truncated_parents(self) -> None:
+        if self._materialize_depth != 0 or self._recovering_truncated or self._disposed:
+            return
+        self._recovering_truncated = True
+        try:
+            while self._truncated_parents and len(self._records) < self._max_nodes:
+                prev_state = (len(self._records), frozenset(self._truncated_parents))
+                for parent in list(self._truncated_parents):
+                    if len(self._records) >= self._max_nodes:
+                        break
+                    rec = self._records.get(parent)
+                    if rec is None or parent.disposed:
+                        self._truncated_parents.discard(parent)
+                        continue
+                    if parent not in self._truncated_parents:
+                        continue
+                    self._materialize(rec)
+                if (
+                    len(self._records),
+                    frozenset(self._truncated_parents),
+                ) == prev_state:
+                    break
+        finally:
+            self._recovering_truncated = False
 
     def _build_root(self) -> None:
         if self._root_record is not None:
@@ -415,6 +443,7 @@ class NodeResolver:
                 rec = self._records.get(parent)
                 if rec is not None and not parent.disposed:
                     self._materialize(rec)
+        self._recover_truncated_parents()
         self._maybe_reset_node_limit()
 
     def _reconcile_root_on_created(self) -> None:
@@ -444,6 +473,7 @@ class NodeResolver:
             rec = self._records.get(parent)
             if rec is not None and not parent.disposed:
                 self._materialize(rec)
+        self._recover_truncated_parents()
         self._maybe_reset_node_limit()
 
     def _collect_affected_parents(
@@ -714,6 +744,7 @@ class NodeResolver:
                 return existing
             self._dispose_node(existing)
         if len(self._records) >= self._max_nodes:
+            self._truncated_parents.add(parent)
             self._report_node_limit_exceeded()
             return None
         return self._create_node(component_id, norm_path, edge_key, parent, occurrence)
@@ -739,6 +770,7 @@ class NodeResolver:
         if existing is not None and not existing.disposed:
             self._dispose_node(existing)
         if len(self._records) >= self._max_nodes:
+            self._truncated_parents.add(parent)
             self._report_node_limit_exceeded()
             return None
         self._dispatch_once(
@@ -768,21 +800,34 @@ class NodeResolver:
     def _collect_planned_edge_keys(
         self, record: _NodeRecord, next_props: dict[str, Any]
     ) -> set[str]:
-        """Collects child edge keys that `_materialize` will reference without allocating nodes."""
-        planned: set[str] = set()
+        """Collects existing child edge keys still referenced by `next_props`.
+
+        Stops scanning as soon as every key in `record.child_edges` is accounted for.
+        """
+        existing_edges = record.child_edges
+        if not existing_edges:
+            return set()
+        target_count = len(existing_edges)
+        retained: set[str] = set()
         occurrences: dict[str, int] = {}
 
-        def plan_edge(slot: str, comp_id: str, path: str) -> None:
+        def plan_edge(slot: str, comp_id: str, path: str) -> bool:
             norm = _normalize_data_path(path)
             occ_key = f"{_escape_id_part(comp_id)}@{_escape_id_part(norm)}"
             occ = occurrences.get(occ_key, 0) + 1
             occurrences[occ_key] = occ
-            planned.add(f"{record.edge_key}>{slot}>{occ_key}#{occ}")
+            edge_key = f"{record.edge_key}>{slot}>{occ_key}#{occ}"
+            if edge_key in existing_edges:
+                retained.add(edge_key)
+                if len(retained) >= target_count:
+                    return True
+            return False
 
         for key in sorted(record.ref_spec.single_refs):
             val = next_props.get(key)
             if isinstance(val, str) and val:
-                plan_edge(_escape_id_part(key), val, record.node.data_path)
+                if plan_edge(_escape_id_part(key), val, record.node.data_path):
+                    return retained
 
         for key in sorted(record.ref_spec.list_refs):
             if key in record.ref_spec.nested_refs:
@@ -798,16 +843,37 @@ class NodeResolver:
                         cid = item.get(sub_k)
                         if isinstance(cid, str) and cid:
                             slot = f"{esc_key}[{idx}].{_escape_id_part(sub_k)}"
-                            plan_edge(slot, cid, record.node.data_path)
+                            if plan_edge(slot, cid, record.node.data_path):
+                                return retained
             elif key in next_props:
                 safe_list = _get_safe_child_list(next_props[key])
                 slot = _escape_id_part(key)
                 for item in safe_list:
                     ref = _extract_child_list_item_ref(item, record.node.data_path)
                     if ref is not None:
-                        plan_edge(slot, ref[0], ref[1])
+                        if plan_edge(slot, ref[0], ref[1]):
+                            return retained
 
-        return planned
+        return retained
+
+    def _retire_stale_edges(
+        self,
+        record: _NodeRecord,
+        raw_refs: dict[str, Any],
+        new_edges: dict[str, MutableComponentNode],
+        disposed_placeholders: set[str],
+    ) -> None:
+        if not record.child_edges:
+            return
+        planned_edges = self._collect_planned_edge_keys(record, raw_refs)
+        for edge_key, child in list(record.child_edges.items()):
+            if edge_key not in planned_edges and edge_key not in new_edges:
+                is_placeholder = child.is_placeholder
+                comp_id = child.component_id
+                self._dispose_node(child)
+                record.child_edges.pop(edge_key, None)
+                if is_placeholder:
+                    disposed_placeholders.add(comp_id)
 
     def _materialize(self, record: _NodeRecord) -> None:
         if record.node.disposed:
@@ -817,9 +883,12 @@ class NodeResolver:
             self._materialize_inner(record)
         finally:
             self._materialize_depth -= 1
-            self._maybe_reset_node_limit()
+            if self._materialize_depth == 0:
+                self._recover_truncated_parents()
+                self._maybe_reset_node_limit()
 
     def _materialize_inner(self, record: _NodeRecord) -> None:
+        self._truncated_parents.discard(record.node)
         raw = dict(
             record.last_binder_props
             if record.last_binder_props is not None
@@ -829,18 +898,7 @@ class NodeResolver:
         is_valid, val_errors, val_results = _extract_validation_fields(raw)
 
         disposed_placeholders: set[str] = set()
-        if record.child_edges:
-            planned_edges = self._collect_planned_edge_keys(record, raw)
-            for edge_key, child in list(record.child_edges.items()):
-                if edge_key not in planned_edges:
-                    is_placeholder = child.is_placeholder
-                    comp_id = child.component_id
-                    self._dispose_node(child)
-                    record.child_edges.pop(edge_key, None)
-                    if is_placeholder:
-                        disposed_placeholders.add(comp_id)
-
-        new_edges = self._resolve_all_child_refs(record, raw)
+        new_edges = self._resolve_all_child_refs(record, raw, disposed_placeholders)
         self._cleanup_unreferenced_edges(record, new_edges, disposed_placeholders)
         record.child_edges = new_edges
 
@@ -866,22 +924,41 @@ class NodeResolver:
                 next_props.pop(key, None)
 
     def _resolve_all_child_refs(
-        self, record: _NodeRecord, next_props: dict[str, Any]
+        self,
+        record: _NodeRecord,
+        next_props: dict[str, Any],
+        disposed_placeholders: set[str],
     ) -> dict[str, MutableComponentNode]:
         new_edges: dict[str, MutableComponentNode] = {}
         occurrences: dict[str, int] = {}
         matched_existing = 0
+        stale_retired = False
+        raw_refs = {
+            k: next_props[k]
+            for k in record.ref_spec.single_refs | record.ref_spec.list_refs
+            if k in next_props
+        }
 
         def can_break_on_cap() -> bool:
             return matched_existing >= len(record.child_edges)
 
         def resolve_one(slot: str, comp_id: str, path: str) -> ComponentNode | None:
-            nonlocal matched_existing
+            nonlocal matched_existing, stale_retired
             norm = _normalize_data_path(path)
             occ_key = f"{_escape_id_part(comp_id)}@{_escape_id_part(norm)}"
             occ = occurrences.get(occ_key, 0) + 1
             occurrences[occ_key] = occ
             edge_key = f"{record.edge_key}>{slot}>{occ_key}#{occ}"
+            if (
+                not stale_retired
+                and len(self._records) >= self._max_nodes
+                and edge_key not in record.child_edges
+                and matched_existing < len(record.child_edges)
+            ):
+                stale_retired = True
+                self._retire_stale_edges(
+                    record, raw_refs, new_edges, disposed_placeholders
+                )
             child = self._child_node(comp_id, norm, edge_key, record.node, occ)
             if child is not None:
                 if edge_key in record.child_edges:
@@ -1074,6 +1151,7 @@ class NodeResolver:
             by_id.discard(node)
             if not by_id:
                 self._nodes_by_component_id.pop(node.component_id, None)
+        self._truncated_parents.discard(node)
         self._remove_node_from_pending_parents(node)
         if node.state == "cyclic":
             self._clear_dispatched(node.component_id, node.data_path)
@@ -1097,6 +1175,7 @@ class NodeResolver:
         for node in list(self._records.keys()):
             self._dispose_node(node)
         self._pending_parents.clear()
+        self._truncated_parents.clear()
         self._dispatched_errors.clear()
         self._node_limit_reported = False
         self._root_record = None
