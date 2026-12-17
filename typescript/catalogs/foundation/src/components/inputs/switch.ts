@@ -21,99 +21,132 @@ import {renderIconElement} from '../../icons/icons.js';
 import {SwitchComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
+interface SwitchDom {
+  wrapperEl: HTMLDivElement;
+  labelWrap: HTMLLabelElement;
+  controlEl: HTMLSpanElement;
+  inputEl: HTMLInputElement;
+  thumbEl: HTMLSpanElement;
+  labelSpan: HTMLSpanElement;
+  errorEl: HTMLDivElement;
+}
+
 /** Native `<a2ui-foundation-switch>` custom element rendering the Foundation `Switch` toggle input with an optional thumb icon. */
 export class A2uiFoundationSwitchElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-switch';
   protected readonly api = SwitchComponentApi;
 
-  private wrapperEl?: HTMLDivElement;
-  private labelWrap?: HTMLLabelElement;
-  private controlEl?: HTMLSpanElement;
-  private inputEl?: HTMLInputElement;
-  private thumbEl?: HTMLSpanElement;
-  private labelSpan?: HTMLSpanElement;
-  private errorEl?: HTMLDivElement;
+  private dom?: SwitchDom;
   private renderedIconName?: string;
 
   protected override renderProps(props: Record<string, unknown>): void {
-    if (
-      !this.wrapperEl ||
-      !this.labelWrap ||
-      !this.controlEl ||
-      !this.inputEl ||
-      !this.thumbEl ||
-      !this.labelSpan ||
-      !this.errorEl
-    ) {
-      this.wrapperEl = this.ownerDocument.createElement('div');
-      this.wrapperEl.className = 'a2ui-f-field';
-
-      this.labelWrap = this.ownerDocument.createElement('label');
-      this.labelWrap.className = 'a2ui-f-check-row';
-
-      this.controlEl = this.ownerDocument.createElement('span');
-      this.controlEl.className = 'a2ui-f-switch-control';
-
-      this.inputEl = this.ownerDocument.createElement('input');
-      this.inputEl.type = 'checkbox';
-      this.inputEl.setAttribute('role', 'switch');
-      this.inputEl.id = `${this.domId}-switch`;
-      this.inputEl.addEventListener('change', () => {
-        const checked = this.inputEl!.checked;
-        this.inputEl!.setAttribute('aria-checked', String(checked));
-        this.setProp('checked', checked);
-        this.dispatchAction(this.currentProps['action']);
-      });
-
-      this.thumbEl = this.ownerDocument.createElement('span');
-      this.thumbEl.className = 'a2ui-f-switch-thumb';
-      this.thumbEl.setAttribute('aria-hidden', 'true');
-
-      this.labelSpan = this.ownerDocument.createElement('span');
-      this.errorEl = this.ownerDocument.createElement('div');
-      this.errorEl.className = 'a2ui-f-error a2ui-validation-errors';
-
-      this.controlEl.appendChild(this.inputEl);
-      this.controlEl.appendChild(this.thumbEl);
-      this.labelWrap.appendChild(this.controlEl);
-      this.labelWrap.appendChild(this.labelSpan);
-      this.wrapperEl.appendChild(this.labelWrap);
-      this.wrapperEl.appendChild(this.errorEl);
-      this.replaceChildren(this.wrapperEl);
-      this.setAccessibilityTarget(this.inputEl);
-    }
-
+    const dom = this.ensureDom();
     const checked = props['checked'] === true;
     const disabled = props['disabled'] === true;
     const labelText = typeof props['label'] === 'string' ? props['label'] : '';
     const iconName = typeof props['icon'] === 'string' ? props['icon'] : undefined;
 
-    this.inputEl.checked = checked;
-    this.inputEl.disabled = disabled;
-    this.inputEl.setAttribute('aria-checked', String(checked));
-    this.labelWrap.setAttribute('data-disabled', String(disabled));
+    dom.inputEl.checked = checked;
+    dom.inputEl.disabled = disabled;
+    dom.inputEl.setAttribute('aria-checked', String(checked));
+    dom.labelWrap.setAttribute('data-disabled', String(disabled));
 
-    const {bg: accent} = this.applyColorVars(
-      this.controlEl,
-      '--a2ui-selection-color',
-      props['selectionColor'],
-      '--a2ui-selection-fg',
-    );
-    this.inputEl.style.accentColor = accent ?? '';
+    this.syncSelectionColor(dom.controlEl, dom.inputEl, props['selectionColor']);
+    this.syncThumbIcon(dom.thumbEl, iconName);
 
-    if (iconName !== this.renderedIconName) {
-      this.renderedIconName = iconName;
-      if (iconName) {
-        this.thumbEl.replaceChildren(renderIconElement(this.ownerDocument, iconName, 12));
-      } else {
-        this.thumbEl.replaceChildren();
-      }
+    dom.labelSpan.textContent = labelText;
+    dom.labelSpan.hidden = labelText === '';
+
+    this.syncValidationErrors(dom.errorEl, props as CheckableResolvedProps);
+  }
+
+  /**
+   * Lazily initializes the persistent Light DOM structure for the switch.
+   *
+   * @return The initialized DOM element references.
+   */
+  private ensureDom(): SwitchDom {
+    if (this.dom) {
+      return this.dom;
     }
 
-    this.labelSpan.textContent = labelText;
-    this.labelSpan.hidden = labelText === '';
+    const wrapperEl = this.ownerDocument.createElement('div');
+    wrapperEl.className = 'a2ui-f-field';
 
-    this.syncValidationErrors(this.errorEl, props as CheckableResolvedProps);
+    const labelWrap = this.ownerDocument.createElement('label');
+    labelWrap.className = 'a2ui-f-check-row';
+
+    const controlEl = this.ownerDocument.createElement('span');
+    controlEl.className = 'a2ui-f-switch-control';
+
+    const inputEl = this.createSwitchInput();
+
+    const thumbEl = this.ownerDocument.createElement('span');
+    thumbEl.className = 'a2ui-f-switch-thumb';
+    thumbEl.setAttribute('aria-hidden', 'true');
+
+    const labelSpan = this.ownerDocument.createElement('span');
+    const errorEl = this.ownerDocument.createElement('div');
+    errorEl.className = 'a2ui-f-error a2ui-validation-errors';
+
+    controlEl.appendChild(inputEl);
+    controlEl.appendChild(thumbEl);
+    labelWrap.appendChild(controlEl);
+    labelWrap.appendChild(labelSpan);
+    wrapperEl.appendChild(labelWrap);
+    wrapperEl.appendChild(errorEl);
+    this.replaceChildren(wrapperEl);
+    this.setAccessibilityTarget(inputEl);
+
+    this.dom = {wrapperEl, labelWrap, controlEl, inputEl, thumbEl, labelSpan, errorEl};
+    return this.dom;
+  }
+
+  /**
+   * Creates the native switch `<input>` and binds its two-way change listener.
+   *
+   * @return The configured switch input element.
+   */
+  private createSwitchInput(): HTMLInputElement {
+    const inputEl = this.ownerDocument.createElement('input');
+    inputEl.type = 'checkbox';
+    inputEl.setAttribute('role', 'switch');
+    inputEl.id = `${this.domId}-switch`;
+    inputEl.addEventListener('change', () => {
+      const checked = inputEl.checked;
+      inputEl.setAttribute('aria-checked', String(checked));
+      this.setProp('checked', checked);
+      this.dispatchAction(this.currentProps['action']);
+    });
+    return inputEl;
+  }
+
+  /** Applies selection color custom properties and native `accentColor` styling. */
+  private syncSelectionColor(
+    controlEl: HTMLSpanElement,
+    inputEl: HTMLInputElement,
+    selectionColor: unknown,
+  ): void {
+    const {bg: accent} = this.applyColorVars(
+      controlEl,
+      '--a2ui-selection-color',
+      selectionColor,
+      '--a2ui-selection-fg',
+    );
+    inputEl.style.accentColor = accent ?? '';
+  }
+
+  /** Renders or clears the thumb icon only when `iconName` changes. */
+  private syncThumbIcon(thumbEl: HTMLSpanElement, iconName: string | undefined): void {
+    if (iconName === this.renderedIconName) {
+      return;
+    }
+    this.renderedIconName = iconName;
+    if (iconName) {
+      thumbEl.replaceChildren(renderIconElement(this.ownerDocument, iconName, 12));
+    } else {
+      thumbEl.replaceChildren();
+    }
   }
 }
 

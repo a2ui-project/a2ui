@@ -32,6 +32,50 @@ interface ResolvedChipOption {
   action?: unknown;
 }
 
+interface ChipItemState {
+  idx: number;
+  optValue: string;
+  isSelected: boolean;
+  disabled: boolean;
+  action: unknown;
+}
+
+interface ChipRenderSpec {
+  label: string;
+  variant: string;
+  isFilterVariant: boolean;
+  isSelected: boolean;
+  disabled: boolean;
+  icon: unknown;
+  trailingIcon: unknown;
+}
+
+interface ChipSelectionContext {
+  variant: string;
+  isFilterVariant: boolean;
+  hasValueProp: boolean;
+  currentValue: string | undefined;
+}
+
+/**
+ * Resolves whether a chip option is selected for the active chips variant and bindings.
+ *
+ * @return True when the chip should render in its selected state.
+ */
+function isChipSelected(
+  opt: ResolvedChipOption,
+  optValue: string,
+  ctx: ChipSelectionContext,
+): boolean {
+  if (!ctx.isFilterVariant) {
+    return false;
+  }
+  if (ctx.variant === 'filter-single' && ctx.hasValueProp) {
+    return ctx.currentValue === optValue;
+  }
+  return opt.selected === true;
+}
+
 /** Native `<a2ui-foundation-chips>` custom element rendering the Foundation `Chips` group across filter, assist, suggestion, and input variants. */
 export class A2uiFoundationChipsElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-chips';
@@ -39,24 +83,7 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
 
   private containerEl?: HTMLDivElement;
   private readonly chipByKey = new Map<string, HTMLButtonElement>();
-  private readonly chipState = new Map<
-    string,
-    {idx: number; optValue: string; isSelected: boolean; disabled: boolean; action: unknown}
-  >();
-
-  private updateOptionSelected(index: number, nextSelected: boolean): void {
-    if (!this.node) {
-      return;
-    }
-    const rawOptions = peekValue(this.node.props)['options'];
-    if (!Array.isArray(rawOptions) || !rawOptions[index] || typeof rawOptions[index] !== 'object') {
-      return;
-    }
-    const rawSelected = (rawOptions[index] as Record<string, unknown>)['selected'];
-    if (rawSelected instanceof ResolvedBinding && isWritable(rawSelected)) {
-      rawSelected.set(nextSelected);
-    }
-  }
+  private readonly chipState = new Map<string, ChipItemState>();
 
   protected override renderProps(props: Record<string, unknown>): void {
     const variant = typeof props['variant'] === 'string' ? props['variant'] : 'filter-single';
@@ -65,15 +92,7 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
       ? (props['options'] as ResolvedChipOption[])
       : [];
 
-    if (!this.containerEl) {
-      this.containerEl = this.ownerDocument.createElement('div');
-      this.containerEl.className = 'a2ui-f-chips';
-      this.containerEl.setAttribute('role', 'group');
-      this.replaceChildren(this.containerEl);
-      this.setAccessibilityTarget(this.containerEl);
-    }
-
-    const container = this.containerEl;
+    const container = this.ensureContainer();
     this.applyColorVars(
       container,
       '--a2ui-selection-color',
@@ -81,9 +100,38 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
       '--a2ui-selection-fg',
     );
     this.applyShapeVar(container, '--a2ui-chip-radius', props['containerShape']);
+    this.syncChipOptions(container, options, variant, currentValue);
+  }
 
-    const isFilterVariant = variant === 'filter-single' || variant === 'filter-multiple';
-    const hasValueProp = this.hasProp('value');
+  /**
+   * Lazily initializes the persistent `role="group"` Light DOM container for chips.
+   *
+   * @return The chip group container element.
+   */
+  private ensureContainer(): HTMLDivElement {
+    if (!this.containerEl) {
+      this.containerEl = this.ownerDocument.createElement('div');
+      this.containerEl.className = 'a2ui-f-chips';
+      this.containerEl.setAttribute('role', 'group');
+      this.replaceChildren(this.containerEl);
+      this.setAccessibilityTarget(this.containerEl);
+    }
+    return this.containerEl;
+  }
+
+  /** Reconciles chip option buttons, state entries, and DOM order inside `container`. */
+  private syncChipOptions(
+    container: HTMLDivElement,
+    options: readonly ResolvedChipOption[],
+    variant: string,
+    currentValue: string | undefined,
+  ): void {
+    const selectionCtx: ChipSelectionContext = {
+      variant,
+      isFilterVariant: variant === 'filter-single' || variant === 'filter-multiple',
+      hasValueProp: this.hasProp('value'),
+      currentValue,
+    };
     const keyCounts = new Map<string, number>();
     const activeKeys = new Set<string>();
     const desiredChips: HTMLButtonElement[] = [];
@@ -95,79 +143,81 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
       activeKeys.add(key);
 
       const disabled = opt.disabled === true;
-      const isSelected = isFilterVariant
-        ? variant === 'filter-single' && hasValueProp
-          ? currentValue === optValue
-          : opt.selected === true
-        : false;
+      const isSelected = isChipSelected(opt, optValue, selectionCtx);
 
       this.chipState.set(key, {idx, optValue, isSelected, disabled, action: opt.action});
-
-      let chip = this.chipByKey.get(key);
-      if (!chip) {
-        chip = this.ownerDocument.createElement('button');
-        chip.type = 'button';
-        chip.className = 'a2ui-f-chip';
-        chip.addEventListener('click', () => {
-          const state = this.chipState.get(key);
-          if (!state || state.disabled) return;
-          const curVariant =
-            typeof this.currentProps['variant'] === 'string'
-              ? this.currentProps['variant']
-              : 'filter-single';
-          if (curVariant === 'filter-single') {
-            if (this.hasProp('value')) {
-              this.setProp('value', state.isSelected ? '' : state.optValue);
-            } else {
-              const curOpts = Array.isArray(this.currentProps['options'])
-                ? (this.currentProps['options'] as ResolvedChipOption[])
-                : [];
-              curOpts.forEach((_, optIdx) => {
-                this.updateOptionSelected(optIdx, optIdx === state.idx ? !state.isSelected : false);
-              });
-            }
-          } else if (curVariant === 'filter-multiple') {
-            this.updateOptionSelected(state.idx, !state.isSelected);
-          } else if (curVariant === 'assist' || curVariant === 'suggestion') {
-            this.setProp('value', state.optValue);
-          }
-          this.dispatchAction(state.action);
-        });
-        this.chipByKey.set(key, chip);
-      }
-
-      chip.disabled = disabled;
-      chip.setAttribute('data-variant', variant);
-      if (isFilterVariant) {
-        chip.setAttribute('aria-pressed', String(isSelected));
-      } else {
-        chip.removeAttribute('aria-pressed');
-      }
-
-      const parts: Node[] = [];
-      if (typeof opt.icon === 'string' && opt.icon) {
-        parts.push(renderIconElement(this.ownerDocument, opt.icon, 14));
-      } else if (isSelected && isFilterVariant) {
-        parts.push(renderIconElement(this.ownerDocument, 'sys-icon-check', 14));
-      }
-
-      const span = this.ownerDocument.createElement('span');
-      span.textContent = label;
-      parts.push(span);
-
-      const trailingIcon =
-        typeof opt.trailingIcon === 'string' && opt.trailingIcon
-          ? opt.trailingIcon
-          : variant === 'input'
-            ? 'sys-icon-close'
-            : undefined;
-      if (trailingIcon) {
-        parts.push(renderIconElement(this.ownerDocument, trailingIcon, 14));
-      }
-      chip.replaceChildren(...parts);
+      const chip = this.getOrCreateChip(key);
+      this.updateChipContent(chip, {
+        label,
+        variant,
+        isFilterVariant: selectionCtx.isFilterVariant,
+        isSelected,
+        disabled,
+        icon: opt.icon,
+        trailingIcon: opt.trailingIcon,
+      });
       desiredChips.push(chip);
     });
 
+    this.reconcileChips(container, activeKeys, desiredChips);
+  }
+
+  /**
+   * Returns the cached chip button for `key`, or creates and binds a new button element.
+   *
+   * @return The cached or newly created chip button.
+   */
+  private getOrCreateChip(key: string): HTMLButtonElement {
+    let chip = this.chipByKey.get(key);
+    if (!chip) {
+      chip = this.ownerDocument.createElement('button');
+      chip.type = 'button';
+      chip.className = 'a2ui-f-chip';
+      chip.addEventListener('click', () => this.handleChipClick(key));
+      this.chipByKey.set(key, chip);
+    }
+    return chip;
+  }
+
+  /** Updates button attributes, leading/trailing icons, and label content for a chip. */
+  private updateChipContent(chip: HTMLButtonElement, spec: ChipRenderSpec): void {
+    chip.disabled = spec.disabled;
+    chip.setAttribute('data-variant', spec.variant);
+    if (spec.isFilterVariant) {
+      chip.setAttribute('aria-pressed', String(spec.isSelected));
+    } else {
+      chip.removeAttribute('aria-pressed');
+    }
+
+    const parts: Node[] = [];
+    if (typeof spec.icon === 'string' && spec.icon) {
+      parts.push(renderIconElement(this.ownerDocument, spec.icon, 14));
+    } else if (spec.isSelected && spec.isFilterVariant) {
+      parts.push(renderIconElement(this.ownerDocument, 'sys-icon-check', 14));
+    }
+
+    const span = this.ownerDocument.createElement('span');
+    span.textContent = spec.label;
+    parts.push(span);
+
+    let trailingIcon: string | undefined;
+    if (typeof spec.trailingIcon === 'string' && spec.trailingIcon) {
+      trailingIcon = spec.trailingIcon;
+    } else if (spec.variant === 'input') {
+      trailingIcon = 'sys-icon-close';
+    }
+    if (trailingIcon) {
+      parts.push(renderIconElement(this.ownerDocument, trailingIcon, 14));
+    }
+    chip.replaceChildren(...parts);
+  }
+
+  /** Removes dropped chip buttons and reorders surviving buttons inside `container` in place. */
+  private reconcileChips(
+    container: HTMLDivElement,
+    activeKeys: ReadonlySet<string>,
+    desiredChips: readonly HTMLButtonElement[],
+  ): void {
     for (const [key, chip] of this.chipByKey) {
       if (!activeKeys.has(key)) {
         chip.remove();
@@ -181,6 +231,52 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
       if (container.children[i] !== chip) {
         container.insertBefore(chip, container.children[i] ?? null);
       }
+    }
+  }
+
+  /** Handles click selection updates across filter, assist, suggestion, and input variants. */
+  private handleChipClick(key: string): void {
+    const state = this.chipState.get(key);
+    if (!state || state.disabled) return;
+    const curVariant =
+      typeof this.currentProps['variant'] === 'string'
+        ? this.currentProps['variant']
+        : 'filter-single';
+    if (curVariant === 'filter-single') {
+      if (this.hasProp('value')) {
+        this.setProp('value', state.isSelected ? '' : state.optValue);
+      } else {
+        const curOpts = Array.isArray(this.currentProps['options'])
+          ? (this.currentProps['options'] as ResolvedChipOption[])
+          : [];
+        curOpts.forEach((_, optIdx) => {
+          this.updateOptionSelected(optIdx, optIdx === state.idx ? !state.isSelected : false);
+        });
+      }
+    } else if (curVariant === 'filter-multiple') {
+      this.updateOptionSelected(state.idx, !state.isSelected);
+    } else if (curVariant === 'assist' || curVariant === 'suggestion') {
+      this.setProp('value', state.optValue);
+    }
+    this.dispatchAction(state.action);
+  }
+
+  /** Writes a two-way bound `options[index].selected` property back to the data model when writable. */
+  private updateOptionSelected(index: number, nextSelected: boolean): void {
+    if (!this.node) {
+      return;
+    }
+    const rawOptions = peekValue(this.node.props)['options'];
+    if (!Array.isArray(rawOptions)) {
+      return;
+    }
+    const rawOption = rawOptions[index];
+    if (!rawOption || typeof rawOption !== 'object' || Array.isArray(rawOption)) {
+      return;
+    }
+    const rawSelected = (rawOption as Record<string, unknown>)['selected'];
+    if (rawSelected instanceof ResolvedBinding && isWritable(rawSelected)) {
+      rawSelected.set(nextSelected);
     }
   }
 }

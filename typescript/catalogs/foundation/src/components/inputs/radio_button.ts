@@ -25,52 +25,78 @@ interface RadioOption {
   value?: unknown;
 }
 
+interface RadioRowEntry {
+  row: HTMLLabelElement;
+  input: HTMLInputElement;
+  span: HTMLSpanElement;
+}
+
+interface RadioDom {
+  fieldEl: HTMLDivElement;
+  labelEl: HTMLDivElement;
+  groupEl: HTMLDivElement;
+  errorEl: HTMLDivElement;
+}
+
 /** Native `<a2ui-foundation-radio-button>` custom element rendering the Foundation `RadioButton` single-choice radio group. */
 export class A2uiFoundationRadioButtonElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-radio-button';
   protected readonly api = RadioButtonComponentApi;
 
-  private fieldEl?: HTMLDivElement;
-  private labelEl?: HTMLDivElement;
-  private groupEl?: HTMLDivElement;
-  private errorEl?: HTMLDivElement;
-  private readonly rowByValue = new Map<
-    string,
-    {row: HTMLLabelElement; input: HTMLInputElement; span: HTMLSpanElement}
-  >();
+  private dom?: RadioDom;
+  private readonly rowByValue = new Map<string, RadioRowEntry>();
 
   protected override renderProps(props: Record<string, unknown>): void {
+    const dom = this.ensureDom();
     const labelText = typeof props['label'] === 'string' ? props['label'] : '';
+
+    dom.labelEl.textContent = labelText;
+    dom.labelEl.hidden = labelText === '';
+    this.applyAriaLabelledBy(dom.groupEl, dom.labelEl.id, labelText !== '', props);
+
+    this.reconcileOptions(dom.groupEl, props);
+    this.syncValidationErrors(dom.errorEl, props as CheckableResolvedProps);
+  }
+
+  /**
+   * Lazily initializes the persistent Light DOM scaffold for the radio group.
+   *
+   * @return The initialized DOM element references.
+   */
+  private ensureDom(): RadioDom {
+    if (this.dom) {
+      return this.dom;
+    }
+
+    const fieldEl = this.ownerDocument.createElement('div');
+    fieldEl.className = 'a2ui-f-field';
+
+    const labelEl = this.ownerDocument.createElement('div');
+    labelEl.id = `${this.domId}-label`;
+    labelEl.className = 'a2ui-f-label';
+
+    const groupEl = this.ownerDocument.createElement('div');
+    groupEl.className = 'a2ui-f-radio-list';
+    groupEl.setAttribute('role', 'radiogroup');
+
+    const errorEl = this.ownerDocument.createElement('div');
+    errorEl.className = 'a2ui-f-error a2ui-validation-errors';
+
+    fieldEl.appendChild(labelEl);
+    fieldEl.appendChild(groupEl);
+    fieldEl.appendChild(errorEl);
+    this.replaceChildren(fieldEl);
+    this.setAccessibilityTarget(groupEl);
+
+    this.dom = {fieldEl, labelEl, groupEl, errorEl};
+    return this.dom;
+  }
+
+  /** Reconciles option rows in place and updates selection, disabled, and accent state. */
+  private reconcileOptions(groupEl: HTMLDivElement, props: Record<string, unknown>): void {
     const options = Array.isArray(props['options']) ? (props['options'] as RadioOption[]) : [];
     const currentValue = typeof props['value'] === 'string' ? props['value'] : '';
     const disabled = props['disabled'] === true;
-
-    if (!this.fieldEl || !this.labelEl || !this.groupEl || !this.errorEl) {
-      this.fieldEl = this.ownerDocument.createElement('div');
-      this.fieldEl.className = 'a2ui-f-field';
-
-      this.labelEl = this.ownerDocument.createElement('div');
-      this.labelEl.id = `${this.domId}-label`;
-      this.labelEl.className = 'a2ui-f-label';
-
-      this.groupEl = this.ownerDocument.createElement('div');
-      this.groupEl.className = 'a2ui-f-radio-list';
-      this.groupEl.setAttribute('role', 'radiogroup');
-
-      this.errorEl = this.ownerDocument.createElement('div');
-      this.errorEl.className = 'a2ui-f-error a2ui-validation-errors';
-
-      this.fieldEl.appendChild(this.labelEl);
-      this.fieldEl.appendChild(this.groupEl);
-      this.fieldEl.appendChild(this.errorEl);
-      this.replaceChildren(this.fieldEl);
-      this.setAccessibilityTarget(this.groupEl);
-    }
-
-    this.labelEl.textContent = labelText;
-    this.labelEl.hidden = labelText === '';
-    this.applyAriaLabelledBy(this.groupEl, this.labelEl.id, labelText !== '', props);
-
     const radioName = `${this.domId}-radio`;
     const keyCounts = new Map<string, number>();
     const activeKeys = new Set<string>();
@@ -82,29 +108,7 @@ export class A2uiFoundationRadioButtonElement extends A2uiFoundationElement {
       const key = disambiguateKey(val, keyCounts);
       activeKeys.add(key);
 
-      let entry = this.rowByValue.get(key);
-      if (!entry) {
-        const row = this.ownerDocument.createElement('label');
-        row.className = 'a2ui-f-check-row';
-
-        const input = this.ownerDocument.createElement('input');
-        input.type = 'radio';
-        input.name = radioName;
-        input.value = val;
-        input.addEventListener('change', () => {
-          if (input.checked) {
-            this.setProp('value', val);
-            this.dispatchAction(this.currentProps['action']);
-          }
-        });
-
-        const span = this.ownerDocument.createElement('span');
-        row.appendChild(input);
-        row.appendChild(span);
-        entry = {row, input, span};
-        this.rowByValue.set(key, entry);
-      }
-
+      const entry = this.getOrCreateRow(key, val, radioName);
       entry.row.setAttribute('data-disabled', String(disabled));
       entry.input.name = radioName;
       entry.input.checked = currentValue === val;
@@ -119,6 +123,49 @@ export class A2uiFoundationRadioButtonElement extends A2uiFoundationElement {
       desiredRows.push(entry.row);
     }
 
+    this.syncRowDomOrder(groupEl, activeKeys, desiredRows);
+  }
+
+  /**
+   * Returns an existing option row entry for `key`, or creates and caches a new one.
+   *
+   * @return The cached or newly created row entry.
+   */
+  private getOrCreateRow(key: string, val: string, radioName: string): RadioRowEntry {
+    const existing = this.rowByValue.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const row = this.ownerDocument.createElement('label');
+    row.className = 'a2ui-f-check-row';
+
+    const input = this.ownerDocument.createElement('input');
+    input.type = 'radio';
+    input.name = radioName;
+    input.value = val;
+    input.addEventListener('change', () => {
+      if (input.checked) {
+        this.setProp('value', val);
+        this.dispatchAction(this.currentProps['action']);
+      }
+    });
+
+    const span = this.ownerDocument.createElement('span');
+    row.appendChild(input);
+    row.appendChild(span);
+
+    const entry: RadioRowEntry = {row, input, span};
+    this.rowByValue.set(key, entry);
+    return entry;
+  }
+
+  /** Removes dropped option rows and reorders surviving rows inside `groupEl` in place. */
+  private syncRowDomOrder(
+    groupEl: HTMLDivElement,
+    activeKeys: Set<string>,
+    desiredRows: HTMLLabelElement[],
+  ): void {
     for (const [key, entry] of this.rowByValue) {
       if (!activeKeys.has(key)) {
         entry.row.remove();
@@ -128,12 +175,10 @@ export class A2uiFoundationRadioButtonElement extends A2uiFoundationElement {
 
     for (let i = 0; i < desiredRows.length; i++) {
       const row = desiredRows[i];
-      if (this.groupEl.children[i] !== row) {
-        this.groupEl.insertBefore(row, this.groupEl.children[i] ?? null);
+      if (groupEl.children[i] !== row) {
+        groupEl.insertBefore(row, groupEl.children[i] ?? null);
       }
     }
-
-    this.syncValidationErrors(this.errorEl, props as CheckableResolvedProps);
   }
 }
 
