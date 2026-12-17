@@ -26,12 +26,12 @@ import {basicCatalog as v10BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {A2uiText as V10Text} from '../catalogs/basic/v1/components/index.js';
 import {A2uiCatalogError, A2uiExpressionError, A2uiValidationError} from '../errors.js';
 import {MessageProcessor, STRICT_VALIDATION} from '../processing/message-processor.js';
-import type {DataContext} from '../resolution/data-context.js';
+import {activeCallCatalogId, DataContext, withoutAgentRouting} from '../resolution/index.js';
 import {basicCatalog as v08BasicCatalog} from '../v0_8/basic_catalog/catalog.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {A2uiText as V09Text} from '../v0_9/basic_catalog/components/index.js';
 import {exclusiveUnion} from './exclusive_union.js';
-import {copyLoadedDefinition, JsonComponentApi, JsonFunctionApi} from './index.js';
+import {copyLoadedDefinition, JsonComponentApi, JsonFunctionApi, withStringValue} from './index.js';
 import {generateValidationSchema} from './schema_generator.js';
 import {DEFAULT_PROTOCOL_VERSION} from './schema_loader.js';
 import {getSpecAnnotation, spec, specDef} from './spec_annotations.js';
@@ -1594,6 +1594,158 @@ describe('entry definitions', () => {
       requiresUserActivation: 2,
       description: 2,
     });
+  });
+
+  it('widens runtime argument schemas lazily via withStringValue without affecting toJson', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedNumeric = loaded.functions.get('numeric') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedNumeric = new JsonFunctionApi('numeric', loadedNumeric.jsonSchema, () => {
+      schemaReads++;
+      return loadedNumeric.schema;
+    });
+
+    const numericImpl = withStringValue(
+      createFunctionImplementation(countedNumeric, args => {
+        const value = (args as {value: unknown}).value;
+        return {valid: typeof value === 'string' || typeof value === 'number'};
+      }),
+    );
+    assert.strictEqual(schemaReads, 0, 'withStringValue does not eagerly derive schema');
+
+    const rebuilt = loaded.withEntries([], [numericImpl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).numeric,
+      document.functions.numeric,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson stays lazy after withStringValue');
+
+    // Accepts bound numeric strings, null, and undefined while preserving anyOf (min/max) refine.
+    assert.deepStrictEqual(rebuilt.invoker('numeric', {value: '42', min: 10}, {} as DataContext), {
+      valid: true,
+    });
+    assert.strictEqual(schemaReads, 1, 'runtime schema builds lazily on first invocation');
+    assert.deepStrictEqual(rebuilt.invoker('numeric', {value: null, min: 10}, {} as DataContext), {
+      valid: false,
+    });
+    assert.deepStrictEqual(
+      rebuilt.invoker('numeric', {value: undefined, min: 10}, {} as DataContext),
+      {valid: false},
+    );
+    assert.strictEqual(schemaReads, 1, 'widened runtime schema stays cached');
+
+    // Omitted required key and violated anyOf(min/max) refine still fail.
+    assert.throws(
+      () => rebuilt.invoker('numeric', {min: 10}, {} as DataContext),
+      A2uiExpressionError,
+    );
+    assert.throws(
+      () => rebuilt.invoker('numeric', {value: '42'}, {} as DataContext),
+      A2uiExpressionError,
+    );
+
+    // Multi-key widening works for custom key names (e.g. a/b).
+    const compareDoc = {
+      catalogId: 'https://example.com/compare',
+      protocolVersion: '1.0',
+      components: {},
+      functions: {
+        comparePair: {
+          type: 'object',
+          returnType: 'boolean',
+          properties: {
+            '@call': {const: 'comparePair'},
+            args: {
+              type: 'object',
+              properties: {
+                a: {type: 'number'},
+                b: {type: 'number'},
+              },
+              required: ['a', 'b'],
+              unevaluatedProperties: false,
+            },
+          },
+          required: ['@call', 'args'],
+        },
+      },
+    };
+    const compareLoaded = Catalog.fromJson(compareDoc);
+    const compareImpl = withStringValue(
+      createFunctionImplementation(
+        compareLoaded.functions.get('comparePair') as JsonFunctionApi,
+        args => Number((args as {a: unknown}).a) < Number((args as {b: unknown}).b),
+      ),
+      ['a', 'b'],
+    );
+    const compareCatalog = compareLoaded.withEntries([], [compareImpl]);
+    assert.strictEqual(
+      compareCatalog.invoker('comparePair', {a: '1', b: '2'}, {} as DataContext),
+      true,
+    );
+    assert.strictEqual(
+      compareCatalog.invoker('comparePair', {a: undefined, b: null}, {} as DataContext),
+      false,
+    );
+    assert.throws(
+      () => compareCatalog.invoker('comparePair', {a: '1'}, {} as DataContext),
+      A2uiExpressionError,
+    );
+  });
+
+  it('exposes activeCallCatalogId and withoutAgentRouting for custom catalog functions', () => {
+    const seenCatalogIds: Array<string | undefined> = [];
+    let agentCalls = 0;
+
+    const customCatalog = new Catalog(
+      'https://example.com/custom',
+      '1.0',
+      [],
+      [
+        createFunctionImplementation(
+          {
+            name: 'evalNested',
+            returnType: 'string',
+            schema: z.object({}).strict(),
+          },
+          (_args, ctx) => {
+            seenCatalogIds.push(activeCallCatalogId(ctx));
+            const blockedCtx = withoutAgentRouting(ctx);
+            const result = blockedCtx.resolveDynamicValue({
+              '@call': 'unimplementedAgentFn',
+              args: {},
+            });
+            return result === undefined ? 'blocked' : String(result);
+          },
+        ),
+      ],
+    );
+
+    const processor = new MessageProcessor([v10BasicCatalog, customCatalog]);
+    processor.processMessages({
+      version: '1.0',
+      createSurface: {surfaceId: 's1', catalogId: v10BasicCatalog.id},
+    });
+    const surface = processor.model.getSurface('s1')!;
+    surface.agentFunctionCaller = async () => {
+      agentCalls++;
+      return 'from-agent';
+    };
+    const errors: string[] = [];
+    surface.onError.subscribe(e => {
+      errors.push(e.message);
+    });
+
+    const ctx = new DataContext(surface, '/');
+    const out = ctx.resolveDynamicValue({
+      '@call': 'evalNested',
+      catalogId: customCatalog.id,
+      args: {},
+    });
+    assert.strictEqual(out, 'blocked');
+    assert.deepStrictEqual(seenCatalogIds, [customCatalog.id]);
+    assert.strictEqual(agentCalls, 0);
+    assert.ok(errors.some(m => m.includes('unimplementedAgentFn')));
   });
 
   it('cannot be changed through the catalog', () => {

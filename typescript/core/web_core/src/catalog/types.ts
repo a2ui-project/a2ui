@@ -31,6 +31,7 @@ import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.
 import {assertUax31Identifier} from '../common/uax31.js';
 import {SpecVersion} from '../spec_versions.js';
 import {AgentFunction, bindAgentFunctionDefs, isAgentFunction} from './agent_function.js';
+import {getRuntimeArgumentSchema, registerRuntimeArgumentSchema} from './runtime_schema.js';
 import {getDeclaredSchemaKeys, isZodSchema, parseCatalogSchema} from './schema_loader.js';
 import type {JsonSchemaObject} from './spec_annotations.js';
 import {generateValidationSchema} from './schema_generator.js';
@@ -141,22 +142,7 @@ export type ResolvedDynamic<T> = T extends (infer U)[]
  */
 export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
 
-const runtimeArgumentSchemas = new WeakMap<FunctionApi, z.ZodTypeAny>();
-
-/**
- * Package-internal helper that attaches a runtime-only argument schema to a
- * `FunctionImplementation` (used by `createCatalogInvoker`), leaving
- * `fn.schema` untouched for static wire validation and `Catalog.toJson()`.
- *
- * @internal
- */
-export function registerRuntimeArgumentSchema(fn: FunctionApi, runtimeSchema: z.ZodTypeAny): void {
-  runtimeArgumentSchemas.set(fn, runtimeSchema);
-}
-
-function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
-  return runtimeArgumentSchemas.get(fn) ?? fn.schema;
-}
+export {registerRuntimeArgumentSchema};
 
 export {createFunctionImplementation} from './function_implementation.js';
 

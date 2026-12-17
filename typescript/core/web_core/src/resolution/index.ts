@@ -32,6 +32,7 @@ export {
   MAX_DYNAMIC_VALUE_DEPTH,
   DataContext,
 } from './data-context.js';
+export {activeCallCatalogId, withoutAgentRouting} from './data-context-internal.js';
 export {
   GenericBinder,
   MAX_DYNAMIC_CHILD_LIST_SIZE,
