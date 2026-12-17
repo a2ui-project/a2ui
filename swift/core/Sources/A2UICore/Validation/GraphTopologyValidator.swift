@@ -19,6 +19,10 @@ import OrderedJSON
 public enum GraphTopologyValidator {
   static let maxGlobalDepth = 50
 
+  /// Maximum permitted expanded component tree node count during topology validation and node
+  /// resolution.
+  public static let maxExpandedNodes = 10_000
+
   public typealias Reference = (referenceID: String, field: String)
   public typealias AdjacencyMap = [String: [Reference]]
 
@@ -54,6 +58,12 @@ public enum GraphTopologyValidator {
       config: config
     )
     try validateCyclesAndReachability(
+      allIDs: allComponentIDs,
+      adjacencyList: adjacencyList,
+      rootID: rootID,
+      config: config
+    )
+    try validateExpandedNodeLimit(
       allIDs: allComponentIDs,
       adjacencyList: adjacencyList,
       rootID: rootID,
@@ -409,6 +419,67 @@ public enum GraphTopologyValidator {
       }
     }
     recursionStack.remove(nodeID)
+  }
+
+  private static func validateExpandedNodeLimit(
+    allIDs: Set<String>,
+    adjacencyList: AdjacencyMap,
+    rootID: String,
+    config: ValidationConfig
+  ) throws {
+    let limit = config.maxExpandedNodes ?? maxExpandedNodes
+    guard limit >= 1 else {
+      throw A2UIValidationError(
+        "maxExpandedNodes must be a positive integer, got \(limit)"
+      )
+    }
+
+    var memo: [String: Int] = [:]
+    var visiting: Set<String> = []
+
+    func countSubtree(_ nodeID: String) throws -> (count: Int, hitCycle: Bool) {
+      if let cached = memo[nodeID] {
+        return (cached, false)
+      }
+      guard visiting.insert(nodeID).inserted else {
+        return (1, true)
+      }
+      defer { visiting.remove(nodeID) }
+
+      var total = 1
+      var hitCycle = false
+      for reference in adjacencyList[nodeID] ?? [] {
+        let childID = reference.referenceID
+        let childCount: Int
+        if allIDs.contains(childID) {
+          let childResult = try countSubtree(childID)
+          childCount = childResult.count
+          if childResult.hitCycle {
+            hitCycle = true
+          }
+        } else {
+          childCount = 1
+        }
+        guard childCount <= limit - total else {
+          throw A2UIRecursionError(
+            "Expanded component tree limit exceeded: node count > \(limit)"
+          )
+        }
+        total += childCount
+      }
+      if !hitCycle {
+        memo[nodeID] = total
+      }
+      return (total, hitCycle)
+    }
+
+    if config.allowMissingRoot {
+      for nodeID in allIDs.sorted() {
+        _ = try countSubtree(nodeID)
+      }
+    } else if allIDs.contains(rootID) {
+      _ = try countSubtree(rootID)
+    }
   }
 
   /// Extracts component reference pointers from a component property dictionary.

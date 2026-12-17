@@ -1048,6 +1048,13 @@ public final class MessageProcessor: ObservableObject {
       )
     }
 
+    let maxNodes = config.maxExpandedNodes ?? GraphTopologyValidator.maxExpandedNodes
+    guard maxNodes >= 1 else {
+      throw A2UIValidationError(
+        "maxExpandedNodes must be a positive integer, got \(maxNodes)"
+      )
+    }
+
     let vm = SurfaceViewModel(
       surfaceID: op.surfaceID,
       catalogs: catalogsByID,
@@ -1056,7 +1063,8 @@ public final class MessageProcessor: ObservableObject {
       metadata: op.metadata,
       actionHandler: actionForwarder,
       sendDataModel: op.sendDataModel,
-      protocolVersion: op.version ?? targetCatalog?.a2uiProtocolVersion
+      protocolVersion: op.version ?? targetCatalog?.a2uiProtocolVersion,
+      maxNodes: maxNodes
     )
     installAgentFunctionCaller(on: vm)
 
@@ -1359,7 +1367,8 @@ public final class MessageProcessor: ObservableObject {
       bound.admits(
         batch: batch.mapValues { componentReferences($0, on: surface) },
         limit: GraphTopologyValidator.maxGlobalDepth,
-        held: { held[$0] != nil }
+        held: { held[$0] != nil },
+        maxExpandedNodes: config.maxExpandedNodes ?? GraphTopologyValidator.maxExpandedNodes
       ),
       bound.compositionHolds(
         batch: batch.keys,
