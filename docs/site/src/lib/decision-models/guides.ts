@@ -30,7 +30,7 @@ import {
   PROMPT_TYPEAHEAD,
   TYPEAHEAD_DIR,
   TYPEAHEAD_REPO,
-  WALKTHROUGH_PATH,
+  TYPEAHEAD_SECTION_PATH,
 } from './site';
 
 export type Sample = 'card-dealer' | 'typeahead';
@@ -44,7 +44,7 @@ const VALUES: Record<string, string> = {
   TYPEAHEAD_DIR,
   TYPEAHEAD_REPO,
   OVERVIEW: absolute(OVERVIEW_PATH),
-  WALKTHROUGH: absolute(WALKTHROUGH_PATH),
+  TYPEAHEAD_SECTION: absolute(TYPEAHEAD_SECTION_PATH),
   GUIDE: absolute(GUIDE_PATH),
   TYPEAHEAD_PROMPT: absolute(PROMPT_TYPEAHEAD),
 };

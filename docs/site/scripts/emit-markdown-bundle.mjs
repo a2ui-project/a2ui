@@ -237,7 +237,7 @@ export function cleanMdxOutsideFences(markdown, sourceDir = null) {
           '- **Card Dealer (quick):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/card-dealer.md to run the A2UI decision models quickstart with the Card Dealer sample and explain it to me.`',
           '- **Typeahead (full tour):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/typeahead.md to run the A2UI decision models quickstart with the Typeahead sample and explain it to me.`',
           '',
-          'Or follow the [Typeahead walkthrough](/quickstart/decision-models/typeahead/).',
+          'Or run the samples yourself: [Card Dealer](#quick-start-card-dealer), then the [Typeahead tour](#full-tour-typeahead).',
           '',
         ].join('\n'),
       )

@@ -27,9 +27,9 @@ export const TYPEAHEAD_DIR = 'samples/typeahead';
 export const CARD_DEALER_REPO = `${LABS_REPO}/tree/main/${CARD_DEALER_DIR}`;
 export const TYPEAHEAD_REPO = `${LABS_REPO}/tree/main/${TYPEAHEAD_DIR}`;
 
-/** The pages of this quickstart. */
+/** The quickstart page, and its Typeahead section. */
 export const OVERVIEW_PATH = 'quickstart/decision-models/';
-export const WALKTHROUGH_PATH = 'quickstart/decision-models/typeahead/';
+export const TYPEAHEAD_SECTION_PATH = 'quickstart/decision-models/#full-tour-typeahead';
 export const GUIDE_PATH = 'guides/decision-models/';
 
 /** What a coding agent follows, served raw: one guide per sample. */

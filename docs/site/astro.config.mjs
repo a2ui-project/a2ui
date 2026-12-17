@@ -199,10 +199,6 @@ export default defineConfig({
               slug: 'quickstart/decision-models',
             },
             {
-              label: 'Typeahead Walkthrough',
-              slug: 'quickstart/decision-models/typeahead',
-            },
-            {
               label: 'When to Use A2UI',
               slug: 'when-to-use-a2ui',
             },

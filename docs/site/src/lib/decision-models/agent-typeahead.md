@@ -24,8 +24,8 @@ what the user types, with no LLM call unless no template fits.
 - **Show the real file** when it helps: its path and the few lines that
   matter. Do not paste whole files.
 - **The app is the picture.** Point at what is on their screen. If they are
-  lost, link the matching section of the written walkthrough:
-  {{WALKTHROUGH}}.
+  lost, link the matching section of the written quickstart:
+  {{TYPEAHEAD_SECTION}}.
 - **Ask before installing** anything that is not already on the machine.
 - **Never print, log or commit an API key**, and do not ask for one in chat.
 - **When something fails, find the cause** and fix it. Do not skip a step.
@@ -164,7 +164,7 @@ its probabilities and the latency of each batch. Have them run the six inputs ag
 
 ## Next
 
-- The written walkthrough, with the same lessons: {{WALKTHROUGH}}
-- The quicker Card Dealer quickstart, which adds cards to a text-only chat
-  agent: {{OVERVIEW}}
+- The written quickstart, with the same lessons: {{TYPEAHEAD_SECTION}}
+- The quicker Card Dealer sample, on the same page, which adds cards to a
+  text-only chat agent: {{OVERVIEW}}
 - How to add each strategy to their own agent: {{GUIDE}}
