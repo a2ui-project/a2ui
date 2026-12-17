@@ -472,6 +472,14 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       /\.a2ui-f-select-control\s*\{[^}]*padding-inline:\s*0\.625rem\s+2\.25rem;/,
       'styles.css must use logical padding-inline on .a2ui-f-select-control for RTL support',
     );
+    const listThreeLineIdx = distCss.search(/\.a2ui-f-list\[data-size=['"]?three-line['"]?\]/);
+    const listButtonResetIdx = distCss.indexOf(
+      '.a2ui-f-list[data-size] .a2ui-f-list-item:has(> .a2ui-f-list-item-btn)',
+    );
+    assert.ok(
+      listThreeLineIdx !== -1 && listButtonResetIdx > listThreeLineIdx,
+      'styles.css must zero padding on button-wrapped list items after data-size rules so hover fills the full row',
+    );
 
     // Component DOM must only use scoped a2ui-* classes (never bare colliding framework classes).
     const bareNames =
