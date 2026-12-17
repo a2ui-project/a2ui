@@ -66,5 +66,7 @@ export {
   FOUNDATION_FUNCTIONS,
   FOUNDATION_V1_CATALOG_ID,
   foundationV1Catalog,
+  type FoundationCatalogFunctionOptions,
+  type FoundationCatalogOptions,
   type FoundationComponentEntry,
 } from './v1/index.js';

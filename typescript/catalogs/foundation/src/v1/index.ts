@@ -29,12 +29,22 @@ import {FOUNDATION_V1_CATALOG_ID, FOUNDATION_V1_SCHEMA_CATALOG} from './schema.j
 
 export {FOUNDATION_V1_CATALOG_ID};
 
-/**
- * Creates a Foundation Catalog (v1) instance configured with optional locale settings.
- */
-export function createFoundationV1Catalog(options?: {
+/** Configuration options for {@link createFoundationV1Catalog}. */
+export interface FoundationCatalogOptions {
+  /**
+   * Optional BCP 47 locale tag used by `Intl`-backed formatting and
+   * pluralization functions (`formatNumber`, `formatCurrency`, `formatDate`,
+   * `pluralize`). Defaults to `'en-US'`.
+   */
   locale?: string;
-}): Catalog<WebComponentImplementation> {
+}
+
+/**
+ * Creates a Foundation Catalog (v1) instance configured with optional catalog settings.
+ */
+export function createFoundationV1Catalog(
+  options?: FoundationCatalogOptions,
+): Catalog<WebComponentImplementation> {
   return FOUNDATION_V1_SCHEMA_CATALOG.withEntries(
     [...FOUNDATION_COMPONENTS],
     [...(options ? createFoundationCatalogFunctions(options) : FOUNDATION_FUNCTIONS)],
@@ -52,6 +62,7 @@ export {
   createFoundationCatalogFunctions,
   FOUNDATION_FUNCTION_APIS,
   FOUNDATION_FUNCTIONS,
+  type FoundationCatalogFunctionOptions,
 } from '../functions/index.js';
 export {
   defineFoundationComponent,

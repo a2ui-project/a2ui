@@ -19,12 +19,22 @@ import type {FunctionApi, FunctionImplementation} from '@a2ui/web_core/catalog';
 /** Registered Foundation Catalog (v1) function API declarations. */
 export const FOUNDATION_FUNCTION_APIS: FunctionApi[] = [];
 
+/** Configuration options for {@link createFoundationCatalogFunctions}. */
+export interface FoundationCatalogFunctionOptions {
+  /**
+   * Optional BCP 47 locale tag used by `Intl`-backed formatting and
+   * pluralization functions (`formatNumber`, `formatCurrency`, `formatDate`,
+   * `pluralize`). Defaults to `'en-US'`.
+   */
+  locale?: string;
+}
+
 /**
  * Creates Foundation Catalog (v1) function implementations configured with optional locale settings.
  */
-export function createFoundationCatalogFunctions(_options?: {
-  locale?: string;
-}): FunctionImplementation[] {
+export function createFoundationCatalogFunctions(
+  _options?: FoundationCatalogFunctionOptions,
+): FunctionImplementation[] {
   return [];
 }
 
