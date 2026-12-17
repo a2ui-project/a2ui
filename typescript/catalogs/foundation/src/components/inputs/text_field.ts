@@ -22,28 +22,196 @@ import {renderIconElement} from '../../icons/icons.js';
 import {TextFieldComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
+interface TextFieldIconSlot {
+  el: HTMLSpanElement;
+  renderedIcon?: string;
+}
+
+interface TextFieldLabelDom {
+  labelEl: HTMLLabelElement;
+  labelTextSpan: HTMLSpanElement;
+  requiredSpan: HTMLSpanElement;
+}
+
+interface TextFieldInputWrapDom {
+  inputWrap: HTMLDivElement;
+  leading: TextFieldIconSlot;
+  prefixSpan: HTMLSpanElement;
+  controlEl: HTMLInputElement | HTMLTextAreaElement;
+  suffixSpan: HTMLSpanElement;
+  trailing: TextFieldIconSlot;
+}
+
+interface TextFieldDom extends TextFieldLabelDom, TextFieldInputWrapDom {
+  fieldEl: HTMLDivElement;
+  helperEl: HTMLDivElement;
+  errorEl: HTMLDivElement;
+}
+
+interface CompiledRegex {
+  pattern: string;
+  regex: RegExp | null;
+}
+
+interface TextFieldRenderState {
+  rawRows?: number;
+  isMultiline: boolean;
+  value: string;
+  labelText: string;
+  showRequired: boolean;
+  placeholder: string;
+  variant: 'filled' | 'outlined';
+  inputType: string;
+  disabled: boolean;
+  readOnly: boolean;
+  maxLength?: number;
+}
+
+/**
+ * Extracts and normalizes core control, layout, and constraint props for rendering.
+ *
+ * @return The resolved text-field render state with defaults applied.
+ */
+function resolveTextFieldState(props: Record<string, unknown>): TextFieldRenderState {
+  const rawRows = typeof props['rows'] === 'number' ? Math.trunc(props['rows']) : undefined;
+  const isMultiline = props['multiline'] === true || (rawRows !== undefined && rawRows > 1);
+  const maxLength =
+    typeof props['maxLength'] === 'number' && Number.isFinite(props['maxLength'])
+      ? Math.max(0, Math.trunc(props['maxLength']))
+      : undefined;
+
+  return {
+    rawRows,
+    isMultiline,
+    value: typeof props['value'] === 'string' ? props['value'] : '',
+    labelText: typeof props['label'] === 'string' ? props['label'] : '',
+    showRequired: props['showRequiredIndicator'] === true,
+    placeholder: typeof props['placeholder'] === 'string' ? props['placeholder'] : '',
+    variant: props['variant'] === 'filled' ? 'filled' : 'outlined',
+    inputType: typeof props['type'] === 'string' ? props['type'] : 'text',
+    disabled: props['disabled'] === true,
+    readOnly: props['readOnly'] === true,
+    maxLength,
+  };
+}
+
 /** Native `<a2ui-foundation-text-field>` custom element rendering the Foundation `TextField` single-line or multiline input with affixes, helper text, and validation. */
 export class A2uiFoundationTextFieldElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-text-field';
   protected readonly api = TextFieldComponentApi;
 
-  private fieldEl?: HTMLDivElement;
-  private labelEl?: HTMLLabelElement;
-  private labelTextSpan?: HTMLSpanElement;
-  private requiredSpan?: HTMLSpanElement;
-  private inputWrap?: HTMLDivElement;
-  private leadingSlot?: HTMLSpanElement;
-  private prefixSpan?: HTMLSpanElement;
-  private controlEl?: HTMLInputElement | HTMLTextAreaElement;
-  private suffixSpan?: HTMLSpanElement;
-  private trailingSlot?: HTMLSpanElement;
-  private helperEl?: HTMLDivElement;
-  private errorEl?: HTMLDivElement;
+  private dom?: TextFieldDom;
   private lastEnterDispatchedValue?: string;
-  private renderedLeadingIcon?: string;
-  private renderedTrailingIcon?: string;
-  private compiledRegex?: {pattern: string; regex: RegExp | null};
+  private compiledRegex?: CompiledRegex;
 
+  protected override renderProps(props: Record<string, unknown>): void {
+    const state = resolveTextFieldState(props);
+    const dom = this.ensureDom(state.isMultiline);
+    const control = this.ensureControlMode(dom, state.isMultiline);
+
+    this.syncLabelAndContainer(dom, state, props);
+    this.syncControlAttributes(control, state);
+    this.syncAffixes(dom, props);
+
+    const isInvalid = this.syncValidation(dom, props, state.value);
+    this.syncHelperText(control, dom.helperEl, props['helperText'], isInvalid);
+  }
+
+  /**
+   * Lazily initializes the persistent Light DOM scaffold for the text field.
+   *
+   * @return The initialized DOM element references.
+   */
+  private ensureDom(isMultiline: boolean): TextFieldDom {
+    if (this.dom) {
+      return this.dom;
+    }
+
+    const fieldEl = this.ownerDocument.createElement('div');
+    fieldEl.className = 'a2ui-f-field';
+
+    const labelDom = this.createLabelDom();
+    const inputWrapDom = this.createInputWrapDom(isMultiline);
+
+    const helperEl = this.ownerDocument.createElement('div');
+    helperEl.className = 'a2ui-f-helper';
+    const errorEl = this.ownerDocument.createElement('div');
+    errorEl.className = 'a2ui-f-error a2ui-validation-errors';
+
+    fieldEl.appendChild(labelDom.labelEl);
+    fieldEl.appendChild(inputWrapDom.inputWrap);
+    fieldEl.appendChild(helperEl);
+    fieldEl.appendChild(errorEl);
+    this.replaceChildren(fieldEl);
+    this.setAccessibilityTarget(inputWrapDom.controlEl);
+
+    this.dom = {fieldEl, ...labelDom, ...inputWrapDom, helperEl, errorEl};
+    return this.dom;
+  }
+
+  /**
+   * Creates the `<label>` element containing the label text and required asterisk indicator.
+   *
+   * @return The label, text span, and required indicator element references.
+   */
+  private createLabelDom(): TextFieldLabelDom {
+    const labelEl = this.ownerDocument.createElement('label');
+    labelEl.className = 'a2ui-f-label';
+    labelEl.htmlFor = `${this.domId}-input`;
+
+    const labelTextSpan = this.ownerDocument.createElement('span');
+    const requiredSpan = this.ownerDocument.createElement('span');
+    requiredSpan.className = 'a2ui-f-required';
+    requiredSpan.textContent = '*';
+    requiredSpan.setAttribute('aria-hidden', 'true');
+    labelEl.appendChild(labelTextSpan);
+    labelEl.appendChild(requiredSpan);
+    return {labelEl, labelTextSpan, requiredSpan};
+  }
+
+  /**
+   * Creates an icon affix slot hidden by default until an icon is assigned.
+   *
+   * @return The icon slot container state.
+   */
+  private createIconSlot(): TextFieldIconSlot {
+    const el = this.ownerDocument.createElement('span');
+    el.className = 'a2ui-f-affix a2ui-f-affix-icon';
+    el.hidden = true;
+    return {el};
+  }
+
+  /**
+   * Creates the input wrapper containing leading/trailing icons, prefix/suffix text, and the control.
+   *
+   * @return The input wrapper and child slot element references.
+   */
+  private createInputWrapDom(isMultiline: boolean): TextFieldInputWrapDom {
+    const inputWrap = this.ownerDocument.createElement('div');
+    inputWrap.className = 'a2ui-f-input-wrap';
+
+    const leading = this.createIconSlot();
+    const prefixSpan = this.ownerDocument.createElement('span');
+    prefixSpan.className = 'a2ui-f-affix a2ui-f-affix-text';
+    const controlEl = this.createControl(isMultiline);
+    const suffixSpan = this.ownerDocument.createElement('span');
+    suffixSpan.className = 'a2ui-f-affix a2ui-f-affix-text';
+    const trailing = this.createIconSlot();
+
+    inputWrap.appendChild(leading.el);
+    inputWrap.appendChild(prefixSpan);
+    inputWrap.appendChild(controlEl);
+    inputWrap.appendChild(suffixSpan);
+    inputWrap.appendChild(trailing.el);
+    return {inputWrap, leading, prefixSpan, controlEl, suffixSpan, trailing};
+  }
+
+  /**
+   * Creates the native `<input>` or `<textarea>` control with two-way value sync,
+   * change deduplication, and IME-safe single-line Enter submission.
+   *
+   * @return The configured native text control element.
+   */
   private createControl(isMultiline: boolean): HTMLInputElement | HTMLTextAreaElement {
     const el = isMultiline
       ? this.ownerDocument.createElement('textarea')
@@ -79,154 +247,106 @@ export class A2uiFoundationTextFieldElement extends A2uiFoundationElement {
     return el;
   }
 
-  protected override renderProps(props: Record<string, unknown>): void {
-    const rawRows = typeof props['rows'] === 'number' ? Math.trunc(props['rows']) : undefined;
-    const isMultiline = props['multiline'] === true || (rawRows !== undefined && rawRows > 1);
-
-    if (!this.fieldEl) {
-      this.fieldEl = this.ownerDocument.createElement('div');
-      this.fieldEl.className = 'a2ui-f-field';
-
-      this.labelEl = this.ownerDocument.createElement('label');
-      this.labelEl.className = 'a2ui-f-label';
-      this.labelEl.htmlFor = `${this.domId}-input`;
-
-      this.labelTextSpan = this.ownerDocument.createElement('span');
-      this.requiredSpan = this.ownerDocument.createElement('span');
-      this.requiredSpan.className = 'a2ui-f-required';
-      this.requiredSpan.textContent = '*';
-      this.requiredSpan.setAttribute('aria-hidden', 'true');
-      this.labelEl.appendChild(this.labelTextSpan);
-      this.labelEl.appendChild(this.requiredSpan);
-
-      this.inputWrap = this.ownerDocument.createElement('div');
-      this.inputWrap.className = 'a2ui-f-input-wrap';
-
-      this.leadingSlot = this.ownerDocument.createElement('span');
-      this.leadingSlot.className = 'a2ui-f-affix a2ui-f-affix-icon';
-      this.leadingSlot.hidden = true;
-      this.prefixSpan = this.ownerDocument.createElement('span');
-      this.prefixSpan.className = 'a2ui-f-affix a2ui-f-affix-text';
-      this.controlEl = this.createControl(isMultiline);
-      this.suffixSpan = this.ownerDocument.createElement('span');
-      this.suffixSpan.className = 'a2ui-f-affix a2ui-f-affix-text';
-      this.trailingSlot = this.ownerDocument.createElement('span');
-      this.trailingSlot.className = 'a2ui-f-affix a2ui-f-affix-icon';
-      this.trailingSlot.hidden = true;
-
-      this.inputWrap.appendChild(this.leadingSlot);
-      this.inputWrap.appendChild(this.prefixSpan);
-      this.inputWrap.appendChild(this.controlEl);
-      this.inputWrap.appendChild(this.suffixSpan);
-      this.inputWrap.appendChild(this.trailingSlot);
-
-      this.helperEl = this.ownerDocument.createElement('div');
-      this.helperEl.className = 'a2ui-f-helper';
-      this.errorEl = this.ownerDocument.createElement('div');
-      this.errorEl.className = 'a2ui-f-error a2ui-validation-errors';
-
-      this.fieldEl.appendChild(this.labelEl);
-      this.fieldEl.appendChild(this.inputWrap);
-      this.fieldEl.appendChild(this.helperEl);
-      this.fieldEl.appendChild(this.errorEl);
-      this.replaceChildren(this.fieldEl);
-      this.setAccessibilityTarget(this.controlEl);
-    }
-
+  /**
+   * Swaps between `<input>` and `<textarea>` when `isMultiline` toggles while
+   * keeping the accessibility target synchronized.
+   *
+   * @return The active control element matching `isMultiline`.
+   */
+  private ensureControlMode(
+    dom: TextFieldDom,
+    isMultiline: boolean,
+  ): HTMLInputElement | HTMLTextAreaElement {
     const wantTag = isMultiline ? 'TEXTAREA' : 'INPUT';
-    if (this.controlEl!.tagName !== wantTag) {
+    if (dom.controlEl.tagName !== wantTag) {
       this.lastEnterDispatchedValue = undefined;
       const nextControl = this.createControl(isMultiline);
-      this.controlEl!.replaceWith(nextControl);
-      this.controlEl = nextControl;
+      dom.controlEl.replaceWith(nextControl);
+      dom.controlEl = nextControl;
       this.setAccessibilityTarget(nextControl);
     }
+    return dom.controlEl;
+  }
 
-    const control = this.controlEl!;
-    const value = typeof props['value'] === 'string' ? props['value'] : '';
-    const labelText = typeof props['label'] === 'string' ? props['label'] : '';
-    const showRequired = props['showRequiredIndicator'] === true;
-    const placeholder = typeof props['placeholder'] === 'string' ? props['placeholder'] : '';
-    const variant = props['variant'] === 'filled' ? 'filled' : 'outlined';
-    const inputType = typeof props['type'] === 'string' ? props['type'] : 'text';
-    const disabled = props['disabled'] === true;
-    const readOnly = props['readOnly'] === true;
-    const maxLength =
-      typeof props['maxLength'] === 'number' && Number.isFinite(props['maxLength'])
-        ? Math.max(0, Math.trunc(props['maxLength']))
-        : undefined;
+  /** Updates label text, required indicator, wrapper variant attributes, and theme tokens. */
+  private syncLabelAndContainer(
+    dom: TextFieldDom,
+    state: TextFieldRenderState,
+    props: Record<string, unknown>,
+  ): void {
+    dom.labelEl.hidden = state.labelText === '';
+    dom.labelTextSpan.textContent = state.labelText;
+    dom.requiredSpan.hidden = !state.showRequired;
 
-    this.labelEl!.hidden = labelText === '';
-    this.labelTextSpan!.textContent = labelText;
-    this.requiredSpan!.hidden = !showRequired;
+    dom.inputWrap.setAttribute('data-variant', state.variant);
+    dom.inputWrap.setAttribute('data-multiline', String(state.isMultiline));
 
-    this.inputWrap!.setAttribute('data-variant', variant);
-    this.inputWrap!.setAttribute('data-multiline', String(isMultiline));
+    this.applyColorVars(dom.fieldEl, '--a2ui-focus-color', props['focusColor']);
+    this.applyShapeVar(dom.fieldEl, '--a2ui-field-radius', props['containerShape']);
+  }
 
-    this.applyColorVars(this.fieldEl, '--a2ui-focus-color', props['focusColor']);
-    this.applyShapeVar(this.fieldEl, '--a2ui-field-radius', props['containerShape']);
-
+  /** Synchronizes native `<input>` or `<textarea>` value, type/rows, and constraint attributes. */
+  private syncControlAttributes(
+    control: HTMLInputElement | HTMLTextAreaElement,
+    state: TextFieldRenderState,
+  ): void {
     if (control.tagName === 'INPUT') {
-      (control as HTMLInputElement).type = inputType;
+      (control as HTMLInputElement).type = state.inputType;
     } else if (control.tagName === 'TEXTAREA') {
-      const rows = rawRows !== undefined ? Math.min(20, Math.max(1, rawRows)) : 3;
+      const rows = state.rawRows !== undefined ? Math.min(20, Math.max(1, state.rawRows)) : 3;
       (control as HTMLTextAreaElement).rows = rows;
     }
 
-    if (control.value !== value) {
-      control.value = value;
+    if (control.value !== state.value) {
+      control.value = state.value;
     }
-    control.placeholder = placeholder;
-    control.disabled = disabled;
-    control.readOnly = readOnly;
-    control.required = showRequired;
-    if (maxLength !== undefined) {
-      control.maxLength = maxLength;
+    control.placeholder = state.placeholder;
+    control.disabled = state.disabled;
+    control.readOnly = state.readOnly;
+    control.required = state.showRequired;
+    if (state.maxLength !== undefined) {
+      control.maxLength = state.maxLength;
     } else {
       control.removeAttribute('maxlength');
     }
+  }
 
-    const leadingIcon =
-      typeof props['leadingIcon'] === 'string' && props['leadingIcon']
-        ? props['leadingIcon']
-        : undefined;
-    if (leadingIcon !== this.renderedLeadingIcon) {
-      this.renderedLeadingIcon = leadingIcon;
-      this.leadingSlot!.hidden = !leadingIcon;
-      if (leadingIcon) {
-        this.leadingSlot!.replaceChildren(renderIconElement(this.ownerDocument, leadingIcon, 16));
-      } else {
-        this.leadingSlot!.replaceChildren();
-      }
+  /** Updates an affix icon slot only when the icon name changes. */
+  private syncIconSlot(slot: TextFieldIconSlot, iconProp: unknown): void {
+    const icon = typeof iconProp === 'string' && iconProp ? iconProp : undefined;
+    if (icon === slot.renderedIcon) {
+      return;
     }
+    slot.renderedIcon = icon;
+    slot.el.hidden = !icon;
+    if (icon) {
+      slot.el.replaceChildren(renderIconElement(this.ownerDocument, icon, 16));
+    } else {
+      slot.el.replaceChildren();
+    }
+  }
 
-    const trailingIcon =
-      typeof props['trailingIcon'] === 'string' && props['trailingIcon']
-        ? props['trailingIcon']
-        : undefined;
-    if (trailingIcon !== this.renderedTrailingIcon) {
-      this.renderedTrailingIcon = trailingIcon;
-      this.trailingSlot!.hidden = !trailingIcon;
-      if (trailingIcon) {
-        this.trailingSlot!.replaceChildren(renderIconElement(this.ownerDocument, trailingIcon, 16));
-      } else {
-        this.trailingSlot!.replaceChildren();
-      }
-    }
+  /** Updates leading/trailing icon slots and prefix/suffix text affixes. */
+  private syncAffixes(dom: TextFieldDom, props: Record<string, unknown>): void {
+    this.syncIconSlot(dom.leading, props['leadingIcon']);
+    this.syncIconSlot(dom.trailing, props['trailingIcon']);
 
     const prefix = typeof props['prefixText'] === 'string' ? props['prefixText'] : '';
-    this.prefixSpan!.textContent = prefix;
-    this.prefixSpan!.hidden = prefix === '';
+    dom.prefixSpan.textContent = prefix;
+    dom.prefixSpan.hidden = prefix === '';
 
     const suffix = typeof props['suffixText'] === 'string' ? props['suffixText'] : '';
-    this.suffixSpan!.textContent = suffix;
-    this.suffixSpan!.hidden = suffix === '';
+    dom.suffixSpan.textContent = suffix;
+    dom.suffixSpan.hidden = suffix === '';
+  }
 
-    let regexError: string | undefined;
-    const pattern =
-      typeof props['validationRegexp'] === 'string' && props['validationRegexp']
-        ? props['validationRegexp']
-        : undefined;
+  /**
+   * Compiles and caches a safe `validationRegexp` pattern and checks `value` against it.
+   *
+   * @return A validation error message if the non-empty value fails to match, or `undefined`.
+   */
+  private evaluateValidationRegexp(patternProp: unknown, value: string): string | undefined {
+    const pattern = typeof patternProp === 'string' && patternProp ? patternProp : undefined;
     if (pattern !== this.compiledRegex?.pattern) {
       if (!pattern) {
         this.compiledRegex = undefined;
@@ -241,25 +361,46 @@ export class A2uiFoundationTextFieldElement extends A2uiFoundationElement {
       }
     }
     if (this.compiledRegex?.regex && value.length > 0 && !this.compiledRegex.regex.test(value)) {
-      regexError = 'Value does not match expected format.';
+      return 'Value does not match expected format.';
     }
+    return undefined;
+  }
 
+  /**
+   * Evaluates regex and explicit errors alongside `@checks` validation and marks invalid state.
+   *
+   * @return Whether the field currently has any active validation error.
+   */
+  private syncValidation(
+    dom: TextFieldDom,
+    props: Record<string, unknown>,
+    value: string,
+  ): boolean {
+    const regexError = this.evaluateValidationRegexp(props['validationRegexp'], value);
     const explicitError =
       typeof props['errorText'] === 'string' && props['errorText'] ? props['errorText'] : undefined;
-    const extraError = explicitError ?? regexError;
     const isInvalid = this.syncValidationErrors(
-      this.errorEl!,
+      dom.errorEl,
       props as CheckableResolvedProps,
-      extraError,
+      explicitError ?? regexError,
     );
-    this.inputWrap!.setAttribute('data-invalid', String(isInvalid));
+    dom.inputWrap.setAttribute('data-invalid', String(isInvalid));
+    return isInvalid;
+  }
 
-    const helperText = typeof props['helperText'] === 'string' ? props['helperText'] : '';
+  /** Updates helper text visibility and maintains its token in the control's `aria-describedby`. */
+  private syncHelperText(
+    control: HTMLInputElement | HTMLTextAreaElement,
+    helperEl: HTMLDivElement,
+    helperTextProp: unknown,
+    isInvalid: boolean,
+  ): void {
+    const helperText = typeof helperTextProp === 'string' ? helperTextProp : '';
     const helperId = `${this.domId}-helper`;
-    this.helperEl!.id = helperId;
-    this.helperEl!.textContent = helperText;
+    helperEl.id = helperId;
+    helperEl.textContent = helperText;
     const showHelper = helperText !== '' && !isInvalid;
-    this.helperEl!.hidden = !showHelper;
+    helperEl.hidden = !showHelper;
 
     const tokens = (control.getAttribute('aria-describedby') ?? '')
       .split(/\s+/)

@@ -20,47 +20,22 @@ import {A2uiFoundationElement} from '../../base/foundation-element.js';
 import {TimepickerComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
+interface TimepickerDom {
+  fieldEl: HTMLDivElement;
+  labelEl: HTMLLabelElement;
+  inputEl: HTMLInputElement;
+  errorEl: HTMLDivElement;
+}
+
 /** Native `<a2ui-foundation-timepicker>` custom element rendering the Foundation `Timepicker` input in native time dial or text input mode. */
 export class A2uiFoundationTimepickerElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-timepicker';
   protected readonly api = TimepickerComponentApi;
 
-  private fieldEl?: HTMLDivElement;
-  private labelEl?: HTMLLabelElement;
-  private inputEl?: HTMLInputElement;
-  private errorEl?: HTMLDivElement;
+  private dom?: TimepickerDom;
 
   protected override renderProps(props: Record<string, unknown>): void {
-    if (!this.fieldEl || !this.labelEl || !this.inputEl || !this.errorEl) {
-      this.fieldEl = this.ownerDocument.createElement('div');
-      this.fieldEl.className = 'a2ui-f-field';
-
-      this.labelEl = this.ownerDocument.createElement('label');
-      this.labelEl.className = 'a2ui-f-label';
-      this.labelEl.htmlFor = `${this.domId}-time`;
-
-      this.inputEl = this.ownerDocument.createElement('input');
-      this.inputEl.id = `${this.domId}-time`;
-      this.inputEl.className = 'a2ui-f-input-wrap';
-      this.inputEl.addEventListener('input', () => {
-        if (this.inputEl!.type === 'text') {
-          this.setProp('value', this.inputEl!.value);
-        }
-      });
-      this.inputEl.addEventListener('change', () => {
-        this.setProp('value', this.inputEl!.value);
-        this.dispatchAction(this.currentProps['action']);
-      });
-
-      this.errorEl = this.ownerDocument.createElement('div');
-      this.errorEl.className = 'a2ui-f-error a2ui-validation-errors';
-
-      this.fieldEl.appendChild(this.labelEl);
-      this.fieldEl.appendChild(this.inputEl);
-      this.fieldEl.appendChild(this.errorEl);
-      this.replaceChildren(this.fieldEl);
-      this.setAccessibilityTarget(this.inputEl);
-    }
+    const dom = this.ensureDom();
 
     const labelText = typeof props['label'] === 'string' ? props['label'] : '';
     const value = typeof props['value'] === 'string' ? props['value'] : '';
@@ -68,25 +43,68 @@ export class A2uiFoundationTimepickerElement extends A2uiFoundationElement {
     const variant = props['variant'] === 'input' ? 'input' : 'dial';
     const disabled = props['disabled'] === true;
 
-    this.labelEl.textContent = labelText;
-    this.labelEl.hidden = labelText === '';
+    dom.labelEl.textContent = labelText;
+    dom.labelEl.hidden = labelText === '';
 
-    this.inputEl.type = variant === 'input' ? 'text' : 'time';
-    this.inputEl.placeholder = placeholder;
-    this.inputEl.disabled = disabled;
+    dom.inputEl.type = variant === 'input' ? 'text' : 'time';
+    dom.inputEl.placeholder = placeholder;
+    dom.inputEl.disabled = disabled;
     if (props['is24Hour'] === true) {
-      this.inputEl.setAttribute('data-24hour', 'true');
+      dom.inputEl.setAttribute('data-24hour', 'true');
     } else {
-      this.inputEl.removeAttribute('data-24hour');
+      dom.inputEl.removeAttribute('data-24hour');
     }
 
-    if (this.inputEl.value !== value) {
-      this.inputEl.value = value;
+    if (dom.inputEl.value !== value) {
+      dom.inputEl.value = value;
     }
 
-    this.applyColorVars(this.fieldEl, '--a2ui-focus-color', props['selectionColor']);
+    this.applyColorVars(dom.fieldEl, '--a2ui-focus-color', props['selectionColor']);
 
-    this.syncValidationErrors(this.errorEl, props as CheckableResolvedProps);
+    this.syncValidationErrors(dom.errorEl, props as CheckableResolvedProps);
+  }
+
+  /**
+   * Lazily initializes the persistent Light DOM scaffold for dial and text-input timepickers.
+   *
+   * @return The initialized DOM element references.
+   */
+  private ensureDom(): TimepickerDom {
+    if (this.dom) {
+      return this.dom;
+    }
+
+    const fieldEl = this.ownerDocument.createElement('div');
+    fieldEl.className = 'a2ui-f-field';
+
+    const labelEl = this.ownerDocument.createElement('label');
+    labelEl.className = 'a2ui-f-label';
+    labelEl.htmlFor = `${this.domId}-time`;
+
+    const inputEl = this.ownerDocument.createElement('input');
+    inputEl.id = `${this.domId}-time`;
+    inputEl.className = 'a2ui-f-input-wrap';
+    inputEl.addEventListener('input', () => {
+      if (inputEl.type === 'text') {
+        this.setProp('value', inputEl.value);
+      }
+    });
+    inputEl.addEventListener('change', () => {
+      this.setProp('value', inputEl.value);
+      this.dispatchAction(this.currentProps['action']);
+    });
+
+    const errorEl = this.ownerDocument.createElement('div');
+    errorEl.className = 'a2ui-f-error a2ui-validation-errors';
+
+    fieldEl.appendChild(labelEl);
+    fieldEl.appendChild(inputEl);
+    fieldEl.appendChild(errorEl);
+    this.replaceChildren(fieldEl);
+    this.setAccessibilityTarget(inputEl);
+
+    this.dom = {fieldEl, labelEl, inputEl, errorEl};
+    return this.dom;
   }
 }
 
