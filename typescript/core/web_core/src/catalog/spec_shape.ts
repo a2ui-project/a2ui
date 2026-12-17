@@ -36,7 +36,13 @@ import {V08_STANDARD_DEFS} from '../v0_8/standard_defs.js';
 import {V09_STANDARD_DEFS} from '../v0_9/standard_defs.js';
 import {V10_STANDARD_DEFS} from '../v1_0/standard_defs.js';
 import {exclusiveUnionOverride} from './exclusive_union.js';
-import {getSpecAnnotation, type SpecAnnotation, type SpecMixin} from './spec_annotations.js';
+import {
+  getSpecAnnotation,
+  mergeSpecKeywords,
+  specUrlContextPostProcess,
+  type SpecAnnotation,
+  type SpecMixin,
+} from './spec_annotations.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -316,7 +322,10 @@ function collectAnnotation(
     if (!next) break;
     node = next;
   }
-  return chain.reduceRight<SpecAnnotation>((merged, a) => ({...merged, ...a}), {});
+  return chain.reduceRight<SpecAnnotation>((merged, a) => {
+    const keywords = mergeSpecKeywords(merged.keywords, a.keywords);
+    return {...merged, ...a, ...(keywords ? {keywords} : {})};
+  }, {});
 }
 
 /** Returns the schema a wrapper (`optional`, `default`, ...) wraps. */
@@ -569,7 +578,10 @@ export class SpecShaper {
     } else {
       core = this.coreJson(coreSchema(schema), annotation, catalogDefs);
     }
-    if (effectiveAnnotation.keywords) Object.assign(core, copyJson(effectiveAnnotation.keywords));
+    if (effectiveAnnotation.keywords) {
+      const merged = mergeSpecKeywords(core, copyJson(effectiveAnnotation.keywords));
+      if (merged) Object.assign(core, merged);
+    }
     const result: JsonObject = effectiveAnnotation.allOf
       ? {allOf: [core, ...effectiveAnnotation.allOf.map(s => copyJson(s))]}
       : core;
@@ -811,6 +823,7 @@ function fallbackJson(schema: z.ZodTypeAny): JsonObject {
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
     override: exclusiveUnionOverride,
+    postProcess: specUrlContextPostProcess,
   }) as JsonObject;
   delete json['$schema'];
   delete json['definitions'];

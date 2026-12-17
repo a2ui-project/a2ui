@@ -59,6 +59,7 @@ List<ComponentApi> basicComponentsV1_0() => [
         'url': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
           'description': 'The URL of the image to display.',
+          'x-a2ui-url-context': 'media',
         },
         'description': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
@@ -196,11 +197,13 @@ List<ComponentApi> basicComponentsV1_0() => [
         'url': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
           'description': 'The URL of the video to display.',
+          'x-a2ui-url-context': 'media',
         },
         'posterUrl': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
           'description':
               'The URL of the poster image to display before the video plays.',
+          'x-a2ui-url-context': 'media',
         },
         'weight': <String, Object?>{
           'type': 'number',
@@ -220,6 +223,7 @@ List<ComponentApi> basicComponentsV1_0() => [
         'url': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
           'description': 'The URL of the audio to be played.',
+          'x-a2ui-url-context': 'media',
         },
         'description': <String, Object?>{
           'description':

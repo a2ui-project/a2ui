@@ -314,6 +314,13 @@ const UNIMPLEMENTED_ACTIONS = new Map([
     'the timing cases depend on the machine, so `yarn test:timing` runs them apart from the other tests (tests/timing/)',
   ],
   ['measure_overhead', 'web_core has no streaming inference parser'],
+  // Temporary: web_core is meant to run these. The pull request that implements
+  // the URL security policy (#4104) removes the next five entries.
+  ['url_policy_check', 'URL security policy not implemented yet (#4045)'],
+  ['url_policy_resolution', 'URL security policy not implemented yet (#4045)'],
+  ['url_policy_entries', 'URL security policy not implemented yet (#4045)'],
+  ['url_policy_catalog', 'URL security policy not implemented yet (#4045)'],
+  ['url_redact', 'URL security policy not implemented yet (#4045)'],
 ]);
 
 const UNSUPPORTED = UNIMPLEMENTED_ACTIONS;
