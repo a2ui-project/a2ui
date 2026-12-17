@@ -244,6 +244,7 @@ class _EvaluationScope:
     active_catalog_id: str | None = None
     active_catalog: Any = None
     agent_caller: bool = False
+    passive_evaluation: bool = False
 
 
 _T = TypeVar("_T")
@@ -435,6 +436,7 @@ class DataContext:
         self._cached_at_least_v10: bool | None = None
         self._user_activated = False
         self._is_action_execution = False
+        self._passive_evaluation = False
         # The agent calls of the subscription being evaluated, if any.
         self._agent_calls: _AgentCallMemory | None = None
         # Set while resolving an agent's callRendererFunction arguments.
@@ -470,13 +472,26 @@ class DataContext:
         return None
 
     @property
+    def _is_passive_evaluation(self) -> bool:
+        """Whether this context or any ancestor is in a passive evaluation."""
+        if self._passive_evaluation:
+            return True
+        if self._is_action_execution:
+            return False
+        return (
+            isinstance(self.parent, DataContext) and self.parent._is_passive_evaluation
+        )
+
+    @property
     def is_user_activated(self) -> bool:
         """Whether this context evaluates in response to a user gesture.
 
         It is set while `resolve_action` evaluates an action's function call.
-        A function declared with `requires_user_activation` that is routed to
-        the agent is sent only then.
+        Passive evaluations (data bindings and validation checks) are never
+        user-activated, even when triggered synchronously during an action.
         """
+        if self._is_passive_evaluation:
+            return False
         return self._user_activated or bool(
             self.parent is not None and self.parent.is_user_activated
         )
@@ -484,6 +499,8 @@ class DataContext:
     @property
     def _in_action_execution(self) -> bool:
         """Whether this context is currently evaluating an imperative action."""
+        if self._is_passive_evaluation:
+            return False
         return self._is_action_execution or bool(
             self.parent is not None and self.parent._in_action_execution
         )
@@ -502,6 +519,7 @@ class DataContext:
         in_action: bool = False,
         active_catalog_id: str | None = None,
         active_catalog: Any = None,
+        passive_evaluation: bool | None = None,
     ) -> _EvaluationScope:
         """Captures the state that a later part of this evaluation runs in."""
         effective_catalog_id = (
@@ -525,6 +543,11 @@ class DataContext:
             active_catalog_id=effective_catalog_id,
             active_catalog=effective_catalog,
             agent_caller=self._is_agent_caller,
+            passive_evaluation=(
+                self._is_passive_evaluation
+                if passive_evaluation is None
+                else passive_evaluation
+            ),
         )
 
     def _run_in_scope(self, scope: _EvaluationScope, run: Callable[[], _T]) -> _T:
@@ -536,6 +559,7 @@ class DataContext:
             self._active_catalog_id,
             self._active_catalog,
             self._agent_caller,
+            self._passive_evaluation,
         )
         self._user_activated = scope.user_activated
         self._is_action_execution = scope.in_action
@@ -543,6 +567,7 @@ class DataContext:
         self._active_catalog_id = scope.active_catalog_id
         self._active_catalog = scope.active_catalog
         self._agent_caller = scope.agent_caller
+        self._passive_evaluation = scope.passive_evaluation
         try:
             return run()
         finally:
@@ -553,6 +578,7 @@ class DataContext:
                 self._active_catalog_id,
                 self._active_catalog,
                 self._agent_caller,
+                self._passive_evaluation,
             ) = previous
 
     def _surface_protocol_version(self) -> Any:
@@ -651,6 +677,7 @@ class DataContext:
         scoped._agent_disabled = self._agent_disabled
         scoped._agent_caller = self._agent_caller
         scoped._user_activated = self._user_activated
+        scoped._passive_evaluation = self._is_passive_evaluation
         scoped._active_catalog_id = catalog_id
         scoped._active_catalog = catalog
         scoped._cached_at_least_v10 = None
@@ -1110,8 +1137,10 @@ class DataContext:
 
         prev_user_activated = self._user_activated
         prev_action_execution = self._is_action_execution
+        prev_passive = self._passive_evaluation
         self._user_activated = is_user_activated
         self._is_action_execution = True
+        self._passive_evaluation = False
         try:
             if isinstance(action.get("event"), dict):
                 return self._resolve_event_action(action)
@@ -1152,6 +1181,7 @@ class DataContext:
         finally:
             self._user_activated = prev_user_activated
             self._is_action_execution = prev_action_execution
+            self._passive_evaluation = prev_passive
 
     def subscribe_dynamic_value(
         self, value: Any, on_change: Callable[[Any], None]
@@ -1248,12 +1278,19 @@ class DataContext:
             abort_controller.append(sig)
 
             agent_calls.start_evaluation()
-            previous_calls = self._agent_calls
-            self._agent_calls = agent_calls
-            try:
-                raw_res = self._resolve_value(value, False, sig, keep_failed=False)
-            finally:
-                self._agent_calls = previous_calls
+            passive_scope = _EvaluationScope(
+                user_activated=False,
+                in_action=False,
+                agent_calls=agent_calls,
+                active_catalog_id=self._active_catalog_id,
+                active_catalog=self._active_catalog,
+                agent_caller=False,
+                passive_evaluation=True,
+            )
+            raw_res = self._run_in_scope(
+                passive_scope,
+                lambda: self._resolve_value(value, False, sig, keep_failed=False),
+            )
             current_raw[0] = raw_res
 
             if hasattr(raw_res, "subscribe") and callable(raw_res.subscribe):
@@ -1335,19 +1372,21 @@ class DataContext:
             )
 
     @staticmethod
-    def _check_action_user_activation(
+    def _check_user_activation(
         fn: Any,
         name: str,
-        is_action: bool,
         is_agent_caller: bool,
         is_user_activated: bool,
     ) -> None:
-        if (not is_action and not is_agent_caller) or is_user_activated:
+        if is_user_activated:
             return
         if getattr(fn, "requires_user_activation", False) or name == "openUrl":
             raise A2uiExpressionError(
-                f"Function '{name}' requires user activation.",
-                code="INVALID_FUNCTION_CALL",
+                f"Function '{name}' requires user activation and cannot be"
+                " evaluated without an active user gesture.",
+                code=(
+                    "INVALID_FUNCTION_CALL" if is_agent_caller else "EXPRESSION_ERROR"
+                ),
             )
 
     @staticmethod
@@ -1466,10 +1505,9 @@ class DataContext:
                 )
                 self._check_caller_boundary(fn, name, self._is_agent_caller)
                 if fn is not None:
-                    self._check_action_user_activation(
+                    self._check_user_activation(
                         fn,
                         name,
-                        in_action,
                         self._is_agent_caller,
                         effective_user_activated,
                     )
