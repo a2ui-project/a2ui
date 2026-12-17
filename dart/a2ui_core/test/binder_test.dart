@@ -770,9 +770,10 @@ void main() {
       );
       final Object? plainBinding = binder2.resolvedProps.value['text'];
       expect(plainBinding, isNot(isA<WritableBinding<Object?>>()));
-      expect((plainBinding as ResolvedBinding<Object?>).value, {
-        'path': '/val',
-      });
+      expect(
+        (plainBinding as ResolvedBinding<Object?>).value,
+        '{"path":"/val"}',
+      );
     });
 
     test(
@@ -1172,5 +1173,143 @@ void main() {
         v1Surface.dispose();
       },
     );
+
+    test('coerces DynamicString primitives and edge-case doubles while '
+        'preserving null, containers, and mixed unions', () {
+      final CatalogApi parsed = Catalog.fromJson({
+        r'$schema': 'https://json-schema.org/draft/2020-12/schema',
+        'protocolVersion': '1.0',
+        'catalogId': 'test/dynamic_string_coercion',
+        'components': {
+          'Probe': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Probe'},
+              'text': {r'$ref': r'common_types.json#/$defs/DynamicString'},
+              'nullableInline': {
+                'oneOf': [
+                  {'type': 'string'},
+                  {'type': 'null'},
+                  {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                ],
+              },
+              'nullableDynamic': {
+                'oneOf': [
+                  {r'$ref': r'common_types.json#/$defs/DynamicString'},
+                  {'type': 'null'},
+                ],
+              },
+              'allOfRefined': {
+                'allOf': [
+                  {r'$ref': r'common_types.json#/$defs/DynamicValue'},
+                  {r'$ref': r'common_types.json#/$defs/DynamicString'},
+                ],
+              },
+              'mixedDynamic': {
+                'oneOf': [
+                  {r'$ref': r'common_types.json#/$defs/DynamicString'},
+                  {r'$ref': r'common_types.json#/$defs/DynamicNumber'},
+                ],
+              },
+              'mixedLiteral': {
+                'oneOf': [
+                  {r'$ref': r'common_types.json#/$defs/DynamicString'},
+                  {'type': 'number'},
+                ],
+              },
+            },
+          },
+        },
+      });
+      final customCatalog = Catalog<ComponentApi, FunctionImplementation>(
+        id: parsed.id,
+        protocolVersion: parsed.protocolVersion,
+        components: parsed.components.values.toList(),
+      );
+      final v1Surface = SurfaceModel<ComponentApi>(
+        's_coerce',
+        defaultCatalog: customCatalog,
+        protocolVersion: '1.0',
+      );
+      v1Surface.dataModel.set('/val', true);
+      v1Surface.dataModel.set('/nullable', 7);
+      v1Surface.dataModel.set('/allof', false);
+      v1Surface.dataModel.set('/num', 42);
+      v1Surface.dataModel.set('/a11yLabel', true);
+      v1Surface.dataModel.set('/a11yDesc', 3.5);
+
+      final comp = ComponentModel('c_coerce', 'Probe', {
+        'text': {'@path': '/val'},
+        'nullableInline': {'@path': '/nullable'},
+        'nullableDynamic': {'@path': '/nullable'},
+        'allOfRefined': {'@path': '/allof'},
+        'mixedDynamic': {'@path': '/num'},
+        'mixedLiteral': {'@path': '/num'},
+        '@accessibility': {
+          'label': {'@path': '/a11yLabel'},
+          'description': {'@path': '/a11yDesc'},
+        },
+      });
+      v1Surface.componentsModel.addComponent(comp);
+
+      final binder = GenericBinder(
+        ComponentContext(v1Surface, comp),
+        customCatalog.components['Probe']!.schema,
+      );
+
+      Object? readProp(String key) =>
+          (binder.resolvedProps.value[key]! as ResolvedBinding<Object?>).value;
+      Object? readA11y(String key) =>
+          ((binder.resolvedProps.value['@accessibility']!
+                      as Map<String, dynamic>)[key]!
+                  as ResolvedBinding<Object?>)
+              .value;
+
+      expect(readProp('text'), 'true');
+      expect(readProp('nullableInline'), '7');
+      expect(readProp('nullableDynamic'), '7');
+      expect(readProp('allOfRefined'), 'false');
+      // Mixed unions must not coerce numeric values into strings.
+      expect(readProp('mixedDynamic'), 42);
+      expect(readProp('mixedLiteral'), 42);
+      expect(readA11y('label'), 'true');
+      expect(readA11y('description'), '3.5');
+
+      final cases = <(Object?, Object?)>[
+        (false, 'false'),
+        (0, '0'),
+        (0.0, '0'),
+        (-0.0, '0'),
+        (1.0, '1'),
+        (-42, '-42'),
+        (3.14, '3.14'),
+        (1e-5, '0.00001'),
+        (1e-6, '0.000001'),
+        (1e-7, '1e-7'),
+        (double.nan, 'NaN'),
+        (double.infinity, 'Infinity'),
+        (double.negativeInfinity, '-Infinity'),
+        (1e19, '10000000000000000000'),
+        (1e21, '1e+21'),
+        (1e25, '1e+25'),
+        (-1e25, '-1e+25'),
+        (null, null),
+        ({'nested': 1}, '{"nested":1}'),
+        ([1, 2], '[1,2]'),
+      ];
+      for (final (Object? raw, Object? expected) in cases) {
+        v1Surface.dataModel.set('/val', raw);
+        expect(readProp('text'), expected);
+      }
+
+      // Reactive updates on @accessibility coerce to strings.
+      v1Surface.dataModel.set('/a11yLabel', 404);
+      v1Surface.dataModel.set('/a11yDesc', false);
+      expect(readA11y('label'), '404');
+      expect(readA11y('description'), 'false');
+
+      binder.dispose();
+      v1Surface.dispose();
+    });
   });
 }

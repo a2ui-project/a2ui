@@ -62,7 +62,7 @@ export const ThemeDefSchema = specDef(
         .describe(
           'A URL for an image that identifies the agent or tool associated with the surface.',
         ),
-      {keywords: {format: 'uri'}},
+      {keywords: {format: 'uri', 'x-a2ui-url-context': 'media'}},
     ).optional(),
     'agentDisplayName': z
       .string()
@@ -106,8 +106,11 @@ export const ImageApi = {
         'accessibility': AccessibilityAttributesSchema.describe(
           'REF:#/$defs/AccessibilityAttributes',
         ).optional(),
-        'url': DynamicStringSchema.describe(
-          'REF:#/$defs/DynamicString|The URL of the image to display.',
+        'url': spec(
+          DynamicStringSchema.describe(
+            'REF:#/$defs/DynamicString|The URL of the image to display.',
+          ),
+          {keywords: {'x-a2ui-url-context': 'media'}},
         ),
         'description': DynamicStringSchema.describe(
           'REF:#/$defs/DynamicString|Accessibility text for the image.',
@@ -226,8 +229,11 @@ export const VideoApi = {
         'accessibility': AccessibilityAttributesSchema.describe(
           'REF:#/$defs/AccessibilityAttributes',
         ).optional(),
-        'url': DynamicStringSchema.describe(
-          'REF:#/$defs/DynamicString|The URL of the video to display.',
+        'url': spec(
+          DynamicStringSchema.describe(
+            'REF:#/$defs/DynamicString|The URL of the video to display.',
+          ),
+          {keywords: {'x-a2ui-url-context': 'media'}},
         ),
       })
       .strict(),
@@ -244,8 +250,11 @@ export const AudioPlayerApi = {
         'accessibility': AccessibilityAttributesSchema.describe(
           'REF:#/$defs/AccessibilityAttributes',
         ).optional(),
-        'url': DynamicStringSchema.describe(
-          'REF:#/$defs/DynamicString|The URL of the audio to be played.',
+        'url': spec(
+          DynamicStringSchema.describe(
+            'REF:#/$defs/DynamicString|The URL of the audio to be played.',
+          ),
+          {keywords: {'x-a2ui-url-context': 'media'}},
         ),
         'description': DynamicStringSchema.describe(
           'REF:#/$defs/DynamicString|A description of the audio, such as a title or summary.',
