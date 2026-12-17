@@ -19,8 +19,6 @@ import {humanizeIconName, renderIconElement} from '../../icons/icons.js';
 import {SegmentedButtonComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-export {SegmentedButtonComponentApi};
-
 interface SegmentOption {
   value: string;
   labelText?: unknown;

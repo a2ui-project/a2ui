@@ -18,8 +18,6 @@ import {A2uiFoundationElement} from '../../base/foundation-element.js';
 import {DividerComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-export {DividerComponentApi};
-
 /** Native Web Component rendering the Foundation `Divider` horizontal or vertical separator. */
 export class A2uiFoundationDividerElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-divider';

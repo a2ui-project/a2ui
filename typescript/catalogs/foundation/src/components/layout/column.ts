@@ -35,8 +35,6 @@ const ALIGN_MAP: Record<string, string> = {
   stretch: 'stretch',
 };
 
-export {ColumnComponentApi};
-
 /** Native Web Component rendering the Foundation `Column` vertical flex layout container. */
 export class A2uiFoundationColumnElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-column';

@@ -21,8 +21,6 @@ import {typographyClass} from '../../styles/tokens.js';
 import {TextComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-export {TextComponentApi};
-
 /** Native Web Component rendering the Foundation `Text` typography and Markdown block. */
 export class A2uiFoundationTextElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-text';

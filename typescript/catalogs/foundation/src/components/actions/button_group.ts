@@ -18,8 +18,6 @@ import {A2uiFoundationElement} from '../../base/foundation-element.js';
 import {ButtonGroupComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-export {ButtonGroupComponentApi};
-
 /** Native Web Component rendering the Foundation `ButtonGroup` container for grouping buttons. */
 export class A2uiFoundationButtonGroupElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-button-group';

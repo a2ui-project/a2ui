@@ -19,8 +19,6 @@ import {renderIconElement, resolveIconSizePx} from '../../icons/icons.js';
 import {IconComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-export {IconComponentApi};
-
 /** Native Web Component rendering the Foundation `Icon` vector glyph. */
 export class A2uiFoundationIconElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-icon';

@@ -36,8 +36,6 @@ const ALIGN_MAP: Record<string, string> = {
   baseline: 'baseline',
 };
 
-export {RowComponentApi};
-
 /** Native Web Component rendering the Foundation `Row` horizontal flex layout container. */
 export class A2uiFoundationRowElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-row';

@@ -19,8 +19,6 @@ import {renderIconElement} from '../../icons/icons.js';
 import {ButtonComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-export {ButtonComponentApi};
-
 /** Native Web Component rendering the Foundation `Button` action and toggle button. */
 export class A2uiFoundationButtonElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-button';

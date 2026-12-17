@@ -19,8 +19,6 @@ import {renderIconElement} from '../../icons/icons.js';
 import {BadgeComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-export {BadgeComponentApi};
-
 /** Native Web Component rendering the Foundation `Badge` notification dot or count indicator. */
 export class A2uiFoundationBadgeElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-badge';

@@ -16,93 +16,18 @@
 
 import type {WebComponentImplementation} from '@a2ui/web_core/universal/host';
 
-import {
-  A2uiFoundationButton,
-  A2uiFoundationButtonElement,
-  ButtonComponentApi,
-} from './actions/button.js';
-import {
-  A2uiFoundationButtonGroup,
-  A2uiFoundationButtonGroupElement,
-  ButtonGroupComponentApi,
-} from './actions/button_group.js';
-import {
-  A2uiFoundationIconButton,
-  A2uiFoundationIconButtonElement,
-  IconButtonComponentApi,
-} from './actions/icon_button.js';
-import {
-  A2uiFoundationSegmentedButton,
-  A2uiFoundationSegmentedButtonElement,
-  SegmentedButtonComponentApi,
-} from './actions/segmented_button.js';
-import {
-  A2uiFoundationBadge,
-  A2uiFoundationBadgeElement,
-  BadgeComponentApi,
-} from './content/badge.js';
-import {A2uiFoundationIcon, A2uiFoundationIconElement, IconComponentApi} from './content/icon.js';
-import {
-  A2uiFoundationImage,
-  A2uiFoundationImageElement,
-  ImageComponentApi,
-} from './content/image.js';
-import {
-  A2uiFoundationProgressIndicator,
-  A2uiFoundationProgressIndicatorElement,
-  ProgressIndicatorComponentApi,
-} from './content/progress_indicator.js';
-import {A2uiFoundationText, A2uiFoundationTextElement, TextComponentApi} from './content/text.js';
-import {
-  A2uiFoundationColumn,
-  A2uiFoundationColumnElement,
-  ColumnComponentApi,
-} from './layout/column.js';
-import {
-  A2uiFoundationDivider,
-  A2uiFoundationDividerElement,
-  DividerComponentApi,
-} from './layout/divider.js';
-import {A2uiFoundationRow, A2uiFoundationRowElement, RowComponentApi} from './layout/row.js';
-
-export {
-  A2uiFoundationBadge,
-  A2uiFoundationBadgeElement,
-  A2uiFoundationButton,
-  A2uiFoundationButtonElement,
-  A2uiFoundationButtonGroup,
-  A2uiFoundationButtonGroupElement,
-  A2uiFoundationColumn,
-  A2uiFoundationColumnElement,
-  A2uiFoundationDivider,
-  A2uiFoundationDividerElement,
-  A2uiFoundationIcon,
-  A2uiFoundationIconButton,
-  A2uiFoundationIconButtonElement,
-  A2uiFoundationIconElement,
-  A2uiFoundationImage,
-  A2uiFoundationImageElement,
-  A2uiFoundationProgressIndicator,
-  A2uiFoundationProgressIndicatorElement,
-  A2uiFoundationRow,
-  A2uiFoundationRowElement,
-  A2uiFoundationSegmentedButton,
-  A2uiFoundationSegmentedButtonElement,
-  A2uiFoundationText,
-  A2uiFoundationTextElement,
-  BadgeComponentApi,
-  ButtonComponentApi,
-  ButtonGroupComponentApi,
-  ColumnComponentApi,
-  DividerComponentApi,
-  IconComponentApi,
-  IconButtonComponentApi,
-  ImageComponentApi,
-  ProgressIndicatorComponentApi,
-  RowComponentApi,
-  SegmentedButtonComponentApi,
-  TextComponentApi,
-};
+import {A2uiFoundationButton} from './actions/button.js';
+import {A2uiFoundationButtonGroup} from './actions/button_group.js';
+import {A2uiFoundationIconButton} from './actions/icon_button.js';
+import {A2uiFoundationSegmentedButton} from './actions/segmented_button.js';
+import {A2uiFoundationBadge} from './content/badge.js';
+import {A2uiFoundationIcon} from './content/icon.js';
+import {A2uiFoundationImage} from './content/image.js';
+import {A2uiFoundationProgressIndicator} from './content/progress_indicator.js';
+import {A2uiFoundationText} from './content/text.js';
+import {A2uiFoundationColumn} from './layout/column.js';
+import {A2uiFoundationDivider} from './layout/divider.js';
+import {A2uiFoundationRow} from './layout/row.js';
 
 /**
  * Registered Foundation Catalog (v1) Web Component implementations.

@@ -19,8 +19,6 @@ import {humanizeIconName, renderIconElement, resolveIconSizePx} from '../../icon
 import {IconButtonComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-export {IconButtonComponentApi};
-
 /** Native Web Component rendering the Foundation `IconButton` icon-only action and toggle button. */
 export class A2uiFoundationIconButtonElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-icon-button';

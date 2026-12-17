@@ -22,8 +22,6 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const CIRC_RADIUS = 14;
 const CIRC_CIRCUMFERENCE = 2 * Math.PI * CIRC_RADIUS;
 
-export {ProgressIndicatorComponentApi};
-
 /** Native Web Component rendering the Foundation `ProgressIndicator` linear or circular progress bar. */
 export class A2uiFoundationProgressIndicatorElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-progress-indicator';

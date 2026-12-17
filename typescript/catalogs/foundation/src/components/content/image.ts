@@ -26,8 +26,6 @@ const IMAGE_SIZE_PX: Record<string, number> = {
   'extra-large': 480,
 };
 
-export {ImageComponentApi};
-
 /** Native Web Component rendering the Foundation `Image` media element. */
 export class A2uiFoundationImageElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-image';
