@@ -29,6 +29,8 @@ export function WidgetInput({value, onChange, onSubmit, disabled}: WidgetInputPr
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // An Enter that confirms an IME composition (Korean, Japanese, Chinese) belongs to the IME.
+    // Safari fires that keydown after compositionend, with isComposing false and keyCode 229,
+    // so keep the keyCode check even though keyCode is deprecated.
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey && canSubmit) {
       e.preventDefault();
