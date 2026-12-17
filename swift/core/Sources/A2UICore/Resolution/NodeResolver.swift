@@ -3229,6 +3229,7 @@ public final class NodeResolver: Sendable {
   }
 
   private func canBreakOnCap() -> Bool {
+    guard reservedNodeCount >= maxNodes else { return false }
     let totalReusable =
       (currentNodeReusableChildKeys?.count ?? 0) + (currentNodeReusableCyclicKeys?.count ?? 0)
     return currentNodeMatchedReusableCount >= totalReusable
