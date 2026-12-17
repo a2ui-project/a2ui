@@ -1601,3 +1601,226 @@ def test_committed_basic_catalogs_have_no_ast_drift():
         assert ast.dump(ast.parse(gen_root_init)) == ast.dump(
             ast.parse(com_root_init)
         ), "AST drift in schema/__init__.py"
+
+
+def test_codegen_preserves_x_a2ui_url_context_on_nested_shapes():
+    """Spec-faithful codegen preserves x-a2ui-url-context on items, maps, and allOf."""
+    cg = engine.PydanticCodegen("v1.0")
+    cg.strict = True
+    cg.spec_fidelity = True
+
+    list_type = cg.map_json_type_to_python(
+        "urls",
+        {"type": "array", "items": {"type": "string", "x-a2ui-url-context": "media"}},
+    )
+    assert (
+        list_type
+        == 'list[Annotated[str, SchemaKeywords({"x-a2ui-url-context": "media"})]]'
+    )
+
+    tuple_type = cg.map_json_type_to_python(
+        "pair",
+        {
+            "type": "array",
+            "items": [
+                {"type": "string", "x-a2ui-url-context": "media"},
+                {"type": "string"},
+            ],
+        },
+    )
+    assert (
+        tuple_type
+        == 'tuple[Annotated[str, SchemaKeywords({"x-a2ui-url-context": "media"})], str]'
+    )
+
+    map_type = cg.map_json_type_to_python(
+        "links",
+        {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string",
+                "x-a2ui-url-context": "navigation",
+            },
+        },
+    )
+    assert (
+        map_type
+        == 'dict[str, Annotated[str, SchemaKeywords({"x-a2ui-url-context":'
+        ' "navigation"})]]'
+    )
+
+    allof_type = cg.map_json_type_to_python(
+        "wrapped",
+        {"allOf": [{"type": "string", "x-a2ui-url-context": "embed"}]},
+    )
+    assert (
+        allof_type == 'Annotated[str, SchemaKeywords({"x-a2ui-url-context": "embed"})]'
+    )
+    assert "SchemaKeywords" in cg.used_helpers
+
+
+def test_codegen_rejects_x_a2ui_url_context_in_strict_non_spec_fidelity():
+    """Strict mode without spec_fidelity rejects x-a2ui-url-context instead of dropping it."""
+    cg = engine.PydanticCodegen("v1.0")
+    cg.strict = True
+    cg.spec_fidelity = False
+    with pytest.raises(ValueError, match="Unsupported schema"):
+        cg.map_json_type_to_python(
+            "url", {"type": "string", "x-a2ui-url-context": "media"}
+        )
+
+
+def test_schema_keywords_on_ref_does_not_mutate_shared_defs():
+    """SchemaKeywords on a $ref type attaches siblings without polluting $defs."""
+    from typing import Annotated
+    from pydantic import BaseModel, Field
+    from a2ui.core.catalog import Catalog, ModelComponentApi
+    from a2ui.core.schema._json_schema import CatalogDef, SchemaKeywords
+    from a2ui.core.schema.v1_0.common_types import ComponentCommon
+
+    class Inner(BaseModel):
+        value: str
+
+    class Holder(BaseModel):
+        marked: Annotated[Inner, SchemaKeywords({"x-a2ui-url-context": "media"})]
+        plain: Inner
+
+    schema = Holder.model_json_schema()
+    assert schema["properties"]["marked"]["x-a2ui-url-context"] == "media"
+    assert "x-a2ui-url-context" not in schema["$defs"]["Inner"]
+    assert "x-a2ui-url-context" not in schema["properties"]["plain"]
+
+    BaseUrl = Annotated[str, CatalogDef("BaseUrl")]
+
+    class MediaCard(ComponentCommon):
+        component: str = "MediaCard"
+        url: BaseUrl = Field(json_schema_extra={"x-a2ui-url-context": "media"})
+
+    cat = Catalog(
+        catalog_id="https://example.com/catalogs/url-sibling-test/v1/catalog.json",
+        protocol_version="1.0",
+        components=[ModelComponentApi(MediaCard, name="MediaCard")],
+    )
+    url_prop = cat.to_json()["components"]["MediaCard"]["properties"]["url"]
+    assert url_prop["$ref"] == "#/$defs/BaseUrl"
+    assert url_prop["x-a2ui-url-context"] == "media"
+
+
+def test_generate_basic_catalog_components_preserves_leaf_def_url_context():
+    """Custom leaf $defs entries keep x-a2ui-url-context in generated components.py."""
+    import catalog_generators
+
+    catalog_doc = {
+        "catalogId": "https://example.com/catalogs/leaf-def-url/v1/catalog.json",
+        "protocolVersion": "1.0",
+        "$defs": {
+            "MediaUrl": {
+                "type": "string",
+                "x-a2ui-url-context": "media",
+            }
+        },
+        "components": {
+            "Banner": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Banner"},
+                    "url": {"$ref": "#/$defs/MediaUrl"},
+                },
+                "required": ["component", "url"],
+            }
+        },
+    }
+    generated = catalog_generators.generate_basic_catalog_components(
+        "v1.0", catalog_doc, common_data={"$defs": {}}
+    )
+    assert 'SchemaKeywords({"x-a2ui-url-context": "media"})' in generated
+
+
+def test_generate_basic_catalog_styles_imports_helpers_for_nested_url_context():
+    """Style codegen emits Annotated and SchemaKeywords imports for nested theme URL marks."""
+    import catalog_generators
+
+    catalog_doc = {
+        "catalogId": "https://example.com/catalogs/theme-url/v0_9/catalog.json",
+        "$defs": {
+            "theme": {
+                "type": "object",
+                "properties": {
+                    "iconUrls": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "x-a2ui-url-context": "media",
+                        },
+                    }
+                },
+            }
+        },
+        "components": {},
+    }
+    generated = catalog_generators.generate_basic_catalog_styles(
+        "v0.9", catalog_doc, spec_fidelity=True
+    )
+    assert generated is not None
+    assert "from typing import Annotated, Any" in generated
+    assert "from ...schema._json_schema import SchemaKeywords" in generated
+    assert 'SchemaKeywords({"x-a2ui-url-context": "media"})' in generated
+    ast.parse(generated)
+
+
+def test_compile_union_def_preserves_allof_sibling_url_context():
+    """Lenient union codegen keeps published keywords written beside allOf."""
+    cg = engine.PydanticCodegen("v1.0")
+    cg.strict = False
+    cg.spec_fidelity = True
+    out = cg.compile_union_def(
+        "MediaOrNumber",
+        {
+            "oneOf": [
+                {
+                    "allOf": [{"type": "string", "format": "uri"}],
+                    "x-a2ui-url-context": "media",
+                },
+                {"type": "number"},
+            ]
+        },
+    )
+    assert '"x-a2ui-url-context": "media"' in out
+    assert '"format": "uri"' in out
+
+
+def test_compile_union_def_preserves_url_context_on_members():
+    """Union defs keep x-a2ui-url-context on their members in both modes."""
+    expected = (
+        'MediaOrFlag = Annotated[str, SchemaKeywords({"x-a2ui-url-context": "media"})]'
+        " | bool\n"
+    )
+
+    strict = engine.PydanticCodegen("v1.0")
+    strict.strict = True
+    strict.spec_fidelity = True
+    code = strict.compile_union_def(
+        "MediaOrFlag",
+        {
+            "oneOf": [
+                {"type": "string", "x-a2ui-url-context": "media"},
+                {"type": "boolean"},
+            ]
+        },
+    )
+    assert code == expected
+    assert "SchemaKeywords" in strict.used_helpers
+
+    lenient = engine.PydanticCodegen("v1.0")
+    lenient.spec_fidelity = True
+    code = lenient.compile_union_def(
+        "MediaOrFlag",
+        {
+            "anyOf": [
+                {"allOf": [{"type": "string", "x-a2ui-url-context": "media"}]},
+                {"type": "boolean"},
+            ]
+        },
+    )
+    assert code == expected
+    assert "SchemaKeywords" in lenient.used_helpers
