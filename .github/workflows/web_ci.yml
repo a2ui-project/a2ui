@@ -292,3 +292,23 @@ jobs:
         run: |
           EXCLUDE=$(echo "$RENDERERS_INC $TOOLS_INC $SAMPLES_INC" | sed 's/--include/--exclude/g')
           eval "yarn workspaces foreach -A $EXCLUDE -p run test"
+
+  # Files an issue when the nightly run fails, or adds the run to the open
+  # issue. A manual run does not file one, and neither does a run in a fork.
+  report-failure:
+    needs: [ci-renderers, ci-timing, ci-tools, ci-samples, ci-scripts, ci-other]
+    if: (failure() || contains(needs.*.result, 'cancelled')) && !cancelled() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
+    runs-on: ubuntu-latest
+    permissions:
+      # Lets create_issue.sh find the last passing run.
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create Issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/create_issue.sh "Web and Node.js CI" "ci_failure"
