@@ -40,13 +40,15 @@ It provides the logic-neutral, visual-agnostic layer used by python-based server
 > field.
 >
 > `V0Point8Adapter`, `a2ui.core.schema.v0_8`, and `a2ui.core.basic_catalog.v0_8`
-> (`BasicCatalog("v0.8")`, which defines components and styles with no catalog
-> functions) provide legacy v0.8 support. `VersionAdapterFactory` selects
-> `V0Point8Adapter` when `version` resolves to `0.8` or when `version` is
-> omitted on `beginRendering`, `surfaceUpdate`, `dataModelUpdate`, or
-> `deleteSurface`. The adapter validates those four server-to-client messages
-> against `a2ui.core.schema.v0_8.A2uiMessageListWrapper` and translates them
-> into internal operations:
+> (its `BasicCatalog` is also returned by
+> `a2ui.core.basic_catalog.BasicCatalog("v0.8")` and defines components and
+> styles with no catalog functions) provide legacy v0.8 support.
+> `VersionAdapterFactory` selects `V0Point8Adapter` when `version` resolves to
+> `0.8` or when `version` is omitted on `beginRendering`, `surfaceUpdate`,
+> `dataModelUpdate`, or `deleteSurface`. The adapter validates those four
+> server-to-client messages against
+> `a2ui.core.schema.v0_8.A2uiMessageListWrapper` and translates them into
+> internal operations:
 >
 > 1. `beginRendering` creates the surface (mapping `styles` to `theme` and
 >    `root` to `root_id`), so it must arrive before updates for that surface.
@@ -61,8 +63,10 @@ It provides the logic-neutral, visual-agnostic layer used by python-based server
 > (`createSurface`, `updateComponents`, `updateDataModel`), and do not include
 > v1.0 bidirectional function-call messages. `a2ui.core.schema.v0_8` also
 > defines Pydantic models for client-to-server `userAction` and `error`
-> messages, client data models, capabilities, and catalog definitions; because
-> v0.8 has no `common_types` schema, schema helpers fall back to v0.9.
+> messages, client data models, capabilities, and catalog definitions. Because
+> v0.8 has no `common_types` schema, `get_common_types_schema_map` and
+> `get_common_types_schema_json` raise `A2uiCatalogError` for v0.8, while
+> internal catalog, dynamic-type, and validation helpers fall back to v0.9.
 
 ## Architecture
 
