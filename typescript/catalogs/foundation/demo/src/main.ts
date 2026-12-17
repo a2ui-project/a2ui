@@ -22,7 +22,7 @@ import {ifDefined} from 'lit/directives/if-defined.js';
 import {live} from 'lit/directives/live.js';
 import {repeat} from 'lit/directives/repeat.js';
 
-import {type ColorContrastMode, foundationV1Catalog} from '@a2ui/catalog-foundation';
+import {foundationV1Catalog} from '@a2ui/catalog-foundation';
 import '@a2ui/lit';
 import {
   type ActionPayload,
@@ -55,8 +55,10 @@ const CATEGORIES: readonly GalleryEntry['category'][] = [
   'Composite Flows',
 ];
 
+type DemoContrastMode = 'standard' | 'high';
+
 const CONTRAST_OPTIONS: readonly {
-  value: Extract<ColorContrastMode, 'standard' | 'high'>;
+  value: DemoContrastMode;
   label: string;
 }[] = [
   {value: 'standard', label: 'Standard'},
@@ -189,7 +191,7 @@ export class FoundationGalleryApp extends LitElement {
 
   private selectedId = GALLERY_ENTRIES[0].id;
   private darkMode = false;
-  private contrastMode: ColorContrastMode = 'standard';
+  private contrastMode: DemoContrastMode = 'standard';
   private stageThemePreset: ThemePreset = 'default';
   private stageTitleFont: TitleFontKey = 'inherit';
   private stageBodyFont: BodyFontKey = 'sans';
@@ -392,9 +394,7 @@ export class FoundationGalleryApp extends LitElement {
           }
           const highContrast = action.context['highContrast'];
           if (typeof highContrast === 'boolean') {
-            const target: Extract<ColorContrastMode, 'standard' | 'high'> = highContrast
-              ? 'high'
-              : 'standard';
+            const target: DemoContrastMode = highContrast ? 'high' : 'standard';
             if (target !== this.contrastMode) {
               this.setContrastMode(target, false);
             }
@@ -527,10 +527,7 @@ export class FoundationGalleryApp extends LitElement {
     }
   }
 
-  private setContrastMode(
-    mode: Extract<ColorContrastMode, 'standard' | 'high'>,
-    syncSurface = true,
-  ): void {
+  private setContrastMode(mode: DemoContrastMode, syncSurface = true): void {
     this.contrastMode = mode;
     const cl = this.ownerDocument.documentElement.classList;
     cl.toggle('a2ui-standard-contrast', mode === 'standard');

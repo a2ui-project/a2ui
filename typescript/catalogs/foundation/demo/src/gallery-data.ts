@@ -22,7 +22,7 @@ import {
   SHAPE_TOKENS,
   SPACING_TOKENS,
   TYPOGRAPHY_TOKENS,
-} from '@a2ui/catalog-foundation';
+} from '@a2ui/catalog-foundation/v1';
 
 export type ControlDef =
   | {
