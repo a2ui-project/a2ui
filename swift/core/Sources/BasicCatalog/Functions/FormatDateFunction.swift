@@ -71,15 +71,20 @@ public final class FormatDateFunction: FunctionImplementation, Sendable {
     calendar.locale = Locale(identifier: "en_US_POSIX")
     calendar.timeZone = timeZone
     let components = calendar.dateComponents(
-      [.year, .month, .day, .weekday, .hour, .minute, .second], from: instant)
+      [.year, .month, .day, .weekday], from: instant)
     let year = components.year ?? 0
     let month = components.month ?? 1
     let day = components.day ?? 1
     let weekday = components.weekday ?? 1
-    let hour = components.hour ?? 0
+    // Derive time-of-day directly from epoch seconds so dates before Julian Day 0
+    // (such as -8.64e12, the lower bound of JS Date) are not clamped to 12:00 by Calendar.
+    let shiftedSeconds =
+      Int64(floor(instant.timeIntervalSince1970)) + Int64(timeZone.secondsFromGMT(for: instant))
+    let secondsOfDay = Int(((shiftedSeconds % 86_400) + 86_400) % 86_400)
+    let hour = secondsOfDay / 3600
     let hour12 = hour % 12 == 0 ? 12 : hour % 12
-    let minute = components.minute ?? 0
-    let second = components.second ?? 0
+    let minute = (secondsOfDay % 3600) / 60
+    let second = secondsOfDay % 60
 
     return pattern.replacing(Self.tokenPattern) { match in
       switch match.output {
