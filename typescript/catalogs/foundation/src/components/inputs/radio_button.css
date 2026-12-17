@@ -1,0 +1,80 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+a2ui-foundation-radio-button {
+  display: block;
+}
+
+.a2ui-f-radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.a2ui-f-check-row input[type='radio'] {
+  width: 1rem;
+  height: 1rem;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  appearance: none;
+  margin: 0;
+  border: 2px solid var(--a2ui-sys-color-outline);
+  border-radius: var(--a2ui-sys-shape-full);
+  background: var(--a2ui-sys-color-surface);
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.a2ui-f-check-row input[type='radio']:checked {
+  border-color: var(--a2ui-selection-color, var(--a2ui-sys-color-primary));
+}
+
+.a2ui-f-check-row input[type='radio']:checked::before {
+  content: '';
+  position: static;
+  top: auto;
+  left: auto;
+  translate: none;
+  transform: none;
+  display: block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--a2ui-sys-shape-full);
+  background: var(--a2ui-selection-color, var(--a2ui-sys-color-primary));
+}
+
+.a2ui-f-check-row input[type='radio']:focus-visible {
+  outline: 2px solid var(--a2ui-selection-color, var(--a2ui-sys-color-primary));
+  outline-offset: 2px;
+}
+
+a2ui-foundation-radio-button[data-invalid] .a2ui-f-check-row input[type='radio'] {
+  border-color: var(--a2ui-sys-color-danger);
+}
+
+@media (forced-colors: active) {
+  .a2ui-f-check-row input[type='radio']:checked {
+    forced-color-adjust: none;
+    background: Canvas;
+    border-color: Highlight;
+  }
+
+  .a2ui-f-check-row input[type='radio']:checked::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
