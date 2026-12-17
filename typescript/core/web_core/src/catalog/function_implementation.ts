@@ -26,33 +26,13 @@ import type {
   ResolvedFunctionArgs,
 } from './types.js';
 
-const FUNCTION_API_KEYS = [
-  'name',
-  'returnType',
-  'schema',
-  'allowedCallers',
-  'requiresUserActivation',
-  'description',
-] as const;
-
-function findPropertyDescriptor(target: object, key: PropertyKey): PropertyDescriptor | undefined {
-  let current: object | null = target;
-  while (current !== null) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, key);
-    if (descriptor !== undefined) {
-      return descriptor;
-    }
-    current = Object.getPrototypeOf(current);
-  }
-  return undefined;
-}
-
 /**
  * Creates a typed FunctionImplementation from an API definition and an execution callback.
  *
- * Preserves lazy property getters (such as `JsonFunctionApi.schema`) and any
- * authored JSON Schema definition loaded by `Catalog.fromJson` so
- * `Catalog.toJson()` continues to serialize the original definition verbatim.
+ * Uses unquoted ES6 property getters so Closure Compiler `ADVANCED` mode can
+ * rename properties consistently while preserving lazy getters (such as
+ * `JsonFunctionApi.schema`) and any authored JSON Schema definition loaded by
+ * `Catalog.fromJson`.
  *
  * @param api The function API definition containing name, schema, and metadata.
  * @param execute The execution handler callback.
@@ -76,24 +56,29 @@ export function createFunctionImplementation<
     abortSignal?: AbortSignal,
   ) => InferA2uiReturnType<TReturn> | Signal<InferA2uiReturnType<TReturn>>,
 ): FunctionImplementation {
-  const impl: Record<string, unknown> = {};
-  for (const key of FUNCTION_API_KEYS) {
-    const descriptor = findPropertyDescriptor(api, key);
-    if (descriptor?.get) {
-      Object.defineProperty(impl, key, {
-        enumerable: true,
-        configurable: true,
-        get: () => api[key],
-      });
-    } else {
-      impl[key] = api[key];
-    }
-  }
-  impl['execute'] = execute as (
-    args: Record<string, unknown>,
-    ctx: DataContext,
-    ab?: AbortSignal,
-  ) => unknown;
+  const impl: FunctionImplementation = {
+    name: api.name,
+    get returnType() {
+      return api.returnType;
+    },
+    get schema() {
+      return api.schema;
+    },
+    get allowedCallers() {
+      return api.allowedCallers;
+    },
+    get requiresUserActivation() {
+      return api.requiresUserActivation;
+    },
+    get description() {
+      return api.description;
+    },
+    execute: execute as (
+      args: Record<string, unknown>,
+      ctx: DataContext,
+      ab?: AbortSignal,
+    ) => unknown,
+  };
   copyLoadedDefinition(api, impl);
-  return impl as unknown as FunctionImplementation;
+  return impl;
 }

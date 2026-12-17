@@ -1365,10 +1365,22 @@ describe('entry definitions', () => {
       return loadedText.schema;
     });
 
-    const wrapped = Object.defineProperties(
-      {tagName: 'custom-text'},
-      Object.getOwnPropertyDescriptors(countedApi),
-    ) as unknown as ComponentApi & {tagName: string};
+    const wrapped: ComponentApi & {tagName: string} = {
+      name: countedApi.name,
+      get schema() {
+        return countedApi.schema;
+      },
+      get allowedParents() {
+        return countedApi.allowedParents;
+      },
+      get allowedChildren() {
+        return countedApi.allowedChildren;
+      },
+      get metadata() {
+        return countedApi.metadata;
+      },
+      tagName: 'custom-text',
+    };
     copyLoadedDefinition(countedApi, wrapped);
 
     assert.strictEqual(schemaReads, 0, 'wrapping does not evaluate schema');
