@@ -58,7 +58,6 @@ describe('A2uiRendererService', () => {
 
   it('should be created', () => {
     expect(service).toBeTruthy();
-    expect(service.useUniversalComponents).toBeTrue();
   });
 
   describe('initialization', () => {
@@ -74,7 +73,10 @@ describe('A2uiRendererService', () => {
       expect(service.surfaceGroup).toBeDefined();
     });
 
-    it('should configure web_core setMarkdownRenderer when MarkdownRenderer is in the injector', async () => {
+    it('should not overwrite web_core global markdown renderer when MarkdownRenderer is in the injector', () => {
+      const existing = async (markdown: string) => `<global>${markdown}</global>`;
+      setMarkdownRenderer(existing);
+
       const mockRenderer: MarkdownRenderer = {
         render: jasmine.createSpy('render').and.resolveTo('<p>rendered</p>'),
       };
@@ -85,7 +87,7 @@ describe('A2uiRendererService', () => {
           A2uiRendererService,
           {
             provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [mockCatalog], useUniversalComponents: true},
+            useValue: {catalogs: [mockCatalog]},
           },
           {
             provide: MarkdownRenderer,
@@ -96,20 +98,14 @@ describe('A2uiRendererService', () => {
 
       const svc = TestBed.inject(A2uiRendererService);
       expect(svc).toBeTruthy();
-
-      const registeredFn = getMarkdownRenderer();
-      expect(registeredFn).toBeDefined();
-
-      const result = await registeredFn!('# heading', {tagClassMap: {h1: ['custom-h1']}});
-      expect(result).toBe('<p>rendered</p>');
-      expect(mockRenderer.render).toHaveBeenCalledWith('# heading', {
-        tagClassMap: {h1: ['custom-h1']},
-      });
+      expect(getMarkdownRenderer()).toBe(existing);
+      expect(mockRenderer.render).not.toHaveBeenCalled();
     });
 
-    it('should leave the web_core markdown renderer untouched when MarkdownRenderer is not in the injector', () => {
-      const existing = async (markdown: string) => markdown;
-      setMarkdownRenderer(existing);
+    it('should leave web_core global markdown renderer undefined when only DI MarkdownRenderer is provided', () => {
+      const mockRenderer: MarkdownRenderer = {
+        render: jasmine.createSpy('render').and.resolveTo('<p>rendered</p>'),
+      };
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
@@ -117,33 +113,17 @@ describe('A2uiRendererService', () => {
           A2uiRendererService,
           {
             provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [mockCatalog], useUniversalComponents: true},
+            useValue: {catalogs: [mockCatalog]},
           },
-        ],
-      });
-      TestBed.inject(A2uiRendererService);
-
-      expect(getMarkdownRenderer()).toBe(existing);
-    });
-
-    it('should not configure web_core setMarkdownRenderer when universal components are disabled', () => {
-      const existing = async (markdown: string) => markdown;
-      setMarkdownRenderer(existing);
-
-      TestBed.resetTestingModule();
-      TestBed.configureTestingModule({
-        providers: [
-          A2uiRendererService,
           {
-            provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [mockCatalog], useUniversalComponents: false},
+            provide: MarkdownRenderer,
+            useValue: mockRenderer,
           },
-          {provide: MarkdownRenderer, useValue: {render: async () => '<p>rendered</p>'}},
         ],
       });
-      TestBed.inject(A2uiRendererService);
 
-      expect(getMarkdownRenderer()).toBe(existing);
+      TestBed.inject(A2uiRendererService);
+      expect(getMarkdownRenderer()).toBeUndefined();
     });
   });
 
@@ -196,7 +176,6 @@ describe('provideA2Ui', () => {
 
     const service = TestBed.inject(A2uiRendererService);
     expect(service).toBeTruthy();
-    expect(service.useUniversalComponents).toBeTrue();
   });
 
   it('should support providing the configuration via a factory function', () => {
@@ -212,7 +191,6 @@ describe('provideA2Ui', () => {
 
     const service = TestBed.inject(A2uiRendererService);
     expect(service).toBeTruthy();
-    expect(service.useUniversalComponents).toBeTrue();
   });
 
   it('should provide BasicCatalog in configuration', () => {
@@ -224,31 +202,8 @@ describe('provideA2Ui', () => {
     expect(config.catalogs).toBeDefined();
     expect(config.catalogs!.length).toBe(1);
     const catalog = config.catalogs![0];
-    expect(catalog.components.size).toBeGreaterThan(1);
+    expect(catalog.components.size).toBe(18);
     for (const comp of catalog.components.values()) {
-      expect(comp.component).toEqual(jasmine.any(Function));
-    }
-  });
-
-  it('should support useUniversalComponents option in configuration', () => {
-    const basicCat = new BasicCatalog();
-    TestBed.configureTestingModule({
-      providers: [provideA2Ui({catalogs: [basicCat], useUniversalComponents: true})],
-    });
-    const config = TestBed.inject(A2UI_RENDERER_CONFIG);
-    expect(config.useUniversalComponents).toBeTrue();
-    expect(TestBed.inject(A2uiRendererService).useUniversalComponents).toBeTrue();
-  });
-
-  it('should keep basic catalog entries renderable both natively and as Web Components regardless of the flag', () => {
-    const basicCat = new BasicCatalog();
-    TestBed.configureTestingModule({
-      providers: [provideA2Ui({catalogs: [basicCat], useUniversalComponents: false})],
-    });
-    expect(TestBed.inject(A2uiRendererService).useUniversalComponents).toBeFalse();
-    expect(basicCat.components.size).toBeGreaterThan(1);
-    for (const comp of basicCat.components.values()) {
-      expect(comp.component).toEqual(jasmine.any(Function));
       expect(isWebComponentImplementation(comp)).toBeTrue();
     }
   });
@@ -259,15 +214,15 @@ describe('provideA2Ui', () => {
 
     TestBed.configureTestingModule({
       providers: [
-        provideA2Ui({catalogs: [new CustomCatalog()], useUniversalComponents: true}),
+        provideA2Ui({catalogs: [new CustomCatalog()]}),
         {provide: CustomCatalog, useClass: CustomCatalog},
       ],
     });
 
     const customCatalog = TestBed.inject(CustomCatalog);
-    expect(customCatalog.components.size).toBeGreaterThan(1);
+    expect(customCatalog.components.size).toBe(18);
     for (const comp of customCatalog.components.values()) {
-      expect(comp.component).toEqual(jasmine.any(Function));
+      expect(isWebComponentImplementation(comp)).toBeTrue();
     }
   });
 

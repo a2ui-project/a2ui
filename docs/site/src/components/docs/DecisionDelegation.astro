@@ -33,12 +33,14 @@ const mermaid = `flowchart LR
   router(["DecisionCascadeRouter"]) -.->|"any of"| gate & prune & template
   gte(["GatedTemplateEvaluator"]) -.-> parts
   tpb(["ToolPointerBinder"]) -.-> bind
-  df(["DecisionFormat: one path per turn; no pruning, gate not acted on by default"]) -.-> template & parts & bind`;
+  df(["DecisionFormat: after the LLM replies, one path per turn"]) -.-> template & parts & bind
+  all(["All five: DecisionCascadeRouter before the LLM for gate:needs_ui and prune:*, plus DecisionFormat after it"]) -.-> router & df`;
 ---
 
 <DiagramCard title="DecisionCascadeRouter, GatedTemplateEvaluator, ToolPointerBinder and DecisionFormat" mermaid={mermaid}>
 <div class="dd-frame">
 <div class="dd" data-decision-delegation>
+<div class="dd-nav">
 <div class="dd-steps" role="group" aria-label="Steps">
 <span class="dd-steps-l">Stack strategies:</span>
 <button type="button" data-s="0" aria-current="true">Express only</button>
@@ -48,30 +50,31 @@ const mermaid = `flowchart LR
 <button type="button" data-s="4">+ Optional components</button>
 <button type="button" data-s="5">+ Data binding</button>
 <span class="dd-steps-l dd-or">or compose them:</span>
-<button type="button" data-s="6"><code>DecisionFormat</code></button>
+<button type="button" data-s="6"><code>DecisionCascadeRouter</code> + <code>DecisionFormat</code></button>
+</div>
 <span class="dd-ctl"><button type="button" data-ref="prev" aria-label="Previous step">&larr;</button><button type="button" data-ref="play">Play</button><button type="button" data-ref="next" aria-label="Next step">&rarr;</button></span>
 </div>
-<p class="dd-stepnote">Each step keeps the strategies before it (<span class="dd-chk">&#10003;</span>) and adds one more, shown in <span class="dd-newtxt">green</span>. The order is only for the walkthrough: every strategy is optional, and each one works on its own.</p>
+<p class="dd-stepnote">Each step keeps the strategies before it (<span class="dd-chk">&#10003;</span>) and adds one, shown in <span class="dd-newtxt">green</span>. The order is only for the walkthrough: every strategy is optional, yet they compose.</p>
 
 <div class="dd-board" aria-live="polite">
 <section class="dd-pane dd-out">
 <h3 data-ref="out-h">What the LLM writes with Express only</h3>
 <p class="dd-reads"><b>It reads:</b> <span data-ref="reads">all 18 Basic catalog components, on every turn.</span></p>
 <pre class="dd-code" data-ref="code" aria-label="Model output"></pre>
-<p class="dd-key"><span><i class="dd-sw dd-sw-llm"></i>decided by the LLM while it writes</span> <span><i class="dd-sw dd-sw-dm"></i>decided by the decision model</span> <span><i class="dd-sw dd-sw-new"></i>delegated in this step</span> <span><i class="dd-sw dd-sw-keep"></i>content, always the LLM's</span></p>
+<p class="dd-key"><span><i class="dd-sw dd-sw-llm"></i>decided by the LLM while it writes</span> <span><i class="dd-sw dd-sw-dm"></i>decided by the decision model</span> <span><i class="dd-sw dd-sw-new"></i>delegated in this step</span> <span><i class="dd-sw dd-sw-keep"></i>content, from the LLM or a macro</span></p>
 </section>
 
 <section class="dd-pane dd-list">
 <h3>Five decisions are hidden in that output</h3>
 <p class="dd-hint" data-ref="hint"></p>
 <div class="dd-rows">
-<button type="button" class="dd-row" data-i="1" aria-pressed="false"><span class="dd-n">1</span><span class="dd-t"><b>Surface decision<code>gate:needs_ui</code></b>Does this turn need a screen at all?<em class="dd-use">Skip it if every turn shows a screen.</em><small></small></span><span class="dd-who"></span></button>
-<button type="button" class="dd-row" data-i="2" aria-pressed="false"><span class="dd-n">2</span><span class="dd-t"><b>Component selection<code>prune:*</code></b>Which components does it need?<em class="dd-use">Skip it if the catalog has only a few components.</em><small></small></span><span class="dd-who"></span></button>
-<button type="button" class="dd-row" data-i="3" aria-pressed="false"><span class="dd-n">3</span><span class="dd-t"><b>Template selection<code>route:template</code></b>How is the screen laid out?<em class="dd-use">Skip it if you have no registered screens.</em><small></small></span><span class="dd-who"></span></button>
-<button type="button" class="dd-row" data-i="4" aria-pressed="false"><span class="dd-n">4</span><span class="dd-t"><b>Optional components<code>gate:&lt;component&gt;</code></b>Which optional components appear?<em class="dd-use">Skip it if your templates have no optional components.</em><small></small></span><span class="dd-who"></span></button>
-<button type="button" class="dd-row" data-i="5" aria-pressed="false"><span class="dd-n">5</span><span class="dd-t"><b>Data binding<code>bind:*</code></b>Which value goes in which slot?<em class="dd-use">Skip it if the LLM writes the values.</em><small></small></span><span class="dd-who"></span></button>
+<button type="button" class="dd-row" data-i="1" aria-pressed="false"><span class="dd-n">1</span><span class="dd-t"><span class="dd-h"><b>Surface decision</b><code class="dd-id">gate:needs_ui</code><span class="dd-who"></span></span>Does this turn need a screen at all?<small></small></span></button>
+<button type="button" class="dd-row" data-i="2" aria-pressed="false"><span class="dd-n">2</span><span class="dd-t"><span class="dd-h"><b>Component selection</b><code class="dd-id">prune:*</code><span class="dd-who"></span></span>Which components does it need?<small></small></span></button>
+<button type="button" class="dd-row" data-i="3" aria-pressed="false"><span class="dd-n">3</span><span class="dd-t"><span class="dd-h"><b>Template selection</b><code class="dd-id">route:template</code><span class="dd-who"></span></span>How is the screen laid out?<small></small></span></button>
+<button type="button" class="dd-row" data-i="4" aria-pressed="false"><span class="dd-n">4</span><span class="dd-t"><span class="dd-h"><b>Optional components</b><code class="dd-id">gate:&lt;component&gt;</code><span class="dd-who"></span></span>Which optional components appear?<small></small></span></button>
+<button type="button" class="dd-row" data-i="5" aria-pressed="false"><span class="dd-n">5</span><span class="dd-t"><span class="dd-h"><b>Data binding</b><code class="dd-id">bind:&lt;target&gt;:&lt;slot&gt;</code><span class="dd-who"></span></span>Which value goes in which slot?<small></small></span></button>
 </div>
-<div class="dd-keep"><span class="dd-n">+</span><span class="dd-t"><b>Content</b>What the screen says: the data, the labels, the actions.<small>Stays with the LLM in every setup.</small></span></div>
+<div class="dd-keep"><span class="dd-n">+</span><span class="dd-t"><b>Content</b>The data, the labels and the actions stay with the LLM in every setup. With a macro, the LLM writes only the parameters, such as an order ID, and your server code fetches the data.</span></div>
 <button type="button" class="dd-unsure" data-ref="unsure" aria-pressed="false" disabled>What if the decision model isn't sure?</button>
 </section>
 </div>
@@ -97,14 +100,16 @@ const mermaid = `flowchart LR
 .dd-frame :global(.dd-steps){display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .dd-frame :global(.dd-steps button){border:1px solid var(--dd-line);background:var(--dd-panel);border-radius:999px;padding:5px 12px;font-size:13.5px;font-weight:500}
 .dd-frame :global(.dd-steps button[aria-current="true"]){background:var(--dd-dm);border-color:var(--dd-dm);color:var(--dd-on-solid)}
-.dd-frame :global(.dd-ctl){margin-left:auto;display:flex;gap:6px}
-.dd-frame :global(.dd-board){display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px}
+.dd-frame :global(.dd-nav){display:flex;flex-wrap:wrap;gap:6px 10px;align-items:flex-end}
+.dd-frame :global(.dd-nav .dd-steps){flex:1 1 420px;min-width:0}
+.dd-frame :global(.dd-ctl){display:flex;gap:6px;margin-left:auto}
+.dd-frame :global(.dd-ctl button){border:1px solid var(--dd-line);background:var(--dd-panel);border-radius:999px;padding:5px 12px;font-size:13.5px;font-weight:500;white-space:nowrap}
+.dd-frame :global(.dd-board){display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px;align-items:start}
 .dd-frame :global(.dd-pane){background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .dd-frame :global(.dd-pane h3){font-size:16px;font-weight:600;line-height:1.25}
-.dd-frame :global(.dd-hint){min-height:2.6em}
 .dd-frame :global(.dd-reads),.dd-frame :global(.dd-hint),.dd-frame :global(.dd-key){font-size:13.5px;color:var(--dd-mute)}
 .dd-frame :global(.dd-reads b){color:var(--dd-ink);font-weight:600}
-.dd-frame :global(.dd-code){margin:0;background:var(--dd-code);border-radius:12px;padding:12px 14px;font:400 12.5px/1.7 var(--dd-mono);overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;flex:1}
+.dd-frame :global(.dd-code){margin:0;background:var(--dd-code);border-radius:12px;padding:12px 14px;font:400 12.5px/1.7 var(--dd-mono);overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .dd-frame :global(.dd-code span){border-radius:4px;padding:1px 0;transition:background .4s,color .4s,box-shadow .4s}
 .dd-frame :global(.dd-code .k){color:var(--dd-mute)}
 .dd-frame :global(.dd-code .d){background:var(--dd-llm-soft);box-shadow:0 1.5px 0 var(--dd-llm)}
@@ -115,8 +120,8 @@ const mermaid = `flowchart LR
 .dd-frame :global(.dd-sw-llm){background:var(--dd-llm-soft);box-shadow:0 1.5px 0 var(--dd-llm)}
 .dd-frame :global(.dd-sw-dm){background:var(--dd-dm-soft);box-shadow:0 1.5px 0 var(--dd-dm)}
 .dd-frame :global(.dd-sw-keep){border:1px solid var(--dd-line)}
-.dd-frame :global(.dd-rows){display:flex;flex-direction:column;gap:8px}
-.dd-frame :global(.dd-row),.dd-frame :global(.dd-keep){display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:start;text-align:left;width:100%;border-radius:12px;padding:9px 12px}
+.dd-frame :global(.dd-rows){display:flex;flex-direction:column;gap:6px}
+.dd-frame :global(.dd-row),.dd-frame :global(.dd-keep){display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start;text-align:left;width:100%;border-radius:12px;padding:8px 12px}
 .dd-frame :global(.dd-row){border:1px solid var(--dd-llm);background:var(--dd-llm-soft);transition:background .4s,border-color .4s}
 .dd-frame :global(.dd-row:hover){box-shadow:0 0 0 2px var(--dd-line)}
 .dd-frame :global(.dd-row[aria-pressed="true"]){border-color:var(--dd-dm);background:var(--dd-dm-soft);color:var(--dd-on-dm)}
@@ -124,40 +129,44 @@ const mermaid = `flowchart LR
 .dd-frame :global(.dd-keep){border:1px dashed var(--dd-line)}
 .dd-frame :global(.dd-n){width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:600;background:var(--dd-panel);border:1px solid currentColor}
 .dd-frame :global(.dd-t){font-size:14px}
-.dd-frame :global(.dd-t b){display:block;font-weight:600}
-.dd-frame :global(.dd-t small){display:block;font-size:12.5px;color:var(--dd-mute)}
+.dd-frame :global(.dd-h){display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+.dd-frame :global(.dd-h b){font-weight:600}
+.dd-frame :global(.dd-keep .dd-t b){display:block;font-weight:600}
+.dd-frame :global(.dd-t small){display:block;font-size:12.5px;color:var(--dd-mute);margin-top:2px}
 .dd-frame :global(.dd-t small:empty){display:none}
 .dd-frame :global(.dd-row[aria-pressed="true"] .dd-t small){color:inherit;opacity:.85}
 .dd-frame :global(.dd-row.back .dd-t small){color:var(--dd-mute);opacity:1}
-.dd-frame :global(.dd-who){font-size:11.5px;font-weight:600;border-radius:999px;padding:2px 9px;background:var(--dd-panel);border:1px solid currentColor;white-space:nowrap;align-self:center}
+.dd-frame :global(.dd-who){margin-left:auto;font-size:11px;font-weight:600;border-radius:999px;padding:0 8px;background:var(--dd-panel);border:1px solid currentColor;white-space:nowrap;line-height:1.6}
+.dd-frame :global(.dd-id){font-size:12px!important;color:var(--dd-mute)}
+.dd-frame :global(.dd-row[aria-pressed="true"] .dd-id){color:inherit;opacity:.8}
 .dd-frame :global(.dd-unsure){align-self:flex-start;border:1px solid var(--dd-line);background:var(--dd-panel);border-radius:999px;padding:6px 14px;font-size:13.5px;font-weight:500}
 .dd-frame :global(.dd-unsure[disabled]){opacity:.45;cursor:default}
 .dd-frame :global(.dd-unsure[aria-pressed="true"]){border-color:var(--dd-llm);background:var(--dd-llm-soft)}
 .dd-frame :global(.dd-steps-l){font-size:13px;font-weight:600;color:var(--dd-mute);margin-right:2px}
-.dd-frame :global(.dd-t .dd-use){display:block;font-style:normal;font-size:12.5px;color:var(--dd-ink);opacity:.8;margin-top:2px}
 @media (prefers-reduced-motion:reduce){.dd-frame :global(.dd *){transition:none!important}}
-.dd-frame :global(.dd-cap){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.dd-frame :global(.dd-cap>div){background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:14px;padding:12px 14px;min-height:118px}
-.dd-frame :global(.dd-cap h4){font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--dd-dm);margin-bottom:4px}
+.dd-frame :global(.dd-cap){display:flex;flex-direction:column;background:var(--dd-panel);border:1px solid var(--dd-line);border-radius:14px;padding:2px 16px}
+.dd-frame :global(.dd-cap>div){display:grid;grid-template-columns:120px minmax(0,1fr);gap:4px 14px;padding:10px 0;border-top:1px solid var(--dd-line)}
+.dd-frame :global(.dd-cap>div:first-child){border-top:0}
+.dd-frame :global(.dd-cap h4){font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--dd-dm);padding-top:3px}
 .dd-frame :global(.dd-cap p){font-size:14px}
-.dd-frame :global(.dd-t b code){font-weight:500;font-size:12px;color:var(--dd-mute);margin-left:6px}
 .dd-frame :global(.dd-steps button code){font-size:12.5px}
-.dd-frame :global(.dd-row.off){border-style:dashed;border-color:var(--dd-line);background:transparent;color:var(--dd-mute)}
 .dd-frame :global(.dd-steps button.inc){background:var(--dd-dm-soft);border-color:var(--dd-dm);color:var(--dd-on-dm)}
 .dd-frame :global(.dd-steps button.inc::before){content:"\2713\00a0"}
 .dd-frame :global(.dd-steps button[aria-current="true"][data-s="1"]),.dd-frame :global(.dd-steps button[aria-current="true"][data-s="2"]),.dd-frame :global(.dd-steps button[aria-current="true"][data-s="3"]),.dd-frame :global(.dd-steps button[aria-current="true"][data-s="4"]),.dd-frame :global(.dd-steps button[aria-current="true"][data-s="5"]){background:var(--dd-new);border-color:var(--dd-new);color:var(--dd-on-solid)}
 .dd-frame :global(.dd-or){margin-left:6px}
+.dd-frame :global(.dd-steps button){white-space:nowrap}
 .dd-frame :global(.dd-stepnote){font-size:13.5px;color:var(--dd-mute);margin:0}
 .dd-frame :global(.dd-chk){color:var(--dd-dm);font-weight:700}
 .dd-frame :global(.dd-newtxt){color:var(--dd-new);font-weight:600}
 .dd-frame :global(.dd-code .d.on.new){background:var(--dd-new-soft);box-shadow:0 1.5px 0 var(--dd-new);color:var(--dd-on-new)}
 .dd-frame :global(.dd-sw-new){background:var(--dd-new-soft);box-shadow:0 1.5px 0 var(--dd-new)}
 .dd-frame :global(.dd-row[aria-pressed="true"].new){border-color:var(--dd-new);background:var(--dd-new-soft);color:var(--dd-on-new);border-width:2px}
-@container (max-width:560px){.dd-frame :global(.dd-board),.dd-frame :global(.dd-cap){grid-template-columns:minmax(0,1fr)}
-.dd-frame :global(.dd-cap>div){min-height:0}
+@container (max-width:560px){.dd-frame :global(.dd-board),.dd-frame :global(.dd-cap>div){grid-template-columns:minmax(0,1fr)}
+.dd-frame :global(.dd-cap h4){padding-top:0}
+.dd-frame :global(.dd-nav .dd-steps){flex-basis:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding:4px 36px 4px 4px;scroll-padding-inline:4px 36px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
+.dd-frame :global(.dd-steps button),.dd-frame :global(.dd-steps-l){flex:none}
+.dd-frame :global(.dd-steps button[data-s="6"]){white-space:normal;max-width:210px;text-align:left;line-height:1.35;border-radius:14px}
 .dd-frame :global(.dd-ctl){margin-left:0}}
-@container (max-width:760px){.dd-frame :global(.dd-row){grid-template-columns:26px minmax(0,1fr)}
-.dd-frame :global(.dd-who){grid-column:2;justify-self:start}}
 </style>
 
 <script>
@@ -200,7 +209,7 @@ const mermaid = `flowchart LR
       all: 'all 18 Basic catalog components, on every turn.',
       gate: 'the catalog only on turns that need a screen.',
       pruned: 'only the components this request needs: 4 of 18.',
-      block: 'the DecisionBlock rules. No catalog schema.'
+      block: 'the DecisionBlock rules on template turns (no catalog schema), or a pruned catalog with Express when no template fits.'
     };
 
     // Captions for one decision delegated on its own (index = decision).
@@ -208,34 +217,37 @@ const mermaid = `flowchart LR
       {plain: 'No decision is delegated. The LLM reads the whole catalog and writes the whole screen. It makes all five decisions on the way, but they are buried in the tokens, so you cannot time, test or replace any one of them.',
        a2ui: 'The catalog goes into the prompt. The LLM writes A2UI Express, the Agent SDK compiles it into A2UI messages, and the renderer draws them.',
        pkg: 'Nothing from <code>a2ui-agent-experimental</code>. This is the Express inference format in the Agent SDK.'},
-      {plain: 'A decision model answers first: does this turn need a screen? For "What is the baggage fee?" the answer is no, and the LLM replies in text without reading the catalog.',
+      {plain: 'A decision model answers first: does this turn need a screen? For "What is the baggage fee?" the answer is no, and the LLM replies in text without reading the catalog. Skip it if every turn shows a screen.',
        a2ui: 'On a text-only turn no surface is created and no catalog is added to the prompt.',
        pkg: '<code>DecisionCascadeRouter</code> asks <code>gate:needs_ui</code> and returns <code>CascadeTier.TEXT_ONLY</code>. You can also ask it yourself with <code>yes_no</code> and <code>ask()</code>.',
        who: 'gate:needs_ui'},
-      {plain: 'The decision model answers one yes or no per component. The LLM then reads only the components this request needs.',
+      {plain: 'The decision model answers one yes or no per component. The LLM then reads only the components this request needs. Skip it if the catalog has only a few components.',
        a2ui: 'A smaller catalog goes into the prompt. The LLM still writes Express.',
        pkg: '<code>DecisionCascadeRouter</code> asks one <code>prune:*</code> question per component and returns <code>CascadeTier.PRUNED_CATALOG</code>.',
        who: 'prune:*'},
-      {plain: 'The decision model picks one of the layouts you registered. The LLM no longer invents the arrangement.',
+      {plain: 'The decision model picks one of the layouts you registered. The LLM no longer invents the arrangement. Skip it if you have no registered screens.',
        a2ui: 'A surface template you registered is selected, and the SDK sends its components unchanged.',
        pkg: '<code>DecisionCascadeRouter(templates=...)</code> asks <code>route:template</code> and returns <code>CascadeTier.TEMPLATE</code>. Its batch for the Basic catalog now has 21 questions.',
        who: 'route:template'},
-      {plain: 'A template has optional components, such as the "Running late" line. The decision model answers yes or no for each one.',
+      {plain: 'A template has optional components, such as the "Running late" line. The decision model answers yes or no for each one. Skip it if your templates have no optional components.',
        a2ui: 'Components marked <code>a2ui_gate</code> or <code>a2ui_variant</code> in the template are kept or removed. You write each question into the template.',
        pkg: '<code>GatedTemplateEvaluator</code> asks one <code>gate:&lt;component&gt;</code> or <code>variant:&lt;group&gt;</code> question per marked component.',
        who: 'gate:<component>'},
-      {plain: 'The data arrives from a tool. The decision model chooses which field fills which slot, so the LLM does not retype values.',
+      {plain: 'The data arrives from a tool. The decision model chooses which field fills which slot, so the LLM does not retype values. Skip it if the LLM writes the values.',
        a2ui: 'Each slot gets a path into the data model, and the values travel in <code>updateDataModel</code>.',
        pkg: '<code>ToolPointerBinder</code> asks one <code>bind:&lt;target&gt;:&lt;slot&gt;</code> question per slot.',
        who: 'bind:<target>:<slot>'}
     ];
-    var ALL = {plain: 'The LLM writes only what the screen should say, as a small JSON block with no components in it. DecisionFormat then uses only the strategies this turn needs: here a template, its optional components and the data binding. By default it does not act on the gate, because the LLM already chose to write a block, and it asks no pruning questions, because the LLM reads no catalog.',
-       a2ui: 'The LLM writes a <code>DecisionBlock</code>. The inference format turns it into the same A2UI messages. The renderer does not change.',
-       pkg: '<code>DecisionFormat</code> with <code>BASIC_CATALOG_PRESET</code>. Each turn takes one path, reported in <code>SynthesisResult.tier</code>: <code>template</code> (this block, two decision calls), <code>direct_binding</code>, <code>cached</code> or a fallback. Switch paths off in <code>DecisionFormatConfig</code>.'};
-    var OFF = {1: 'Asked, but not acted on: default_cascade_config() sets needs_ui_threshold to 0, because the LLM already chose to write a block.',
-               2: 'Not asked by default: the LLM reads no catalog. Opt in with cascade_config to prune for fallback_fn.'};
-    var OFFWHO = {1: 'Not acted on', 2: 'Not asked'};
-    var DFWHO = {3: 'route:template', 4: 'gate:<index>', 5: 'slot:*'};
+    var ALL = {plain: 'DecisionCascadeRouter runs before the LLM. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs. On the other turns the LLM writes only what the screen should say, as a small JSON block with no components in it, and DecisionFormat picks the template, its optional components and the data binding.',
+       a2ui: 'On a text-only turn no surface is created. Otherwise the LLM writes a <code>DecisionBlock</code>, or Express with a smaller catalog, and either one becomes the same A2UI messages. The renderer does not change.',
+       pkg: 'Call <code>DecisionCascadeRouter(templates=BASIC_CATALOG_PRESET.templates)</code> before the LLM. On <code>CascadeTier.TEXT_ONLY</code> leave the <code>DecisionFormat</code> prompt out; on <code>PRUNED_CATALOG</code> or <code>FULL_CATALOG</code> give the LLM <code>RouteDecision.catalogs</code> with Express; use <code>DecisionFormat</code> on <code>TEMPLATE</code>. <code>DecisionFormat</code> with <code>BASIC_CATALOG_PRESET</code> takes one path per turn, reported in <code>SynthesisResult.tier</code>: <code>template</code> (this block, two decision calls), <code>direct_binding</code>, <code>cached</code> or a fallback.'};
+    // What each row says while DecisionFormat is composed.
+    var DFNOTE = {1: 'Asked by DecisionCascadeRouter before the LLM is called.',
+                  2: 'Asked by DecisionCascadeRouter before the LLM is called. Used on turns it sends to Express; under DecisionFormat the template brings its components.',
+                  3: 'Asked by DecisionFormat after the LLM replies.',
+                  4: 'Asked by DecisionFormat in the same call as the bindings.',
+                  5: 'Asked by DecisionFormat as slot:* questions.'};
+    var DFWHO = {1: 'gate:needs_ui', 2: 'prune:*', 3: 'route:template', 4: 'gate:<index>', 5: 'slot:*'};
     var UNSURE = {
       plain: 'An answer fell below your threshold, so for this turn the layout decisions return to the LLM. Nothing breaks. This turn costs the same as an Express turn, and the turns the decision model does take are faster.',
       a2ui: 'The SDK falls back to A2UI Express for this turn, and the LLM writes the layout.',
@@ -250,10 +262,11 @@ const mermaid = `flowchart LR
       {set: [1, 2, 3]},
       {set: [1, 2, 3, 4]},
       {set: [1, 2, 3, 4, 5]},
-      {set: [3, 4, 5], df: true}
+      {set: [1, 2, 3, 4, 5], df: true}
     ];
 
-    var HINT = 'Each decision is optional: delegate only the ones your use case needs, and the LLM makes the rest. When the decision model is not sure, the turn can fall back to Express.';
+    var HINT = 'Select a decision to delegate it, or select it again to give it back to the LLM. When the decision model is not sure, the turn can fall back to Express.';
+    var DFHINT = 'DecisionCascadeRouter takes decisions 1 and 2 before the LLM is called. DecisionFormat takes decisions 3 to 5 after the LLM replies.';
     var rows = all('.dd-row'), btns = all('.dd-steps [data-s]');
     var moved = {}, dfMode = false, focus = 0, unsure = false, timer = null, step = 0, hot = 0, fromPreset = true;
     var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -287,15 +300,18 @@ const mermaid = `flowchart LR
       added = back || df ? 0 : (fromPreset && p >= 1 && p <= 5 ? p : (moved[focus] ? focus : 0));
       rows.forEach(function (r) {
         var i = +r.dataset.i, m = !!moved[i], b = back && i >= 3 && m;
-        var off = df && OFF[i];
+        var isNew = m && !b && i === added, note = '';
         r.setAttribute('aria-pressed', String(m && !b));
         r.classList.toggle('back', !!b);
-        r.classList.toggle('off', !!off);
-        r.classList.toggle('new', m && !b && !off && i === added);
-        r.querySelector('.dd-who').textContent = off ? OFFWHO[i] : (b ? 'LLM, this turn' : (m ? 'Decision model' : 'LLM, implicitly'));
-        r.querySelector('small').textContent = off ? OFF[i] : b ? 'Not sure this turn. Back to the LLM through Express.' : (m ? (i === added ? 'Added in this step. ' : '') + 'Asked as ' + ((df && DFWHO[i]) || STEP[i].who) + '. Select to return it to the LLM.' : 'Made by the LLM while writing. Select to delegate it.');
+        r.classList.toggle('new', isNew);
+        r.querySelector('.dd-who').textContent = b ? 'Back to LLM' : (m ? 'Delegated' : 'LLM');
+        r.querySelector('.dd-id').textContent = dfMode && m ? DFWHO[i] : STEP[i].who;
+        if (b) note = 'Not sure this turn. Back to the LLM through Express.';
+        else if (df) note = DFNOTE[i];
+        else if (isNew && fromPreset) note = 'Added in this step.';
+        r.querySelector('small').textContent = note;
       });
-      q('[data-ref="hint"]').textContent = df ? 'DecisionFormat does not run every strategy. By default it skips pruning, ignores the gate, and takes one path per turn.' : HINT;
+      q('[data-ref="hint"]').textContent = df ? DFHINT : HINT;
       q('[data-ref="out-h"]').textContent = df ? 'What the LLM writes under DecisionFormat' : (n === 0 ? 'What the LLM writes with Express only' : 'What the LLM writes, and who made each decision');
       q('[data-ref="code"]').innerHTML = df ? code(BLOCK) : code(EXPRESS, back);
       var pre = fromPreset && p >= 0 ? PRESETS[p] : null, c;
@@ -315,6 +331,13 @@ const mermaid = `flowchart LR
         b.setAttribute('aria-current', String(s === cur));
         // Earlier steps stay part of a stacked step.
         b.classList.toggle('inc', cur >= 1 && cur <= 5 && s >= 1 && s < cur);
+        // On a narrow screen the steps scroll sideways: keep the current one in view.
+        if (s === cur) {
+          var strip = b.parentNode, l = b.offsetLeft - strip.offsetLeft;
+          if (l < strip.scrollLeft || l + b.offsetWidth > strip.scrollLeft + strip.clientWidth - 36) {
+            strip.scrollLeft = s === 0 && l + b.offsetWidth <= strip.clientWidth - 36 ? 0 : Math.max(0, l - 8);
+          }
+        }
       });
       var ub = q('[data-ref="unsure"]');
       ub.disabled = !(moved[3] || moved[4] || moved[5]);
@@ -334,7 +357,8 @@ const mermaid = `flowchart LR
     rows.forEach(function (r) {
       var i = +r.dataset.i;
       r.addEventListener('click', function () {
-        stop(); unsure = false; fromPreset = false; dfMode = false;
+        stop(); unsure = false; fromPreset = false;
+        dfMode = false;
         if (moved[i]) { delete moved[i]; focus = 0; } else { moved[i] = 1; focus = i; }
         var p = matchPreset(); if (p >= 0) step = p;
         draw();
