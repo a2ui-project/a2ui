@@ -199,10 +199,37 @@ struct RendererToAgentMessageTests {
     )
     let message = RendererToAgentMessage.action(action)
     let data = try JSONEncoder().encode(message)
+    let json = try #require(String(data: data, encoding: .utf8))
+    #expect(!json.contains("\"catalogId\""))
     let decoded = try JSONDecoder().decode(
       RendererToAgentMessage.self, from: data
     )
     #expect(decoded == message)
+  }
+
+  @Test func encodeActionRoundTripWithCatalogID() throws {
+    let action = RendererAction(
+      name: "submit",
+      surfaceID: "main",
+      sourceComponentID: "btn_custom",
+      timestamp: "2023-10-27T10:00:00Z",
+      context: ["foo": .string("bar")],
+      catalogID: "custom-cat",
+      version: .v10
+    )
+    let message = RendererToAgentMessage.action(action)
+    let data = try JSONEncoder().encode(message)
+    let json = try #require(String(data: data, encoding: .utf8))
+    #expect(json.contains("\"catalogId\":\"custom-cat\""))
+    let decoded = try JSONDecoder().decode(
+      RendererToAgentMessage.self, from: data
+    )
+    #expect(decoded == message)
+    if case .action(let decodedAction) = decoded {
+      #expect(decodedAction.catalogID == "custom-cat")
+    } else {
+      Issue.record("Expected .action message")
+    }
   }
 
   @Test func encodeValidationError() throws {
@@ -332,6 +359,37 @@ struct RendererToAgentMessageTests {
       version: .v10
     )
     #expect(a != b)
+  }
+
+  @Test func clientActionsNotEqualByDifferentCatalogID() {
+    let a = RendererAction(
+      name: "click",
+      surfaceID: "main",
+      sourceComponentID: "btn",
+      timestamp: "2024-01-01T00:00:00Z",
+      context: [:],
+      catalogID: "cat-a",
+      version: .v10
+    )
+    let b = RendererAction(
+      name: "click",
+      surfaceID: "main",
+      sourceComponentID: "btn",
+      timestamp: "2024-01-01T00:00:00Z",
+      context: [:],
+      catalogID: "cat-b",
+      version: .v10
+    )
+    let c = RendererAction(
+      name: "click",
+      surfaceID: "main",
+      sourceComponentID: "btn",
+      timestamp: "2024-01-01T00:00:00Z",
+      context: [:],
+      version: .v10
+    )
+    #expect(a != b)
+    #expect(a != c)
   }
 
   // MARK: - v1.0 Tests

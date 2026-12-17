@@ -95,10 +95,6 @@ const dependents = Object.values(graph).filter(p => p.internalDependencies.inclu
 if (dependents.length > 0 && !skipSync) {
   console.log(`Updating ${dependents.length} dependents...`);
   for (const dep of dependents) {
-    if (dep.name === '@a2ui/custom-components-example') {
-      console.log(`- Skipping ${dep.name} (has broken external dependencies blocking npm install)`);
-      continue;
-    }
     console.log(`- Syncing ${dep.name} in ${dep.dir}`);
     // Update lockfiles normally using yarn
     runCommand('yarn', ['install'], {cwd: dep.dir});

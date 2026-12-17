@@ -27,7 +27,12 @@ import {
   SurfaceModel,
   getValue,
 } from '@a2ui/web_core';
-import {A2UI_ELEMENT_CONNECTED_EVENT, WebComponentImplementation} from '@a2ui/web_core/universal';
+import {
+  A2UI_ELEMENT_CONNECTED_EVENT,
+  WebComponentImplementation,
+  getMarkdownRenderer,
+  setMarkdownRenderer,
+} from '@a2ui/web_core/universal';
 import {ComponentIdSchema, DynamicStringSchema} from '@a2ui/web_core/v0_9';
 import {A2uiColumn, A2uiText} from '@a2ui/web_core/v0_9/basic_catalog';
 import {
@@ -46,13 +51,13 @@ import {
 import {CatalogComponent} from './catalog_component';
 import {CatalogComponentInstance} from './catalog_component_instance';
 import {A2UI_RENDERER_CONFIG} from './a2ui-renderer.service';
+import {provideMarkdownRenderer} from './markdown';
 import {SurfaceComponent} from './surface.component';
 import {
   AngularCatalog,
-  type AngularComponentImplementation,
+  type AngularCatalogComponent,
   createComponentImplementation,
 } from '../catalog/types';
-import {UniversalOnlyComponent} from '../catalog/universal_only.component';
 import {initializeAngularReactivity} from './reactivity';
 import {ComponentBinder} from './component-binder.service';
 import {SurfaceNodeResolver} from './surface-node-resolver.service';
@@ -104,7 +109,6 @@ describe('ComponentHostComponent', () => {
   let component: ComponentHostComponent;
   let fixture: ComponentFixture<ComponentHostComponent>;
   let mockRendererService: any;
-  let mockRendererConfig: any;
   let catalog: AngularCatalog;
   let surface: SurfaceModel<any>;
   let mockSurfaceGroup: any;
@@ -114,12 +118,8 @@ describe('ComponentHostComponent', () => {
   }
 
   beforeEach(async () => {
-    mockRendererConfig = {useUniversalComponents: false};
     mockRendererService = {
       surfaceGroup: undefined,
-      get useUniversalComponents() {
-        return mockRendererConfig.useUniversalComponents ?? false;
-      },
     };
 
     TestBed.configureTestingModule({
@@ -626,7 +626,7 @@ describe('ComponentHostComponent', () => {
       return next;
     }
 
-    it('should render and update universal Web Components when useUniversalComponents is true', () => {
+    it('should render and update universal Web Components', () => {
       if (!customElements.get('mock-host-wc')) {
         customElements.define('mock-host-wc', MockWcElement);
       }
@@ -634,7 +634,6 @@ describe('ComponentHostComponent', () => {
       surface.componentsModel.addComponent(
         new ComponentModel('root', 'WcType', {label: 'Click me'}, wcCatalog),
       );
-      mockRendererConfig.useUniversalComponents = true;
 
       const testFixture = TestBed.createComponent(ComponentHostComponent);
       testFixture.componentRef.setInput('componentKey', 'root');
@@ -655,20 +654,7 @@ describe('ComponentHostComponent', () => {
       testFixture.destroy();
     });
 
-    it('should render the placeholder instead of the Web Component when useUniversalComponents is false', () => {
-      const wcCatalog = useCatalog([mockWcImpl]);
-      surface.componentsModel.addComponent(new ComponentModel('root', 'WcType', {}, wcCatalog));
-
-      fixture.componentRef.setInput('componentKey', {id: 'root', basePath: '/'});
-      fixture.detectChanges();
-
-      expect(fixture.nativeElement.querySelector('mock-host-wc')).toBeNull();
-      expect(fixture.debugElement.query(By.directive(UniversalOnlyComponent))).toBeTruthy();
-      expect(fixture.nativeElement.hasAttribute('data-a2ui-id')).toBeFalse();
-    });
-
-    it('should render Angular-backed entries natively at the host when useUniversalComponents is true', () => {
-      mockRendererConfig.useUniversalComponents = true;
+    it('should render Angular-backed entries natively at the host', () => {
       const testFixture = TestBed.createComponent(ComponentHostComponent);
       testFixture.componentRef.setInput('componentKey', 'root');
       testFixture.componentRef.setInput('surfaceId', 'surf1');
@@ -727,7 +713,7 @@ describe('ComponentHostComponent', () => {
         providers: [
           {
             provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [mixedCatalog], useUniversalComponents: true},
+            useValue: {catalogs: [mixedCatalog]},
           },
           A2uiRendererService,
         ],
@@ -792,24 +778,11 @@ describe('ComponentHostComponent', () => {
       mixedFixture.nativeElement.remove();
     });
 
-    it('should render the native Angular component when useUniversalComponents is false', () => {
-      mockRendererConfig.useUniversalComponents = false;
-      fixture.detectChanges();
-
-      expect(fixture.debugElement.query(By.directive(TestChildComponent))).toBeTruthy();
-      expect(fixture.nativeElement.querySelector('a2ui-ng-testtype')).toBeFalsy();
-    });
-
-    it('should render native Web Component when useUniversalComponents is true for basic catalog components', async () => {
-      const basicImpl = createComponentImplementation(
-        A2uiText,
-        TestChildComponent as unknown as Type<CatalogComponentInstance>,
-      );
-      const textCatalog = useCatalog([basicImpl]);
+    it('should render basic catalog components as universal Web Components', async () => {
+      const textCatalog = useCatalog([A2uiText]);
       surface.componentsModel.addComponent(
         new ComponentModel('root', 'Text', {text: 'Hi'}, textCatalog),
       );
-      mockRendererConfig.useUniversalComponents = true;
       const testFixture = TestBed.createComponent(ComponentHostComponent);
       testFixture.componentRef.setInput('componentKey', 'root');
       testFixture.componentRef.setInput('surfaceId', 'surf1');
@@ -819,6 +792,150 @@ describe('ComponentHostComponent', () => {
       expect(testFixture.nativeElement.querySelector(A2uiText.tagName)).toBeTruthy();
       expect(testFixture.nativeElement.querySelector('a2ui-ng-testtype')).toBeFalsy();
       testFixture.destroy();
+    });
+
+    it('clears data-a2ui-empty when a universal Web Component mounts and restores it on reset', async () => {
+      const textCatalog = useCatalog([A2uiText]);
+      const consoleErrorSpy = spyOn(console, 'error');
+      const consoleWarnSpy = spyOn(console, 'warn');
+
+      const testFixture = TestBed.createComponent(ComponentHostComponent);
+      testFixture.componentRef.setInput('componentKey', 'root');
+      testFixture.componentRef.setInput('surfaceId', 'surf1');
+      testFixture.detectChanges();
+
+      // Before the component exists in the surface, the host is marked empty.
+      expect(testFixture.nativeElement.getAttribute('data-a2ui-empty')).toBe('');
+      expect(consoleWarnSpy).toHaveBeenCalled();
+
+      // Mounting a universal Web Component clears data-a2ui-empty.
+      surface.componentsModel.addComponent(
+        new ComponentModel('root', 'Text', {text: 'Visible'}, textCatalog),
+      );
+      flush(testFixture);
+      await settle();
+      flush(testFixture);
+
+      expect(testFixture.nativeElement.querySelector(A2uiText.tagName)).toBeTruthy();
+      expect(testFixture.nativeElement.getAttribute('data-a2ui-empty')).toBeNull();
+
+      // Replacing with an unknown component resets the host and restores data-a2ui-empty.
+      surface.componentsModel.removeComponent('root');
+      surface.componentsModel.addComponent(new ComponentModel('root', 'Missing', {}, textCatalog));
+      flush(testFixture);
+
+      expect(consoleErrorSpy).toHaveBeenCalled();
+      expect(testFixture.nativeElement.querySelector(A2uiText.tagName)).toBeNull();
+      expect(testFixture.nativeElement.getAttribute('data-a2ui-empty')).toBe('');
+      testFixture.destroy();
+    });
+
+    it('should render an Angular component override even when created from a WebComponentImplementation API', () => {
+      const overrideImpl = createComponentImplementation(
+        A2uiText,
+        TestChildComponent as unknown as Type<CatalogComponentInstance>,
+      );
+      const textCatalog = useCatalog([overrideImpl]);
+      surface.componentsModel.addComponent(
+        new ComponentModel('root', 'Text', {text: 'Hi'}, textCatalog),
+      );
+      const testFixture = TestBed.createComponent(ComponentHostComponent);
+      testFixture.componentRef.setInput('componentKey', 'root');
+      testFixture.componentRef.setInput('surfaceId', 'surf1');
+      testFixture.detectChanges();
+
+      expect(testFixture.debugElement.query(By.directive(TestChildComponent))).toBeTruthy();
+      expect(testFixture.nativeElement.querySelector(A2uiText.tagName)).toBeNull();
+      testFixture.destroy();
+    });
+
+    it('renders plain-object Angular overrides spreading a universal entry both directly and inside universal containers', async () => {
+      @Component({
+        selector: 'test-spread-text-override',
+        template: '<span class="spread-override">{{ props()?.text?.value() }}</span>',
+      })
+      class SpreadTextOverrideComponent extends CatalogComponent<typeof A2uiText> {}
+
+      const overrideCatalog = new AngularCatalog('spread-override-catalog', '0.9', [
+        A2uiColumn,
+        {...A2uiText, component: SpreadTextOverrideComponent},
+      ]);
+
+      @Component({
+        selector: 'test-spread-override-host',
+        imports: [SurfaceComponent],
+        providers: [
+          {
+            provide: A2UI_RENDERER_CONFIG,
+            useValue: {catalogs: [overrideCatalog]},
+          },
+          A2uiRendererService,
+        ],
+        template:
+          '<a2ui-v09-surface class="direct-surface" surfaceId="s-spread-direct" />' +
+          '<a2ui-v09-surface class="nested-surface" surfaceId="s-spread-nested" />',
+      })
+      class TestSpreadOverrideHostComponent {
+        readonly renderer = inject(A2uiRendererService);
+      }
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({imports: [TestSpreadOverrideHostComponent]});
+
+      const hostFixture = TestBed.createComponent(TestSpreadOverrideHostComponent);
+      document.body.appendChild(hostFixture.nativeElement);
+
+      hostFixture.componentInstance.renderer.processMessages([
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 's-spread-direct', catalogId: 'spread-override-catalog'},
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's-spread-direct',
+            components: [{id: 'root', component: 'Text', text: 'Direct override'}],
+          },
+        },
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 's-spread-nested', catalogId: 'spread-override-catalog'},
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's-spread-nested',
+            components: [
+              {id: 'root', component: 'Column', children: ['leaf']},
+              {id: 'leaf', component: 'Text', text: 'Nested override'},
+            ],
+          },
+        },
+      ]);
+
+      flush(hostFixture);
+      await settle();
+      flush(hostFixture);
+
+      const directSurface = hostFixture.nativeElement.querySelector(
+        '.direct-surface',
+      ) as HTMLElement;
+      const nestedSurface = hostFixture.nativeElement.querySelector(
+        '.nested-surface',
+      ) as HTMLElement;
+
+      expect(directSurface.querySelector(A2uiText.tagName)).toBeNull();
+      expect(
+        directSurface.querySelector('test-spread-text-override .spread-override')?.textContent,
+      ).toBe('Direct override');
+
+      expect(nestedSurface.querySelector(A2uiText.tagName)).toBeNull();
+      expect(
+        nestedSurface.querySelector('test-spread-text-override .spread-override')?.textContent,
+      ).toBe('Nested override');
+
+      hostFixture.destroy();
+      hostFixture.nativeElement.remove();
     });
 
     it('renders plain object-literal Angular components inside universal containers and isolates multi-instance injectors', async () => {
@@ -847,7 +964,7 @@ describe('ComponentHostComponent', () => {
           {provide: BUBBLE_LABEL, useValue: 'bubble-1'},
           {
             provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [compositeCatalog], useUniversalComponents: true},
+            useValue: {catalogs: [compositeCatalog]},
           },
           A2uiRendererService,
         ],
@@ -864,7 +981,7 @@ describe('ComponentHostComponent', () => {
           {provide: BUBBLE_LABEL, useValue: 'bubble-2'},
           {
             provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [compositeCatalog], useUniversalComponents: true},
+            useValue: {catalogs: [compositeCatalog]},
           },
           A2uiRendererService,
         ],
@@ -964,13 +1081,11 @@ describe('ComponentHostComponent', () => {
           `${element.localName}:${context.componentModel.id}:${injector.get(LOG_LABEL)}`,
         );
       };
-      const column: WebComponentImplementation &
-        Pick<AngularComponentImplementation, 'onElementConnected'> = {
+      const column: AngularCatalogComponent = {
         ...A2uiColumn,
         onElementConnected,
       };
-      const text: WebComponentImplementation &
-        Pick<AngularComponentImplementation, 'onElementConnected'> = {
+      const text: AngularCatalogComponent = {
         ...A2uiText,
         onElementConnected,
       };
@@ -983,7 +1098,7 @@ describe('ComponentHostComponent', () => {
           {provide: LOG_LABEL, useValue: 'host'},
           {
             provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [hookCatalog], useUniversalComponents: true},
+            useValue: {catalogs: [hookCatalog]},
           },
           A2uiRendererService,
         ],
@@ -1037,8 +1152,7 @@ describe('ComponentHostComponent', () => {
         @Input() dataContextPath?: string;
       }
       const onElementConnected = jasmine.createSpy('onElementConnected');
-      const text: WebComponentImplementation &
-        Pick<AngularComponentImplementation, 'onElementConnected'> = {
+      const text: AngularCatalogComponent = {
         ...A2uiText,
         onElementConnected,
       };
@@ -1056,7 +1170,7 @@ describe('ComponentHostComponent', () => {
         providers: [
           {
             provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [nestedCatalog], useUniversalComponents: true},
+            useValue: {catalogs: [nestedCatalog]},
           },
           A2uiRendererService,
         ],
@@ -1106,8 +1220,7 @@ describe('ComponentHostComponent', () => {
     it('calls onElementConnected once for plain HTMLElement universal elements', async () => {
       class PlainElement extends HTMLElement {}
       const onElementConnected = jasmine.createSpy('onElementConnected');
-      const plain: WebComponentImplementation &
-        Pick<AngularComponentImplementation, 'onElementConnected'> = {
+      const plain: AngularCatalogComponent = {
         name: 'Plain',
         schema: z.object({}),
         tagName: 'test-hook-plain-element',
@@ -1122,7 +1235,7 @@ describe('ComponentHostComponent', () => {
         providers: [
           {
             provide: A2UI_RENDERER_CONFIG,
-            useValue: {catalogs: [plainCatalog], useUniversalComponents: true},
+            useValue: {catalogs: [plainCatalog]},
           },
           A2uiRendererService,
         ],
@@ -1215,6 +1328,248 @@ describe('ComponentHostComponent', () => {
       );
 
       expect(onElementConnected).toHaveBeenCalledOnceWith(inner, context, jasmine.anything());
+    });
+  });
+
+  describe('Per-surface MarkdownRenderer context', () => {
+    let activeFixture: ComponentFixture<unknown> | undefined;
+
+    afterEach(() => {
+      activeFixture?.destroy();
+      activeFixture?.nativeElement.remove();
+      activeFixture = undefined;
+      setMarkdownRenderer(undefined);
+    });
+
+    async function settleTextElements(container: HTMLElement): Promise<void> {
+      for (let i = 0; i < 4; i++) {
+        await settle();
+        const elements = Array.from(container.querySelectorAll('*'));
+        for (const el of elements) {
+          const litEl = el as unknown as {updateComplete?: Promise<boolean>};
+          if (litEl.updateComplete) {
+            await litEl.updateComplete;
+          }
+        }
+      }
+      await settle();
+    }
+
+    it('renders concurrent surfaces with distinct MarkdownRenderer providers independently without overwriting global setMarkdownRenderer', async () => {
+      const globalRenderer = jasmine
+        .createSpy('globalRenderer')
+        .and.callFake(async (text: string) => `<code>${text}</code>`);
+      const rendererA = jasmine
+        .createSpy('rendererA')
+        .and.callFake(async (text: string) => `<em>${text}</em>`);
+      const rendererB = jasmine
+        .createSpy('rendererB')
+        .and.callFake(async (text: string) => `<strong>${text}</strong>`);
+
+      setMarkdownRenderer(globalRenderer);
+
+      const mdCatalog = new AngularCatalog('md-catalog', '0.9', [A2uiColumn, A2uiText]);
+
+      @Component({
+        selector: 'test-md-panel-a',
+        imports: [SurfaceComponent],
+        providers: [provideMarkdownRenderer(rendererA)],
+        template: '<a2ui-v09-surface surfaceId="surf-a" />',
+      })
+      class PanelAComponent {}
+
+      @Component({
+        selector: 'test-md-panel-b',
+        imports: [SurfaceComponent],
+        providers: [provideMarkdownRenderer(rendererB)],
+        template: '<a2ui-v09-surface surfaceId="surf-b" />',
+      })
+      class PanelBComponent {}
+
+      @Component({
+        selector: 'test-md-panel-global',
+        imports: [SurfaceComponent],
+        template: '<a2ui-v09-surface surfaceId="surf-global" />',
+      })
+      class PanelGlobalComponent {}
+
+      @Component({
+        selector: 'test-md-multi-surface-host',
+        imports: [PanelAComponent, PanelBComponent, PanelGlobalComponent],
+        providers: [
+          {provide: A2UI_RENDERER_CONFIG, useValue: {catalogs: [mdCatalog]}},
+          A2uiRendererService,
+        ],
+        template:
+          '<test-md-panel-a class="panel-a" />' +
+          '<test-md-panel-b class="panel-b" />' +
+          '<test-md-panel-global class="panel-global" />',
+      })
+      class MultiSurfaceHostComponent {
+        readonly renderer = inject(A2uiRendererService);
+      }
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({imports: [MultiSurfaceHostComponent]});
+
+      const hostFixture = TestBed.createComponent(MultiSurfaceHostComponent);
+      activeFixture = hostFixture;
+      document.body.appendChild(hostFixture.nativeElement);
+
+      hostFixture.componentInstance.renderer.processMessages([
+        {version: 'v0.9', createSurface: {surfaceId: 'surf-a', catalogId: 'md-catalog'}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'surf-a',
+            components: [
+              {id: 'root', component: 'Column', children: ['t-a']},
+              {id: 't-a', component: 'Text', text: 'Alpha text', variant: 'body'},
+            ],
+          },
+        },
+        {version: 'v0.9', createSurface: {surfaceId: 'surf-b', catalogId: 'md-catalog'}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'surf-b',
+            components: [
+              {id: 'root', component: 'Column', children: ['t-b']},
+              {id: 't-b', component: 'Text', text: 'Beta text', variant: 'body'},
+            ],
+          },
+        },
+        {version: 'v0.9', createSurface: {surfaceId: 'surf-global', catalogId: 'md-catalog'}},
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'surf-global',
+            components: [{id: 'root', component: 'Text', text: 'Global text', variant: 'body'}],
+          },
+        },
+      ]);
+
+      flush(hostFixture);
+      await settleTextElements(hostFixture.nativeElement);
+      flush(hostFixture);
+
+      const panelA = hostFixture.nativeElement.querySelector('.panel-a') as HTMLElement;
+      const panelB = hostFixture.nativeElement.querySelector('.panel-b') as HTMLElement;
+      const panelGlobal = hostFixture.nativeElement.querySelector('.panel-global') as HTMLElement;
+
+      expect(panelA.querySelector('em')?.textContent).toBe('Alpha text');
+      expect(panelA.querySelector('strong')).toBeNull();
+      expect(panelA.querySelector('code')).toBeNull();
+
+      expect(panelB.querySelector('strong')?.textContent).toBe('Beta text');
+      expect(panelB.querySelector('em')).toBeNull();
+      expect(panelB.querySelector('code')).toBeNull();
+
+      expect(panelGlobal.querySelector('code')?.textContent).toBe('Global text');
+      expect(panelGlobal.querySelector('em')).toBeNull();
+      expect(panelGlobal.querySelector('strong')).toBeNull();
+
+      expect(rendererA).toHaveBeenCalledWith('Alpha text', undefined);
+      expect(rendererB).toHaveBeenCalledWith('Beta text', undefined);
+      expect(globalRenderer).toHaveBeenCalledWith('Global text', undefined);
+      expect(getMarkdownRenderer()).toBe(globalRenderer);
+    });
+
+    it('lets a nested component subtree override an ancestor MarkdownRenderer without blocking unrelated context requests', async () => {
+      const outerRenderer = jasmine
+        .createSpy('outerRenderer')
+        .and.callFake(async (text: string) => `<em>${text}</em>`);
+      const innerRenderer = jasmine
+        .createSpy('innerRenderer')
+        .and.callFake(async (text: string) => `<strong>${text}</strong>`);
+
+      @Component({
+        selector: 'test-inner-md-wrapper',
+        imports: [ComponentHostComponent],
+        providers: [provideMarkdownRenderer(innerRenderer)],
+        template:
+          '<a2ui-v09-component-host [componentKey]="props().child.value()" [surfaceId]="surfaceId()" />',
+      })
+      class InnerMdWrapperComponent extends CatalogComponent<
+        ComponentApi<z.ZodObject<{child: typeof ComponentIdSchema}>>
+      > {}
+
+      const nestedCatalog = new AngularCatalog('nested-md-catalog', '0.9', [
+        A2uiColumn,
+        A2uiText,
+        createComponentImplementation(
+          {name: 'InnerWrapper', schema: z.object({child: ComponentIdSchema})},
+          InnerMdWrapperComponent,
+        ),
+      ]);
+
+      @Component({
+        selector: 'test-nested-md-host',
+        imports: [SurfaceComponent],
+        providers: [
+          {provide: A2UI_RENDERER_CONFIG, useValue: {catalogs: [nestedCatalog]}},
+          A2uiRendererService,
+          provideMarkdownRenderer(outerRenderer),
+        ],
+        template: '<a2ui-v09-surface surfaceId="surf-nested-md" />',
+      })
+      class NestedMdHostComponent {
+        readonly renderer = inject(A2uiRendererService);
+      }
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({imports: [NestedMdHostComponent]});
+
+      const nestedFixture = TestBed.createComponent(NestedMdHostComponent);
+      activeFixture = nestedFixture;
+      document.body.appendChild(nestedFixture.nativeElement);
+
+      nestedFixture.componentInstance.renderer.processMessages([
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 'surf-nested-md', catalogId: 'nested-md-catalog'},
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'surf-nested-md',
+            components: [
+              {id: 'root', component: 'Column', children: ['outer-text', 'wrapper']},
+              {id: 'outer-text', component: 'Text', text: 'Outer copy', variant: 'body'},
+              {id: 'wrapper', component: 'InnerWrapper', child: 'inner-text'},
+              {id: 'inner-text', component: 'Text', text: 'Inner copy', variant: 'body'},
+            ],
+          },
+        },
+      ]);
+
+      flush(nestedFixture);
+      await settleTextElements(nestedFixture.nativeElement);
+      flush(nestedFixture);
+
+      expect(nestedFixture.nativeElement.querySelectorAll('em').length).toBe(1);
+      expect(nestedFixture.nativeElement.querySelector('em')?.textContent).toBe('Outer copy');
+      expect(nestedFixture.nativeElement.querySelectorAll('strong').length).toBe(1);
+      expect(nestedFixture.nativeElement.querySelector('strong')?.textContent).toBe('Inner copy');
+
+      // Unrelated context-request events continue bubbling past ComponentHostComponent.
+      const otherContext = Symbol('OtherContext');
+      const otherReceived = jasmine.createSpy('otherReceived');
+      nestedFixture.nativeElement.addEventListener('context-request', (event: Event) => {
+        const req = event as Event & {context?: unknown; callback?: (value: unknown) => void};
+        if (req.context === otherContext && req.callback) {
+          req.callback('other-value');
+        }
+      });
+      const hostEl = nestedFixture.nativeElement.querySelector(
+        'a2ui-v09-component-host',
+      ) as HTMLElement;
+      const otherEvent = Object.assign(
+        new Event('context-request', {bubbles: true, composed: true}),
+        {context: otherContext, callback: otherReceived},
+      );
+      hostEl.dispatchEvent(otherEvent);
+      expect(otherReceived).toHaveBeenCalledOnceWith('other-value');
     });
   });
 });
