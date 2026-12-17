@@ -33,9 +33,6 @@ final class ComponentGraphBound {
   /// The ids each held component references, held or not, in order.
   private var children: [String: [String]] = [:]
 
-  /// The components that reference each id, held or not.
-  private var parents: [String: Set<String>] = [:]
-
   /// Reference multiplicity from each parent to each child id (`child -> [parent: count]`).
   private var parentMultiplicity: [String: [String: Int]] = [:]
 
@@ -111,22 +108,17 @@ final class ComponentGraphBound {
 
   /// The components that reference `id`, held or not.
   func parentsOf(_ id: String) -> Set<String> {
-    parents[id] ?? []
+    parentMultiplicity[id].map { Set($0.keys) } ?? []
   }
 
   private func setChildren(_ id: String, _ references: [String]) {
     for child in children[id] ?? [] {
-      parents[child]?.remove(id)
-      if parents[child]?.isEmpty == true {
-        parents.removeValue(forKey: child)
-      }
       parentMultiplicity[child]?.removeValue(forKey: id)
       if parentMultiplicity[child]?.isEmpty == true {
         parentMultiplicity.removeValue(forKey: child)
       }
     }
     for child in references {
-      parents[child, default: []].insert(id)
       parentMultiplicity[child, default: [:]][id, default: 0] += 1
     }
     children[id] = references
@@ -174,9 +166,11 @@ final class ComponentGraphBound {
       let height = heights[id] ?? 0
       guard height <= limit else { return false }
       maxHeight = max(maxHeight, height)
-      for parent in parents[id] ?? [] where (heights[parent] ?? 0) <= height {
-        heights[parent] = height + 1
-        rising.append(parent)
+      if let parentIDs = parentMultiplicity[id]?.keys {
+        for parent in parentIDs where (heights[parent] ?? 0) <= height {
+          heights[parent] = height + 1
+          rising.append(parent)
+        }
       }
     }
     return admitsExpandedSizes(batch: batch, held: held, maxExpandedNodes: maxExpandedNodes)
@@ -195,8 +189,24 @@ final class ComponentGraphBound {
     let batchOrdered = batch.keys.sorted { (heights[$0] ?? 0) < (heights[$1] ?? 0) }
     var pendingDelta: [String: Int] = [:]
 
+    func accumulatePendingDelta(
+      _ delta: Int,
+      from id: String,
+      skippingBatchParents: Bool
+    ) -> Bool {
+      for (parent, multiplicity) in parentMultiplicity[id] ?? [:] {
+        if skippingBatchParents, batch[parent] != nil { continue }
+        let (product, overflow) = delta.multipliedReportingOverflow(by: multiplicity)
+        guard !overflow, product <= maxExpandedNodes else { return false }
+        let existing = pendingDelta[parent] ?? 0
+        guard product <= maxExpandedNodes - existing else { return false }
+        pendingDelta[parent] = existing + product
+      }
+      return true
+    }
+
     for id in batchOrdered {
-      let prev = expandedSizes[id] ?? 1
+      let previousSize = expandedSizes[id] ?? 1
       var size = 1
       for child in children[id] ?? [] {
         let childSize = (batch[child] != nil || held(child)) ? (expandedSizes[child] ?? 1) : 1
@@ -206,19 +216,15 @@ final class ComponentGraphBound {
       expandedSizes[id] = size
       maxExpandedSize = max(maxExpandedSize, size)
 
-      let delta = size - prev
+      let delta = size - previousSize
       if delta > 0 {
-        for (parent, mult) in parentMultiplicity[id] ?? [:] where batch[parent] == nil {
-          let (prod, overflow) = delta.multipliedReportingOverflow(by: mult)
-          guard !overflow, prod <= maxExpandedNodes else { return false }
-          let existing = pendingDelta[parent] ?? 0
-          guard prod <= maxExpandedNodes - existing else { return false }
-          pendingDelta[parent] = existing + prod
+        guard accumulatePendingDelta(delta, from: id, skippingBatchParents: true) else {
+          return false
         }
       }
     }
 
-    if pendingDelta.isEmpty { return true }
+    guard !pendingDelta.isEmpty else { return true }
 
     var affected = Set(pendingDelta.keys)
     var queue = Array(pendingDelta.keys)
@@ -226,8 +232,10 @@ final class ComponentGraphBound {
     while queueIndex < queue.count {
       let current = queue[queueIndex]
       queueIndex += 1
-      for parent in parents[current] ?? [] where affected.insert(parent).inserted {
-        queue.append(parent)
+      if let parentIDs = parentMultiplicity[current]?.keys {
+        for parent in parentIDs where affected.insert(parent).inserted {
+          queue.append(parent)
+        }
       }
     }
 
@@ -239,12 +247,8 @@ final class ComponentGraphBound {
       let updated = current + delta
       expandedSizes[id] = updated
       maxExpandedSize = max(maxExpandedSize, updated)
-      for (parent, mult) in parentMultiplicity[id] ?? [:] {
-        let (prod, overflow) = delta.multipliedReportingOverflow(by: mult)
-        guard !overflow, prod <= maxExpandedNodes else { return false }
-        let existing = pendingDelta[parent] ?? 0
-        guard prod <= maxExpandedNodes - existing else { return false }
-        pendingDelta[parent] = existing + prod
+      guard accumulatePendingDelta(delta, from: id, skippingBatchParents: false) else {
+        return false
       }
     }
     return true

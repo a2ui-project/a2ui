@@ -441,10 +441,9 @@ public enum GraphTopologyValidator {
       if let cached = memo[nodeID] {
         return (cached, false)
       }
-      if visiting.contains(nodeID) {
+      guard visiting.insert(nodeID).inserted else {
         return (1, true)
       }
-      visiting.insert(nodeID)
       defer { visiting.remove(nodeID) }
 
       var total = 1
@@ -461,7 +460,7 @@ public enum GraphTopologyValidator {
         } else {
           childCount = 1
         }
-        if childCount > limit - total {
+        guard childCount <= limit - total else {
           throw A2UIRecursionError(
             "Expanded component tree limit exceeded: node count > \(limit)"
           )

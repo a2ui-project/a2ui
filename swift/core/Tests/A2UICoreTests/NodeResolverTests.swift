@@ -3665,9 +3665,9 @@ struct NodeResolverTests {
     let resolvedTabs = try #require(root.array(for: "tabs"))
     #expect(resolvedTabs.count == 2)
     for item in resolvedTabs {
-      let tabDict = try #require(item as? ResolvedDictionary)
-      #expect(tabDict["child"] == nil)
-      #expect(tabDict.string(for: "child") == nil)
+      let tabDictionary = try #require(item as? ResolvedDictionary)
+      #expect(tabDictionary["child"] == nil)
+      #expect(tabDictionary.string(for: "child") == nil)
     }
     #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
 
@@ -3688,6 +3688,55 @@ struct NodeResolverTests {
     #expect(cappedRoot.child(for: "header") == nil)
     #expect(cappedRoot.string(for: "header") == nil)
     #expect(genericErrors(singleCapHandler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+  }
+
+  @Test func cyclicPlaceholdersCountTowardMaxNodesAndAreCappedCleanly() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("a")])]
+      ),
+      "a": ComponentModel(
+        id: "a",
+        type: "Container",
+        properties: ["children": .array([.string("a"), .string("a"), .string("a")])]
+      ),
+    ])
+
+    // Cap at 3 nodes: root + a + first cyclic placeholder; subsequent cyclic placeholders are capped.
+    let resolver = NodeResolver(
+      surfaceID: "s-cyclic-cap",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 3
+    )
+
+    let rootNode = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 3)
+    let aNode = try #require(rootNode.children(for: "children").first)
+    let cyclicChildren = aNode.children(for: "children")
+    #expect(cyclicChildren.count == 1)
+    #expect(cyclicChildren.first?.state == .cyclic)
+    #expect(genericErrors(handler).map(\.code) == ["CYCLIC_REFERENCE", "MAX_NODES_EXCEEDED"])
+
+    // Retiring the cyclic children drops activeNodeCount below maxNodes and resets the episode.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "a",
+        type: "Container",
+        properties: ["children": .array([])]
+      )
+    )
+    let recoveredRoot = try #require(resolver.resolveTree())
+    let recoveredA = try #require(recoveredRoot.children(for: "children").first)
+    #expect(recoveredA.children(for: "children").isEmpty)
+    #expect(resolver.activeNodeCount == 2)
   }
 }
 

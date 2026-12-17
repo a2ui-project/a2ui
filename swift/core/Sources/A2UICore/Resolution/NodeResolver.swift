@@ -2107,7 +2107,8 @@ public final class NodeResolver: Sendable {
       return resolveChecks(rawValue, basePath: basePath, index: index, data: data)
     }
     var resolvedArray: [any Resolved] = []
-    resolvedArray.reserveCapacity(array.count)
+    let capacity = itemType == .componentID ? min(array.count, maxNodes) : array.count
+    resolvedArray.reserveCapacity(capacity)
     for (itemIndex, item) in array.enumerated() {
       let itemSlotLocation = slotLocation.appending(.arrayIndex(resolvedArray.count))
       if let resolved = resolveProperty(
@@ -2128,7 +2129,7 @@ public final class NodeResolver: Sendable {
         resolvedArray.append(resolved)
       } else if item == .null {
         resolvedArray.append(item)
-      } else if itemType == .componentID && canBreakOnCap() {
+      } else if itemType == .componentID, canBreakOnCap() {
         break
       }
     }
@@ -3252,7 +3253,7 @@ public final class NodeResolver: Sendable {
   }
 
   private func maybeResetNodeLimit() {
-    if nodeLimitReported && activeNodeCount < maxNodes {
+    if nodeLimitReported, activeNodeCount < maxNodes {
       nodeLimitReported = false
     }
   }
@@ -3333,10 +3334,10 @@ public final class NodeResolver: Sendable {
           )
         case .childList:
           switch value {
-          case .array(let arr):
+          case .array(let array):
             let effectiveSuffix = instanceSuffix ?? index.map { "\($0)" }
             let resolvedScope = basePath.map(normalizePath) ?? "/"
-            for item in arr {
+            for item in array {
               guard !staleChildKeys.isEmpty || !staleCyclicKeys.isEmpty else { return }
               guard let childID = item.stringValue else { continue }
               let childInstanceID = effectiveSuffix.map { "\(childID)_\($0)" } ?? childID
@@ -3347,17 +3348,28 @@ public final class NodeResolver: Sendable {
                 propertyPath: propertyKey
               )
             }
-          case .object(let dict):
+          case .object(let dictionary):
             guard
-              let templateID = dict["componentId"]?.stringValue ?? dict["template"]?.stringValue,
-              let pathStr = dict["path"]?.stringValue ?? dict["data"]?.stringValue
+              let templateID =
+                dictionary["componentId"]?.stringValue ?? dictionary["template"]?.stringValue,
+              let pathString =
+                dictionary["path"]?.stringValue ?? dictionary["data"]?.stringValue
             else {
               return
             }
-            let absPath = JSONValue.absolutePath(for: pathStr, in: basePath)
-            let normalizedTemplatePath = normalizePath(absPath)
+            let absolutePath = JSONValue.absolutePath(for: pathString, in: basePath)
+            let normalizedTemplatePath = normalizePath(absolutePath)
             guard let dataItems = data[normalizedTemplatePath]?.arrayValue else { return }
-            for itemIndex in dataItems.indices {
+            let hasMatchingStaleKey =
+              staleChildKeys.contains { key in
+                guard let spec = childNodeKeySpecs[key] else { return false }
+                return spec.propertyPath == propertyKey && spec.definitionID == templateID
+              }
+              || staleCyclicKeys.contains {
+                $0.propertyPath == propertyKey && $0.definitionID == templateID
+              }
+            guard hasMatchingStaleKey else { return }
+            for itemIndex in 0..<min(dataItems.count, maxNodes) {
               guard !staleChildKeys.isEmpty || !staleCyclicKeys.isEmpty else { return }
               let itemSuffix = instanceSuffix.map { "\($0)_\(itemIndex)" } ?? "\(itemIndex)"
               let itemID = "\(templateID)_\(itemSuffix)"
@@ -3395,13 +3407,13 @@ public final class NodeResolver: Sendable {
           } else if let object = value.objectValue {
             let objectProperties = extractPropertiesSchema(from: schema)
             guard !objectProperties.isEmpty else { return }
-            for (subKey, subVal) in object {
+            for (subKey, subValue) in object {
               guard !staleChildKeys.isEmpty || !staleCyclicKeys.isEmpty else { return }
               let subSchema = objectProperties[subKey] ?? .boolean(true)
               let subType = classifySchema(subSchema)
               guard propertyCanBearChildren(subSchema, classifiedType: subType) else { continue }
               planProperty(
-                value: subVal,
+                value: subValue,
                 schema: subSchema,
                 type: subType,
                 propertyKey: "\(propertyKey)/\(subKey)"
@@ -3414,22 +3426,23 @@ public final class NodeResolver: Sendable {
         }
       }
 
-      if cached.hasMultipleChildBearingProperties && component.properties.count > 1 {
+      func planTopLevelProperty(key: String, value: JSONValue) {
+        let propertySchema = cached.propertiesSchema[key] ?? .boolean(true)
+        let propertyType = cached.classifiedTypes[key] ?? .standard
+        guard propertyCanBearChildren(propertySchema, classifiedType: propertyType) else { return }
+        planProperty(value: value, schema: propertySchema, type: propertyType, propertyKey: key)
+      }
+
+      if cached.hasMultipleChildBearingProperties, component.properties.count > 1 {
         for key in component.properties.keys.sorted() {
           guard !staleChildKeys.isEmpty || !staleCyclicKeys.isEmpty else { break }
-          guard let val = component.properties[key] else { continue }
-          let propSchema = cached.propertiesSchema[key] ?? .boolean(true)
-          let propType = cached.classifiedTypes[key] ?? .standard
-          guard propertyCanBearChildren(propSchema, classifiedType: propType) else { continue }
-          planProperty(value: val, schema: propSchema, type: propType, propertyKey: key)
+          guard let value = component.properties[key] else { continue }
+          planTopLevelProperty(key: key, value: value)
         }
       } else {
-        for (key, val) in component.properties {
+        for (key, value) in component.properties {
           guard !staleChildKeys.isEmpty || !staleCyclicKeys.isEmpty else { break }
-          let propSchema = cached.propertiesSchema[key] ?? .boolean(true)
-          let propType = cached.classifiedTypes[key] ?? .standard
-          guard propertyCanBearChildren(propSchema, classifiedType: propType) else { continue }
-          planProperty(value: val, schema: propSchema, type: propType, propertyKey: key)
+          planTopLevelProperty(key: key, value: value)
         }
       }
     }
