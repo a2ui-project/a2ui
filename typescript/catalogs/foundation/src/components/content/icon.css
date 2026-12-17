@@ -33,7 +33,10 @@ a2ui-foundation-icon {
 
 .a2ui-f-icon-fallback {
   font-size: 0.75em;
-  font-family: var(--a2ui-font-family-monospace, var(--font-mono, ui-monospace, monospace));
+  font-family: var(
+    --a2ui-font-family-monospace,
+    var(--a2ui-host-font-mono, ui-monospace, monospace)
+  );
   padding: 0.125rem 0.25rem;
   border-radius: var(--a2ui-sys-shape-small);
   background: var(--a2ui-sys-color-surface-muted);

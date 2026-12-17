@@ -38,5 +38,8 @@ a2ui-foundation-text {
 }
 
 .a2ui-f-text :is(code, pre) {
-  font-family: var(--a2ui-font-family-monospace, var(--font-mono, ui-monospace, monospace));
+  font-family: var(
+    --a2ui-font-family-monospace,
+    var(--a2ui-host-font-mono, ui-monospace, monospace)
+  );
 }
