@@ -94,16 +94,19 @@ import {ComponentHostComponent} from '@a2ui/angular/v0_9';
   imports: [ComponentHostComponent],
   template: `
     <div class="user-sidebar">
-      <a2ui-v09-component-host surfaceId="main-surface" componentId="sidebar-config" />
+      <a2ui-component-host surfaceId="main-surface" componentKey="sidebar-config" />
     </div>
   `,
 })
 export class CustomLayoutComponent {}
 ```
 
+The deprecated `<a2ui-v09-component-host>` selector alias remains supported for
+backwards compatibility.
+
 ### Accessibility of custom components
 
-A catalog component renders inside a host element: `<a2ui-v09-component-host>`, or `<a2ui-ng-<name>>` when a Web Component such as the basic catalog's `Column` renders it. The host maps the component's `accessibility` attributes to ARIA without help from the component. It sets `aria-live` from `live`, and `aria-hidden` and `inert` from `hidden`, on itself. By default it also puts `label` and `description` on itself as `aria-label` and `aria-description`, with `role="group"` unless the host already has a `role`.
+A catalog component renders inside a host element: `<a2ui-component-host>` (or `<a2ui-v09-component-host>`, which `SurfaceComponent` still emits during the transition), or `<a2ui-ng-<name>>` when a Web Component such as the basic catalog's `Column` renders it. The host maps the component's `accessibility` attributes to ARIA without help from the component. It sets `aria-live` from `live`, and `aria-hidden` and `inert` from `hidden`, on itself. By default it also puts `label` and `description` on itself as `aria-label` and `aria-description`, with `role="group"` unless the host already has a `role`.
 
 If the label belongs on an element inside the component, such as its input, mark that element with `a2uiAccessibilityTarget`. The host then puts `aria-label` and `aria-description` there instead, and `aria-invalid="true"` while a check fails. Mark the element that shows the validation errors with `a2uiValidationErrors`. While there are errors, the target gets `aria-describedby` pointing at it, and the element gets an `id` if it has none:
 
