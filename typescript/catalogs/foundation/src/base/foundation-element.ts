@@ -15,7 +15,6 @@
  */
 
 import {sanitizeMediaUrl} from '@a2ui/web_core';
-import type {ComponentApi} from '@a2ui/web_core/catalog';
 import {
   computed,
   effect,
@@ -51,9 +50,17 @@ import {resolveColorCss, resolvePairedForegroundCss, resolveShapeCss} from '../s
  * when multiple options share the same `value` string.
  */
 export function disambiguateKey(base: string, counts: Map<string, number>): string {
-  const n = counts.get(base) ?? 0;
+  let n = counts.get(base) ?? 0;
+  let candidate = n === 0 ? base : `${base}#${n}`;
+  while (counts.has(candidate)) {
+    n++;
+    candidate = `${base}#${n}`;
+  }
   counts.set(base, n + 1);
-  return n === 0 ? base : `${base}#${n}`;
+  if (candidate !== base) {
+    counts.set(candidate, 1);
+  }
+  return candidate;
 }
 
 function hasAsciiControlChar(value: string): boolean {
@@ -164,8 +171,6 @@ export abstract class A2uiFoundationElement<
   extends BaseHtmlElement
   implements A2uiWebComponentElement
 {
-  protected abstract readonly api: ComponentApi;
-
   private _node?: ComponentNode;
   private _stopNodeEffect?: () => void;
   private _stopHostA11y?: () => void;
@@ -277,7 +282,13 @@ export abstract class A2uiFoundationElement<
   protected onVisibilityChange(_visible: boolean): void {}
 
   /**
-   * Resolves `@accessibility` (v1.0+) or legacy `accessibility` (pre-1.0) attributes.
+   * Optional lifecycle hook invoked when active bindings are torn down
+   * (on disconnect, node reassignment, or `node = undefined`).
+   */
+  protected onTeardown(): void {}
+
+  /**
+   * Resolves `@accessibility` attributes from v1.0 resolved props.
    */
   protected resolveAccessibility(
     props: Record<string, unknown>,
@@ -285,15 +296,6 @@ export abstract class A2uiFoundationElement<
     const rawAt = props['@accessibility'];
     if (rawAt && typeof rawAt === 'object' && !Array.isArray(rawAt)) {
       const rec = rawAt as Record<string, unknown>;
-      return {
-        label: typeof rec['label'] === 'string' ? rec['label'] : undefined,
-        description: typeof rec['description'] === 'string' ? rec['description'] : undefined,
-        hidden: typeof rec['hidden'] === 'boolean' ? rec['hidden'] : undefined,
-      };
-    }
-    const rawLegacy = props['accessibility'];
-    if (rawLegacy && typeof rawLegacy === 'object' && !Array.isArray(rawLegacy)) {
-      const rec = rawLegacy as Record<string, unknown>;
       return {
         label: typeof rec['label'] === 'string' ? rec['label'] : undefined,
         description: typeof rec['description'] === 'string' ? rec['description'] : undefined,
@@ -355,17 +357,13 @@ export abstract class A2uiFoundationElement<
         }
         return {
           ...rawProps,
-          isValid: false,
-          validationErrors: errorsList,
+          // Quoted to prevent property renaming during minification; read via bracket notation in hostAccessibilityState.
+          'isValid': false,
+          'validationErrors': errorsList,
         };
       });
-      const a11yNode = new Proxy(boundNode, {
-        get(target, prop, receiver) {
-          if (prop === 'props') {
-            return a11yProps;
-          }
-          return Reflect.get(target, prop, receiver);
-        },
+      const a11yNode = Object.assign(Object.create(boundNode) as ComponentNode, {
+        props: a11yProps,
       });
       this._stopHostA11y = bindHostAccessibility(this, a11yNode, accessibilityTargets);
       this._stopNodeEffect = effect(() => {
@@ -392,6 +390,7 @@ export abstract class A2uiFoundationElement<
       this._accessibilityTargets = undefined;
     }
     this._latestProps = {} as Props;
+    this.onTeardown();
   }
 
   /**
@@ -549,9 +548,11 @@ export abstract class A2uiFoundationElement<
     props: CheckableResolvedProps,
     extraErrorText?: string,
   ): boolean {
+    const propsRecord = props as unknown as Record<string, unknown>;
+    const rawErrors = propsRecord['validationErrors'];
     const checkErrors =
-      props.isValid === false && Array.isArray(props.validationErrors)
-        ? props.validationErrors
+      propsRecord['isValid'] === false && Array.isArray(rawErrors)
+        ? rawErrors.filter((msg): msg is string => typeof msg === 'string')
         : [];
     const messages = [...checkErrors];
     if (extraErrorText && !messages.includes(extraErrorText)) {

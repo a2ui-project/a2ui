@@ -68,6 +68,7 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
   let dom: JSDOM;
   let origGlobals: Record<string, unknown>;
   let testCatalog: Catalog<WebComponentImplementation>;
+  let disambiguateKey: typeof import('./foundation-element.js').disambiguateKey;
   let sanitizeImageUrl: typeof import('./foundation-element.js').sanitizeImageUrl;
   let seq = 0;
   const cleanups: Array<() => void> = [];
@@ -82,6 +83,7 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
 
     const baseMod = await import('./foundation-element.js');
     const {A2uiFoundationElement} = baseMod;
+    disambiguateKey = baseMod.disambiguateKey;
     sanitizeImageUrl = baseMod.sanitizeImageUrl;
 
     const testSchemaCatalog = Catalog.fromJson({
@@ -116,6 +118,7 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
                 errorText: {$ref: 'common_types.json#/$defs/DynamicString'},
                 visible: {$ref: 'common_types.json#/$defs/DynamicBoolean'},
                 weight: {type: 'number'},
+                accessibility: {type: 'object'},
               },
             },
           ],
@@ -142,8 +145,12 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
 
     class TestTextElement extends A2uiFoundationElement {
       static readonly tagName = 'a2ui-foundation-test-text';
-      protected readonly api = TestTextApi;
+      teardownCount = 0;
       private spanEl?: HTMLSpanElement;
+
+      protected override onTeardown(): void {
+        this.teardownCount++;
+      }
 
       protected override renderProps(props: Record<string, unknown>): void {
         if (!this.spanEl) {
@@ -158,7 +165,6 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
 
     class TestColumnElement extends A2uiFoundationElement {
       static readonly tagName = 'a2ui-foundation-test-column';
-      protected readonly api = TestColumnApi;
 
       protected override renderProps(props: Record<string, unknown>): void {
         this.reconcileChildList(this, props['children']);
@@ -169,7 +175,6 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
 
     class TestFieldElement extends A2uiFoundationElement {
       static readonly tagName = 'a2ui-foundation-test-field';
-      protected readonly api = TestFieldApi;
       private labelEl?: HTMLLabelElement;
       private inputEl?: HTMLInputElement;
       private errorEl?: HTMLDivElement;
@@ -177,6 +182,7 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
       protected override renderProps(props: Record<string, unknown>): void {
         if (!this.labelEl || !this.inputEl || !this.errorEl) {
           this.labelEl = this.ownerDocument.createElement('label');
+          this.labelEl.id = `${this.domId}-label`;
           this.inputEl = this.ownerDocument.createElement('input');
           this.inputEl.id = `${this.domId}-input`;
           this.labelEl.htmlFor = this.inputEl.id;
@@ -184,7 +190,9 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
           this.replaceChildren(this.labelEl, this.inputEl, this.errorEl);
           this.setAccessibilityTarget(this.inputEl);
         }
-        this.labelEl.textContent = typeof props['label'] === 'string' ? props['label'] : '';
+        const labelText = typeof props['label'] === 'string' ? props['label'] : '';
+        this.labelEl.textContent = labelText;
+        this.applyAriaLabelledBy(this.inputEl, this.labelEl.id, Boolean(labelText), props);
         const extra =
           typeof props['errorText'] === 'string' && props['errorText'].trim()
             ? props['errorText']
@@ -897,5 +905,57 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
       (rebuilt.toJson()['components'] as Record<string, unknown>)['Sample'],
       doc.components.Sample,
     );
+  });
+
+  it('disambiguateKey avoids collisions with pre-existing #n suffixes in either order', () => {
+    const counts1 = new Map<string, number>();
+    const keys1 = ['a', 'a', 'a#1'].map(k => disambiguateKey(k, counts1));
+    assert.equal(new Set(keys1).size, keys1.length);
+    assert.deepEqual(keys1, ['a', 'a#1', 'a#1#1']);
+
+    const counts2 = new Map<string, number>();
+    const keys2 = ['a#1', 'a', 'a'].map(k => disambiguateKey(k, counts2));
+    assert.equal(new Set(keys2).size, keys2.length);
+    assert.deepEqual(keys2, ['a#1', 'a', 'a#2']);
+  });
+
+  it('resolveAccessibility ignores plain accessibility prop and only reads @accessibility', () => {
+    const plainPropSurface = mountSurface([
+      {
+        id: 'root',
+        component: 'TestField',
+        label: 'Email',
+        accessibility: {label: 'Custom non-protocol label'},
+      },
+    ]);
+    const plainInput = plainPropSurface.rootEl.querySelector('input')!;
+    const plainLabel = plainPropSurface.rootEl.querySelector('label')!;
+    assert.equal(plainInput.getAttribute('aria-labelledby'), plainLabel.id);
+
+    const protocolA11ySurface = mountSurface([
+      {
+        id: 'root',
+        component: 'TestField',
+        label: 'Email',
+        '@accessibility': {label: 'Protocol override label'},
+      },
+    ]);
+    const protocolInput = protocolA11ySurface.rootEl.querySelector('input')!;
+    assert.equal(protocolInput.getAttribute('aria-labelledby'), null);
+    assert.equal(protocolInput.getAttribute('aria-label'), 'Protocol override label');
+  });
+
+  it('invokes onTeardown on both disconnect and node = undefined', () => {
+    const s1 = mountSurface([{id: 'root', component: 'TestText', text: 'One'}]);
+    const el1 = s1.rootEl as A2uiWebComponentElement & {teardownCount: number};
+    const beforeDisconnect = el1.teardownCount;
+    el1.remove();
+    assert.equal(el1.teardownCount, beforeDisconnect + 1);
+
+    const s2 = mountSurface([{id: 'root', component: 'TestText', text: 'Two'}]);
+    const el2 = s2.rootEl as A2uiWebComponentElement & {teardownCount: number};
+    const beforeClear = el2.teardownCount;
+    el2.node = undefined;
+    assert.equal(el2.teardownCount, beforeClear + 1);
   });
 });

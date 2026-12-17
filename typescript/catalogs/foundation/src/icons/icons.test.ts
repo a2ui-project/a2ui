@@ -178,4 +178,16 @@ describe('Foundation icon registry and SVG renderer', () => {
     assert.equal(builtin.namespaceURI, SVG_NS);
     assert.equal(builtin.tagName.toLowerCase(), 'svg');
   });
+
+  it('preserves aria-labelledby on custom icon elements without setting aria-hidden', () => {
+    setIconRenderer((_name, _sizePx, ownerDoc) => {
+      const el = ownerDoc.createElement('span');
+      el.setAttribute('aria-labelledby', 'external-icon-label');
+      return el;
+    });
+
+    const icon = renderIconElement(doc, 'custom:labelled-icon', 24);
+    assert.equal(icon.getAttribute('aria-labelledby'), 'external-icon-label');
+    assert.equal(icon.getAttribute('aria-hidden'), null);
+  });
 });

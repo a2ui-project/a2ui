@@ -113,7 +113,11 @@ function applyIconAria(el: Element, label?: string): void {
     if (!el.hasAttribute('aria-label')) {
       el.setAttribute('aria-label', trimmed);
     }
-  } else if (!el.hasAttribute('aria-hidden') && !el.hasAttribute('aria-label')) {
+  } else if (
+    !el.hasAttribute('aria-hidden') &&
+    !el.hasAttribute('aria-label') &&
+    !el.hasAttribute('aria-labelledby')
+  ) {
     el.setAttribute('aria-hidden', 'true');
   }
 }
