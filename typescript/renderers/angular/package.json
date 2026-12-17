@@ -54,6 +54,7 @@
     }
   },
   "devDependencies": {
+    "@a2ui/catalog-foundation": "workspace:*",
     "@a2ui/markdown-it": "workspace:*",
     "@angular/build": "^22.2.3",
     "@angular/cli": "^22.2.3",
