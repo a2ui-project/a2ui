@@ -11,8 +11,8 @@ import {DECISION_PROMPTS} from '../../../lib/decision-models/site';
 A [decision model](../../guides/decision-models/) answers many small typed
 questions in one pass, each with a probability: does this reply need a card,
 which card, which value goes in each slot. This quickstart runs two samples
-where those answers shape the screen, first with no API key, then on a Gemini
-decision model.
+where those answers shape the screen, first with no API key, then on
+`gemini-decision-2`.
 
 Pick a sample in the menu, then paste the prompt into your coding agent:
 
@@ -91,20 +91,15 @@ The recording shows the same flow with a Gemini API key: in **Live Chat**, an
 unmodified Gemini chat agent answers, and cards appear under the replies that
 hold a record.
 
-### Run Card Dealer on a Gemini decision model
+### Run Card Dealer on Gemini Decision 2
 
 Stop the server, then start it with a [Gemini API
-key](https://aistudio.google.com/apikey) and the Gemini backend:
+key](https://aistudio.google.com/apikey) and the decision model set:
 
 ```bash
 export GEMINI_API_KEY=...
-DECISION_BACKEND=gemini ./run.sh
+DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh
 ```
-
-The samples run `gemini-decision-1`, the model their bundled calibration was
-fitted on. To try `gemini-decision-2`, add
-`GEMINI_DECISION_MODEL=gemini-decision-2`. The samples have no calibration
-profile for it yet, so its probabilities are not calibrated.
 
 The page names the real model in place of the stand-in, the panel shows real
 latencies, and **Live Chat** turns on. The chat agent's system prompt is shown
@@ -230,20 +225,15 @@ shows the bar it must clear. Below it, the sample takes the safe path: no card,
 a hidden row or the Express fallback. Set `DECISION_THRESHOLD` to change it.
 The header counts LLM calls: it stays at 0 while a template fits.
 
-### Run Typeahead on a Gemini decision model
+### Run Typeahead on Gemini Decision 2
 
 Stop the server, then start it with a [Gemini API
-key](https://aistudio.google.com/apikey) and the Gemini backend:
+key](https://aistudio.google.com/apikey) and the decision model set:
 
 ```bash
 export GEMINI_API_KEY=...
-DECISION_BACKEND=gemini ./run.sh --no-extract
+DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh --no-extract
 ```
-
-The samples run `gemini-decision-1`, the model their bundled calibration was
-fitted on. To try `gemini-decision-2`, add
-`GEMINI_DECISION_MODEL=gemini-decision-2`. The samples have no calibration
-profile for it yet, so its probabilities are not calibrated.
 
 The page names the real model in place of the stand-in, and the panel shows
 its probabilities and the latency of each batch. Type the inputs again, or

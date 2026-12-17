@@ -113,13 +113,8 @@ restart it from their own terminal, so the key never passes through you:
 
 ```bash
 export GEMINI_API_KEY=...   # they type this themselves
-DECISION_BACKEND=gemini ./run.sh
+DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh
 ```
-
-The sample runs `gemini-decision-1`, the model its bundled calibration was
-fitted on. `GEMINI_DECISION_MODEL=gemini-decision-2` selects the newer model,
-but the sample has no calibration profile for it yet, so its probabilities are
-not calibrated. Mention this only if they ask for `gemini-decision-2`.
 
 The page names the real model in place of the stand-in, the panel shows real
 latencies, and **Live Chat** turns on: an unmodified Gemini chat agent whose system prompt the page

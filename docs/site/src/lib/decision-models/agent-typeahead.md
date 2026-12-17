@@ -160,13 +160,8 @@ restart it from their own terminal, so the key never passes through you:
 
 ```bash
 export GEMINI_API_KEY=...   # they type this themselves
-DECISION_BACKEND=gemini ./run.sh --no-extract
+DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh --no-extract
 ```
-
-The sample runs `gemini-decision-1`, the model its bundled calibration was
-fitted on. `GEMINI_DECISION_MODEL=gemini-decision-2` selects the newer model,
-but the sample has no calibration profile for it yet, so its probabilities are
-not calibrated. Mention this only if they ask for `gemini-decision-2`.
 
 The page names the real model in place of the stand-in, and the panel shows
 its probabilities and the latency of each batch. Have them type the inputs again, or click
