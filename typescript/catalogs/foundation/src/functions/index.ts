@@ -14,9 +14,16 @@
  * limitations under the License.
  */
 
-import type {FunctionApi, FunctionImplementation} from '@a2ui/web_core/catalog';
+import type {FunctionImplementation} from '@a2ui/web_core/catalog';
 
-import {
+import * as actions from './actions.js';
+import * as arithmetic from './arithmetic.js';
+import * as dates from './dates.js';
+import * as formatting from './formatting.js';
+import * as logic from './logic.js';
+import * as validation from './validation.js';
+
+export {
   AdjustValueFunctionApi,
   AdjustValueImplementation,
   OpenUrlFunctionApi,
@@ -26,7 +33,7 @@ import {
   ToggleValueFunctionApi,
   ToggleValueImplementation,
 } from './actions.js';
-import {
+export {
   AddFunctionApi,
   AddImplementation,
   AggregateFunctionApi,
@@ -42,7 +49,7 @@ import {
   SubtractFunctionApi,
   SubtractImplementation,
 } from './arithmetic.js';
-import {
+export {
   DateEqualsFunctionApi,
   DateEqualsImplementation,
   DateIsBeforeFunctionApi,
@@ -50,7 +57,7 @@ import {
   DateIsBeforeOrEqualFunctionApi,
   DateIsBeforeOrEqualImplementation,
 } from './dates.js';
-import {
+export {
   createFormatCurrencyImplementation,
   createFormatDateImplementation,
   createFormatNumberImplementation,
@@ -62,7 +69,7 @@ import {
   FormatStringImplementation,
   PluralizeFunctionApi,
 } from './formatting.js';
-import {
+export {
   AndFunctionApi,
   AndImplementation,
   CompareFunctionApi,
@@ -76,7 +83,7 @@ import {
   SelectFunctionApi,
   SelectImplementation,
 } from './logic.js';
-import {
+export {
   AreComponentsValidFunctionApi,
   AreComponentsValidImplementation,
   EmailFunctionApi,
@@ -91,71 +98,6 @@ import {
   RequiredImplementation,
 } from './validation.js';
 
-export {
-  AddFunctionApi,
-  AddImplementation,
-  AdjustValueFunctionApi,
-  AdjustValueImplementation,
-  AggregateFunctionApi,
-  AggregateImplementation,
-  AndFunctionApi,
-  AndImplementation,
-  AreComponentsValidFunctionApi,
-  AreComponentsValidImplementation,
-  ClampFunctionApi,
-  ClampImplementation,
-  CompareFunctionApi,
-  CompareImplementation,
-  DateEqualsFunctionApi,
-  DateEqualsImplementation,
-  DateIsBeforeFunctionApi,
-  DateIsBeforeImplementation,
-  DateIsBeforeOrEqualFunctionApi,
-  DateIsBeforeOrEqualImplementation,
-  DivideFunctionApi,
-  DivideImplementation,
-  EmailFunctionApi,
-  EmailImplementation,
-  EqualsFunctionApi,
-  EqualsImplementation,
-  FormatCurrencyFunctionApi,
-  FormatDateFunctionApi,
-  FormatNumberFunctionApi,
-  FormatStringFunctionApi,
-  FormatStringImplementation,
-  LengthFunctionApi,
-  LengthImplementation,
-  MultiplyFunctionApi,
-  MultiplyImplementation,
-  NotFunctionApi,
-  NotImplementation,
-  NumericFunctionApi,
-  NumericImplementation,
-  OpenUrlFunctionApi,
-  OpenUrlImplementation,
-  OrFunctionApi,
-  OrImplementation,
-  PluralizeFunctionApi,
-  RegexFunctionApi,
-  RegexImplementation,
-  RequiredFunctionApi,
-  RequiredImplementation,
-  RoundFunctionApi,
-  RoundImplementation,
-  SelectFunctionApi,
-  SelectImplementation,
-  SetValueFunctionApi,
-  SetValueImplementation,
-  SubtractFunctionApi,
-  SubtractImplementation,
-  ToggleValueFunctionApi,
-  ToggleValueImplementation,
-  createFormatCurrencyImplementation,
-  createFormatDateImplementation,
-  createFormatNumberImplementation,
-  createPluralizeImplementation,
-};
-
 /** Configuration options for {@link createFoundationCatalogFunctions}. */
 export interface FoundationCatalogFunctionOptions {
   /**
@@ -167,43 +109,6 @@ export interface FoundationCatalogFunctionOptions {
 }
 
 /**
- * All 31 Foundation Catalog (v1) function API schemas.
- */
-export const FOUNDATION_FUNCTION_APIS: readonly FunctionApi[] = [
-  AreComponentsValidFunctionApi,
-  DateIsBeforeOrEqualFunctionApi,
-  DateIsBeforeFunctionApi,
-  DateEqualsFunctionApi,
-  RequiredFunctionApi,
-  RegexFunctionApi,
-  LengthFunctionApi,
-  NumericFunctionApi,
-  EmailFunctionApi,
-  FormatStringFunctionApi,
-  FormatNumberFunctionApi,
-  FormatCurrencyFunctionApi,
-  FormatDateFunctionApi,
-  PluralizeFunctionApi,
-  OpenUrlFunctionApi,
-  AndFunctionApi,
-  OrFunctionApi,
-  NotFunctionApi,
-  SetValueFunctionApi,
-  ToggleValueFunctionApi,
-  AdjustValueFunctionApi,
-  AddFunctionApi,
-  SubtractFunctionApi,
-  MultiplyFunctionApi,
-  DivideFunctionApi,
-  RoundFunctionApi,
-  ClampFunctionApi,
-  AggregateFunctionApi,
-  EqualsFunctionApi,
-  CompareFunctionApi,
-  SelectFunctionApi,
-];
-
-/**
  * Creates all 31 Foundation Catalog (v1) function implementations.
  */
 export function createFoundationCatalogFunctions(
@@ -211,37 +116,37 @@ export function createFoundationCatalogFunctions(
 ): FunctionImplementation[] {
   const locale = options?.locale;
   return [
-    AreComponentsValidImplementation,
-    DateIsBeforeOrEqualImplementation,
-    DateIsBeforeImplementation,
-    DateEqualsImplementation,
-    RequiredImplementation,
-    RegexImplementation,
-    LengthImplementation,
-    NumericImplementation,
-    EmailImplementation,
-    FormatStringImplementation,
-    createFormatNumberImplementation(locale),
-    createFormatCurrencyImplementation(locale),
-    createFormatDateImplementation(locale),
-    createPluralizeImplementation(locale),
-    OpenUrlImplementation,
-    AndImplementation,
-    OrImplementation,
-    NotImplementation,
-    SetValueImplementation,
-    ToggleValueImplementation,
-    AdjustValueImplementation,
-    AddImplementation,
-    SubtractImplementation,
-    MultiplyImplementation,
-    DivideImplementation,
-    RoundImplementation,
-    ClampImplementation,
-    AggregateImplementation,
-    EqualsImplementation,
-    CompareImplementation,
-    SelectImplementation,
+    validation.AreComponentsValidImplementation,
+    dates.DateIsBeforeOrEqualImplementation,
+    dates.DateIsBeforeImplementation,
+    dates.DateEqualsImplementation,
+    validation.RequiredImplementation,
+    validation.RegexImplementation,
+    validation.LengthImplementation,
+    validation.NumericImplementation,
+    validation.EmailImplementation,
+    formatting.FormatStringImplementation,
+    formatting.createFormatNumberImplementation(locale),
+    formatting.createFormatCurrencyImplementation(locale),
+    formatting.createFormatDateImplementation(locale),
+    formatting.createPluralizeImplementation(locale),
+    actions.OpenUrlImplementation,
+    logic.AndImplementation,
+    logic.OrImplementation,
+    logic.NotImplementation,
+    actions.SetValueImplementation,
+    actions.ToggleValueImplementation,
+    actions.AdjustValueImplementation,
+    arithmetic.AddImplementation,
+    arithmetic.SubtractImplementation,
+    arithmetic.MultiplyImplementation,
+    arithmetic.DivideImplementation,
+    arithmetic.RoundImplementation,
+    arithmetic.ClampImplementation,
+    arithmetic.AggregateImplementation,
+    logic.EqualsImplementation,
+    logic.CompareImplementation,
+    logic.SelectImplementation,
   ];
 }
 

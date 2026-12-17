@@ -144,7 +144,11 @@ export const RequiredImplementation: FunctionImplementation = createFunctionImpl
 export const RegexImplementation: FunctionImplementation = createFunctionImplementation(
   RegexFunctionApi,
   (args: Record<string, unknown>) => {
-    const compiled = getCompiledRegex(String(args['pattern']));
+    const pattern = args['pattern'];
+    if (typeof pattern !== 'string') {
+      throw new A2uiExpressionError('Regex pattern must be a string.', 'regex');
+    }
+    const compiled = getCompiledRegex(pattern);
     const strVal = String(args['value'] ?? '');
     if ([...strVal].length > MAX_REGEX_VALUE_CODE_POINTS) {
       return {

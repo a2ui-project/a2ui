@@ -191,6 +191,7 @@ export const AggregateImplementation: FunctionImplementation = createFunctionImp
       return count;
     }
 
+    let totalWeight = 0;
     const nums: number[] = [];
     for (const item of items) {
       const baseNum = toAggregationNumber(extractFieldValue(item, field));
@@ -198,6 +199,7 @@ export const AggregateImplementation: FunctionImplementation = createFunctionImp
       if (weightField) {
         const w = toAggregationNumber(extractFieldValue(item, weightField)) ?? 0;
         nums.push(baseNum * w);
+        totalWeight += w;
       } else {
         nums.push(baseNum);
       }
@@ -210,8 +212,13 @@ export const AggregateImplementation: FunctionImplementation = createFunctionImp
     switch (op) {
       case 'sum':
         return nums.reduce((acc, n) => acc + n, 0);
-      case 'avg':
-        return nums.reduce((acc, n) => acc + n, 0) / nums.length;
+      case 'avg': {
+        const sum = nums.reduce((acc, n) => acc + n, 0);
+        if (weightField) {
+          return totalWeight === 0 ? 0 : sum / totalWeight;
+        }
+        return sum / nums.length;
+      }
       case 'min': {
         let result = nums[0];
         for (let i = 1; i < nums.length; i++) {
