@@ -18,7 +18,7 @@
  * Component entry helper and catalog schema exports for Foundation Catalog v1.
  */
 
-import type {ComponentApi} from '@a2ui/web_core/catalog';
+import {type ComponentApi, copyLoadedDefinition} from '@a2ui/web_core/catalog';
 import type {
   A2uiWebComponentElement,
   WebComponentImplementation,
@@ -55,16 +55,22 @@ export interface DefineFoundationComponentOptions<Api extends ComponentApi = Com
 
 /**
  * Creates a {@link FoundationComponentEntry} combining a Foundation {@link ComponentApi}
- * with its native Web Component tag name and element class.
+ * with its native Web Component tag name and element class while preserving
+ * lazy `schema` getters and any authored `Catalog.fromJson` definition.
  */
 export function defineFoundationComponent<Api extends ComponentApi>({
   api,
   tagName,
   element,
 }: DefineFoundationComponentOptions<Api>): FoundationComponentEntry<Api> {
-  return {
-    ...api,
-    tagName,
-    element,
-  };
+  const entry = Object.defineProperties(
+    {},
+    {
+      ...Object.getOwnPropertyDescriptors(api),
+      tagName: {value: tagName, enumerable: true, writable: false, configurable: true},
+      element: {value: element, enumerable: true, writable: false, configurable: true},
+    },
+  ) as FoundationComponentEntry<Api>;
+  copyLoadedDefinition(api, entry);
+  return entry;
 }

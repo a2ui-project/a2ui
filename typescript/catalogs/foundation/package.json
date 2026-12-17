@@ -1,7 +1,7 @@
 {
   "name": "@a2ui/catalog-foundation",
   "version": "1.0.0-alpha.12",
-  "description": "A2UI Foundation Catalog — standard Web Components with Basecoat/shadcn-compatible CSS tokens",
+  "description": "A2UI Foundation Catalog — standard Web Components with design-system-agnostic CSS tokens",
   "homepage": "https://a2ui.org/",
   "repository": {
     "directory": "typescript/catalogs/foundation",
@@ -16,7 +16,6 @@
     "foundation",
     "catalog",
     "web-components",
-    "basecoat",
     "ai",
     "agent",
     "ui"
@@ -94,12 +93,13 @@
       ]
     },
     "build": {
-      "command": "node -e \"import('node:fs').then(fs => { fs.copyFileSync('src/styles/foundation.css', 'dist/styles.css'); fs.copyFileSync('THIRD_PARTY_LICENSES', 'dist/THIRD_PARTY_LICENSES'); })\"",
+      "command": "node scripts/generate-css-module.js --dist-css && node -e \"import('node:fs').then(fs => fs.copyFileSync('THIRD_PARTY_LICENSES', 'dist/THIRD_PARTY_LICENSES'))\"",
       "dependencies": [
         "build:tsc"
       ],
       "files": [
         "src/styles/foundation.css",
+        "scripts/generate-css-module.js",
         "THIRD_PARTY_LICENSES"
       ],
       "output": [

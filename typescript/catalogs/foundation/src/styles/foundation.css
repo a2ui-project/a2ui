@@ -46,11 +46,20 @@
   --a2ui-padding-compact: 0.75rem;
   --a2ui-padding-roomy: 1.5rem;
 
-  /* Shape Tokens (derived from Basecoat/shadcn --radius when present) */
+  /* Shape Tokens (derived from optional --a2ui-host-radius* adapter tokens when present) */
   --a2ui-sys-shape-none: 0px;
-  --a2ui-sys-shape-small: var(--radius-sm, max(0px, calc(var(--radius, 0.625rem) - 0.25rem)));
-  --a2ui-sys-shape-medium: var(--radius-md, max(0px, calc(var(--radius, 0.625rem) - 0.125rem)));
-  --a2ui-sys-shape-large: var(--radius-xl, calc(var(--radius, 0.625rem) + 0.25rem));
+  --a2ui-sys-shape-small: var(
+    --a2ui-host-radius-sm,
+    max(0px, calc(var(--a2ui-host-radius, 0.625rem) - 0.25rem))
+  );
+  --a2ui-sys-shape-medium: var(
+    --a2ui-host-radius-md,
+    max(0px, calc(var(--a2ui-host-radius, 0.625rem) - 0.125rem))
+  );
+  --a2ui-sys-shape-large: var(
+    --a2ui-host-radius-xl,
+    calc(var(--a2ui-host-radius, 0.625rem) + 0.25rem)
+  );
   --a2ui-sys-shape-full: 9999px;
 }
 
@@ -89,16 +98,17 @@
   .light,
   .a2ui-dark,
   .a2ui-light,
+  [data-theme],
   .a2ui-standard-contrast,
   .a2ui-medium-contrast,
   .a2ui-high-contrast
 ) {
-  /* Semantic Color Tokens mapped to Basecoat/shadcn CSS variables with light-dark() fallbacks */
+  /* Semantic Color Tokens mapped to optional --a2ui-host-* tokens with light-dark() fallbacks */
   --a2ui-sys-color-background: color-mix(
     in srgb,
     color-mix(
       in srgb,
-      var(--background, light-dark(#ffffff, #0a0a0a)),
+      var(--a2ui-host-background, light-dark(#ffffff, #0a0a0a)),
       light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -107,7 +117,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--foreground, light-dark(#0a0a0a, #fafafa)),
+      var(--a2ui-host-foreground, light-dark(#0a0a0a, #fafafa)),
       light-dark(#000000, #ffffff) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#000000, #ffffff) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -116,7 +126,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--muted-foreground, light-dark(#737373, #a3a3a3)),
+      var(--a2ui-host-foreground-muted, light-dark(#737373, #a3a3a3)),
       light-dark(#404040, #d4d4d4) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#1f1f1f, #ededed) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -125,7 +135,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--card, light-dark(#ffffff, #171717)),
+      var(--a2ui-host-surface, light-dark(#ffffff, #171717)),
       light-dark(#ffffff, #121212) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -134,7 +144,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--muted, light-dark(#f5f5f5, #262626)),
+      var(--a2ui-host-surface-muted, light-dark(#f5f5f5, #262626)),
       light-dark(#e5e5e5, #262626) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#e5e5e5, #1f1f1f) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -143,7 +153,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--primary, light-dark(#171717, #e5e5e5)),
+      var(--a2ui-host-primary, light-dark(#171717, #e5e5e5)),
       light-dark(#0a0a0a, #f5f5f5) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#000000, #ffffff) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -152,7 +162,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--primary-foreground, light-dark(#fafafa, #171717)),
+      var(--a2ui-host-primary-foreground, light-dark(#fafafa, #171717)),
       light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -161,7 +171,7 @@
     in srgb,
     color-mix(
       in srgb,
-      light-dark(#2563eb, #60a5fa),
+      var(--a2ui-host-brand, light-dark(#2563eb, #60a5fa)),
       light-dark(#1d4ed8, #93c5fd) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#1e3a8a, #bfdbfe) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -170,7 +180,7 @@
     in srgb,
     color-mix(
       in srgb,
-      light-dark(#ffffff, #09090b),
+      var(--a2ui-host-brand-foreground, light-dark(#ffffff, #09090b)),
       light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -179,7 +189,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--border, light-dark(#e5e5e5, rgba(255, 255, 255, 0.14))),
+      var(--a2ui-host-outline, light-dark(#e5e5e5, rgba(255, 255, 255, 0.14))),
       light-dark(#737373, #a3a3a3) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#000000, #ffffff) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -188,7 +198,7 @@
     in srgb,
     color-mix(
       in srgb,
-      light-dark(#0369a1, #38bdf8),
+      var(--a2ui-host-info, light-dark(#0369a1, #38bdf8)),
       light-dark(#075985, #7dd3fc) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#0c4a6e, #bae6fd) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -197,7 +207,7 @@
     in srgb,
     color-mix(
       in srgb,
-      light-dark(#ffffff, #082f49),
+      var(--a2ui-host-info-foreground, light-dark(#ffffff, #082f49)),
       light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -206,7 +216,7 @@
     in srgb,
     color-mix(
       in srgb,
-      light-dark(#15803d, #4ade80),
+      var(--a2ui-host-success, light-dark(#15803d, #4ade80)),
       light-dark(#166534, #86efac) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#14532d, #bbf7d0) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -215,7 +225,7 @@
     in srgb,
     color-mix(
       in srgb,
-      light-dark(#ffffff, #052e16),
+      var(--a2ui-host-success-foreground, light-dark(#ffffff, #052e16)),
       light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -224,7 +234,7 @@
     in srgb,
     color-mix(
       in srgb,
-      light-dark(#b45309, #fbbf24),
+      var(--a2ui-host-warning, light-dark(#b45309, #fbbf24)),
       light-dark(#92400e, #fcd34d) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#78350f, #fde68a) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -233,7 +243,7 @@
     in srgb,
     color-mix(
       in srgb,
-      light-dark(#ffffff, #451a03),
+      var(--a2ui-host-warning-foreground, light-dark(#ffffff, #451a03)),
       light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -242,7 +252,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--destructive, light-dark(#dc2626, #f87171)),
+      var(--a2ui-host-danger, light-dark(#dc2626, #f87171)),
       light-dark(#b91c1c, #fca5a5) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#7f1d1d, #fecaca) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -251,7 +261,7 @@
     in srgb,
     color-mix(
       in srgb,
-      var(--destructive-foreground, light-dark(#ffffff, #450a0a)),
+      var(--a2ui-host-danger-foreground, light-dark(#ffffff, #450a0a)),
       light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
     ),
     light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
@@ -290,7 +300,7 @@
   box-sizing: border-box;
   font-family: var(
     --a2ui-font-family-body,
-    var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif)
+    var(--a2ui-host-font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif)
   );
   color: var(--a2ui-sys-color-foreground);
 

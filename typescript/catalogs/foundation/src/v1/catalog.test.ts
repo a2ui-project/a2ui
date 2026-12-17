@@ -30,6 +30,7 @@ import {
 } from '../styles/tokens.js';
 
 import {FOUNDATION_V1_CATALOG_ID, foundationV1Catalog} from './index.js';
+import {FOUNDATION_V1_SCHEMA_CATALOG} from './schema.js';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(testDir, '../..');
@@ -139,18 +140,15 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       'dist/styles/inject.js must lazy-load ./foundation_css.js via dynamic import()',
     );
 
-    // dist/v1/catalog.json ships canonical prose verbatim, while generated_apis.js strips nested prose.
+    // dist/v1/catalog.json and FOUNDATION_V1_SCHEMA_CATALOG.toJson() preserve canonical prose verbatim.
     const distCatalogJson = readFileSync(resolve(pkgRoot, 'dist/v1/catalog.json'), 'utf8');
     const canonicalRaw = readFileSync(
       resolve(pkgRoot, '../../../catalogs/foundation/v1/catalog.json'),
       'utf8',
     );
-    assert.deepEqual(JSON.parse(distCatalogJson), JSON.parse(canonicalRaw));
-    const distGeneratedApisJs = readFileSync(resolve(pkgRoot, 'dist/v1/generated_apis.js'), 'utf8');
-    assert.ok(
-      distGeneratedApisJs.length < canonicalRaw.length * 0.6,
-      'dist/v1/generated_apis.js should strip nested schema prose for runtime bundle size',
-    );
+    const canonicalParsed = JSON.parse(canonicalRaw) as Record<string, unknown>;
+    assert.deepEqual(JSON.parse(distCatalogJson), canonicalParsed);
+    assert.deepEqual(FOUNDATION_V1_SCHEMA_CATALOG.toJson(), canonicalParsed);
 
     // Built-in Lucide icon shapes must preserve ISC attribution in dist/ and THIRD_PARTY_LICENSES.
     const distGeneratedIconsJs = readFileSync(
@@ -181,14 +179,37 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     );
 
     const distCss = readFileSync(resolve(pkgRoot, 'dist/styles.css'), 'utf8');
+    const distCssModule = readFileSync(resolve(pkgRoot, 'dist/styles/foundation_css.js'), 'utf8');
+    assert.match(
+      distCss,
+      /@layer\s+a2ui-foundation\s*\{/,
+      'dist/styles.css must wrap all rules inside @layer a2ui-foundation',
+    );
+    assert.match(
+      distCssModule,
+      /@layer\s+a2ui-foundation\s*\{/,
+      'dist/styles/foundation_css.js must wrap all rules inside @layer a2ui-foundation',
+    );
     assert.equal(
       /:where\(:root\)\s*\{\s*color-scheme:/.test(distCss),
       false,
       'styles.css must not globally override host :root color-scheme',
     );
     assert.ok(
-      distCss.includes('var(--radius,'),
-      'styles.css must derive shape tokens from host --radius when present',
+      distCss.includes('var(--a2ui-host-radius,'),
+      'styles.css must derive shape tokens from namespaced --a2ui-host-radius when present',
+    );
+    const unnamespacedHostVars = [
+      ...new Set(
+        [...distCss.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)]
+          .map(match => match[1]!)
+          .filter(name => !name.startsWith('--a2ui-')),
+      ),
+    ];
+    assert.deepEqual(
+      unnamespacedHostVars,
+      [],
+      `styles.css must only read namespaced --a2ui-* custom properties (found: ${unnamespacedHostVars.join(', ')})`,
     );
     assert.match(
       distCss,

@@ -49,31 +49,6 @@ const catalogTitle =
     ? catalogParsed.title.trim().replaceAll('*/', '*\\/')
     : 'A2UI Foundation Catalog';
 
-const SCHEMA_MAP_KEYS = new Set(['properties', 'components', 'functions', '$defs', 'definitions']);
-
-function stripSchemaProse(node, parentKey, isRoot = true) {
-  if (Array.isArray(node)) {
-    return node.map(item => stripSchemaProse(item, undefined, false));
-  }
-  if (!node || typeof node !== 'object') {
-    return node;
-  }
-  const isIdentifierMap = parentKey !== undefined && SCHEMA_MAP_KEYS.has(parentKey);
-  const out = {};
-  for (const [k, v] of Object.entries(node)) {
-    if (
-      !isIdentifierMap &&
-      (k === 'examples' || (!isRoot && (k === 'description' || k === 'title')))
-    ) {
-      continue;
-    }
-    out[k] = stripSchemaProse(v, isIdentifierMap ? undefined : k, false);
-  }
-  return out;
-}
-
-const runtimeCatalogJson = stripSchemaProse(catalogParsed);
-
 function extractSummary(entry, fallback) {
   let raw = typeof entry?.description === 'string' ? entry.description : undefined;
   if (!raw && Array.isArray(entry?.allOf)) {
@@ -146,8 +121,8 @@ import {
   type FunctionApi,
 } from '@a2ui/web_core/catalog';
 
-/** Runtime catalog schema derived from \`catalogs/foundation/v1/catalog.json\` with prose stripped. */
-const FOUNDATION_V1_CATALOG_JSON: Readonly<Record<string, unknown>> = ${JSON.stringify(runtimeCatalogJson)};
+/** Canonical catalog document copied from \`catalogs/foundation/v1/catalog.json\`. */
+const FOUNDATION_V1_CATALOG_JSON: Readonly<Record<string, unknown>> = ${JSON.stringify(catalogParsed)};
 
 /**
  * Schema-only Foundation v1 catalog derived from \`catalogs/foundation/v1/catalog.json\`.

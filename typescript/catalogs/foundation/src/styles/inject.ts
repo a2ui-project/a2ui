@@ -28,10 +28,15 @@ function loadFoundationCss(): Promise<string> {
   if (cachedCss !== undefined) {
     return Promise.resolve(cachedCss);
   }
-  cssLoadPromise ??= import('./foundation_css.js').then(({FOUNDATION_CSS}) => {
-    cachedCss = FOUNDATION_CSS;
-    return FOUNDATION_CSS;
-  });
+  cssLoadPromise ??= import('./foundation_css.js')
+    .then(({FOUNDATION_CSS}) => {
+      cachedCss = FOUNDATION_CSS;
+      return FOUNDATION_CSS;
+    })
+    .catch((err: unknown) => {
+      cssLoadPromise = undefined;
+      throw err;
+    });
   return cssLoadPromise;
 }
 
@@ -111,7 +116,8 @@ function adoptOrPrepend(root: Document | ShadowRoot, doc: Document, css: string)
         return;
       }
       try {
-        // Prepend so host-authored stylesheets always win on equal specificity.
+        // Prepend within adoptedStyleSheets; all rules live inside `@layer a2ui-foundation`
+        // so unlayered host stylesheets always take precedence regardless of cascade order.
         root.adoptedStyleSheets = [sheet, ...root.adoptedStyleSheets];
         return;
       } catch {
@@ -153,8 +159,9 @@ function scheduleInject(root: Document | ShadowRoot, doc: Document): Promise<voi
 }
 
 /**
- * Idempotently injects the Foundation Catalog stylesheet into `document` or
- * the enclosing `ShadowRoot`, preferring Constructable Stylesheets
+ * Idempotently injects the Foundation Catalog stylesheet (wrapped in
+ * `@layer a2ui-foundation` so unlayered host styles always win) into `document`
+ * or the enclosing `ShadowRoot`, preferring Constructable Stylesheets
  * (`adoptedStyleSheets`) so styles work under strict `style-src` CSP and
  * share a single parsed sheet across ShadowRoots.
  *

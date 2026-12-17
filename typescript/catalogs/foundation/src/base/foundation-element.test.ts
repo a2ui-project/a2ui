@@ -115,6 +115,7 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
                 value: {$ref: 'common_types.json#/$defs/DynamicString'},
                 errorText: {$ref: 'common_types.json#/$defs/DynamicString'},
                 visible: {$ref: 'common_types.json#/$defs/DynamicBoolean'},
+                weight: {type: 'number'},
               },
             },
           ],
@@ -556,17 +557,27 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
     assert.equal(input.getAttribute('aria-description'), 'Enter your account handle');
   });
 
-  it('sanitizeImageUrl rejects tab/newline/control obfuscated non-image data URLs', () => {
+  it('sanitizeImageUrl rejects control characters, SVG data URLs, and malformed or non-image data URLs', () => {
     assert.equal(sanitizeImageUrl('da\tta:text/html,<script>alert(1)</script>'), undefined);
     assert.equal(sanitizeImageUrl('data\n:text/html,<h1>x</h1>'), undefined);
     assert.equal(sanitizeImageUrl('\x01data:text/html,<script>alert(1)</script>'), undefined);
+    assert.equal(sanitizeImageUrl('\x01https://example.com/evil.png'), undefined);
+    assert.equal(sanitizeImageUrl('https://example.com/a\x7f.png'), undefined);
+    assert.equal(sanitizeImageUrl('data\r:image/png;base64,AAAA'), undefined);
+    assert.equal(sanitizeImageUrl('data\r:image/svg+xml,%3Csvg/%3E'), undefined);
+    assert.equal(sanitizeImageUrl('data:image/svg+xml,%3Csvg/%3E'), undefined);
+    assert.equal(sanitizeImageUrl('data:image/svg+xml;base64,PHN2Zy8+'), undefined);
+    assert.equal(sanitizeImageUrl('data:image/,AAAA'), undefined);
+    assert.equal(sanitizeImageUrl('data:image/png'), undefined);
     assert.equal(sanitizeImageUrl('data:text/plain;base64,SGVsbG8='), undefined);
 
-    assert.equal(
-      sanitizeImageUrl('data\r:image/svg+xml,%3Csvg/%3E'),
-      'data\r:image/svg+xml,%3Csvg/%3E',
-    );
     assert.equal(sanitizeImageUrl('data:image/png;base64,AAAA'), 'data:image/png;base64,AAAA');
+    assert.equal(sanitizeImageUrl('DATA:IMAGE/PNG;base64,AAAA'), 'data:IMAGE/PNG;base64,AAAA');
+    assert.equal(sanitizeImageUrl('/assets/photo.png'), '/assets/photo.png');
+    assert.equal(
+      sanitizeImageUrl('https://example.com/photo.png'),
+      'https://example.com/photo.png',
+    );
   });
 
   it('injectFoundationStyles handles detached documents, throwing adoptedStyleSheets, and caches getComputedStyle', async () => {
@@ -772,5 +783,119 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
     assert.equal(input.getAttribute('aria-invalid'), null);
     assert.equal(input.getAttribute('aria-describedby'), null);
     assert.equal(el.hasAttribute('data-invalid'), false);
+  });
+
+  it('defers creating accessibilityTargets signals until setupBindings so backend swaps before connect work', () => {
+    // Construct element while the default Preact backend is active.
+    const el = document.createElement('a2ui-foundation-test-field') as A2uiWebComponentElement;
+
+    // Swap to a strict tagged backend that rejects any signal created before the swap.
+    const tagged = new WeakSet<object>();
+    setSignalImplementation({
+      signal<T>(initialValue: T) {
+        const s = _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.signal(initialValue);
+        tagged.add(s as unknown as object);
+        return s;
+      },
+      computed<T>(fn: () => T) {
+        const c = _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.computed(fn);
+        tagged.add(c as unknown as object);
+        return c;
+      },
+      effect: _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.effect,
+      batchWrite: _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.batchWrite,
+      isSignal: _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.isSignal,
+      getValue<T>(s: Parameters<typeof _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.getValue<T>>[0]) {
+        assert.ok(tagged.has(s as unknown as object), 'Signal created under previous backend');
+        return _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.getValue(s);
+      },
+      peekValue<T>(s: Parameters<typeof _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.peekValue<T>>[0]) {
+        assert.ok(tagged.has(s as unknown as object), 'Signal created under previous backend');
+        return _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.peekValue(s);
+      },
+      setValue<T>(
+        s: Parameters<typeof _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.setValue<T>>[0],
+        v: T,
+      ) {
+        assert.ok(tagged.has(s as unknown as object), 'Signal created under previous backend');
+        _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION.setValue(s, v);
+      },
+    });
+
+    try {
+      const surface = mountSurface(
+        [{id: 'root', component: 'TestField', label: 'Tagged', errorText: 'Invalid'}],
+        {},
+        {surfaceId: 'backend-swap'},
+      );
+      el.node = getValue(surface.resolver.rootNode)!;
+      document.body.appendChild(el);
+      assert.equal(el.hasAttribute('data-invalid'), true);
+      assert.equal(el.querySelector('input')?.getAttribute('aria-invalid'), 'true');
+      el.remove();
+    } finally {
+      el.remove();
+      setSignalImplementation(_PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION);
+    }
+  });
+
+  it('resets data-invalid, hidden, and flex weight when switching to a hidden node or clearing node', () => {
+    const invalidSurface = mountSurface(
+      [{id: 'root', component: 'TestField', label: 'Field', errorText: 'Bad', weight: 2}],
+      {},
+      {surfaceId: 'reset-invalid'},
+    );
+    const hiddenWeightedSurface = mountSurface(
+      [{id: 'root', component: 'TestField', label: 'Hidden', visible: false, weight: 3}],
+      {},
+      {surfaceId: 'reset-hidden'},
+    );
+
+    const el = invalidSurface.rootEl as A2uiWebComponentElement;
+    assert.equal(el.hasAttribute('data-invalid'), true);
+    assert.ok(el.style.flex.startsWith('2'));
+    assert.equal(el.hidden, false);
+
+    // Switching to a hidden node must clear stale data-invalid even though renderProps skips.
+    el.node = getValue(hiddenWeightedSurface.resolver.rootNode)!;
+    assert.equal(el.hasAttribute('data-invalid'), false);
+    assert.equal(el.hidden, true);
+    assert.ok(el.style.flex.startsWith('3'));
+
+    // Clearing node to undefined must reset hidden and flex back to defaults.
+    el.node = undefined;
+    assert.equal(el.hidden, false);
+    assert.equal(el.hasAttribute('data-invalid'), false);
+    assert.equal(el.style.flex, '');
+  });
+
+  it('preserves authored Catalog.fromJson definitions in defineFoundationComponent without eagerly reading schema', () => {
+    const doc = {
+      catalogId: 'https://a2ui.org/test/loaded-def',
+      protocolVersion: '1.0',
+      components: {
+        Sample: {
+          type: 'object',
+          description: 'Authored component description.',
+          properties: {
+            component: {const: 'Sample'},
+            label: {type: 'string', description: 'Authored label description.'},
+          },
+          required: ['component'],
+        },
+      },
+    };
+    const loaded = Catalog.fromJson(doc);
+    const sampleApi = loaded.components.get('Sample')!;
+    const entry = defineFoundationComponent({
+      api: sampleApi,
+      tagName: 'a2ui-foundation-sample',
+      element: class {} as unknown as {new (): A2uiWebComponentElement},
+    });
+    const rebuilt = loaded.withEntries([entry], []);
+    assert.deepEqual(
+      (rebuilt.toJson()['components'] as Record<string, unknown>)['Sample'],
+      doc.components.Sample,
+    );
   });
 });

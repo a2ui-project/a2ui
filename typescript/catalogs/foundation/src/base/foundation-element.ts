@@ -56,13 +56,27 @@ export function disambiguateKey(base: string, counts: Map<string, number>): stri
   return n === 0 ? base : `${base}#${n}`;
 }
 
+function hasAsciiControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Validates an image URL for `<img src>`, delegating to `@a2ui/web_core`'s
- * `sanitizeMediaUrl` and additionally rejecting non-`image/*` `data:` payloads.
+ * Validates an image URL for `<img src>`, rejecting ASCII control characters,
+ * delegating to `@a2ui/web_core`'s `sanitizeMediaUrl`, and restricting `data:`
+ * URLs to non-SVG `image/*` payloads with a concrete media subtype.
  */
 export function sanitizeImageUrl(url: unknown): string | undefined {
+  if (typeof url !== 'string' || hasAsciiControlChar(url)) {
+    return undefined;
+  }
   const safe = sanitizeMediaUrl(url);
-  if (!safe) {
+  if (!safe || hasAsciiControlChar(safe)) {
     return undefined;
   }
   let parsed: URL;
@@ -71,8 +85,15 @@ export function sanitizeImageUrl(url: unknown): string | undefined {
   } catch {
     return undefined;
   }
-  if (parsed.protocol === 'data:' && !/^image\//i.test(parsed.pathname)) {
-    return undefined;
+  if (parsed.protocol === 'data:') {
+    if (
+      !/^image\/[a-z0-9.+-]+[,;]/i.test(parsed.pathname) ||
+      /^image\/svg\+xml[,;]/i.test(parsed.pathname) ||
+      !parsed.pathname.includes(',')
+    ) {
+      return undefined;
+    }
+    return parsed.href;
   }
   return safe;
 }
@@ -152,8 +173,8 @@ export abstract class A2uiFoundationElement<
   private _lastVisible = true;
   private _latestProps: Props = {} as Props;
   private _extraErrorText?: Signal<string | undefined>;
-
-  protected readonly accessibilityTargets: AccessibilityTargets = createAccessibilityTargets();
+  private _a11yTarget: Element | null = null;
+  private _accessibilityTargets?: AccessibilityTargets;
 
   /** Document-unique ID prefix for internal ARIA associations across surfaces and repeated items. */
   protected get domId(): string {
@@ -178,6 +199,15 @@ export abstract class A2uiFoundationElement<
     }
     this._node = value;
     this.teardownBindings();
+    this.removeAttribute('data-invalid');
+    if (value === undefined) {
+      this.hidden = false;
+      this._lastVisible = true;
+      if (this.style.flex) {
+        this.style.flex = '';
+      }
+      return;
+    }
     if (this.isConnected) {
       this.setupBindings();
     }
@@ -185,7 +215,9 @@ export abstract class A2uiFoundationElement<
 
   connectedCallback(): void {
     const root = typeof this.getRootNode === 'function' ? this.getRootNode() : this.ownerDocument;
-    void injectFoundationStyles(root);
+    injectFoundationStyles(root).catch((err: unknown) => {
+      console.warn('[a2ui/catalog-foundation] Failed to load fallback styles:', err);
+    });
     this.setupBindings();
   }
 
@@ -301,6 +333,11 @@ export abstract class A2uiFoundationElement<
 
     if (this._node) {
       const boundNode = this._node;
+      const accessibilityTargets = createAccessibilityTargets();
+      if (this._a11yTarget !== null) {
+        setValue(accessibilityTargets.target, this._a11yTarget);
+      }
+      this._accessibilityTargets = accessibilityTargets;
       const extraErrorText = signal<string | undefined>(undefined);
       this._extraErrorText = extraErrorText;
       const a11yProps = computed(() => {
@@ -330,7 +367,7 @@ export abstract class A2uiFoundationElement<
           return Reflect.get(target, prop, receiver);
         },
       });
-      this._stopHostA11y = bindHostAccessibility(this, a11yNode, this.accessibilityTargets);
+      this._stopHostA11y = bindHostAccessibility(this, a11yNode, accessibilityTargets);
       this._stopNodeEffect = effect(() => {
         const rawProps = getValue(boundNode.props);
         const unwrapped = unwrapNodeProps(rawProps) as Props;
@@ -348,8 +385,11 @@ export abstract class A2uiFoundationElement<
     this._stopHostA11y?.();
     this._stopHostA11y = undefined;
     this._extraErrorText = undefined;
-    if (peekValue(this.accessibilityTargets.errors) !== null) {
-      setValue(this.accessibilityTargets.errors, null);
+    if (this._accessibilityTargets) {
+      if (peekValue(this._accessibilityTargets.errors) !== null) {
+        setValue(this._accessibilityTargets.errors, null);
+      }
+      this._accessibilityTargets = undefined;
     }
     this._latestProps = {} as Props;
   }
@@ -532,11 +572,15 @@ export abstract class A2uiFoundationElement<
           return line;
         }),
       );
-      setValue(this.accessibilityTargets.errors, errorSlot);
+      if (this._accessibilityTargets) {
+        setValue(this._accessibilityTargets.errors, errorSlot);
+      }
     } else {
       errorSlot.hidden = true;
       errorSlot.replaceChildren();
-      setValue(this.accessibilityTargets.errors, null);
+      if (this._accessibilityTargets) {
+        setValue(this._accessibilityTargets.errors, null);
+      }
     }
 
     if (this._extraErrorText) {
@@ -553,6 +597,9 @@ export abstract class A2uiFoundationElement<
    * Marks the primary interactive target for host accessibility attributes.
    */
   protected setAccessibilityTarget(el: Element | null): void {
-    setValue(this.accessibilityTargets.target, el);
+    this._a11yTarget = el;
+    if (this._accessibilityTargets) {
+      setValue(this._accessibilityTargets.target, el);
+    }
   }
 }
