@@ -16,8 +16,9 @@
 
 import React from 'react';
 import {render} from '@testing-library/react';
-import {z} from 'zod';
+import {z} from 'zod/v4';
 import {SurfaceModel, ComponentModel, Catalog, extractRefFields} from '@a2ui/web_core';
+import type {AnyZodSchema} from '@a2ui/web_core/catalog';
 import {BASIC_FUNCTIONS} from '@a2ui/web_core/v0_9/basic_catalog';
 import {A2uiSurface} from '../src/A2uiSurface';
 import {createComponentImplementation} from '../src/adapter';
@@ -117,7 +118,7 @@ export function renderA2uiComponent(
  * properties the resolver will try to resolve.
  */
 function referencedChildIds(
-  schema: z.ZodTypeAny,
+  schema: AnyZodSchema,
   properties: Record<string, unknown>,
 ): Set<string> {
   const ids = new Set<string>();

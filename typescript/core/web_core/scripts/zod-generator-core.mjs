@@ -14,9 +14,134 @@
  * limitations under the License.
  */
 
-import {readdirSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {dirname, join, relative, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {jsonSchemaToZod} from 'json-schema-to-zod';
+
+const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+
+/**
+ * The two emit flavours of every generated schema module.
+ *
+ * - `zod4`: the default tree under `src/`, importing `zod/v4`.
+ * - `zod3`: a mirror tree under `src/zod3/`, importing `zod/v3`, for hosts that
+ *   author catalogs with zod 3 and embed web_core's schema constants in their
+ *   own `z.object(...)`.
+ */
+export const FLAVOURS = ['zod4', 'zod3'];
+
+let currentFlavour = 'zod4';
+
+/**
+ * Modules (relative to `src/`) that exist in both trees. A relative import that
+ * resolves to one of these stays inside the zod3 tree when emitting the zod3
+ * flavour; every other relative import (zod-agnostic helpers such as
+ * `child-ref-helpers`, `uax31`, catalog types) is re-pointed at the default tree.
+ */
+const ZOD3_TREE_MODULES = [/^(v0_8|v0_9|v1_0)\/schema\//, /^types\/common-types\.(js|ts)$/];
+
+/** The flavour the generators are currently emitting. */
+export function getFlavour() {
+  return currentFlavour;
+}
+
+/**
+ * Runs `fn` once per flavour (default tree first, then the zod3 tree). The
+ * zod-4-only syntax transforms are applied only while the flavour is `zod4`.
+ *
+ * @param {function(string): void} fn Generator body; receives the flavour name.
+ */
+export function forEachFlavour(fn) {
+  try {
+    for (const flavour of FLAVOURS) {
+      currentFlavour = flavour;
+      fn(flavour);
+    }
+  } finally {
+    currentFlavour = 'zod4';
+  }
+}
+
+/**
+ * Maps a path in the default tree to its location in the zod3 tree.
+ *
+ * @param {string} path Absolute path under `src/`.
+ * @return {string} Absolute path under `src/zod3/`.
+ */
+export function zod3PathOf(path) {
+  return join(SRC_DIR, 'zod3', relative(SRC_DIR, path));
+}
+
+/** Maps a default-tree path to the location used by the current flavour. */
+export function flavourPath(path) {
+  return currentFlavour === 'zod3' ? zod3PathOf(path) : path;
+}
+
+/**
+ * Rewrites a default-tree module's source for the zod3 tree: `zod/v4` becomes
+ * `zod/v3` and relative imports are re-resolved from the new location.
+ */
+function toZod3Source(origPath, content) {
+  const origDir = dirname(origPath);
+  const newDir = dirname(zod3PathOf(origPath));
+  return content
+    .replace(/from 'zod\/v4'/g, "from 'zod/v3'")
+    .replace(/from '(\.[^']*)'/g, (match, spec) => {
+      const target = resolve(origDir, spec);
+      const rel = relative(SRC_DIR, target);
+      if (ZOD3_TREE_MODULES.some(re => re.test(rel))) return match;
+      const next = relative(newDir, target).split('\\').join('/');
+      return `from '${next.startsWith('.') ? next : './' + next}'`;
+    });
+}
+
+function writeFileEnsuringDir(path, content) {
+  mkdirSync(dirname(path), {recursive: true});
+  writeFileSync(path, content);
+}
+
+/**
+ * Writes a generated module for the current flavour. `path` is the default-tree
+ * location; the zod3 flavour lands in the mirror tree.
+ */
+export function emitGeneratedFile(path, content) {
+  if (currentFlavour === 'zod3') {
+    writeFileEnsuringDir(zod3PathOf(path), toZod3Source(path, content));
+  } else {
+    writeFileEnsuringDir(path, content);
+  }
+}
+
+/**
+ * Writes a module whose text does not depend on the flavour (it carries no
+ * json-schema-to-zod output) to both trees.
+ */
+export function emitBothFlavours(path, content) {
+  writeFileEnsuringDir(path, content);
+  writeFileEnsuringDir(zod3PathOf(path), toZod3Source(path, content));
+}
+
+const MIRROR_BANNER = `
+// AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
+// Mirrored from the default tree by scripts/zod-generator-core.mjs: \`zod/v3\` in place of \`zod/v4\`.
+`;
+
+/**
+ * Mirrors hand-written default-tree zod modules into the zod3 tree, so that the
+ * zod3 schema indexes can re-export the same helpers.
+ *
+ * @param {string[]} relPaths Paths relative to `src/`.
+ */
+export function mirrorToZod3(relPaths) {
+  for (const rel of relPaths) {
+    const origPath = join(SRC_DIR, rel);
+    const source = readFileSync(origPath, 'utf8');
+    const end = source.indexOf('*/') + 2;
+    const mirrored = source.slice(0, end) + '\n' + MIRROR_BANNER + source.slice(end);
+    writeFileEnsuringDir(zod3PathOf(origPath), toZod3Source(origPath, mirrored));
+  }
+}
 
 /**
  * Returns the standard Apache 2.0 file header for generated files.
@@ -61,9 +186,47 @@ export function transformZodSyntax(code) {
   );
   clean = clean.replace(/z\.literal\("__REF__([^"]+)__"\)/g, '$1');
   clean = clean.replace(/z\.core\.\$ZodIssue/g, 'z.ZodIssue');
+  if (currentFlavour === 'zod4') {
+    // zod 4: issue codes are plain strings and `z.record` always takes a key type.
+    clean = clean.replace(/z\.ZodIssueCode\.(\w+)/g, "'$1'");
+    clean = addRecordKeyTypes(clean);
+  }
   clean = clean.replace(/ctx\.addIssue\(([^;]+)\);/g, 'ctx.addIssue($1 as any);');
   clean = clean.replace(/== i\)/g, '=== i)');
   return clean;
+}
+
+/**
+ * Rewrites single-argument `z.record(<value>)` calls to `z.record(z.string(), <value>)`.
+ * Balanced-paren aware, so nested calls and string literals are left intact.
+ *
+ * @param {string} code Source text.
+ * @return {string} Source text where every `z.record` has a key type.
+ */
+export function addRecordKeyTypes(code) {
+  const re = /\bz\s*\.record\(/g;
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(code))) {
+    const open = m.index + m[0].length;
+    let depth = 1;
+    let commas = 0;
+    let i = open;
+    for (; i < code.length && depth > 0; i++) {
+      const c = code[i];
+      if (c === '"' || c === "'" || c === '`') {
+        for (i++; i < code.length && code[i] !== c; i++) if (code[i] === '\\') i++;
+      } else if (c === '(' || c === '[' || c === '{') depth++;
+      else if (c === ')' || c === ']' || c === '}') depth--;
+      else if (c === ',' && depth === 1 && code.slice(i + 1).trimStart()[0] !== ')') commas++;
+    }
+    out += code.slice(last, open);
+    // `i - 1` is the closing paren; an empty argument list is left alone.
+    if (commas === 0 && code.slice(open, i - 1).trim() !== '') out += 'z.string(), ';
+    last = open;
+  }
+  return out + code.slice(last);
 }
 
 /**
@@ -333,7 +496,10 @@ export function compileDefToZod(rawDef, name, options = {}) {
  * @param {string} [generatorSource] Generator script name.
  */
 export function writeIndexFile(destDir, version, generatorSource) {
-  const generatedFiles = readdirSync(destDir)
+  if (currentFlavour === 'zod3' && existsSync(join(destDir, 'helpers.ts'))) {
+    mirrorToZod3([relative(SRC_DIR, join(destDir, 'helpers.ts'))]);
+  }
+  const generatedFiles = readdirSync(flavourPath(destDir))
     .filter(
       f => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'index.ts' && f !== 'helpers.ts',
     )
@@ -345,5 +511,5 @@ export function writeIndexFile(destDir, version, generatorSource) {
   }
   indexTs += `export * from './helpers.js';\n`;
 
-  writeFileSync(join(destDir, 'index.ts'), indexTs);
+  emitGeneratedFile(join(destDir, 'index.ts'), indexTs);
 }

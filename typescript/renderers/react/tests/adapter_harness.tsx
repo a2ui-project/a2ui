@@ -21,7 +21,7 @@ import * as path from 'node:path';
 import {act, fireEvent, render, type RenderResult} from '@testing-library/react';
 import React from 'react';
 import {expect} from 'vitest';
-import {z} from 'zod';
+import {z} from 'zod/v4';
 
 import {
   Catalog,
@@ -546,7 +546,7 @@ export function createDefaultAdapterCatalog(
 
 export function buildExtraCatalog(entry: ExtraCatalogEntry): Catalog<ReactCatalogComponent> {
   const implementations = Object.entries(entry.components ?? {}).map(([name, def]) => {
-    const shape: Record<string, z.ZodTypeAny> = {};
+    const shape: Record<string, z.ZodType> = {};
     for (const [propKey, propSchema] of Object.entries(def.properties ?? {})) {
       if (propKey === 'component') {
         continue;

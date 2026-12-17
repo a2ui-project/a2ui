@@ -16,7 +16,7 @@
 
 import {describe, it} from 'node:test';
 import * as assert from 'node:assert';
-import {z} from 'zod';
+import {z} from 'zod/v4';
 import {Catalog} from '../catalog/types.js';
 import {basicCatalog as v1BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
@@ -832,7 +832,7 @@ describe('PayloadValidator', () => {
         z
           .object({
             call: z.string(),
-            args: z.record(z.any()).optional(),
+            args: z.record(z.string(), z.any()).optional(),
             returnType: z.literal('string').optional(),
           })
           .passthrough(),
@@ -842,7 +842,7 @@ describe('PayloadValidator', () => {
         z
           .object({
             call: z.string(),
-            args: z.record(z.any()).optional(),
+            args: z.record(z.string(), z.any()).optional(),
             returnType: z.literal('number'),
           })
           .passthrough(),

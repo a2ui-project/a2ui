@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
 
+import type {AnyZodSchema} from '../common/zod_compat.js';
 import {A2uiCatalogError} from '../errors.js';
 import {AGENT_FUNCTION_BRAND, isAgentFunction} from './agent_function_brand.js';
 import {copyLoadedDefinition} from './json_entries.js';
@@ -70,14 +71,14 @@ export type AgentFunctionHandler<TArgs = Record<string, unknown>, TReturn = unkn
  * {@link AgentFunction.fromApi}.
  */
 export interface AgentFunctionInit<
-  Schema extends z.ZodTypeAny | Record<string, unknown> = Record<string, unknown>,
+  Schema extends AnyZodSchema | Record<string, unknown> = Record<string, unknown>,
   TReturn extends A2uiReturnType = A2uiReturnType,
 > {
   /** Name of the function as it appears in A2UI JSON payloads. */
   readonly name: string;
   /** Handler invoked on the agent when a renderer calls this function. */
   readonly handler: AgentFunctionHandler<
-    Schema extends z.ZodTypeAny ? ResolvedFunctionArgs<Schema> : Record<string, unknown>,
+    Schema extends AnyZodSchema ? ResolvedFunctionArgs<Schema> : Record<string, unknown>,
     InferA2uiReturnType<TReturn>
   >;
   /** Return type identifier for the function. Defaults to `'any'`. */
@@ -111,7 +112,7 @@ interface BoundDefsInit extends AgentFunctionInit<any, any> {
   };
   readonly [BOUND_DEFS]: {
     readonly catalogDefs: Readonly<Record<string, unknown>> | undefined;
-    readonly resolvedSchema: z.ZodTypeAny;
+    readonly resolvedSchema: AnyZodSchema;
     readonly declaredParameterNames: ReadonlyArray<string>;
   };
 }
@@ -139,7 +140,7 @@ interface BoundDefsInit extends AgentFunctionInit<any, any> {
  * @template TReturn The return type identifier.
  */
 export class AgentFunction<
-  Schema extends z.ZodTypeAny | Record<string, unknown> = Record<string, unknown>,
+  Schema extends AnyZodSchema | Record<string, unknown> = Record<string, unknown>,
   TReturn extends A2uiReturnType = A2uiReturnType,
 > implements FunctionApi {
   /** @internal */
@@ -149,7 +150,7 @@ export class AgentFunction<
   /** Return type identifier for the function. */
   readonly returnType: A2uiReturnType;
   /** Zod schema validating the function's input arguments. */
-  readonly schema: z.ZodTypeAny;
+  readonly schema: AnyZodSchema;
   /** Agent-side handler callback. Use `withHandler` to bind another one. */
   readonly handler: AgentFunctionHandler<any, any>;
   /**
@@ -296,22 +297,22 @@ export class AgentFunction<
 }
 
 function resolveAgentFunctionSchema(
-  schema: z.ZodTypeAny | Record<string, unknown> | undefined,
-): z.ZodTypeAny {
+  schema: AnyZodSchema | Record<string, unknown> | undefined,
+): AnyZodSchema {
   if (schema === undefined) {
-    return z.record(z.unknown());
+    return z.record(z.string(), z.unknown());
   }
   if (isZodSchema(schema)) {
     return schema;
   }
   if (typeof schema === 'object' && schema !== null && !Array.isArray(schema)) {
     if (Object.keys(schema).length === 0) {
-      return z.record(z.unknown());
+      return z.record(z.string(), z.unknown());
     }
     // A v1.0 catalog checks the parameter names when the function is added.
     return convertFunctionArgsJsonSchemaToZod(schema, schema);
   }
-  return z.record(z.unknown());
+  return z.record(z.string(), z.unknown());
 }
 
 function isPlainDefsMap(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -379,7 +380,7 @@ export function bindAgentFunctionDefs(
     : {...jsonSchema};
   const resolvedSchema =
     Object.keys(jsonSchema).length === 0
-      ? z.record(z.unknown())
+      ? z.record(z.string(), z.unknown())
       : convertFunctionArgsJsonSchemaToZod(jsonSchema, rootDoc);
   const declaredParameterNames = functionParameterNames(jsonSchema, rootDoc);
   const init: BoundDefsInit = {

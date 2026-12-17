@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {issuesOf, type NormalizedIssue} from '../common/zod_compat.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {
   A2uiCatalogError,
@@ -159,11 +159,14 @@ export function normalizeJsonPointer(rawPath: string | undefined): string | unde
   return segments.length > 0 ? `/${segments.join('/')}` : undefined;
 }
 
-function collectLeafZodIssues(issues: readonly z.ZodIssue[], actionType?: string): z.ZodIssue[] {
-  const leaves: z.ZodIssue[] = [];
+function collectLeafZodIssues(
+  issues: readonly NormalizedIssue[],
+  actionType?: string,
+): NormalizedIssue[] {
+  const leaves: NormalizedIssue[] = [];
   for (const issue of issues) {
-    if (issue.code === z.ZodIssueCode.invalid_union && 'unionErrors' in issue) {
-      const unionIssues = issue.unionErrors.flatMap(u => u.issues);
+    if (issue.code === 'invalid_union' && Array.isArray(issue.errors)) {
+      const unionIssues = issue.errors.flat();
       leaves.push(...collectLeafZodIssues(unionIssues, actionType));
     } else {
       leaves.push(issue);
@@ -174,17 +177,27 @@ function collectLeafZodIssues(issues: readonly z.ZodIssue[], actionType?: string
   return matching.length > 0 ? matching : leaves;
 }
 
+/** True for a `ZodError` of either zod major (they are distinct classes). */
+function isZodErrorLike(value: unknown): value is {issues: readonly unknown[]} {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as {name?: unknown}).name === 'ZodError' &&
+    Array.isArray((value as {issues?: unknown}).issues)
+  );
+}
+
 function extractPathFromZodDetails(details: unknown, actionType?: string): string | undefined {
-  let issues: readonly z.ZodIssue[] | undefined;
-  if (details instanceof z.ZodError) {
-    issues = details.issues;
+  let issues: readonly NormalizedIssue[] | undefined;
+  if (isZodErrorLike(details)) {
+    issues = issuesOf(details);
   } else if (Array.isArray(details) && details.length > 0) {
     const first = details[0] as Record<string, unknown>;
     if (typeof first?.['path'] === 'string') {
       return normalizeJsonPointer(first['path']);
     }
     if (Array.isArray(first?.['path'])) {
-      issues = details as z.ZodIssue[];
+      issues = issuesOf({issues: details});
     }
   }
   if (!issues || issues.length === 0) return undefined;
@@ -193,8 +206,7 @@ function extractPathFromZodDetails(details: unknown, actionType?: string): strin
   if (!selected) return undefined;
   const segments = selected.path.map(s => String(s).replace(/~/g, '~0').replace(/\//g, '~1'));
   if (
-    selected.code === z.ZodIssueCode.unrecognized_keys &&
-    'keys' in selected &&
+    selected.code === 'unrecognized_keys' &&
     Array.isArray(selected.keys) &&
     selected.keys.length > 0
   ) {

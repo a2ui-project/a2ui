@@ -14,8 +14,14 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
-
+import {
+  type AnyZodSchema,
+  isAnyZodSchema,
+  zodArrayElementOf,
+  zodIntersectionOf,
+  zodKindOf,
+  zodPipeShapeOf,
+} from '../common/zod_compat.js';
 import {
   type ChildRefAnalysisOptions,
   canSchemaHoldListRef,
@@ -148,7 +154,7 @@ function checkJsonSchemaRef(
 }
 
 function analyzeUnionOptions(
-  options: z.ZodTypeAny[],
+  options: AnyZodSchema[],
   analysisOptions: ChildRefAnalysisOptions,
   path: Set<unknown>,
 ): ChildRefAnalysis {
@@ -223,7 +229,7 @@ function checkDescriptionChildRef(
 }
 
 function analyzeZodArray(
-  elem: z.ZodTypeAny,
+  elem: AnyZodSchema,
   options: ChildRefAnalysisOptions,
   path: Set<unknown>,
 ): ChildRefAnalysis {
@@ -235,8 +241,8 @@ function analyzeZodArray(
 }
 
 function analyzeIntersectedSchemas(
-  left: z.ZodTypeAny,
-  right: z.ZodTypeAny,
+  left: AnyZodSchema,
+  right: AnyZodSchema,
   options: ChildRefAnalysisOptions,
   path: Set<unknown>,
   outerMatch?: ChildRefAnalysis | null,
@@ -328,11 +334,11 @@ function analyzeSchemaNode(
   options: ChildRefAnalysisOptions,
   path: Set<unknown>,
 ): ChildRefAnalysis {
-  if (!('_def' in schema) || !(schema as z.ZodTypeAny)._def) {
+  if (!isAnyZodSchema(schema)) {
     return checkJsonSchemaRef(schema as Record<string, unknown>, options);
   }
 
-  const field = unwrapZodField(schema as z.ZodTypeAny);
+  const field = unwrapZodField(schema);
   for (const s of field.traversed) {
     if (s !== schema && path.has(s)) {
       return {isChild: false, isChildList: false};
@@ -346,7 +352,7 @@ function analyzeSchemaNode(
       : checkDescriptionChildRef(field.descriptions, options);
 
   const current = field.schema;
-  if (!current?._def) {
+  if (!isAnyZodSchema(current)) {
     return explicitMatch ?? {isChild: false, isChildList: false};
   }
 
@@ -360,13 +366,13 @@ function analyzeSchemaNode(
   }
   nextPath.add(current);
 
-  const typeName = current._def.typeName as string;
+  const kind = zodKindOf(current);
 
-  // Zod's `.and()` copies the left operand's `description` onto the `ZodIntersection`,
+  // Zod 3's `.and()` copies the left operand's `description` onto the intersection,
   // so verify compatibility against both sides before trusting an outer marker.
-  if (typeName === 'ZodIntersection') {
-    const def = current._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
-    return analyzeIntersectedSchemas(def.left, def.right, options, nextPath, explicitMatch);
+  if (kind === 'intersection') {
+    const [left, right] = zodIntersectionOf(current);
+    return analyzeIntersectedSchemas(left, right, options, nextPath, explicitMatch);
   }
 
   if (explicitMatch?.isChildList) {
@@ -391,14 +397,14 @@ function analyzeSchemaNode(
     return explicitMatch;
   }
 
-  if (typeName === 'ZodArray') {
-    return analyzeZodArray(current._def.type as z.ZodTypeAny, options, nextPath);
+  if (kind === 'array') {
+    return analyzeZodArray(zodArrayElementOf(current), options, nextPath);
   }
 
-  if (typeName === 'ZodPipeline') {
-    const def = current._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-    const pipeIn = def['in'];
-    const pipeOut = def['out'];
+  const pipe = kind === 'pipe' ? zodPipeShapeOf(current) : undefined;
+  if (pipe?.kind === 'pipeline') {
+    const pipeIn = pipe.in;
+    const pipeOut = pipe.out;
     const inField = unwrapZodField(pipeIn);
     if (inField.hasTransform) {
       const inRes = analyzeChildRefSchemaOnPath(pipeIn, options, nextPath);
@@ -590,8 +596,8 @@ function inspectComponentSchema(
 ): void {
   if (!schema || typeof schema !== 'object') return;
 
-  if ((schema as z.ZodTypeAny)._def) {
-    const refFields = extractRefFields(schema as z.ZodTypeAny, options);
+  if (isAnyZodSchema(schema)) {
+    const refFields = extractRefFields(schema, options);
     for (const [key, refKind] of refFields) {
       if (refKind.kind === 'single') {
         acc.singleRefs.add(key);

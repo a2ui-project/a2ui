@@ -20,7 +20,20 @@
       "pinVersion": "6.0.3"
     },
     {
-      "label": "Unified Zod version",
+      "label": "zod peer range of the published packages",
+      "dependencyTypes": ["peer"],
+      "packages": ["**"],
+      "dependencies": ["zod"],
+      "pinVersion": "^3.25.76 || ^4.6.6"
+    },
+    {
+      "label": "zod installed for the packages that run web_core on zod 4 (the root resolutions entry swaps it for the zod matrix)",
+      "packages": ["@a2ui/web_core", "@a2ui/lit", "@a2ui/react", "@a2ui/agent"],
+      "dependencies": ["zod"],
+      "pinVersion": "4.6.7"
+    },
+    {
+      "label": "Unified Zod version of the other workspaces",
       "packages": ["**"],
       "dependencies": ["zod"],
       "pinVersion": "^3.25.76"

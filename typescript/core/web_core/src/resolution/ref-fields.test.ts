@@ -17,8 +17,10 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
+import {z as z3} from 'zod/v3';
 
+import type {AnyZodSchema} from '../common/zod_compat.js';
 import {Catalog} from '../catalog/types.js';
 import {
   ActionSchema,
@@ -28,6 +30,10 @@ import {
 } from '../v0_9/schema/common-types.js';
 import {ChildSchema as V1ChildSchema} from '../v1_0/schema/common-types.js';
 import {extractRefFields} from './ref-fields.js';
+
+/** Builds pipelines whose sides deliberately do not line up, which `.pipe()` rejects at compile time. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const looseSchema = (schema: unknown): z.ZodType<any, any> => schema as z.ZodType<any, any>;
 
 describe('extractRefFields', () => {
   it('extracts explicit ComponentIdSchema, ChildSchema, ChildListSchema, and REF pointers on any field name', () => {
@@ -66,8 +72,8 @@ describe('extractRefFields', () => {
           pipedSingle: ComponentIdSchema.pipe(z.string()),
           pipedFromAny: z.any().pipe(ComponentIdSchema),
           transformedSingle: ComponentIdSchema.transform(s => s.trim()).pipe(z.string()),
-          incompatiblePipeIn: z.number().pipe(ComponentIdSchema),
-          incompatiblePipeOut: ComponentIdSchema.pipe(z.number()),
+          incompatiblePipeIn: z.number().pipe(looseSchema(ComponentIdSchema)),
+          incompatiblePipeOut: ComponentIdSchema.pipe(looseSchema(z.number())),
           incompatibleTransformPipe: z.number().transform(String).pipe(ComponentIdSchema),
         }),
       )
@@ -117,7 +123,7 @@ describe('extractRefFields', () => {
 
   it('extracts child and children fallbacks for z.record, z.any, and z.unknown schemas', () => {
     for (const schema of [
-      z.record(z.unknown()),
+      z.record(z.string(), z.unknown()),
       z.record(z.string(), z.any()),
       z.any(),
       z.unknown(),
@@ -128,11 +134,11 @@ describe('extractRefFields', () => {
       assert.strictEqual(refs.size, 2);
     }
 
-    const stringRecordRefs = extractRefFields(z.record(z.string()));
+    const stringRecordRefs = extractRefFields(z.record(z.string(), z.string()));
     assert.deepStrictEqual(stringRecordRefs.get('child'), {kind: 'single'});
     assert.strictEqual(stringRecordRefs.has('children'), false);
 
-    const numberRecordRefs = extractRefFields(z.record(z.number()));
+    const numberRecordRefs = extractRefFields(z.record(z.string(), z.number()));
     assert.strictEqual(numberRecordRefs.size, 0);
 
     // Non-transform pipelines must satisfy both input and output wire constraints.
@@ -394,10 +400,10 @@ describe('extractRefFields', () => {
       keys: new Set(['keep']),
     });
 
-    const recordInvalid = z.object({child: z.string()}).and(z.record(z.number()));
+    const recordInvalid = z.object({child: z.string()}).and(z.record(z.string(), z.number()));
     assert.strictEqual(extractRefFields(recordInvalid).size, 0);
 
-    const emptyAndStringRecord = z.object({}).and(z.record(z.string()));
+    const emptyAndStringRecord = z.object({}).and(z.record(z.string(), z.string()));
     const emptyRecordRefs = extractRefFields(emptyAndStringRecord);
     assert.deepStrictEqual(emptyRecordRefs.get('child'), {kind: 'single'});
     assert.strictEqual(emptyRecordRefs.has('children'), false);
@@ -416,7 +422,7 @@ describe('extractRefFields', () => {
 
     // Intersecting a non-strict non-empty object with an open schema retains open child/children,
     // unless unknown keys are constrained or `child`/`children` is declared with a non-ref type.
-    const objectAndRecord = z.object({title: z.string()}).and(z.record(z.unknown()));
+    const objectAndRecord = z.object({title: z.string()}).and(z.record(z.string(), z.unknown()));
     assert.deepStrictEqual(extractRefFields(objectAndRecord).get('child'), {kind: 'single'});
     assert.deepStrictEqual(extractRefFields(objectAndRecord).get('children'), {kind: 'list'});
 
@@ -424,10 +430,15 @@ describe('extractRefFields', () => {
     assert.deepStrictEqual(extractRefFields(objectAndPassthrough).get('child'), {kind: 'single'});
     assert.deepStrictEqual(extractRefFields(objectAndPassthrough).get('children'), {kind: 'list'});
 
-    const strictObjectAndRecord = z.object({title: z.string()}).strict().and(z.record(z.unknown()));
+    const strictObjectAndRecord = z
+      .object({title: z.string()})
+      .strict()
+      .and(z.record(z.string(), z.unknown()));
     assert.strictEqual(extractRefFields(strictObjectAndRecord).size, 0);
 
-    const nonRefChildAndRecord = z.object({child: z.number()}).and(z.record(z.unknown()));
+    const nonRefChildAndRecord = z
+      .object({child: z.number()})
+      .and(z.record(z.string(), z.unknown()));
     assert.strictEqual(extractRefFields(nonRefChildAndRecord).has('child'), false);
     assert.deepStrictEqual(extractRefFields(nonRefChildAndRecord).get('children'), {kind: 'list'});
 
@@ -445,7 +456,7 @@ describe('extractRefFields', () => {
 
     const unionOpenWithNonRefChildren = z.union([
       z.object({children: z.number()}),
-      z.record(z.unknown()),
+      z.record(z.string(), z.unknown()),
     ]);
     assert.deepStrictEqual(extractRefFields(unionOpenWithNonRefChildren).get('child'), {
       kind: 'single',
@@ -472,7 +483,7 @@ describe('extractRefFields', () => {
     const transformEmptyToClosed = z
       .object({})
       .transform(v => v)
-      .pipe(z.object({title: z.string()}));
+      .pipe(looseSchema(z.object({title: z.string()})));
     assert.strictEqual(extractRefFields(transformEmptyToClosed).size, 0);
 
     const transformOpenToPassthrough = z
@@ -545,7 +556,7 @@ describe('extractRefFields', () => {
 
     const transformUnionToIncompatibleChild = unionWithOpenBranch
       .transform(v => v)
-      .pipe(z.object({child: z.number()}).passthrough());
+      .pipe(looseSchema(z.object({child: z.number()}).passthrough()));
     assert.strictEqual(extractRefFields(transformUnionToIncompatibleChild).has('child'), false);
     assert.deepStrictEqual(extractRefFields(transformUnionToIncompatibleChild).get('children'), {
       kind: 'list',
@@ -573,7 +584,7 @@ describe('extractRefFields', () => {
         child: ComponentIdSchema,
         header: ComponentIdSchema,
       })
-      .pipe(z.object({title: z.string()}));
+      .pipe(looseSchema(z.object({title: z.string()})));
     assert.strictEqual(extractRefFields(explicitRefsPipedToClosed).size, 0);
 
     const explicitRefsPipedToPassthrough = z
@@ -582,7 +593,7 @@ describe('extractRefFields', () => {
         child: ComponentIdSchema,
         header: ComponentIdSchema,
       })
-      .pipe(z.object({title: z.string()}).passthrough());
+      .pipe(looseSchema(z.object({title: z.string()}).passthrough()));
     assert.deepStrictEqual(extractRefFields(explicitRefsPipedToPassthrough).get('child'), {
       kind: 'single',
     });
@@ -664,7 +675,7 @@ describe('extractRefFields', () => {
       child: ComponentIdSchema,
       header: ComponentIdSchema,
     });
-    const strippedAll = withExplicitRefs.transform(val => val).pipe(z.object({}));
+    const strippedAll = withExplicitRefs.transform(val => val).pipe(looseSchema(z.object({})));
     assert.deepStrictEqual([...extractRefFields(strippedAll)], []);
 
     const strippedChained = strippedAll.pipe(z.object({child: z.string(), header: z.string()}));
@@ -672,7 +683,7 @@ describe('extractRefFields', () => {
 
     const keptChildOnly = withExplicitRefs
       .transform(val => val)
-      .pipe(z.object({child: z.string()}));
+      .pipe(looseSchema(z.object({child: z.string()})));
     assert.deepStrictEqual([...extractRefFields(keptChildOnly)], [['child', {kind: 'single'}]]);
   });
 
@@ -704,8 +715,8 @@ describe('extractRefFields', () => {
       z.object({items: keepOnlyStrictConstraint.and(twoSubKeyArray)}),
       z.object({items: twoSubKeyArray.and(keepOnlyIncompatibleDrop)}),
       z.object({items: keepOnlyIncompatibleDrop.and(twoSubKeyArray)}),
-      z.object({items: twoSubKeyArray.pipe(keepOnlyPipeStage)}),
-      z.object({items: twoSubKeyArray.transform(v => v).pipe(keepOnlyPipeStage)}),
+      z.object({items: twoSubKeyArray.pipe(looseSchema(keepOnlyPipeStage))}),
+      z.object({items: twoSubKeyArray.transform(v => v).pipe(looseSchema(keepOnlyPipeStage))}),
       z.object({items: z.union([twoSubKeyArray, z.null()]).and(keepOnlyStrictConstraint)}),
     ]) {
       assert.deepStrictEqual(extractRefFields(schema).get('items'), {
@@ -717,31 +728,31 @@ describe('extractRefFields', () => {
     for (const schema of [
       z.object({items: twoSubKeyArray.and(dropAllStrictConstraint)}),
       z.object({items: dropAllStrictConstraint.and(twoSubKeyArray)}),
-      z.object({items: twoSubKeyArray.pipe(dropAllPipeStage)}),
-      z.object({items: twoSubKeyArray.pipe(z.array(z.object({})))}),
-      z.object({items: twoSubKeyArray.transform(v => v).pipe(dropAllPipeStage)}),
+      z.object({items: twoSubKeyArray.pipe(looseSchema(dropAllPipeStage))}),
+      z.object({items: twoSubKeyArray.pipe(looseSchema(z.array(z.object({}))))}),
+      z.object({items: twoSubKeyArray.transform(v => v).pipe(looseSchema(dropAllPipeStage))}),
     ]) {
       assert.strictEqual(extractRefFields(schema).has('items'), false);
     }
 
-    // Explicit `ComponentIdSchema` intersected with `z.record(DynamicString)` keeps `child`
+    // Explicit `ComponentIdSchema` intersected with `z.record(z.string(), DynamicString)` keeps `child`
     // without inventing unannotated `child`/`children` fallbacks on standalone dynamic records.
     const dynamicStringSchema = z
       .union([z.string(), z.object({path: z.string()})])
       .describe('REF:common_types.json#/$defs/DynamicString');
-    assert.strictEqual(extractRefFields(z.record(dynamicStringSchema)).size, 0);
+    assert.strictEqual(extractRefFields(z.record(z.string(), dynamicStringSchema)).size, 0);
     assert.deepStrictEqual(
       [
         ...extractRefFields(
-          z.record(dynamicStringSchema).and(z.object({child: ComponentIdSchema})),
+          z.record(z.string(), dynamicStringSchema).and(z.object({child: ComponentIdSchema})),
         ),
       ],
       [['child', {kind: 'single'}]],
     );
     assert.strictEqual(
-      extractRefFields(z.record(z.unknown()).and(z.object({child: dynamicStringSchema}))).has(
-        'child',
-      ),
+      extractRefFields(
+        z.record(z.string(), z.unknown()).and(z.object({child: dynamicStringSchema})),
+      ).has('child'),
       false,
     );
   });
@@ -802,4 +813,100 @@ describe('extractRefFields', () => {
     assert.strictEqual(refs.has('children'), false);
     assert.deepStrictEqual(refs.get('items'), {kind: 'list'});
   });
+});
+
+describe('extractRefFields across zod majors', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Lib = any;
+  const componentId = (lib: Lib) =>
+    lib.string().describe('REF:common_types.json#/$defs/ComponentId');
+  const childList = (lib: Lib) => lib.unknown().describe('REF:common_types.json#/$defs/ChildList');
+
+  const cases: Array<{
+    name: string;
+    build: (lib: Lib) => AnyZodSchema;
+    expected: Array<[string, unknown]>;
+  }> = [
+    {
+      name: 'classifies explicit refs through wrappers, transforms and lazy',
+      build: lib =>
+        lib.object({
+          header: componentId(lib).optional(),
+          footer: componentId(lib).nullable(),
+          title: componentId(lib).transform((s: string) => s),
+          lazy: lib.lazy(() => componentId(lib)),
+          kids: childList(lib),
+          plain: lib.string(),
+        }),
+      expected: [
+        ['header', {kind: 'single'}],
+        ['footer', {kind: 'single'}],
+        ['title', {kind: 'single'}],
+        ['lazy', {kind: 'single'}],
+        ['kids', {kind: 'list'}],
+      ],
+    },
+    {
+      name: 'classifies arrays of ids, template objects and unions as lists',
+      build: lib =>
+        lib.object({
+          ids: lib.array(componentId(lib)),
+          template: lib.object({componentId: componentId(lib), path: lib.string()}),
+          either: lib.union([
+            lib.array(componentId(lib)),
+            lib.object({componentId: componentId(lib), path: lib.string()}),
+          ]),
+        }),
+      expected: [
+        ['ids', {kind: 'list'}],
+        ['template', {kind: 'list'}],
+        ['either', {kind: 'list'}],
+      ],
+    },
+    {
+      name: 'classifies unannotated child and children properties',
+      build: lib => lib.object({child: lib.string(), children: lib.array(lib.string())}),
+      expected: [
+        ['child', {kind: 'single'}],
+        ['children', {kind: 'list'}],
+      ],
+    },
+    {
+      name: 'classifies nested array element refs',
+      build: lib =>
+        lib.object({tabs: lib.array(lib.object({content: componentId(lib), title: lib.string()}))}),
+      expected: [['tabs', {kind: 'nested', keys: new Set(['content'])}]],
+    },
+    {
+      name: 'reads refs through intersections and discriminated unions',
+      build: lib =>
+        lib.object({
+          merged: componentId(lib).and(lib.string()),
+          variant: lib.discriminatedUnion('kind', [
+            lib.object({kind: lib.literal('a'), child: componentId(lib)}),
+            lib.object({kind: lib.literal('b'), child: componentId(lib)}),
+          ]),
+        }),
+      expected: [['merged', {kind: 'single'}]],
+    },
+    {
+      name: 'treats passthrough and record schemas as open to child refs',
+      build: lib => lib.object({}).passthrough(),
+      expected: [],
+    },
+  ];
+
+  for (const {name, build, expected} of cases) {
+    for (const [label, lib] of [
+      ['zod 4', z],
+      ['zod 3', z3],
+    ] as const) {
+      it(`${name} (${label})`, () => {
+        const refs = extractRefFields(build(lib));
+        for (const [key, kind] of expected) {
+          assert.deepStrictEqual(refs.get(key), kind, key);
+        }
+      });
+    }
+  }
 });

@@ -17,7 +17,7 @@
 import * as assert from 'node:assert';
 import {after, afterEach, before, describe, it} from 'node:test';
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
 
 import {Catalog, type ComponentApi} from '../catalog/types.js';
 import {MessageProcessor} from '../processing/message-processor.js';

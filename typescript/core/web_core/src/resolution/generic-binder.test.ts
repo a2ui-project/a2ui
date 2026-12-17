@@ -16,17 +16,20 @@
 
 import * as assert from 'node:assert';
 import {describe, it} from 'node:test';
-import {z} from 'zod';
+import {z} from 'zod/v4';
+import {z as z3} from 'zod/v3';
 import {
   GenericBinder,
   getSafeChildList,
   MAX_DYNAMIC_CHILD_LIST_SIZE,
   scrapeComponentBehavior,
   scrapeSchemaBehavior,
+  type BehaviorNode,
   type GenerateSetters,
   type ResolveA2uiProps,
   type ResolvedChildRef,
 } from './generic-binder.js';
+import type {AnyZodSchema} from '../common/zod_compat.js';
 import {ComponentContext} from './component-context.js';
 import {SurfaceModel} from '../state/surface-model.js';
 import {Catalog, FunctionImplementation} from '../catalog/types.js';
@@ -45,6 +48,10 @@ import type {
   CheckRule as V1CheckRule,
   FunctionCall as V1FunctionCall,
 } from '../v1_0/schema/common-types.js';
+
+/** Builds pipelines whose sides deliberately do not line up, which `.pipe()` rejects at compile time. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const looseSchema = (schema: unknown): z.ZodType<any, any> => schema as z.ZodType<any, any>;
 
 describe('GenericBinder Checkable Trait', () => {
   function setupSurfaceAndMocks() {
@@ -2018,7 +2025,7 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
 
     const binder = new GenericBinder<Record<string, unknown>>(
       new ComponentContext(surface, 'c1'),
-      z.record(z.unknown()),
+      z.record(z.string(), z.unknown()),
     );
 
     assert.notStrictEqual(binder.snapshot, compModel.properties);
@@ -2073,9 +2080,12 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     assert.deepStrictEqual(scrapeSchemaBehavior(CommonSchemas.ChildList.and(z.number())), {
       type: 'STATIC',
     });
-    assert.deepStrictEqual(scrapeSchemaBehavior(CommonSchemas.ChildList.pipe(z.number())), {
-      type: 'STATIC',
-    });
+    assert.deepStrictEqual(
+      scrapeSchemaBehavior(CommonSchemas.ChildList.pipe(looseSchema(z.number()))),
+      {
+        type: 'STATIC',
+      },
+    );
     assert.deepStrictEqual(
       scrapeSchemaBehavior(z.union([componentIdSchema, CommonSchemas.ChildList]).and(z.string())),
       {type: 'STATIC'},
@@ -2100,14 +2110,14 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     const scrapedVariant = scrapeSchemaBehavior(variantUnionSchema);
     assert.strictEqual(scrapedVariant.type, 'OBJECT');
 
-    const scrapedOpenRecord = scrapeSchemaBehavior(z.record(z.unknown()));
+    const scrapedOpenRecord = scrapeSchemaBehavior(z.record(z.string(), z.unknown()));
     assert.strictEqual(scrapedOpenRecord.type, 'OBJECT');
     if (scrapedOpenRecord.type === 'OBJECT') {
       assert.deepStrictEqual(scrapedOpenRecord.shape.children, {type: 'STRUCTURAL'});
       assert.strictEqual(scrapedOpenRecord.shape.accessibility?.type, 'OBJECT');
     }
 
-    const scrapedNumericRecord = scrapeSchemaBehavior(z.record(z.number()));
+    const scrapedNumericRecord = scrapeSchemaBehavior(z.record(z.string(), z.number()));
     assert.strictEqual(scrapedNumericRecord.type, 'OBJECT');
     if (scrapedNumericRecord.type === 'OBJECT') {
       assert.strictEqual(Object.hasOwn(scrapedNumericRecord.shape, 'children'), false);
@@ -2195,11 +2205,13 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
 
     const recordInIntersection = z
       .object({heading: CommonSchemas.DynamicString.optional()})
-      .and(z.record(z.unknown()));
-    const recordInPipeline = z.record(z.unknown()).pipe(z.record(z.unknown()));
+      .and(z.record(z.string(), z.unknown()));
+    const recordInPipeline = z
+      .record(z.string(), z.unknown())
+      .pipe(z.record(z.string(), z.unknown()));
     const recordInUnion = z.union([
       z.object({mode: z.literal('typed'), heading: CommonSchemas.DynamicString}),
-      z.record(z.unknown()),
+      z.record(z.string(), z.unknown()),
     ]);
 
     for (const recSchema of [recordInIntersection, recordInPipeline, recordInUnion]) {
@@ -2299,13 +2311,13 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       })
       .catchall(CommonSchemas.DynamicString);
 
-    const recordActionSchema = z.record(CommonSchemas.Action);
+    const recordActionSchema = z.record(z.string(), CommonSchemas.Action);
     const compositeCatchallSchema = z
       .object({id: z.string()})
       .passthrough()
-      .and(z.record(CommonSchemas.DynamicString));
+      .and(z.record(z.string(), CommonSchemas.DynamicString));
     const unionCatchallSchema = z.union([
-      z.record(CommonSchemas.DynamicString),
+      z.record(z.string(), CommonSchemas.DynamicString),
       z.object({fixed: CommonSchemas.Action}),
     ]);
 
@@ -2327,7 +2339,9 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
       assert.deepStrictEqual(scrapedComposite.catchall, {type: 'DYNAMIC', isString: true});
     }
     const scrapedCompositeReversed = scrapeSchemaBehavior(
-      z.record(CommonSchemas.DynamicString).and(z.object({id: z.string()}).passthrough()),
+      z
+        .record(z.string(), CommonSchemas.DynamicString)
+        .and(z.object({id: z.string()}).passthrough()),
     );
     assert.deepStrictEqual(scrapedCompositeReversed, scrapedComposite);
 
@@ -2478,7 +2492,7 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     const compositeCatchallSchema = z
       .object({id: z.string()})
       .passthrough()
-      .and(z.record(CommonSchemas.DynamicString));
+      .and(z.record(z.string(), CommonSchemas.DynamicString));
 
     const structuredItems = z.array(
       z.object({
@@ -2627,26 +2641,26 @@ describe('GenericBinder omitted property pruning on update (#3779)', () => {
     // 4. Intersecting or unioning explicit ACTION and ComponentId properties with dynamic catchall (both orders)
     const explicitAndCatchallLeft = z
       .object({fixed: CommonSchemas.Action, child: ComponentIdRef.optional()})
-      .and(z.record(CommonSchemas.DynamicString));
+      .and(z.record(z.string(), CommonSchemas.DynamicString));
     const explicitAndCatchallRight = z
-      .record(CommonSchemas.DynamicString)
+      .record(z.string(), CommonSchemas.DynamicString)
       .and(z.object({fixed: CommonSchemas.Action, child: ComponentIdRef.optional()}));
     const explicitOrCatchallLeft = z.union([
-      z.record(CommonSchemas.DynamicString),
+      z.record(z.string(), CommonSchemas.DynamicString),
       z.object({fixed: CommonSchemas.Action, child: ComponentIdRef.optional()}),
     ]);
     const explicitOrCatchallRight = z.union([
       z.object({fixed: CommonSchemas.Action, child: ComponentIdRef.optional()}),
-      z.record(CommonSchemas.DynamicString),
+      z.record(z.string(), CommonSchemas.DynamicString),
     ]);
 
     // 5. Object union where only one branch has a dynamic catchall does not infect closed sibling props
     const unionPartialCatchallLeft = z.union([
       z.object({kind: z.literal('open')}).catchall(CommonSchemas.DynamicString),
-      z.object({kind: z.literal('closed'), meta: z.record(z.unknown())}),
+      z.object({kind: z.literal('closed'), meta: z.record(z.string(), z.unknown())}),
     ]);
     const unionPartialCatchallRight = z.union([
-      z.object({kind: z.literal('closed'), meta: z.record(z.unknown())}),
+      z.object({kind: z.literal('closed'), meta: z.record(z.string(), z.unknown())}),
       z.object({kind: z.literal('open')}).catchall(CommonSchemas.DynamicString),
     ]);
 
@@ -3130,4 +3144,269 @@ describe('GenericBinder DynamicString coercion', () => {
     binder.dispose();
     surface.dispose();
   });
+});
+
+/**
+ * Catalogs may be authored with zod 3 or zod 4. Every case below builds the same schema with
+ * both majors and expects the same classification, so a zod 3 catalog keeps its bindings.
+ */
+describe('scrapeSchemaBehavior across zod majors', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Lib = any;
+  type Case = {name: string; build: (lib: Lib) => AnyZodSchema; expected: BehaviorNode};
+
+  // scrapeSchemaBehavior adds `accessibility`, `@accessibility` and `@checks` to every root
+  // object. These cases are about the declared properties, so they compare without them.
+  const scrapeDeclared = (schema: AnyZodSchema): BehaviorNode => {
+    const behavior = scrapeSchemaBehavior(schema);
+    if (behavior.type !== 'OBJECT') return behavior;
+    const {accessibility: _a, '@accessibility': _aa, '@checks': _c, ...shape} = behavior.shape;
+    return {...behavior, shape};
+  };
+
+  const dynamicString = (lib: Lib) => lib.string().describe('REF:#/$defs/DynamicString');
+  const componentId = (lib: Lib) =>
+    lib.string().describe('REF:common_types.json#/$defs/ComponentId');
+  const action = (lib: Lib) => lib.unknown().describe('REF:common_types.json#/$defs/Action');
+  const checkRule = (lib: Lib) => lib.unknown().describe('REF:common_types.json#/$defs/CheckRule');
+
+  const cases: Case[] = [
+    {
+      name: 'classifies REF descriptions on bare schemas',
+      build: lib =>
+        lib.object({
+          act: action(lib),
+          kids: lib.unknown().describe('REF:#/$defs/ChildList'),
+          text: dynamicString(lib),
+          age: lib
+            .unknown()
+            .describe('REF:https://a2ui.org/v1_0/common_types.json#/$defs/DynamicNumber|Age'),
+          bound: lib.unknown().describe('REF:common_types.json#/$defs/DataBinding'),
+          notRef: lib.unknown().describe('Action'),
+        }),
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          act: {type: 'ACTION'},
+          kids: {type: 'STRUCTURAL'},
+          text: {type: 'DYNAMIC', isString: true},
+          age: {type: 'DYNAMIC'},
+          bound: {type: 'DYNAMIC'},
+          notRef: {type: 'STATIC'},
+        },
+      },
+    },
+    {
+      name: 'classifies objects, wrappers, transforms and arrays',
+      build: lib =>
+        lib.object({
+          value: dynamicString(lib),
+          min: dynamicString(lib).optional(),
+          nullable: dynamicString(lib).nullable(),
+          withDefault: dynamicString(lib).default('x'),
+          caught: dynamicString(lib).catch('x'),
+          frozen: dynamicString(lib).readonly(),
+          parsed: dynamicString(lib).transform((s: string) => s.trim()),
+          // `.describe()` goes last: zod 4 does not carry a description over a refinement.
+          refined: lib
+            .string()
+            .refine(() => true)
+            .describe('REF:#/$defs/DynamicString'),
+          items: lib.array(dynamicString(lib)),
+          checks: lib.array(checkRule(lib)),
+          label: lib.string(),
+        }),
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          value: {type: 'DYNAMIC', isString: true},
+          min: {type: 'DYNAMIC', isString: true},
+          nullable: {type: 'DYNAMIC', isString: true},
+          withDefault: {type: 'DYNAMIC', isString: true},
+          caught: {type: 'DYNAMIC', isString: true},
+          frozen: {type: 'DYNAMIC', isString: true},
+          parsed: {type: 'DYNAMIC', isString: true},
+          refined: {type: 'DYNAMIC', isString: true},
+          items: {type: 'ARRAY', element: {type: 'DYNAMIC', isString: true}},
+          checks: {type: 'CHECKABLE'},
+          label: {type: 'STATIC'},
+        },
+      },
+    },
+    {
+      name: 'does not short-circuit nested objects and arrays to DYNAMIC',
+      build: lib =>
+        lib.object({
+          value: lib.object({nested: dynamicString(lib)}),
+          text: lib.array(dynamicString(lib)),
+        }),
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          value: {type: 'OBJECT', shape: {nested: {type: 'DYNAMIC', isString: true}}},
+          text: {type: 'ARRAY', element: {type: 'DYNAMIC', isString: true}},
+        },
+      },
+    },
+    {
+      name: 'classifies action, dynamic and child list unions structurally',
+      build: lib =>
+        lib.object({
+          onTap: lib.union([
+            lib.object({event: lib.object({name: lib.string()})}),
+            lib.object({functionCall: lib.object({call: lib.string()})}),
+          ]),
+          text: lib.union([lib.string(), lib.object({path: lib.string()})]),
+          children: lib.union([
+            lib.array(componentId(lib)),
+            lib.object({componentId: componentId(lib), path: lib.string()}),
+          ]),
+        }),
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          onTap: {type: 'ACTION'},
+          text: {type: 'DYNAMIC', isString: true},
+          children: {type: 'STRUCTURAL'},
+        },
+      },
+    },
+    {
+      name: 'classifies a discriminated union of dynamic variants',
+      build: lib =>
+        lib.object({
+          shape: lib.discriminatedUnion('kind', [
+            lib.object({kind: lib.literal('a'), label: dynamicString(lib)}),
+            lib.object({kind: lib.literal('b'), label: dynamicString(lib), other: lib.string()}),
+          ]),
+        }),
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          shape: {
+            type: 'OBJECT',
+            shape: {
+              kind: {type: 'STATIC'},
+              label: {type: 'DYNAMIC', isString: true},
+              other: {type: 'STATIC'},
+            },
+          },
+        },
+      },
+    },
+    {
+      name: 'unwraps branded and lazy schemas and keeps outer wrapper descriptions',
+      build: lib =>
+        lib.object({
+          optionalAction: action(lib).optional(),
+          branded: dynamicString(lib).brand('CustomBrand'),
+          lazyAction: lib.lazy(() => action(lib)),
+          unionWithChild: lib.union([
+            lib.array(lib.string()),
+            lib
+              .object({
+                target: componentId(lib),
+                data: lib.string().describe('REF:common_types.json#/$defs/DataBinding'),
+              })
+              .optional(),
+          ]),
+        }),
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          optionalAction: {type: 'ACTION'},
+          branded: {type: 'DYNAMIC', isString: true},
+          lazyAction: {type: 'ACTION'},
+          unionWithChild: {type: 'STRUCTURAL'},
+        },
+      },
+    },
+    {
+      name: 'classifies records and open objects by their value schema',
+      build: lib =>
+        lib.object({
+          record: lib.record(lib.string(), dynamicString(lib)),
+          catchall: lib.object({fixed: lib.string()}).catchall(dynamicString(lib)),
+          passthrough: lib.object({fixed: dynamicString(lib)}).passthrough(),
+        }),
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          record: {type: 'OBJECT', shape: {}, catchall: {type: 'DYNAMIC', isString: true}},
+          catchall: {
+            type: 'OBJECT',
+            shape: {fixed: {type: 'STATIC'}},
+            catchall: {type: 'DYNAMIC', isString: true},
+          },
+          passthrough: {type: 'OBJECT', shape: {fixed: {type: 'DYNAMIC', isString: true}}},
+        },
+      },
+    },
+    {
+      name: 'merges intersections and pipelines',
+      build: lib =>
+        lib.object({
+          both: lib.object({text: dynamicString(lib)}).and(lib.object({onTap: action(lib)})),
+          piped: lib.object({text: dynamicString(lib)}).pipe(lib.object({text: lib.unknown()})),
+        }),
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          both: {
+            type: 'OBJECT',
+            shape: {text: {type: 'DYNAMIC', isString: true}, onTap: {type: 'ACTION'}},
+          },
+          piped: {type: 'OBJECT', shape: {text: {type: 'DYNAMIC', isString: true}}},
+        },
+      },
+    },
+    {
+      name: 'terminates on recursive lazy schemas',
+      build: lib => {
+        const tree: AnyZodSchema = lib.lazy(() =>
+          lib.object({label: dynamicString(lib), children: lib.array(tree)}),
+        );
+        return lib.object({tree});
+      },
+      expected: {
+        type: 'OBJECT',
+        shape: {
+          tree: {
+            type: 'OBJECT',
+            shape: {
+              label: {type: 'DYNAMIC', isString: true},
+              children: {type: 'ARRAY', element: {type: 'STATIC'}},
+            },
+          },
+        },
+      },
+    },
+  ];
+
+  for (const {name, build, expected} of cases) {
+    it(`${name} (zod 4)`, () => {
+      assert.deepStrictEqual(scrapeDeclared(build(z)), expected);
+    });
+    it(`${name} (zod 3)`, () => {
+      assert.deepStrictEqual(scrapeDeclared(build(z3)), expected);
+    });
+  }
+
+  for (const [label, lib] of [
+    ['zod 4', z],
+    ['zod 3', z3],
+  ] as const) {
+    it(`throws with the property path for nodes with unknown internals (${label})`, () => {
+      const unknownNode = {_def: {}} as unknown as AnyZodSchema;
+      const schema = (lib as Lib).object({
+        outer: (lib as Lib).object({items: (lib as Lib).array(unknownNode)}),
+      });
+
+      assert.throws(
+        () => scrapeSchemaBehavior(schema),
+        (err: Error) =>
+          err.message.includes('"(root).outer.items[]"') && err.message.includes('dual-zod'),
+      );
+    });
+  }
 });

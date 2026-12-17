@@ -14,9 +14,19 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
 
 import {validateMetadata} from '../common/metadata.js';
+import {
+  type AnyZodSchema,
+  isAnyZodSchema,
+  unwrapZodSchemaOnce,
+  zodIntersectionOf,
+  zodKindOf,
+  zodObjectShapeOf,
+  zodPipeShapeOf,
+  zodUnionOptionsOf,
+} from '../common/zod_compat.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {assertUax31Identifier} from '../common/uax31.js';
 import {A2uiCatalogError} from '../errors.js';
@@ -90,10 +100,10 @@ function resolveJsonPointer(
  * @param ref JSON Schema reference string.
  * @return The matching Zod schema, or undefined if not a known protocol definition.
  */
-function resolveProtocolRef(ref: string): z.ZodTypeAny | undefined {
+function resolveProtocolRef(ref: string): z.ZodType | undefined {
   const defName = ref.split(/#\/(?:\$defs|definitions)\//)[1];
   return defName && Object.hasOwn(CommonSchemas, defName)
-    ? (CommonSchemas as Record<string, z.ZodTypeAny>)[defName]
+    ? (CommonSchemas as Record<string, z.ZodType>)[defName]
     : undefined;
 }
 
@@ -103,7 +113,7 @@ function resolveProtocolRef(ref: string): z.ZodTypeAny | undefined {
  * @param values Allowed enum values.
  * @return Zod enum, literal, or union schema representing the allowed values.
  */
-function convertEnumToZod(values: unknown[]): z.ZodTypeAny {
+function convertEnumToZod(values: unknown[]): z.ZodType {
   if (values.length === 0) {
     return z.unknown();
   }
@@ -115,9 +125,9 @@ function convertEnumToZod(values: unknown[]): z.ZodTypeAny {
   }
   return z.union(
     values.map(v => z.literal(v as string | number | boolean)) as unknown as [
-      z.ZodTypeAny,
-      z.ZodTypeAny,
-      ...z.ZodTypeAny[],
+      z.ZodType,
+      z.ZodType,
+      ...z.ZodType[],
     ],
   );
 }
@@ -156,12 +166,13 @@ function canonicalJsonStringify(val: unknown): string {
  * @return The modified Zod schema.
  */
 function finalizePropertyZod(
-  baseZod: z.ZodTypeAny,
+  baseZod: z.ZodType,
   propSchema: Record<string, unknown>,
   rootDoc?: Record<string, unknown>,
   visitedPointers?: Set<string>,
-  defCache?: Map<string, z.ZodTypeAny>,
-): z.ZodTypeAny {
+  defCache?: Map<string, z.ZodType>,
+  maxItems?: number,
+): z.ZodType {
   let result = baseZod;
   if (propSchema.not && typeof propSchema.not === 'object') {
     const notSchema = convertPropertyToZod(
@@ -175,20 +186,58 @@ function finalizePropertyZod(
     result = z.preprocess((val, ctx) => {
       if (notSchema.safeParse(val).success) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'Value matched prohibited "not" schema',
         });
       }
       return val;
     }, result);
   }
+  // Outside the `not` check, so an oversized array is rejected before `not`
+  // parses its items, and inside `.default()`, which stays outermost.
+  if (typeof maxItems === 'number') {
+    result = rejectOversizedArray(result, maxItems);
+  }
   if (propSchema.default !== undefined) {
-    result = result.default(propSchema.default);
+    result = result.prefault(propSchema.default);
   }
   if (typeof propSchema.description === 'string') {
     result = result.describe(propSchema.description);
   }
   return result;
+}
+
+/**
+ * Rejects an array longer than `maxItems` before any of its items are parsed.
+ *
+ * A failed `.max()` is recorded but parsing keeps going through every item,
+ * and refinements on the array (such as the `uniqueItems` check) run after
+ * that, so the work a value costs is not bounded by `maxItems`
+ * (GHSA-mrhx-c7xc-m3w5). The check runs as an aborting issue of a preprocess
+ * step, which stops parsing before `arr` sees the value. JSON Schema output is
+ * unchanged: a preprocess is described by its inner schema, which still
+ * carries `maxItems`.
+ *
+ * @param arr Array schema, possibly wrapped in refinements, that already
+ *   declares `.max(maxItems)`.
+ * @param maxItems Maximum number of items the array may hold.
+ * @return Schema that fails fast on oversized arrays and otherwise parses as `arr`.
+ */
+function rejectOversizedArray(arr: z.ZodType, maxItems: number): z.ZodType {
+  return z.preprocess((val, ctx) => {
+    if (Array.isArray(val) && val.length > maxItems) {
+      ctx.addIssue({
+        code: 'too_big',
+        origin: 'array',
+        maximum: maxItems,
+        inclusive: true,
+        exact: false,
+        input: val,
+        continue: false,
+      });
+    }
+    return val;
+  }, arr);
 }
 
 /**
@@ -210,8 +259,8 @@ function convertRefToZod(
   propSchema: Record<string, unknown>,
   rootDoc: Record<string, unknown> | undefined,
   visitedPointers: Set<string>,
-  defCache: Map<string, z.ZodTypeAny>,
-): z.ZodTypeAny | undefined {
+  defCache: Map<string, z.ZodType>,
+): z.ZodType | undefined {
   const resolvedProtocol = resolveProtocolRef(ref);
   if (resolvedProtocol) {
     const defName = ref.split(/#\/(?:\$defs|definitions)\//)[1];
@@ -227,7 +276,7 @@ function convertRefToZod(
     if (!localTarget) {
       return z.unknown().superRefine((_val, ctx) => {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: `Unresolvable schema reference: '${ref}'`,
         });
       });
@@ -276,8 +325,8 @@ function convertUnionToZod(
   propSchema: Record<string, unknown>,
   rootDoc: Record<string, unknown> | undefined,
   visitedPointers: Set<string>,
-  defCache: Map<string, z.ZodTypeAny>,
-): z.ZodTypeAny | undefined {
+  defCache: Map<string, z.ZodType>,
+): z.ZodType | undefined {
   const isOneOf = Array.isArray(propSchema.oneOf);
   const rawBranches = (propSchema.oneOf || propSchema.anyOf) as unknown[];
   const branches = rawBranches.filter(
@@ -293,7 +342,7 @@ function convertUnionToZod(
     convertPropertyToZod(b, rootDoc, new Set(visitedPointers), defCache),
   );
 
-  let unionZod: z.ZodTypeAny;
+  let unionZod: z.ZodType;
   if (zodBranches.length === 1) {
     unionZod = zodBranches[0];
   } else {
@@ -302,7 +351,7 @@ function convertUnionToZod(
   }
 
   if (propSchema.default !== undefined) {
-    unionZod = unionZod.default(propSchema.default);
+    unionZod = unionZod.prefault(propSchema.default);
   }
   const desc =
     (typeof propSchema.description === 'string' ? propSchema.description : undefined) ||
@@ -322,8 +371,8 @@ function convertAllOfPropertyToZod(
   propSchema: Record<string, unknown>,
   rootDoc: Record<string, unknown> | undefined,
   visitedPointers: Set<string>,
-  defCache: Map<string, z.ZodTypeAny>,
-): z.ZodTypeAny | undefined {
+  defCache: Map<string, z.ZodType>,
+): z.ZodType | undefined {
   const rawBranches = propSchema.allOf as unknown[];
   const branches = rawBranches.filter(
     (b): b is Record<string, unknown> => typeof b === 'object' && b !== null,
@@ -351,7 +400,7 @@ function convertAllOfPropertyToZod(
           if (typeof r === 'string') requiredSet.add(r);
         }
       }
-      const shape: Record<string, z.ZodTypeAny> = {};
+      const shape: Record<string, z.ZodType> = {};
       for (const s of subSchemas) {
         if (s.kind === 'zod') {
           Object.assign(shape, s.properties);
@@ -421,13 +470,13 @@ function convertPropertyToZod(
   propSchema: Record<string, unknown>,
   rootDoc?: Record<string, unknown>,
   visitedPointers = new Set<string>(),
-  defCache = new Map<string, z.ZodTypeAny>(),
-): z.ZodTypeAny {
+  defCache = new Map<string, z.ZodType>(),
+): z.ZodType {
   if (!propSchema || typeof propSchema !== 'object') {
     return z.unknown();
   }
-  if (propSchema instanceof z.ZodType) {
-    return propSchema;
+  if (isAnyZodSchema(propSchema)) {
+    return propSchema as unknown as z.ZodType;
   }
 
   if (propSchema.$ref && typeof propSchema.$ref === 'string') {
@@ -476,7 +525,7 @@ function convertPropertyToZod(
             defCache,
           )
         : z.unknown();
-    let arr: z.ZodTypeAny = z.array(itemSchema);
+    let arr: z.ZodType = z.array(itemSchema);
     if (typeof propSchema.minItems === 'number') {
       arr = (arr as z.ZodArray<any>).min(propSchema.minItems);
     }
@@ -485,11 +534,14 @@ function convertPropertyToZod(
     }
     if (propSchema.uniqueItems === true) {
       arr = arr.refine(
-        (items: unknown[]) => new Set(items.map(canonicalJsonStringify)).size === items.length,
+        items =>
+          new Set((items as unknown[]).map(canonicalJsonStringify)).size ===
+          (items as unknown[]).length,
         {message: 'Array items must be unique'},
       );
     }
-    return finalizePropertyZod(arr, propSchema, rootDoc, visitedPointers, defCache);
+    const maxItems = typeof propSchema.maxItems === 'number' ? propSchema.maxItems : undefined;
+    return finalizePropertyZod(arr, propSchema, rootDoc, visitedPointers, defCache, maxItems);
   }
 
   // Primitives
@@ -551,7 +603,7 @@ function convertPropertyToZod(
       const props = propSchema.properties;
       const hasPatterns =
         typeof propSchema.patternProperties === 'object' && propSchema.patternProperties !== null;
-      let obj: z.ZodTypeAny;
+      let obj: z.ZodType;
       if ((typeof props === 'object' && props !== null) || hasPatterns) {
         const required = Array.isArray(propSchema.required)
           ? new Set(propSchema.required.filter((r): r is string => typeof r === 'string'))
@@ -577,7 +629,7 @@ function convertPropertyToZod(
           defCache,
         );
       } else {
-        obj = z.record(z.unknown());
+        obj = z.record(z.string(), z.unknown());
       }
       return finalizePropertyZod(obj, propSchema, rootDoc, visitedPointers, defCache);
     }
@@ -654,9 +706,9 @@ function convertPropertiesToShape(
   omitEnvelopeFields = false,
   rootDoc?: Record<string, unknown>,
   visitedPointers?: Set<string>,
-  defCache = new Map<string, z.ZodTypeAny>(),
-): Record<string, z.ZodTypeAny> {
-  const shape: Record<string, z.ZodTypeAny> = {};
+  defCache = new Map<string, z.ZodType>(),
+): Record<string, z.ZodType> {
+  const shape: Record<string, z.ZodType> = {};
   for (const [propName, propSchema] of Object.entries(properties)) {
     if (omitEnvelopeFields && isEnvelopeField(propName)) {
       continue;
@@ -673,7 +725,7 @@ function convertPropertiesToShape(
       // A property with a `default` already accepts a missing value, and
       // `optional()` would skip the default. Leaving it unwrapped applies the
       // default on parse, as a `.default()` in a catalog defined in code does.
-      shape[propName] = zodField instanceof z.ZodDefault ? zodField : zodField.optional();
+      shape[propName] = zodKindOf(zodField) === 'default' ? zodField : zodField.optional();
       continue;
     }
     if (zodField.safeParse(undefined).success) {
@@ -682,7 +734,7 @@ function convertPropertiesToShape(
       // in for one, so a missing key is rejected before either applies.
       shape[propName] = z.preprocess((value, ctx) => {
         if (value === undefined) {
-          ctx.addIssue({code: z.ZodIssueCode.custom, message: 'Required'});
+          ctx.addIssue({code: 'custom', message: 'Required'});
         }
         return value;
       }, zodField);
@@ -719,14 +771,14 @@ function convertPropertiesToShape(
  * @return The object schema, wrapped in a refinement when patterns apply.
  */
 function closeObjectSchema(
-  obj: z.AnyZodObject,
+  obj: z.ZodObject,
   pieces: ReadonlyArray<Record<string, unknown>>,
   forbidExtra: boolean,
   rootDoc?: Record<string, unknown>,
   visitedPointers?: Set<string>,
-  defCache = new Map<string, z.ZodTypeAny>(),
-): z.ZodTypeAny {
-  const patterns: Array<{regex: RegExp; schema: z.ZodTypeAny}> = [];
+  defCache = new Map<string, z.ZodType>(),
+): z.ZodType {
+  const patterns: Array<{regex: RegExp; schema: z.ZodType}> = [];
   for (const piece of new Set(pieces)) {
     const raw = piece.patternProperties;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
@@ -753,7 +805,7 @@ function closeObjectSchema(
   if (patterns.length === 0) {
     return forbidExtra ? obj.strict() : obj.passthrough();
   }
-  const declared = new Set(Object.keys(obj.shape));
+  const declared = new Set(Object.keys(zodObjectShapeOf(obj)));
   return obj.passthrough().superRefine((value, ctx) => {
     const unrecognized: string[] = [];
     for (const [key, entry] of Object.entries(value)) {
@@ -766,7 +818,7 @@ function closeObjectSchema(
         if (!result.success) {
           for (const issue of result.error.issues) {
             ctx.addIssue({
-              code: z.ZodIssueCode.custom,
+              code: 'custom',
               message: issue.message,
               path: [key, ...issue.path],
             });
@@ -776,7 +828,7 @@ function closeObjectSchema(
       if (!matched && forbidExtra) unrecognized.push(key);
     }
     if (unrecognized.length > 0) {
-      ctx.addIssue({code: z.ZodIssueCode.unrecognized_keys, keys: unrecognized});
+      ctx.addIssue({code: 'unrecognized_keys', keys: unrecognized, input: value});
     }
   });
 }
@@ -791,7 +843,7 @@ function closeObjectSchema(
  */
 type ComponentSubSchema =
   | {kind: 'json'; schema: Record<string, unknown>}
-  | {kind: 'zod'; properties: Record<string, z.ZodTypeAny>};
+  | {kind: 'zod'; properties: Record<string, z.ZodType>};
 
 /**
  * Returns the `ComponentCommon` properties a component schema that composes
@@ -804,14 +856,14 @@ type ComponentSubSchema =
  * @param isAtLeastV10 Whether the catalog targets protocol v1.0 or higher.
  * @return The inherited property schemas, keyed by their wire names.
  */
-function componentCommonMixinProperties(isAtLeastV10: boolean): Record<string, z.ZodTypeAny> {
-  const properties: Record<string, z.ZodTypeAny> = {};
-  for (const [key, schema] of Object.entries(ComponentCommonSchema.shape)) {
+function componentCommonMixinProperties(isAtLeastV10: boolean): Record<string, z.ZodType> {
+  const properties: Record<string, z.ZodType> = {};
+  for (const [key, schema] of Object.entries(zodObjectShapeOf(ComponentCommonSchema))) {
     if (!isAtLeastV10 && key.startsWith('@')) continue;
     const bareKey = key.replace(/^@/, '');
     if (bareKey === 'id' || bareKey === 'catalogId') continue;
     if (bareKey === 'metadata' && !isAtLeastV10) continue;
-    properties[key] = markStandardMixinSchema(schema as z.ZodTypeAny);
+    properties[key] = markStandardMixinSchema(schema as z.ZodType);
   }
   return properties;
 }
@@ -874,11 +926,11 @@ function collectComponentSubSchemas(
           // the canonical type. Without this the mixin is dropped with no error, which is
           // how `checks` used to disappear from every Checkable component.
           const mirror = resolveProtocolRef(ref);
-          if (mirror instanceof z.ZodObject) {
-            const properties: Record<string, z.ZodTypeAny> = {};
-            for (const [key, prop] of Object.entries(mirror.shape as z.ZodRawShape)) {
+          if (mirror && zodKindOf(mirror) === 'object') {
+            const properties: Record<string, z.ZodType> = {};
+            for (const [key, prop] of Object.entries(zodObjectShapeOf(mirror))) {
               if (!isAtLeastV10 && key.startsWith('@')) continue;
-              properties[key] = markStandardMixinSchema(prop);
+              properties[key] = markStandardMixinSchema(prop as z.ZodType);
             }
             mixins.push({kind: 'zod', properties});
           }
@@ -913,10 +965,10 @@ function convertComponentJsonSchemaToZod(
   rawSchema: Record<string, unknown>,
   rootDoc: Record<string, unknown>,
   omitEnvelopeFields = true,
-  defCache = new Map<string, z.ZodTypeAny>(),
+  defCache = new Map<string, z.ZodType>(),
   isAtLeastV10 = false,
 ): z.ZodObject<z.ZodRawShape> {
-  const shape: Record<string, z.ZodTypeAny> = {};
+  const shape: Record<string, z.ZodType> = {};
   const schemasToMerge = collectComponentSubSchemas(rawSchema, rootDoc, undefined, isAtLeastV10);
 
   const requiredSet = new Set<string>();
@@ -1113,8 +1165,8 @@ function extractRequiredDisjunction(branches: unknown): string[][] | undefined {
 export function convertFunctionArgsJsonSchemaToZod(
   rawSchema: Record<string, unknown>,
   rootDoc?: Record<string, unknown>,
-  defCache = new Map<string, z.ZodTypeAny>(),
-): z.ZodTypeAny {
+  defCache = new Map<string, z.ZodType>(),
+): z.ZodType {
   const collected = collectArgSubSchemas(rawSchema, rootDoc);
   const requiredSet = new Set<string>();
   for (const s of collected.schemas) {
@@ -1127,7 +1179,7 @@ export function convertFunctionArgsJsonSchemaToZod(
     }
   }
 
-  const shape: Record<string, z.ZodTypeAny> = {};
+  const shape: Record<string, z.ZodType> = {};
   for (const s of collected.schemas) {
     if (s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)) {
       const propShape = convertPropertiesToShape(
@@ -1148,7 +1200,7 @@ export function convertFunctionArgsJsonSchemaToZod(
     collected.schemas.some(isExplicitlyOpen) ||
     isExplicitlyOpen(rawSchema);
   const allSchemas = [rawSchema, ...collected.schemas.filter(s => s !== rawSchema)];
-  let closed: z.ZodTypeAny = closeObjectSchema(
+  let closed: z.ZodType = closeObjectSchema(
     obj,
     allSchemas,
     !allowExtra,
@@ -1170,16 +1222,9 @@ export function convertFunctionArgsJsonSchemaToZod(
   return closed;
 }
 
-/**
- * Whether a value is a Zod schema. Checked structurally so schemas built with
- * another copy of Zod are recognized.
- */
-export function isZodSchema(value: unknown): value is z.ZodTypeAny {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as {safeParse?: unknown}).safeParse === 'function'
-  );
+/** Whether a value is a classic zod 3 or zod 4 schema, from any copy of zod. */
+export function isZodSchema(value: unknown): value is AnyZodSchema {
+  return isAnyZodSchema(value);
 }
 
 /**
@@ -1187,51 +1232,45 @@ export function isZodSchema(value: unknown): value is z.ZodTypeAny {
  *
  * Unlike `getKnownSchemaKeys`, which answers which keys an object may have, it
  * also collects the keys of an open (`.passthrough()`) object, and of every
- * branch of a union. It traverses `ZodEffects`, `ZodOptional`, `ZodNullable`,
- * `ZodDefault`, `ZodCatch`, `ZodIntersection`, `ZodUnion`,
- * `ZodDiscriminatedUnion`, `ZodPipeline`, `ZodReadonly` and `ZodBranded`.
+ * branch of a union. It traverses wrappers (optional, nullable, default,
+ * catch, readonly, branded), pipes, intersections and unions; it does not
+ * follow `z.lazy`.
  *
- * @param schema Zod schema to inspect.
+ * @param schema Zod schema (zod 3 or zod 4) to inspect.
  * @return The declared property names; empty when the schema declares none.
  */
-export function getDeclaredSchemaKeys(schema: z.ZodTypeAny): Set<string> {
+export function getDeclaredSchemaKeys(schema: AnyZodSchema): Set<string> {
   const keys = new Set<string>();
-  const visit = (node: any): void => {
-    const def = node?._def;
-    switch (def?.typeName) {
-      case 'ZodObject': {
-        const shape = typeof node.shape === 'function' ? node.shape() : node.shape;
-        if (shape && typeof shape === 'object') {
-          for (const key of Object.keys(shape)) keys.add(key);
+  const visit = (node: AnyZodSchema | undefined): void => {
+    if (!node) return;
+    const kind = zodKindOf(node);
+    switch (kind) {
+      case 'object':
+        for (const key of Object.keys(zodObjectShapeOf(node))) keys.add(key);
+        return;
+      case 'intersection': {
+        const [left, right] = zodIntersectionOf(node);
+        visit(left);
+        visit(right);
+        return;
+      }
+      case 'union':
+        for (const option of zodUnionOptionsOf(node)) visit(option);
+        return;
+      case 'pipe': {
+        const pipe = zodPipeShapeOf(node);
+        if (pipe.kind === 'effects') {
+          visit(pipe.inner);
+        } else {
+          visit(pipe.in);
+          visit(pipe.out);
         }
         return;
       }
-      case 'ZodEffects':
-        visit(def.schema);
-        return;
-      case 'ZodOptional':
-      case 'ZodNullable':
-      case 'ZodDefault':
-      case 'ZodCatch':
-      case 'ZodReadonly':
-        visit(def.innerType);
-        return;
-      case 'ZodBranded':
-        visit(def.type);
-        return;
-      case 'ZodPipeline':
-        visit(def.in);
-        visit(def.out);
-        return;
-      case 'ZodIntersection':
-        visit(def.left);
-        visit(def.right);
-        return;
-      case 'ZodUnion':
-      case 'ZodDiscriminatedUnion':
-        for (const option of def.options) visit(option);
+      case 'lazy':
         return;
       default:
+        visit(unwrapZodSchemaOnce(node));
         return;
     }
   };
@@ -1325,7 +1364,7 @@ function parseFunctionDefinitions(
 ): FunctionApi[] {
   const result: FunctionApi[] = [];
   if (!rawFunctions) return result;
-  const defCache = new Map<string, z.ZodTypeAny>();
+  const defCache = new Map<string, z.ZodType>();
 
   /** Validates a function's own name and its declared argument names. */
   const assertFunctionIdentifiers = (name: string, paramNames: string[]): void => {
@@ -1365,7 +1404,7 @@ function parseFunctionDefinitions(
                 rootDoc,
                 defCache,
               )
-            : z.record(z.unknown()),
+            : z.record(z.string(), z.unknown()),
         );
         assertUserActivationCallers(entry);
         if (permittedNames && !permittedNames.has(fn.name)) {
@@ -1388,7 +1427,7 @@ function parseFunctionDefinitions(
         const argsSchema = functionArgsSchema(definition);
         return argsSchema
           ? convertFunctionArgsJsonSchemaToZod(argsSchema, rootDoc, defCache)
-          : z.record(z.unknown());
+          : z.record(z.string(), z.unknown());
       });
       assertUserActivationCallers(entry);
       if (permittedNames && !permittedNames.has(name)) {
@@ -1497,7 +1536,7 @@ function parseCatalogComponents(
   permittedNames?: Set<string>,
 ): ComponentApi[] {
   const components: ComponentApi[] = [];
-  const defCache = new Map<string, z.ZodTypeAny>();
+  const defCache = new Map<string, z.ZodType>();
 
   for (const [name, rawCompSchema] of Object.entries(componentsMap)) {
     const rawComp = (rawCompSchema as Record<string, unknown>) || {};

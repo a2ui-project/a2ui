@@ -15,15 +15,15 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
-import {ignoreOverride, parseDef, type OverrideCallback} from 'zod-to-json-schema';
+import {z} from 'zod/v4';
+import {toJsonSchemaAny, type JsonSchemaOverride} from '../common/zod_compat.js';
 
 /**
- * The definitions of the guards that make a union exclusive. A JSON Schema
- * `oneOf` loads as `guard.pipe(union)`; describing or defaulting the pipe
- * copies or wraps its definition but keeps the guard, so the guard marks it.
+ * The branches of each exclusive union, keyed by its guard schema. A JSON
+ * Schema `oneOf` loads as `guard.pipe(union)`; with `io: 'input'` the JSON
+ * Schema converter visits the pipe's input, the guard, so the guard marks it.
  */
-const exclusiveGuards = new WeakSet<z.ZodTypeDef>();
+const exclusiveOptions = new WeakMap<z.ZodType, readonly z.ZodType[]>();
 
 /**
  * Returns a schema that accepts a value only when exactly one of `branches`
@@ -33,38 +33,35 @@ const exclusiveGuards = new WeakSet<z.ZodTypeDef>();
  * @param branches The union's branches, at least two.
  */
 export function exclusiveUnion(
-  branches: readonly [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]],
-): z.ZodTypeAny {
+  branches: readonly [z.ZodType, z.ZodType, ...z.ZodType[]],
+): z.ZodType {
   const guard = z.any().superRefine((val, ctx) => {
     let matches = 0;
     for (const b of branches) {
       if (b.safeParse(val).success && ++matches > 1) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'Value matched more than one schema in oneOf',
+          // Stops the pipe: zod 4.0 (the `zod/v4` of zod 3.25) would otherwise
+          // go on to parse the union and report success.
+          fatal: true,
         });
         return;
       }
     }
   });
-  exclusiveGuards.add(guard._def);
+  exclusiveOptions.set(guard, branches);
   return guard.pipe(z.union(branches));
 }
 
 /**
- * A `zod-to-json-schema` override that writes a union made with
- * {@link exclusiveUnion} as `oneOf`, so that it keeps its semantics. Every
- * other schema, including a plain `z.union`, which `zod-to-json-schema`
- * writes as `anyOf`, is converted as usual.
+ * A JSON Schema override that writes a union made with {@link exclusiveUnion}
+ * as `oneOf`, so that it keeps its semantics. Every other schema, including a
+ * plain `z.union`, which is written as `anyOf`, is converted as usual.
  */
-export const exclusiveUnionOverride: OverrideCallback = (def, refs) => {
-  const pipe = def as Partial<z.ZodPipelineDef<z.ZodTypeAny, z.ZodTypeAny>>;
-  if (!pipe.in || !pipe.out || !exclusiveGuards.has(pipe.in._def)) return ignoreOverride;
-  const options = (pipe.out._def as z.ZodUnionDef).options;
-  const oneOf = options
-    .map((option, index) =>
-      parseDef(option._def, {...refs, currentPath: [...refs.currentPath, 'oneOf', `${index}`]}),
-    )
-    .filter(branch => branch !== undefined);
-  return def.description === undefined ? {oneOf} : {oneOf, description: def.description};
-};
+export function exclusiveUnionOverride(ctx: Parameters<JsonSchemaOverride>[0]): void {
+  const options = exclusiveOptions.get(ctx.zodSchema as z.ZodType);
+  if (!options) return;
+  for (const key of Object.keys(ctx.jsonSchema)) delete ctx.jsonSchema[key];
+  ctx.jsonSchema.oneOf = options.map(o => toJsonSchemaAny(o, exclusiveUnionOverride));
+}

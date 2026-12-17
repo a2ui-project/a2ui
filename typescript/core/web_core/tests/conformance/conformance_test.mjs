@@ -1735,7 +1735,9 @@ function assertExpectedConformanceError(thrown, emittedErrorMsg, expErrObj) {
         : String(d.path ?? '');
       const isMissing =
         d.code === 'missing_field' ||
-        (d.code === 'invalid_type' && d.received === 'undefined') ||
+        // zod 3 issues carry `received`; zod 4 issues only say it in the message.
+        (d.code === 'invalid_type' &&
+          (d.received === 'undefined' || /received undefined$/.test(d.message ?? ''))) ||
         d.message === 'Required';
       return {
         ...d,

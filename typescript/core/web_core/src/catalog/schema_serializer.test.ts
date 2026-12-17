@@ -20,7 +20,7 @@ import {resolve} from 'node:path';
 import {describe, it} from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
 
 import {basicCatalog as v10BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {A2uiText as V10Text} from '../catalogs/basic/v1/components/index.js';
@@ -1264,7 +1264,7 @@ describe('composite catalogs', () => {
         );
 
         const reloaded = Catalog.fromJson(doc, version);
-        const shape = (reloaded.components.get('Text')!.schema as z.AnyZodObject).shape;
+        const shape = (reloaded.components.get('Text')!.schema as unknown as z.ZodObject).shape;
         assert.ok('weight' in shape, 'fromJson(toJson()) keeps weight');
         assert.ok(
           reloaded.components.get('Text')!.schema.safeParse({text: 'hi', weight: 1}).success,
@@ -1406,8 +1406,8 @@ describe('specification annotations', () => {
           }),
           size: z.number().int().optional(),
         })
-        .describe('A badge.')
-        .strict(),
+        .strict()
+        .describe('A badge.'),
       {mixins: ['ComponentCommon', Common], required: ['tone', 'label']},
     ),
   };

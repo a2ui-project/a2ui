@@ -17,7 +17,7 @@
 import * as assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
 
 import {Catalog} from '../../catalog/types.js';
 import {A2uiValidationError} from '../../errors.js';
@@ -723,7 +723,7 @@ describe('MessageProcessor Dependency Injection', () => {
         assert.ok(err instanceof A2uiValidationError);
         assert.strictEqual(
           err.message,
-          'Invalid 1.0 message: version: Invalid literal value, expected "1.0"; callRendererFunction.callFunction.catalogId: Expected string, received undefined',
+          'Invalid 1.0 message: version: Invalid input: expected "1.0"; callRendererFunction.callFunction.catalogId: Expected string, received undefined',
         );
         return true;
       },

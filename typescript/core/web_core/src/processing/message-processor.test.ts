@@ -44,7 +44,8 @@ import {ResolvedBinding} from '../resolution/resolved-binding.js';
 import {SurfaceModel, type A2uiErrorPayload} from '../state/surface-model.js';
 import {validateCompositionConstraints} from '../state/validation-helpers.js';
 import {peekValue} from '../reactivity/signals.js';
-import {z} from 'zod';
+import {z} from 'zod/v4';
+import {issuesOf} from '../common/zod_compat.js';
 
 /**
  * Turns validation on while relaxing every topology rule, so a test exercises
@@ -392,8 +393,9 @@ describe('MessageProcessor', () => {
         path: ['variant'],
         message: 'Invalid enum value',
       };
+      // A zod 3 author schema's issue reaches the formatter through `issuesOf`.
       assert.strictEqual(
-        formatZodIssue(issue),
+        formatZodIssue(issuesOf({issues: [issue]})[0]),
         "variant: Invalid enum value. Expected primary | secondary, received 'invalid'",
       );
     });

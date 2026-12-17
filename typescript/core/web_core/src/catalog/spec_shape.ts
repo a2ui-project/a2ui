@@ -28,10 +28,29 @@
  * This module is internal to web_core and is not re-exported by any facade.
  */
 
-import {z} from 'zod';
-import {zodToJsonSchema} from 'zod-to-json-schema';
-
 import {isAtLeastVersion, normalizeVersionString, toCanonicalVersion} from '../common/semver.js';
+import {
+  type AnyZodSchema,
+  isAnyZodSchema,
+  toJsonSchemaAny,
+  unwrapZodSchemaOnce,
+  zodArrayElementOf,
+  zodArrayLengthsOf,
+  zodDefaultValueOf,
+  zodDescriptionOf,
+  zodEnumValuesOf,
+  zodKindOf,
+  zodLazyTargetOf,
+  zodLiteralValueOf,
+  zodNumberConstraintsOf,
+  zodObjectCatchallMode,
+  zodObjectCatchallOf,
+  zodObjectShapeOf,
+  zodPipeShapeOf,
+  zodRecordValueOf,
+  zodStringConstraintsOf,
+  zodUnionOptionsOf,
+} from '../common/zod_compat.js';
 import {V08_STANDARD_DEFS} from '../v0_8/standard_defs.js';
 import {V09_STANDARD_DEFS} from '../v0_9/standard_defs.js';
 import {V10_STANDARD_DEFS} from '../v1_0/standard_defs.js';
@@ -204,17 +223,6 @@ function provablyDisjoint(a: unknown, b: unknown, resolve: RefResolver, depth = 
   );
 }
 
-/** The Zod definition fields the shaper reads. */
-interface ZodDefLike {
-  readonly typeName?: string;
-  readonly description?: string;
-  readonly [key: string]: unknown;
-}
-
-function defOf(schema: z.ZodTypeAny): ZodDefLike {
-  return schema._def as ZodDefLike;
-}
-
 /** The properties of a component that the message envelope declares. */
 const ENVELOPE_PROPERTIES = new Set(['id', 'component']);
 
@@ -223,7 +231,7 @@ const ENVELOPE_PROPERTIES = new Set(['id', 'component']);
  * annotated with the mixins its definition composes.
  */
 export function isSpecComponentSchema(schema: unknown): boolean {
-  return collectAnnotation(schema as z.ZodTypeAny).mixins !== undefined;
+  return collectAnnotation(schema as AnyZodSchema).mixins !== undefined;
 }
 
 /**
@@ -231,7 +239,7 @@ export function isSpecComponentSchema(schema: unknown): boolean {
  * model: one with an annotation.
  */
 export function isSpecFunctionSchema(schema: unknown): boolean {
-  return Object.keys(collectAnnotation(schema as z.ZodTypeAny)).length > 0;
+  return Object.keys(collectAnnotation(schema as AnyZodSchema)).length > 0;
 }
 
 /**
@@ -297,13 +305,13 @@ export function schemaRequiresArgs(
  * (`optional`, `default`, refinements), the outer ones winning.
  */
 function collectAnnotation(
-  schema: z.ZodTypeAny | undefined,
-  stopAt?: z.ZodTypeAny,
+  schema: AnyZodSchema | undefined,
+  stopAt?: AnyZodSchema,
 ): SpecAnnotation {
   const chain: SpecAnnotation[] = [];
   const stopAnnotation = stopAt ? getSpecAnnotation(stopAt) : undefined;
-  let node: z.ZodTypeAny | undefined = schema;
-  while (node && typeof node === 'object' && '_def' in node) {
+  let node: AnyZodSchema | undefined = schema;
+  while (node && isAnyZodSchema(node)) {
     const annotation = getSpecAnnotation(node);
     if (
       stopAt !== undefined &&
@@ -319,19 +327,20 @@ function collectAnnotation(
   return chain.reduceRight<SpecAnnotation>((merged, a) => ({...merged, ...a}), {});
 }
 
-/** Returns the schema a wrapper (`optional`, `default`, ...) wraps. */
-function innerSchema(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
-  const def = defOf(schema);
-  switch (def.typeName) {
-    case 'ZodOptional':
-    case 'ZodDefault':
-    case 'ZodCatch':
-    case 'ZodReadonly':
-      return def['innerType'] as z.ZodTypeAny;
-    case 'ZodEffects':
-      return def['schema'] as z.ZodTypeAny;
-    case 'ZodBranded':
-      return def['type'] as z.ZodTypeAny;
+/** Returns the schema a wrapper (`optional`, `default`, a transform, ...) wraps. */
+function innerSchema(schema: AnyZodSchema): AnyZodSchema | undefined {
+  switch (zodKindOf(schema)) {
+    case 'optional':
+    case 'default':
+    case 'catch':
+    case 'readonly':
+    case 'branded':
+      return unwrapZodSchemaOnce(schema);
+    case 'pipe': {
+      // A transform or preprocess wraps the schema that validates the value.
+      const pipe = zodPipeShapeOf(schema);
+      return pipe.kind === 'effects' ? pipe.inner : undefined;
+    }
     default:
       return undefined;
   }
@@ -345,7 +354,7 @@ export interface SpecSchema {
    * The models of the catalog definitions the definition references, by
    * name, such as a component's `CatalogComponentCommon` mixin.
    */
-  readonly catalogDefs: ReadonlyMap<string, z.ZodTypeAny>;
+  readonly catalogDefs: ReadonlyMap<string, AnyZodSchema>;
 }
 
 /**
@@ -382,11 +391,11 @@ export class SpecShaper {
    */
   componentSchema(
     name: string,
-    schema: z.ZodTypeAny,
+    schema: AnyZodSchema,
     allowedParents?: readonly string[],
     allowedChildren?: readonly string[],
   ): SpecSchema {
-    const catalogDefs = new Map<string, z.ZodTypeAny>();
+    const catalogDefs = new Map<string, AnyZodSchema>();
     let result: JsonObject;
     if (this.isV08) {
       // A v0.8 catalog document has no common types: the whole component is
@@ -452,14 +461,14 @@ export class SpecShaper {
   functionSchema(
     name: string,
     fn: {
-      readonly schema: z.ZodTypeAny;
+      readonly schema: AnyZodSchema;
       readonly returnType: string;
       readonly description?: string;
       readonly allowedCallers?: string;
       readonly requiresUserActivation?: boolean;
     },
     defs?: Readonly<Record<string, unknown>>,
-    catalogDefs?: Map<string, z.ZodTypeAny>,
+    catalogDefs?: Map<string, AnyZodSchema>,
   ): JsonObject {
     const args = this.toJson(fn.schema, catalogDefs);
     const argsRequired = schemaRequiresArgs(args, defs);
@@ -487,12 +496,12 @@ export class SpecShaper {
    *
    * @param schema The model.
    */
-  defSchema(schema: z.ZodTypeAny, catalogDefs?: Map<string, z.ZodTypeAny>): JsonObject {
+  defSchema(schema: AnyZodSchema, catalogDefs?: Map<string, AnyZodSchema>): JsonObject {
     return this.toJson(schema, catalogDefs, true);
   }
 
   /** Returns the reference a component's definition makes to a mixin. */
-  private mixinRef(mixin: SpecMixin, catalogDefs: Map<string, z.ZodTypeAny>): string {
+  private mixinRef(mixin: SpecMixin, catalogDefs: Map<string, AnyZodSchema>): string {
     if (typeof mixin === 'string') return `${this.commonTypesUri}#/$defs/${mixin}`;
     const name = collectAnnotation(mixin).defName;
     if (name === undefined) {
@@ -506,9 +515,7 @@ export class SpecShaper {
   private mixinProperties(mixin: SpecMixin): string[] {
     if (typeof mixin !== 'string') {
       const core = coreSchema(mixin);
-      return defOf(core).typeName === 'ZodObject'
-        ? Object.keys((core as z.AnyZodObject).shape)
-        : [];
+      return zodKindOf(core) === 'object' ? Object.keys(zodObjectShapeOf(core)) : [];
     }
     const names: string[] = [];
     const collect = (def: unknown, seen: Set<unknown>): void => {
@@ -536,8 +543,8 @@ export class SpecShaper {
    * @param isDefRoot Whether `schema` is the root of a `$defs` entry being serialized.
    */
   toJson(
-    schema: z.ZodTypeAny,
-    catalogDefs?: Map<string, z.ZodTypeAny>,
+    schema: AnyZodSchema,
+    catalogDefs?: Map<string, AnyZodSchema>,
     isDefRoot = false,
   ): JsonObject {
     const annotation = collectAnnotation(schema);
@@ -628,51 +635,47 @@ export class SpecShaper {
 
   /** Converts the core of a schema, below its wrappers. */
   private coreJson(
-    schema: z.ZodTypeAny,
+    schema: AnyZodSchema,
     annotation: SpecAnnotation,
-    catalogDefs?: Map<string, z.ZodTypeAny>,
+    catalogDefs?: Map<string, AnyZodSchema>,
   ): JsonObject {
-    const def = defOf(schema);
-    switch (def.typeName) {
-      case 'ZodObject':
-        return this.objectSchema(schema as z.AnyZodObject, annotation, () => true, catalogDefs);
-      case 'ZodString':
-        return stringSchema(def);
-      case 'ZodNumber':
-        return numberSchema(def);
-      case 'ZodBoolean':
+    switch (zodKindOf(schema)) {
+      case 'object':
+        return this.objectSchema(schema, annotation, () => true, catalogDefs);
+      case 'string':
+        return stringSchema(schema);
+      case 'number':
+        return numberSchema(schema);
+      case 'boolean':
         return {type: 'boolean'};
-      case 'ZodNull':
+      case 'null':
         return {type: 'null'};
-      case 'ZodEnum':
-        return {type: 'string', enum: [...(def['values'] as unknown[])]};
-      case 'ZodLiteral':
-        return {const: def['value']};
-      case 'ZodAny':
-      case 'ZodUnknown':
+      case 'enum':
+        return {type: 'string', enum: [...zodEnumValuesOf(schema)]};
+      case 'literal':
+        return {const: zodLiteralValueOf(schema)};
+      case 'any':
+      case 'unknown':
         return {};
-      case 'ZodNever':
+      case 'never':
         return {not: {}};
-      case 'ZodArray': {
-        const itemsSchema = this.toJson(def['type'] as z.ZodTypeAny, catalogDefs);
+      case 'array': {
+        const itemsSchema = this.toJson(zodArrayElementOf(schema), catalogDefs);
         const result: JsonObject = {
           type: 'array',
           ...(Object.keys(itemsSchema).length > 0 ? {items: itemsSchema} : {}),
         };
-        const min = def['minLength'] as {value: number} | null;
-        const max = def['maxLength'] as {value: number} | null;
-        if (min) result['minItems'] = min.value;
-        if (max) result['maxItems'] = max.value;
+        const {min, max} = zodArrayLengthsOf(schema);
+        if (min !== undefined) result['minItems'] = min;
+        if (max !== undefined) result['maxItems'] = max;
         return result;
       }
-      case 'ZodUnion':
-      case 'ZodDiscriminatedUnion': {
+      case 'union': {
         // A union accepts a value any of its branches accepts, as `anyOf`
         // does. It is written as `oneOf`, as the specification writes its
         // unions, only when no value matches two branches, so that both
         // keywords accept the same values.
-        const options = def['options'] as Iterable<z.ZodTypeAny>;
-        const branches = [...options].map(option => this.toJson(option, catalogDefs));
+        const branches = zodUnionOptionsOf(schema).map(option => this.toJson(option, catalogDefs));
         const resolve = (ref: string) => {
           if (ref.startsWith('#/$defs/') && catalogDefs !== undefined) {
             const defName = ref.substring('#/$defs/'.length);
@@ -686,13 +689,13 @@ export class SpecShaper {
         );
         return {[disjoint ? 'oneOf' : 'anyOf']: branches};
       }
-      case 'ZodRecord':
+      case 'record':
         return {
           type: 'object',
-          additionalProperties: this.toJson(def['valueType'] as z.ZodTypeAny, catalogDefs),
+          additionalProperties: this.toJson(zodRecordValueOf(schema), catalogDefs),
         };
-      case 'ZodLazy':
-        return this.toJson((def['getter'] as () => z.ZodTypeAny)(), catalogDefs);
+      case 'lazy':
+        return this.toJson(zodLazyTargetOf(schema), catalogDefs);
       default:
         return fallbackJson(schema);
     }
@@ -703,14 +706,13 @@ export class SpecShaper {
    * `required` list follows the annotation, or else the property order.
    */
   private objectSchema(
-    schema: z.ZodTypeAny,
+    schema: AnyZodSchema,
     annotation: SpecAnnotation,
     keep: (key: string) => boolean,
-    catalogDefs?: Map<string, z.ZodTypeAny>,
+    catalogDefs?: Map<string, AnyZodSchema>,
   ): JsonObject {
-    const def = defOf(schema);
-    if (def.typeName !== 'ZodObject') return this.toJson(schema, catalogDefs);
-    const shape = (schema as z.AnyZodObject).shape as Record<string, z.ZodTypeAny>;
+    if (zodKindOf(schema) !== 'object') return this.toJson(schema, catalogDefs);
+    const shape = zodObjectShapeOf(schema);
     const properties: JsonObject = {};
     const required: string[] = [];
     for (const [key, value] of Object.entries(shape)) {
@@ -722,49 +724,47 @@ export class SpecShaper {
     const order = annotation.required?.filter(key => required.includes(key));
     const unordered = required.filter(key => !order?.includes(key));
     if (required.length > 0) result['required'] = order ? [...order, ...unordered] : required;
-    const unknownKeys = def['unknownKeys'];
-    const catchall = def['catchall'] as z.ZodTypeAny | undefined;
-    const keyword =
-      annotation.closure ?? (unknownKeys === 'strict' ? 'additionalProperties' : 'none');
-    if (catchall && defOf(catchall).typeName !== 'ZodNever') {
+    const mode = zodObjectCatchallMode(schema);
+    const catchall = zodObjectCatchallOf(schema);
+    const keyword = annotation.closure ?? (mode === 'strict' ? 'additionalProperties' : 'none');
+    if (catchall && zodKindOf(catchall) !== 'unknown') {
       result[keyword === 'none' ? 'additionalProperties' : keyword] = this.toJson(
         catchall,
         catalogDefs,
       );
     } else if (keyword !== 'none') {
-      result[keyword] = unknownKeys === 'passthrough';
+      result[keyword] = mode === 'passthrough';
     }
     return result;
   }
 }
 
 /** Returns the core of a schema, below its wrappers. */
-function coreSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
+function coreSchema(schema: AnyZodSchema): AnyZodSchema {
   let node = schema;
   for (let next = innerSchema(node); next; next = innerSchema(node)) node = next;
   return node;
 }
 
 /** Returns the description of a schema's outermost node that has one. */
-function schemaDescription(schema: z.ZodTypeAny): string | undefined {
-  for (let node: z.ZodTypeAny | undefined = schema; node; node = innerSchema(node)) {
-    const description = defOf(node).description;
+function schemaDescription(schema: AnyZodSchema): string | undefined {
+  for (let node: AnyZodSchema | undefined = schema; node; node = innerSchema(node)) {
+    const description = zodDescriptionOf(node);
     if (typeof description === 'string') return description;
   }
   return undefined;
 }
 
 /** Returns a schema's description, unless it is a `REF:` marker. */
-function plainDescription(schema: z.ZodTypeAny): string | undefined {
+function plainDescription(schema: AnyZodSchema): string | undefined {
   const description = schemaDescription(schema);
   return description !== undefined && !description.startsWith('REF:') ? description : undefined;
 }
 
 /** Returns the default value of a schema's outermost `default` wrapper. */
-function schemaDefault(schema: z.ZodTypeAny): unknown {
-  for (let node: z.ZodTypeAny | undefined = schema; node; node = innerSchema(node)) {
-    const def = defOf(node);
-    if (def.typeName === 'ZodDefault') return (def['defaultValue'] as () => unknown)();
+function schemaDefault(schema: AnyZodSchema): unknown {
+  for (let node: AnyZodSchema | undefined = schema; node; node = innerSchema(node)) {
+    if (zodKindOf(node) === 'default') return zodDefaultValueOf(node);
   }
   return undefined;
 }
@@ -779,39 +779,27 @@ const STRING_FORMATS: Readonly<Record<string, string>> = {
   time: 'time',
 };
 
-function stringSchema(def: ZodDefLike): JsonObject {
+function stringSchema(schema: AnyZodSchema): JsonObject {
+  const {minLength, maxLength, pattern, format} = zodStringConstraintsOf(schema);
   const result: JsonObject = {type: 'string'};
-  for (const check of (def['checks'] as Array<{kind: string; [key: string]: unknown}>) ?? []) {
-    if (check.kind === 'regex') result['pattern'] = (check['regex'] as RegExp).source;
-    else if (check.kind === 'min') result['minLength'] = check['value'];
-    else if (check.kind === 'max') result['maxLength'] = check['value'];
-    else if (check.kind in STRING_FORMATS) result['format'] = STRING_FORMATS[check.kind];
-  }
+  if (pattern !== undefined) result['pattern'] = pattern;
+  if (minLength !== undefined) result['minLength'] = minLength;
+  if (maxLength !== undefined) result['maxLength'] = maxLength;
+  if (format !== undefined) result['format'] = STRING_FORMATS[format];
   return result;
 }
 
-function numberSchema(def: ZodDefLike): JsonObject {
-  const checks = (def['checks'] as Array<{kind: string; [key: string]: unknown}>) ?? [];
-  const result: JsonObject = {
-    type: checks.some(check => check.kind === 'int') ? 'integer' : 'number',
-  };
-  for (const check of checks) {
-    if (check.kind === 'min') {
-      result[check['inclusive'] ? 'minimum' : 'exclusiveMinimum'] = check['value'];
-    } else if (check.kind === 'max') {
-      result[check['inclusive'] ? 'maximum' : 'exclusiveMaximum'] = check['value'];
-    }
-  }
+function numberSchema(schema: AnyZodSchema): JsonObject {
+  const {integer, minimum, maximum} = zodNumberConstraintsOf(schema);
+  const result: JsonObject = {type: integer ? 'integer' : 'number'};
+  if (minimum) result[minimum.inclusive ? 'minimum' : 'exclusiveMinimum'] = minimum.value;
+  if (maximum) result[maximum.inclusive ? 'maximum' : 'exclusiveMaximum'] = maximum.value;
   return result;
 }
 
-/** Converts a schema the shaper has no rule for with `zod-to-json-schema`. */
-function fallbackJson(schema: z.ZodTypeAny): JsonObject {
-  const json = zodToJsonSchema(schema, {
-    target: 'jsonSchema2019-09',
-    $refStrategy: 'none',
-    override: exclusiveUnionOverride,
-  }) as JsonObject;
+/** Converts a schema the shaper has no rule for with `toJsonSchemaAny`. */
+function fallbackJson(schema: AnyZodSchema): JsonObject {
+  const json = toJsonSchemaAny(schema, exclusiveUnionOverride) as JsonObject;
   delete json['$schema'];
   delete json['definitions'];
   delete json['$defs'];

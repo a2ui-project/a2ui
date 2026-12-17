@@ -19,7 +19,7 @@
  */
 
 import {describe, expect, it, vi} from 'vitest';
-import {z} from 'zod';
+import {z} from 'zod/v4';
 
 import {
   A2uiValidationError,
@@ -173,7 +173,7 @@ function recordingCatalog(
   options: {
     allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
     requiresUserActivation?: boolean;
-    note?: z.ZodTypeAny;
+    note?: z.ZodType;
   } = {allowedCallers: 'rendererOrAgent'},
 ): CatalogApi {
   return new Catalog(

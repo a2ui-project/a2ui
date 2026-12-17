@@ -16,7 +16,7 @@
 
 import {describe, it} from 'node:test';
 import * as assert from 'node:assert';
-import {zodToJsonSchema} from 'zod-to-json-schema';
+import {z} from 'zod/v4';
 import {readFileSync} from 'fs';
 import {resolve, join, dirname} from 'path';
 import {fileURLToPath} from 'url';
@@ -103,7 +103,11 @@ function getObjectDiff(obj1: any, obj2: any, path = ''): Record<string, any> {
     // Zod generates a $ref for recursive structures (DataValueMapItemSchema),
     // which differs from the inline definition in the JSON spec.
     if (
-      currentPath.includes('dataModelUpdate.properties.contents.items.properties.valueMap.items')
+      currentPath.includes('dataModelUpdate.properties.contents.items.properties.valueMap.items') ||
+      (currentPath === 'dataModelUpdate.properties.contents.items.$ref' &&
+        typeof val1 === 'string' &&
+        val1.startsWith('#/$defs/__schema') &&
+        val2 === undefined)
     ) {
       continue;
     }
@@ -138,11 +142,19 @@ function verifySchema(
 ) {
   console.log(`\nVerifying Zod schema for ${version}...`);
   // Generate JSON Schema from Zod
+  // Named definitions are registered by id so they come out as `$defs` entries
+  // referenced with `$ref`, like the official schema.
+  const definitionIds = z.registry<{id: string}>();
+  for (const [id, definition] of Object.entries(definitionsMap || {})) {
+    definitionIds.add(definition, {id});
+  }
   const jsonSchemaString = JSON.stringify(
-    zodToJsonSchema(zodSchemaSpec, {
-      target: 'jsonSchema2019-09', // Better matches draft 2020-12
-      definitions: definitionsMap || {},
-      name: 'A2uiMessage',
+    z.toJSONSchema(zodSchemaSpec, {
+      target: 'draft-2020-12',
+      io: 'input',
+      unrepresentable: 'any',
+      cycles: 'ref',
+      metadata: definitionIds,
     }),
     null,
     2,
@@ -170,8 +182,7 @@ function verifySchema(
     }
   }
 
-  const rootZodSchema =
-    (generatedSchema.definitions || generatedSchema.$defs || {})['A2uiMessage'] || {};
+  const rootZodSchema = generatedSchema;
 
   if (officialSchema.oneOf || officialSchema.anyOf) {
     const zodOneOf = rootZodSchema.anyOf || rootZodSchema.oneOf || [];

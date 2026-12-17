@@ -24,7 +24,20 @@ import {
   setValue,
   peekValue,
 } from '../reactivity/signals.js';
-import {z} from 'zod';
+import {z} from 'zod/v4';
+import {
+  type AnyZodSchema,
+  isAnyZodSchema,
+  issuesOf,
+  zodInnerTypeOf,
+  zodIntersectionOf,
+  zodObjectCatchallMode,
+  zodObjectCatchallOf,
+  zodObjectShapeOf,
+  zodPipeShapeOf,
+  zodKindOf,
+  zodUnionOptionsOf,
+} from '../common/zod_compat.js';
 import {DataModel, DataSubscription} from '../state/data-model.js';
 import {type FunctionCall, type Action} from '../types/common-types.js';
 import {MAX_FUNCTION_CALL_ARGS} from '../types/helpers.js';
@@ -58,7 +71,12 @@ import {
   type DataContextFlags,
 } from './data-context-internal.js';
 
-const schemaKeysCache = new WeakMap<z.ZodTypeAny, Set<string> | null>();
+/** Node kind of `schema`, or `undefined` when it is not a zod schema. */
+function kindOf(schema: AnyZodSchema): string | undefined {
+  return isAnyZodSchema(schema) ? zodKindOf(schema) : undefined;
+}
+
+const schemaKeysCache = new WeakMap<AnyZodSchema, Set<string> | null>();
 
 /** Identifier of the built-in catalog holding the v1.0 system functions. */
 const SYSTEM_FUNCTION_CATALOG_ID = 'a2ui:system-functions';
@@ -92,72 +110,64 @@ function getSystemFunctionCatalog(): Catalog<any> {
  * @param schema Zod schema to inspect.
  * @return Set of allowed property names, or `null` if arbitrary keys are permitted or undetermined.
  */
-export function getKnownSchemaKeys(schema: z.ZodTypeAny): Set<string> | null {
+export function getKnownSchemaKeys(schema: AnyZodSchema): Set<string> | null {
   if (schemaKeysCache.has(schema)) {
     return schemaKeysCache.get(schema) as Set<string> | null;
   }
 
   const result = ((): Set<string> | null => {
-    let current: any = schema;
+    let current: AnyZodSchema | undefined = schema;
     while (current) {
-      if (current instanceof z.ZodObject || current._def?.typeName === 'ZodObject') {
-        // If passthrough is enabled, arbitrary keys are allowed.
-        if (current._def?.unknownKeys === 'passthrough') {
-          return null;
-        }
-        const shape = typeof current.shape === 'function' ? current.shape() : current.shape;
-        if (shape && typeof shape === 'object') {
-          return new Set(Object.keys(shape));
-        }
-        return null;
-      }
-      if (current instanceof z.ZodEffects || current._def?.typeName === 'ZodEffects') {
-        current = current._def.schema;
-        continue;
-      }
-      if (
-        current instanceof z.ZodOptional ||
-        current instanceof z.ZodNullable ||
-        current._def?.typeName === 'ZodOptional' ||
-        current._def?.typeName === 'ZodNullable'
-      ) {
-        current = current._def.innerType;
-        continue;
-      }
-      if (current instanceof z.ZodDefault || current._def?.typeName === 'ZodDefault') {
-        current = current._def.innerType;
-        continue;
-      }
-      if (current instanceof z.ZodCatch || current._def?.typeName === 'ZodCatch') {
-        current = current._def.innerType;
-        continue;
-      }
-      if (current instanceof z.ZodIntersection || current._def?.typeName === 'ZodIntersection') {
-        const leftKeys = getKnownSchemaKeys(current._def.left);
-        const rightKeys = getKnownSchemaKeys(current._def.right);
-        if (!leftKeys || !rightKeys) {
-          return null;
-        }
-        return new Set([...leftKeys, ...rightKeys]);
-      }
-      if (
-        current instanceof z.ZodUnion ||
-        current instanceof z.ZodDiscriminatedUnion ||
-        current._def?.typeName === 'ZodUnion' ||
-        current._def?.typeName === 'ZodDiscriminatedUnion'
-      ) {
-        const options: Iterable<z.ZodTypeAny> = current._def.options;
-        const allKeys = new Set<string>();
-        for (const opt of options) {
-          const k = getKnownSchemaKeys(opt);
-          if (!k) return null; // If any union branch allows arbitrary keys, do not filter.
-          for (const key of k) {
-            allKeys.add(key);
+      switch (kindOf(current)) {
+        case 'object': {
+          // If passthrough is enabled, arbitrary keys are allowed. A zod 4
+          // `.passthrough()` object carries an `unknown` catchall.
+          const catchall = zodObjectCatchallOf(current);
+          if (
+            zodObjectCatchallMode(current) === 'passthrough' &&
+            (!catchall || kindOf(catchall) === 'unknown')
+          ) {
+            return null;
           }
+          return new Set(Object.keys(zodObjectShapeOf(current)));
         }
-        return allKeys;
+        case 'pipe': {
+          const pipe = zodPipeShapeOf(current);
+          if (pipe.kind !== 'effects') {
+            return null;
+          }
+          current = pipe.inner;
+          continue;
+        }
+        case 'optional':
+        case 'nullable':
+        case 'default':
+        case 'catch':
+          current = zodInnerTypeOf(current);
+          continue;
+        case 'intersection': {
+          const [left, right] = zodIntersectionOf(current);
+          const leftKeys = getKnownSchemaKeys(left);
+          const rightKeys = getKnownSchemaKeys(right);
+          if (!leftKeys || !rightKeys) {
+            return null;
+          }
+          return new Set([...leftKeys, ...rightKeys]);
+        }
+        case 'union': {
+          const allKeys = new Set<string>();
+          for (const opt of zodUnionOptionsOf(current)) {
+            const k = getKnownSchemaKeys(opt);
+            if (!k) return null; // If any union branch allows arbitrary keys, do not filter.
+            for (const key of k) {
+              allKeys.add(key);
+            }
+          }
+          return allKeys;
+        }
+        default:
+          return null;
       }
-      return null;
     }
     return null;
   })();
@@ -1785,11 +1795,11 @@ export class DataContext {
       e instanceof z.ZodError ||
       (typeof e === 'object' && e !== null && (e as {name?: string}).name === 'ZodError')
     ) {
-      const zodErr = e as z.ZodError;
+      const zodErr = e as {message: string; issues: readonly unknown[]};
       const err = new A2uiExpressionError(
         `Validation failed for function '${name}': ${zodErr.message}`,
         name,
-        zodErr.errors ?? (zodErr as unknown as {issues?: unknown}).issues,
+        issuesOf(zodErr),
       );
       this.surface.dispatchError({
         code: 'EXPRESSION_ERROR',

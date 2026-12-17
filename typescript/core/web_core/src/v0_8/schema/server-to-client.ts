@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
 import {DataValueSchema} from './common-types.js';
 
 const _validateValueProperty = (val: any, ctx: z.RefinementCtx) => {
@@ -36,7 +36,7 @@ export const ValueMapSchema = DataValueSchema.describe(
 );
 
 export const ComponentPropertiesSchema = z
-  .record(z.any())
+  .record(z.string(), z.any())
   .refine(
     val => Object.keys(val).length === 1,
     "A wrapper object that MUST contain exactly one key, which is the name of the component type (e.g., 'Heading').",

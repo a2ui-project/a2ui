@@ -15,8 +15,7 @@
  * limitations under the License.
  */
 
-import type {z} from 'zod';
-import {zodToJsonSchema} from 'zod-to-json-schema';
+import {toJsonSchemaAny, type AnyZodSchema} from '../common/zod_compat.js';
 
 import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
 import {isAgentFunction} from './agent_function_brand.js';
@@ -49,7 +48,7 @@ export interface SerializableCatalog {
   readonly protocolVersion: string;
   readonly components: ReadonlyMap<string, ComponentApi>;
   readonly functions: ReadonlyMap<string, FunctionApi>;
-  readonly themeSchema?: z.ZodTypeAny;
+  readonly themeSchema?: AnyZodSchema;
   readonly instructions?: string;
   readonly schemaUri?: string;
   readonly schemaId?: string;
@@ -64,7 +63,7 @@ export interface SerializableCatalog {
   readonly extensionFields?: Readonly<Record<string, unknown>>;
   readonly commonTypesUri?: string;
   readonly themeLocation?: 'defs' | 'styles';
-  readonly defModels?: readonly z.ZodTypeAny[];
+  readonly defModels?: readonly AnyZodSchema[];
 }
 
 type JsonObject = Record<string, unknown>;
@@ -285,18 +284,14 @@ function rewriteRefMarkers(
  * Converts a Zod schema into an unbundled JSON Schema object.
  */
 function zodToUnbundledJson(
-  schema: z.ZodTypeAny | undefined,
+  schema: AnyZodSchema | undefined,
   localDefs: ReadonlySet<string>,
   commonTypesUri: string = DEFAULT_COMMON_TYPES_URI,
 ): JsonObject {
   if (!schema || typeof schema !== 'object' || !('safeParse' in schema)) {
     return {type: 'object', properties: {}};
   }
-  const json = zodToJsonSchema(schema, {
-    target: 'jsonSchema2019-09',
-    $refStrategy: 'none',
-    override: exclusiveUnionOverride,
-  }) as JsonObject;
+  const json = toJsonSchemaAny(schema, exclusiveUnionOverride) as JsonObject;
   delete json.definitions;
   delete json.$defs;
   rewriteRefMarkers(json, localDefs, commonTypesUri);
@@ -425,7 +420,7 @@ function serializeFunctionModel(
  * Serializes a theme Zod schema into a `$defs.theme` object schema.
  */
 function serializeThemeModel(
-  theme: z.ZodTypeAny,
+  theme: AnyZodSchema,
   localDefs: ReadonlySet<string>,
   commonTypesUri: string = DEFAULT_COMMON_TYPES_URI,
 ): JsonObject {
@@ -505,7 +500,7 @@ export function catalogDocumentModel(catalog: SerializableCatalog): CatalogDocum
 
 function buildDocumentModel(catalog: SerializableCatalog): CatalogDocumentModel {
   const shaper = new SpecShaper(catalog.protocolVersion, catalog.commonTypesUri);
-  const computedDefs = new Map<string, z.ZodTypeAny>();
+  const computedDefs = new Map<string, AnyZodSchema>();
   const shapedComponents = new Map<string, JsonSchemaObject>();
   for (const [name, comp] of catalog.components) {
     if (loadedDefinition(comp) || !isSpecComponentSchema(comp.schema)) continue;

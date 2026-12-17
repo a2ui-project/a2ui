@@ -14,9 +14,40 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
-
+import {
+  type AnyZodSchema,
+  type ZodPipeShape,
+  isAnyZodSchema,
+  zodArrayElementOf,
+  zodDescriptionOf,
+  zodIntersectionOf,
+  zodKindOf,
+  zodLazyGetterOf,
+  zodObjectCatchallMode,
+  zodObjectCatchallOf,
+  zodObjectShapeOf,
+  zodPipeShapeOf,
+  zodRecordValueOf,
+  zodUnionOptionsOf,
+  unwrapZodSchemaOnce,
+} from '../common/zod_compat.js';
 import {type ChildRefKind, childRefKindOf} from '../types/child-ref-helpers.js';
+
+/**
+ * Returns the lowercase zod 4 node kind of `schema` (for zod 3 and zod 4 alike), or
+ * `undefined` when `schema` is missing or not a zod schema.
+ */
+export function schemaKindOf(schema: AnyZodSchema | undefined): string | undefined {
+  return schema !== undefined && isAnyZodSchema(schema) ? zodKindOf(schema) : undefined;
+}
+
+/**
+ * Returns the `in` / `out` sides of a `pipe` node that {@link unwrapZodField} did not
+ * unwrap (a real pipeline, never a transform / preprocess / refinement wrapper).
+ */
+export function pipelineOf(schema: AnyZodSchema): Extract<ZodPipeShape, {kind: 'pipeline'}> {
+  return zodPipeShapeOf(schema) as Extract<ZodPipeShape, {kind: 'pipeline'}>;
+}
 
 /**
  * Options for configuring child reference analysis.
@@ -87,40 +118,31 @@ export type RefFields = ReadonlyMap<string, RefKind>;
 const EMPTY_REF_FIELDS: RefFields = new Map();
 
 const DEFAULT_OPTIONS_CACHE_KEY = {};
-const refFieldsCache = new WeakMap<object, WeakMap<z.ZodTypeAny, RefFields>>();
+const refFieldsCache = new WeakMap<object, WeakMap<AnyZodSchema, RefFields>>();
 
 /**
  * Unwrapped Zod schema and metadata collected across single-inner-type wrappers
  * (`optional`, `nullable`, `default`, `readonly`, `catch`, `effects`, `brand`, `lazy`).
  */
 export interface UnwrappedZodField {
-  readonly schema: z.ZodTypeAny;
+  readonly schema: AnyZodSchema;
   readonly descriptions: string[];
   readonly firstRefDefName: string;
   readonly refDefNames: Set<string>;
   readonly bareDefNames: Set<string>;
   readonly refs: Set<ChildRefKind>;
-  readonly traversed: Set<z.ZodTypeAny>;
+  readonly traversed: Set<AnyZodSchema>;
   readonly hasTransform: boolean;
 }
 
-function isCombinatorInheritedDescription(schema: z.ZodTypeAny, desc: string): boolean {
-  const typeName = schema?._def?.typeName as string | undefined;
-  if (typeName === 'ZodUnion') {
+function isCombinatorInheritedDescription(schema: AnyZodSchema, desc: string): boolean {
+  const typeName = schemaKindOf(schema);
+  if (typeName === 'union') {
     const first = getUnionOptions(schema)?.[0];
-    return Boolean(
-      first &&
-      (first.description === desc ||
-        (first._def as {description?: string} | undefined)?.description === desc),
-    );
+    return Boolean(first && zodDescriptionOf(first) === desc);
   }
-  if (typeName === 'ZodIntersection') {
-    const left = (schema._def as {left?: z.ZodTypeAny}).left;
-    return Boolean(
-      left &&
-      (left.description === desc ||
-        (left._def as {description?: string} | undefined)?.description === desc),
-    );
+  if (typeName === 'intersection') {
+    return zodDescriptionOf(zodIntersectionOf(schema)[0]) === desc;
   }
   return false;
 }
@@ -131,38 +153,27 @@ function isCombinatorInheritedDescription(schema: z.ZodTypeAny, desc: string): b
  * the chain while stopping at combinators (`ZodPipeline`, `ZodIntersection`,
  * `ZodUnion`, `ZodDiscriminatedUnion`) and structural types.
  */
-export function unwrapZodField(schema: z.ZodTypeAny): UnwrappedZodField {
+export function unwrapZodField(schema: AnyZodSchema): UnwrappedZodField {
   const descriptions: string[] = [];
   const refDefNames = new Set<string>();
   const bareDefNames = new Set<string>();
   const refs = new Set<ChildRefKind>();
-  const traversed = new Set<z.ZodTypeAny>();
-  const visitedGetters = new Set<() => z.ZodTypeAny>();
+  const traversed = new Set<AnyZodSchema>();
+  const visitedGetters = new Set<() => AnyZodSchema>();
   let firstRefDefName = '';
   let hasTransform = false;
   let current = schema;
 
-  while (current && typeof current === 'object' && current._def) {
+  while (isAnyZodSchema(current)) {
     if (traversed.has(current)) {
       break;
     }
     traversed.add(current);
 
-    if (current.description && !isCombinatorInheritedDescription(current, current.description)) {
-      descriptions.push(current.description);
-      const parsedRef = collectRefDefName(current.description, refDefNames, bareDefNames);
-      if (!firstRefDefName && parsedRef) {
-        firstRefDefName = parsedRef;
-      }
-    }
-    const defDescription = (current._def as {description?: string}).description;
-    if (
-      defDescription &&
-      defDescription !== current.description &&
-      !isCombinatorInheritedDescription(current, defDescription)
-    ) {
-      descriptions.push(defDescription);
-      const parsedRef = collectRefDefName(defDescription, refDefNames, bareDefNames);
+    const description = zodDescriptionOf(current);
+    if (description && !isCombinatorInheritedDescription(current, description)) {
+      descriptions.push(description);
+      const parsedRef = collectRefDefName(description, refDefNames, bareDefNames);
       if (!firstRefDefName && parsedRef) {
         firstRefDefName = parsedRef;
       }
@@ -173,32 +184,29 @@ export function unwrapZodField(schema: z.ZodTypeAny): UnwrappedZodField {
       refs.add(ref);
     }
 
-    const typeName = current._def.typeName as string;
-    if (
-      typeName === 'ZodOptional' ||
-      typeName === 'ZodNullable' ||
-      typeName === 'ZodDefault' ||
-      typeName === 'ZodReadonly' ||
-      typeName === 'ZodCatch'
-    ) {
-      current = current._def.innerType as z.ZodTypeAny;
-    } else if (typeName === 'ZodEffects') {
-      const effectDef = (current._def as {effect?: {type?: string}}).effect;
-      if (effectDef?.type === 'transform' || effectDef?.type === 'preprocess') {
+    const kind = zodKindOf(current);
+    if (kind === 'pipe') {
+      const pipe = zodPipeShapeOf(current);
+      if (pipe.kind !== 'effects') {
+        break;
+      }
+      if (pipe.effect === 'transform' || pipe.effect === 'preprocess') {
         hasTransform = true;
       }
-      current = current._def.schema as z.ZodTypeAny;
-    } else if (typeName === 'ZodBranded') {
-      current = current._def.type as z.ZodTypeAny;
-    } else if (typeName === 'ZodLazy') {
-      const getter = current._def.getter as () => z.ZodTypeAny;
+      current = pipe.inner;
+    } else if (kind === 'lazy') {
+      const getter = zodLazyGetterOf(current);
       if (visitedGetters.has(getter)) {
         break;
       }
       visitedGetters.add(getter);
       current = getter();
     } else {
-      break;
+      const inner = unwrapZodSchemaOnce(current);
+      if (!inner) {
+        break;
+      }
+      current = inner;
     }
   }
 
@@ -218,28 +226,23 @@ export function unwrapZodField(schema: z.ZodTypeAny): UnwrappedZodField {
  * Returns the option schemas of a `ZodUnion` or `ZodDiscriminatedUnion`, or
  * `undefined` if `schema` is neither.
  */
-export function getUnionOptions(schema: z.ZodTypeAny): z.ZodTypeAny[] | undefined {
-  const typeName = schema?._def?.typeName as string | undefined;
-  if (typeName !== 'ZodUnion' && typeName !== 'ZodDiscriminatedUnion') {
+export function getUnionOptions(schema: AnyZodSchema): AnyZodSchema[] | undefined {
+  const typeName = schemaKindOf(schema);
+  if (typeName !== 'union') {
     return undefined;
   }
-  const rawOptions = (schema._def as {options?: z.ZodTypeAny[] | Map<unknown, z.ZodTypeAny>})
-    .options;
-  if (!rawOptions) {
-    return undefined;
-  }
-  return Array.isArray(rawOptions) ? rawOptions : Array.from(rawOptions.values());
+  return [...zodUnionOptionsOf(schema)];
 }
 
 /**
  * Returns whether an unwrapped `ZodObject` matches a dynamic child-list template
  * shape (`{ componentId, path | dataBinding }` or v0.8 `explicitList`/`template`).
  */
-export function isTemplateRefObject(schema: z.ZodTypeAny): boolean {
-  if (schema?._def?.typeName !== 'ZodObject') {
+export function isTemplateRefObject(schema: AnyZodSchema): boolean {
+  if (schemaKindOf(schema) !== 'object') {
     return false;
   }
-  const shape = (schema as z.AnyZodObject).shape as Record<string, z.ZodTypeAny>;
+  const shape = zodObjectShapeOf(schema);
   return Boolean(
     (Object.hasOwn(shape, 'componentId') &&
       (Object.hasOwn(shape, 'path') || Object.hasOwn(shape, 'dataBinding'))) ||
@@ -252,7 +255,7 @@ export function isTemplateRefObject(schema: z.ZodTypeAny): boolean {
  * Returns whether `schema` can accept a single component ID string on the wire.
  */
 export function canSchemaHoldSingleRef(
-  schema: z.ZodTypeAny,
+  schema: AnyZodSchema,
   options?: ChildRefAnalysisOptions,
 ): boolean {
   return canHoldSingleRef(unwrapZodField(schema), new Set(), options);
@@ -262,7 +265,7 @@ export function canSchemaHoldSingleRef(
  * Returns whether `schema` can accept a child list or template on the wire.
  */
 export function canSchemaHoldListRef(
-  schema: z.ZodTypeAny,
+  schema: AnyZodSchema,
   options?: ChildRefAnalysisOptions,
 ): boolean {
   return canHoldListRef(unwrapZodField(schema), new Set(), options);
@@ -273,7 +276,7 @@ export function canSchemaHoldListRef(
  */
 export function isSingleChildPropertySchema(
   key: string,
-  schema: z.ZodTypeAny,
+  schema: AnyZodSchema,
   options?: ChildRefAnalysisOptions,
 ): boolean {
   return classifyProperty(key, schema, new Set(), options)?.kind === 'single';
@@ -282,12 +285,12 @@ export function isSingleChildPropertySchema(
 /**
  * Returns whether `schema` can accept an object or array value on the wire.
  */
-export function canSchemaHoldObjectOrArray(schema: z.ZodTypeAny): boolean {
+export function canSchemaHoldObjectOrArray(schema: AnyZodSchema): boolean {
   const field = unwrapZodField(schema);
   return (
     canHoldObjectElement(field, new Set()) ||
     canHoldNestedRef(field, new Set()) ||
-    field.schema?._def?.typeName === 'ZodArray'
+    schemaKindOf(field.schema) === 'array'
   );
 }
 
@@ -305,7 +308,7 @@ export function canSchemaHoldObjectOrArray(schema: z.ZodTypeAny): boolean {
  * @return Map of child-referencing property names to their reference kinds.
  */
 export function extractRefFields(
-  schema: z.ZodTypeAny | undefined,
+  schema: AnyZodSchema | undefined,
   options?: ChildRefAnalysisOptions,
 ): RefFields {
   if (!schema) {
@@ -384,8 +387,8 @@ function canPipelineStagePassKey(key: string, kind: RefKind, stage: SchemaRefAna
 }
 
 function analyzeSchema(
-  schema: z.ZodTypeAny,
-  visited: Set<z.ZodTypeAny>,
+  schema: AnyZodSchema,
+  visited: Set<AnyZodSchema>,
   options?: ChildRefAnalysisOptions,
 ): SchemaRefAnalysis {
   const unwrapped = unwrapZodField(schema);
@@ -398,11 +401,11 @@ function analyzeSchema(
     visited.add(s);
   }
 
-  const typeName = unwrapped.schema?._def?.typeName as string | undefined;
+  const typeName = schemaKindOf(unwrapped.schema);
   switch (typeName) {
-    case 'ZodObject': {
-      const objSchema = unwrapped.schema as z.AnyZodObject;
-      const shape = objSchema.shape as Record<string, z.ZodTypeAny>;
+    case 'object': {
+      const objSchema = unwrapped.schema;
+      const shape = zodObjectShapeOf(objSchema);
       const fields = new Map<string, RefKind>();
       const declaredKeys = new Set<string>(Object.keys(shape));
       const compatibleSingleKeys = new Set<string>();
@@ -431,23 +434,20 @@ function analyzeSchema(
         }
       }
 
-      const def = objSchema._def as {
-        unknownKeys?: string;
-        catchall?: z.ZodTypeAny;
-      };
-      const unknownKeys = def['unknownKeys'];
-      const catchall = def['catchall'];
+      const unknownKeys = zodObjectCatchallMode(objSchema);
+      const catchall = zodObjectCatchallOf(objSchema);
       let openSingle = false;
       let openList = false;
       let openChildFallback = false;
       let openChildrenFallback = false;
       let constrainsUnknownKeys = false;
-      if (unknownKeys === 'passthrough') {
+      // A zod 4 `.passthrough()` object carries an `unknown` catchall.
+      if (unknownKeys === 'passthrough' && (!catchall || schemaKindOf(catchall) === 'unknown')) {
         openSingle = true;
         openList = true;
         openChildFallback = !declaredKeys.has('child');
         openChildrenFallback = !declaredKeys.has('children');
-      } else if (catchall && catchall._def.typeName !== 'ZodNever') {
+      } else if (catchall) {
         const catchallField = unwrapZodField(catchall);
         openSingle = canHoldSingleRef(catchallField, new Set(visited), options, true);
         openList = canHoldListRef(catchallField, new Set(visited), options, true);
@@ -479,8 +479,8 @@ function analyzeSchema(
       };
     }
 
-    case 'ZodRecord': {
-      const valueType = (unwrapped.schema._def as {valueType?: z.ZodTypeAny})['valueType'];
+    case 'record': {
+      const valueType = zodRecordValueOf(unwrapped.schema);
       let openSingle = true;
       let openList = true;
       let openChildFallback = true;
@@ -508,8 +508,8 @@ function analyzeSchema(
       };
     }
 
-    case 'ZodAny':
-    case 'ZodUnknown':
+    case 'any':
+    case 'unknown':
       return {
         fields: new Map(),
         declaredKeys: new Set(),
@@ -525,22 +525,21 @@ function analyzeSchema(
         openChildrenFallback: true,
       };
 
-    case 'ZodIntersection': {
-      const def = unwrapped.schema._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
-      const left = analyzeSchema(def.left, new Set(visited), options);
-      const right = analyzeSchema(def.right, new Set(visited), options);
+    case 'intersection': {
+      const [leftSchema, rightSchema] = zodIntersectionOf(unwrapped.schema);
+      const left = analyzeSchema(leftSchema, new Set(visited), options);
+      const right = analyzeSchema(rightSchema, new Set(visited), options);
       return intersectAnalyses(left, right);
     }
 
-    case 'ZodPipeline': {
-      const def = unwrapped.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const left = analyzeSchema(def['in'], new Set(visited), options);
-      const right = analyzeSchema(def['out'], new Set(visited), options);
+    case 'pipe': {
+      const pipe = pipelineOf(unwrapped.schema);
+      const left = analyzeSchema(pipe.in, new Set(visited), options);
+      const right = analyzeSchema(pipe.out, new Set(visited), options);
       return pipeAnalyses(left, right);
     }
 
-    case 'ZodUnion':
-    case 'ZodDiscriminatedUnion': {
+    case 'union': {
       const unionOptions = getUnionOptions(unwrapped.schema) ?? [];
       const subs = unionOptions.map(option => analyzeSchema(option, new Set(visited), options));
       return unionAnalyses(subs);
@@ -879,8 +878,8 @@ function mergeRefKind(target: Map<string, RefKind>, key: string, incoming: RefKi
 
 function classifyProperty(
   key: string,
-  value: z.ZodTypeAny,
-  visited: Set<z.ZodTypeAny>,
+  value: AnyZodSchema,
+  visited: Set<AnyZodSchema>,
   options?: ChildRefAnalysisOptions,
 ): RefKind | undefined {
   const explicitKind = classifyExplicitProperty(value, visited, options);
@@ -902,8 +901,8 @@ function classifyProperty(
 }
 
 function classifyExplicitProperty(
-  value: z.ZodTypeAny,
-  visited: Set<z.ZodTypeAny>,
+  value: AnyZodSchema,
+  visited: Set<AnyZodSchema>,
   options?: ChildRefAnalysisOptions,
 ): RefKind | undefined {
   const field = unwrapZodField(value);
@@ -917,13 +916,13 @@ function classifyExplicitProperty(
     nextVisited.add(s);
   }
 
-  const typeName = field.schema?._def?.typeName as string | undefined;
+  const typeName = schemaKindOf(field.schema);
 
   // Zod's `.and()` copies the left operand's `description` onto the `ZodIntersection`,
   // so always verify ref compatibility against both sides of an intersection.
-  if (typeName === 'ZodIntersection') {
-    const def = field.schema._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
-    return classifyIntersectedProperty(def.left, def.right, nextVisited, options, field, false);
+  if (typeName === 'intersection') {
+    const [leftSchema, rightSchema] = zodIntersectionOf(field.schema);
+    return classifyIntersectedProperty(leftSchema, rightSchema, nextVisited, options, field, false);
   }
 
   // Zod's `.or()` copies the first operand's `description` onto the `ZodUnion`,
@@ -952,8 +951,8 @@ function classifyExplicitProperty(
     return {kind: 'single'};
   }
 
-  if (typeName === 'ZodArray') {
-    const rawElement = field.schema._def.type as z.ZodTypeAny;
+  if (typeName === 'array') {
+    const rawElement = zodArrayElementOf(field.schema);
     const elementAnalysis = analyzeSchema(rawElement, new Set(nextVisited), options);
     const subKeys = new Set<string>();
     for (const [subKey, subKind] of elementAnalysis.fields) {
@@ -975,10 +974,10 @@ function classifyExplicitProperty(
     return undefined;
   }
 
-  if (typeName === 'ZodPipeline') {
-    const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-    const pipeIn = def['in'];
-    const pipeOut = def['out'];
+  if (typeName === 'pipe') {
+    const pipe = pipelineOf(field.schema);
+    const pipeIn = pipe.in;
+    const pipeOut = pipe.out;
     const inField = unwrapZodField(pipeIn);
     if (inField.hasTransform) {
       const inKind = classifyExplicitProperty(pipeIn, new Set(nextVisited), options);
@@ -1008,7 +1007,7 @@ function classifyExplicitProperty(
 
 function extractNestedElementAnalysis(
   field: UnwrappedZodField,
-  visited: Set<z.ZodTypeAny>,
+  visited: Set<AnyZodSchema>,
   options?: ChildRefAnalysisOptions,
 ): SchemaRefAnalysis | undefined {
   for (const s of field.traversed) {
@@ -1040,22 +1039,22 @@ function extractNestedElementAnalysis(
     return unionAnalyses(branchAnalyses);
   }
 
-  const typeName = field.schema?._def?.typeName as string | undefined;
+  const typeName = schemaKindOf(field.schema);
   switch (typeName) {
-    case 'ZodAny':
-    case 'ZodUnknown':
+    case 'any':
+    case 'unknown':
       return undefined;
-    case 'ZodArray':
-      return analyzeSchema(field.schema._def.type as z.ZodTypeAny, new Set(nextVisited), options);
-    case 'ZodIntersection': {
-      const def = field.schema._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
+    case 'array':
+      return analyzeSchema(zodArrayElementOf(field.schema), new Set(nextVisited), options);
+    case 'intersection': {
+      const [leftSchema, rightSchema] = zodIntersectionOf(field.schema);
       const leftElem = extractNestedElementAnalysis(
-        unwrapZodField(def.left),
+        unwrapZodField(leftSchema),
         new Set(nextVisited),
         options,
       );
       const rightElem = extractNestedElementAnalysis(
-        unwrapZodField(def.right),
+        unwrapZodField(rightSchema),
         new Set(nextVisited),
         options,
       );
@@ -1063,15 +1062,15 @@ function extractNestedElementAnalysis(
         ? intersectAnalyses(leftElem, rightElem)
         : (leftElem ?? rightElem);
     }
-    case 'ZodPipeline': {
-      const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
+    case 'pipe': {
+      const pipe = pipelineOf(field.schema);
       const inElem = extractNestedElementAnalysis(
-        unwrapZodField(def['in']),
+        unwrapZodField(pipe.in),
         new Set(nextVisited),
         options,
       );
       const outElem = extractNestedElementAnalysis(
-        unwrapZodField(def['out']),
+        unwrapZodField(pipe.out),
         new Set(nextVisited),
         options,
       );
@@ -1083,9 +1082,9 @@ function extractNestedElementAnalysis(
 }
 
 function classifyIntersectedProperty(
-  leftRaw: z.ZodTypeAny,
-  rightRaw: z.ZodTypeAny,
-  visited: Set<z.ZodTypeAny>,
+  leftRaw: AnyZodSchema,
+  rightRaw: AnyZodSchema,
+  visited: Set<AnyZodSchema>,
   options?: ChildRefAnalysisOptions,
   outerField?: UnwrappedZodField,
   isPipeline = false,
@@ -1156,7 +1155,7 @@ function classifyIntersectedProperty(
 function canHoldRefKind(
   kind: RefKind,
   field: UnwrappedZodField,
-  visited: Set<z.ZodTypeAny>,
+  visited: Set<AnyZodSchema>,
   options?: ChildRefAnalysisOptions,
 ): boolean {
   if (kind.kind === 'single') {
@@ -1169,8 +1168,8 @@ function canHoldRefKind(
 }
 
 function classifyExplicitUnionOptions(
-  unionOptions: readonly z.ZodTypeAny[],
-  visited: Set<z.ZodTypeAny>,
+  unionOptions: readonly AnyZodSchema[],
+  visited: Set<AnyZodSchema>,
   options?: ChildRefAnalysisOptions,
 ): RefKind | undefined {
   const merged = new Map<string, RefKind>();
@@ -1245,11 +1244,11 @@ function hasNonChildRefMarker(
   return !marksComponentId(field, options) && !marksChildList(field, options);
 }
 
-function isDynamicBindingObject(schema: z.ZodTypeAny): boolean {
-  if (schema?._def?.typeName !== 'ZodObject' || isTemplateRefObject(schema)) {
+function isDynamicBindingObject(schema: AnyZodSchema): boolean {
+  if (schemaKindOf(schema) !== 'object' || isTemplateRefObject(schema)) {
     return false;
   }
-  const shape = (schema as z.AnyZodObject).shape as Record<string, z.ZodTypeAny>;
+  const shape = zodObjectShapeOf(schema);
   return (
     Object.hasOwn(shape, 'path') ||
     Object.hasOwn(shape, '@path') ||
@@ -1259,14 +1258,14 @@ function isDynamicBindingObject(schema: z.ZodTypeAny): boolean {
 }
 
 function isDynamicValueUnion(
-  unionOptions: readonly z.ZodTypeAny[],
+  unionOptions: readonly AnyZodSchema[],
   options?: ChildRefAnalysisOptions,
 ): boolean {
   let hasExplicitChildMarker = false;
   let hasDynamicBranch = false;
-  const visited = new Set<z.ZodTypeAny>();
+  const visited = new Set<AnyZodSchema>();
 
-  const visit = (opts: readonly z.ZodTypeAny[]): void => {
+  const visit = (opts: readonly AnyZodSchema[]): void => {
     for (const opt of opts) {
       const unwrapped = unwrapZodField(opt);
       let seen = false;
@@ -1296,10 +1295,10 @@ function isDynamicValueUnion(
         if (hasExplicitChildMarker) {
           return;
         }
-      } else if (unwrapped.schema?._def?.typeName === 'ZodPipeline') {
-        const def = unwrapped.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-        const inField = unwrapZodField(def['in']);
-        visit([def['in']]);
+      } else if (schemaKindOf(unwrapped.schema) === 'pipe') {
+        const pipe = pipelineOf(unwrapped.schema);
+        const inField = unwrapZodField(pipe.in);
+        visit([pipe.in]);
         if (hasExplicitChildMarker) {
           return;
         }
@@ -1309,7 +1308,7 @@ function isDynamicValueUnion(
             canHoldSingleRef(inField, new Set(), options, true) ||
             canHoldListRef(inField, new Set(), options, true))
         ) {
-          visit([def['out']]);
+          visit([pipe.out]);
           if (hasExplicitChildMarker) {
             return;
           }
@@ -1324,7 +1323,7 @@ function isDynamicValueUnion(
 
 function canHoldSingleRef(
   field: UnwrappedZodField,
-  visited = new Set<z.ZodTypeAny>(),
+  visited = new Set<AnyZodSchema>(),
   options?: ChildRefAnalysisOptions,
   allowDynamicValue = false,
 ): boolean {
@@ -1337,12 +1336,12 @@ function canHoldSingleRef(
     visited.add(s);
   }
 
-  const typeName = field.schema?._def?.typeName as string | undefined;
-  if (typeName === 'ZodIntersection') {
-    const def = field.schema._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
+  const typeName = schemaKindOf(field.schema);
+  if (typeName === 'intersection') {
+    const [leftSchema, rightSchema] = zodIntersectionOf(field.schema);
     return (
-      canHoldSingleRef(unwrapZodField(def.left), new Set(visited), options, allowDynamicValue) &&
-      canHoldSingleRef(unwrapZodField(def.right), new Set(visited), options, allowDynamicValue)
+      canHoldSingleRef(unwrapZodField(leftSchema), new Set(visited), options, allowDynamicValue) &&
+      canHoldSingleRef(unwrapZodField(rightSchema), new Set(visited), options, allowDynamicValue)
     );
   }
 
@@ -1368,19 +1367,19 @@ function canHoldSingleRef(
   }
 
   switch (typeName) {
-    case 'ZodString':
-    case 'ZodAny':
-    case 'ZodUnknown':
+    case 'string':
+    case 'any':
+    case 'unknown':
       return true;
-    case 'ZodPipeline': {
-      const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+    case 'pipe': {
+      const pipe = pipelineOf(field.schema);
+      const inField = unwrapZodField(pipe.in);
       if (inField.hasTransform) {
         return canHoldSingleRef(inField, new Set(visited), options, allowDynamicValue);
       }
       return (
         canHoldSingleRef(inField, new Set(visited), options, allowDynamicValue) &&
-        canHoldSingleRef(unwrapZodField(def['out']), new Set(visited), options, allowDynamicValue)
+        canHoldSingleRef(unwrapZodField(pipe.out), new Set(visited), options, allowDynamicValue)
       );
     }
     default:
@@ -1390,7 +1389,7 @@ function canHoldSingleRef(
 
 function canHoldListRef(
   field: UnwrappedZodField,
-  visited = new Set<z.ZodTypeAny>(),
+  visited = new Set<AnyZodSchema>(),
   options?: ChildRefAnalysisOptions,
   allowDynamicValue = false,
 ): boolean {
@@ -1403,12 +1402,12 @@ function canHoldListRef(
     visited.add(s);
   }
 
-  const typeName = field.schema?._def?.typeName as string | undefined;
-  if (typeName === 'ZodIntersection') {
-    const def = field.schema._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
+  const typeName = schemaKindOf(field.schema);
+  if (typeName === 'intersection') {
+    const [leftSchema, rightSchema] = zodIntersectionOf(field.schema);
     return (
-      canHoldListRef(unwrapZodField(def.left), new Set(visited), options, allowDynamicValue) &&
-      canHoldListRef(unwrapZodField(def.right), new Set(visited), options, allowDynamicValue)
+      canHoldListRef(unwrapZodField(leftSchema), new Set(visited), options, allowDynamicValue) &&
+      canHoldListRef(unwrapZodField(rightSchema), new Set(visited), options, allowDynamicValue)
     );
   }
 
@@ -1434,27 +1433,27 @@ function canHoldListRef(
   }
 
   switch (typeName) {
-    case 'ZodAny':
-    case 'ZodUnknown':
+    case 'any':
+    case 'unknown':
       return true;
-    case 'ZodArray': {
-      const element = unwrapZodField(field.schema._def.type as z.ZodTypeAny);
+    case 'array': {
+      const element = unwrapZodField(zodArrayElementOf(field.schema));
       return (
         canHoldSingleRef(element, new Set(visited), options, allowDynamicValue) ||
         isTemplateRefObject(element.schema)
       );
     }
-    case 'ZodObject':
+    case 'object':
       return isTemplateRefObject(field.schema);
-    case 'ZodPipeline': {
-      const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+    case 'pipe': {
+      const pipe = pipelineOf(field.schema);
+      const inField = unwrapZodField(pipe.in);
       if (inField.hasTransform) {
         return canHoldListRef(inField, new Set(visited), options, allowDynamicValue);
       }
       return (
         canHoldListRef(inField, new Set(visited), options, allowDynamicValue) &&
-        canHoldListRef(unwrapZodField(def['out']), new Set(visited), options, allowDynamicValue)
+        canHoldListRef(unwrapZodField(pipe.out), new Set(visited), options, allowDynamicValue)
       );
     }
     default:
@@ -1462,7 +1461,7 @@ function canHoldListRef(
   }
 }
 
-function canHoldNestedRef(field: UnwrappedZodField, visited = new Set<z.ZodTypeAny>()): boolean {
+function canHoldNestedRef(field: UnwrappedZodField, visited = new Set<AnyZodSchema>()): boolean {
   for (const s of field.traversed) {
     if (visited.has(s)) {
       return false;
@@ -1477,32 +1476,32 @@ function canHoldNestedRef(field: UnwrappedZodField, visited = new Set<z.ZodTypeA
     return unionOptions.some(option => canHoldNestedRef(unwrapZodField(option), new Set(visited)));
   }
 
-  const typeName = field.schema?._def?.typeName as string | undefined;
+  const typeName = schemaKindOf(field.schema);
   switch (typeName) {
-    case 'ZodAny':
-    case 'ZodUnknown':
+    case 'any':
+    case 'unknown':
       return true;
-    case 'ZodArray':
+    case 'array':
       return canHoldObjectElement(
-        unwrapZodField(field.schema._def.type as z.ZodTypeAny),
+        unwrapZodField(zodArrayElementOf(field.schema)),
         new Set(visited),
       );
-    case 'ZodIntersection': {
-      const def = field.schema._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
+    case 'intersection': {
+      const [leftSchema, rightSchema] = zodIntersectionOf(field.schema);
       return (
-        canHoldNestedRef(unwrapZodField(def.left), new Set(visited)) &&
-        canHoldNestedRef(unwrapZodField(def.right), new Set(visited))
+        canHoldNestedRef(unwrapZodField(leftSchema), new Set(visited)) &&
+        canHoldNestedRef(unwrapZodField(rightSchema), new Set(visited))
       );
     }
-    case 'ZodPipeline': {
-      const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+    case 'pipe': {
+      const pipe = pipelineOf(field.schema);
+      const inField = unwrapZodField(pipe.in);
       if (inField.hasTransform) {
         return canHoldNestedRef(inField, new Set(visited));
       }
       return (
         canHoldNestedRef(inField, new Set(visited)) &&
-        canHoldNestedRef(unwrapZodField(def['out']), new Set(visited))
+        canHoldNestedRef(unwrapZodField(pipe.out), new Set(visited))
       );
     }
     default:
@@ -1510,7 +1509,7 @@ function canHoldNestedRef(field: UnwrappedZodField, visited = new Set<z.ZodTypeA
   }
 }
 
-function canHoldObjectElement(field: UnwrappedZodField, visited: Set<z.ZodTypeAny>): boolean {
+function canHoldObjectElement(field: UnwrappedZodField, visited: Set<AnyZodSchema>): boolean {
   for (const s of field.traversed) {
     if (visited.has(s)) {
       return false;
@@ -1527,29 +1526,29 @@ function canHoldObjectElement(field: UnwrappedZodField, visited: Set<z.ZodTypeAn
     );
   }
 
-  const typeName = field.schema?._def?.typeName as string | undefined;
+  const typeName = schemaKindOf(field.schema);
   switch (typeName) {
-    case 'ZodObject':
-    case 'ZodRecord':
-    case 'ZodAny':
-    case 'ZodUnknown':
+    case 'object':
+    case 'record':
+    case 'any':
+    case 'unknown':
       return true;
-    case 'ZodIntersection': {
-      const def = field.schema._def as {left: z.ZodTypeAny; right: z.ZodTypeAny};
+    case 'intersection': {
+      const [leftSchema, rightSchema] = zodIntersectionOf(field.schema);
       return (
-        canHoldObjectElement(unwrapZodField(def.left), new Set(visited)) &&
-        canHoldObjectElement(unwrapZodField(def.right), new Set(visited))
+        canHoldObjectElement(unwrapZodField(leftSchema), new Set(visited)) &&
+        canHoldObjectElement(unwrapZodField(rightSchema), new Set(visited))
       );
     }
-    case 'ZodPipeline': {
-      const def = field.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+    case 'pipe': {
+      const pipe = pipelineOf(field.schema);
+      const inField = unwrapZodField(pipe.in);
       if (inField.hasTransform) {
         return canHoldObjectElement(inField, new Set(visited));
       }
       return (
         canHoldObjectElement(inField, new Set(visited)) &&
-        canHoldObjectElement(unwrapZodField(def['out']), new Set(visited))
+        canHoldObjectElement(unwrapZodField(pipe.out), new Set(visited))
       );
     }
     default:
@@ -1558,7 +1557,7 @@ function canHoldObjectElement(field: UnwrappedZodField, visited: Set<z.ZodTypeAn
 }
 
 /** Matches the binder's STRUCTURAL detection for `ChildList`-shaped unions. */
-function isChildListUnion(schema: z.ZodTypeAny, visited = new Set<z.ZodTypeAny>()): boolean {
+function isChildListUnion(schema: AnyZodSchema, visited = new Set<AnyZodSchema>()): boolean {
   const options = getUnionOptions(schema);
   if (!options) {
     return false;
@@ -1585,14 +1584,14 @@ function isChildListUnion(schema: z.ZodTypeAny, visited = new Set<z.ZodTypeAny>(
     if (isChildListUnion(unwrapped.schema, nextVisited)) {
       return true;
     }
-    if (unwrapped.schema?._def?.typeName === 'ZodPipeline') {
-      const def = unwrapped.schema._def as {in: z.ZodTypeAny; out: z.ZodTypeAny};
-      const inField = unwrapZodField(def['in']);
+    if (schemaKindOf(unwrapped.schema) === 'pipe') {
+      const pipe = pipelineOf(unwrapped.schema);
+      const inField = unwrapZodField(pipe.in);
       if (
         !inField.hasTransform &&
         canHoldListRef(inField, new Set(nextVisited)) &&
-        (isTemplateRefObject(unwrapZodField(def['out']).schema) ||
-          isChildListUnion(unwrapZodField(def['out']).schema, nextVisited))
+        (isTemplateRefObject(unwrapZodField(pipe.out).schema) ||
+          isChildListUnion(unwrapZodField(pipe.out).schema, nextVisited))
       ) {
         return true;
       }

@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {
+  type AnyZodSchema,
+  unwrapZodSchemaOnce,
+  zodArrayElementOf,
+  zodKindOf,
+  zodObjectShapeOf,
+} from '../common/zod_compat.js';
 
 /**
  * Matches the `REF:` description a `DynamicBoolean` schema carries, whether
@@ -63,32 +69,6 @@ export function coerceDynamicBoolean(value: unknown): boolean {
   return false;
 }
 
-/** The schema inside a wrapper such as `optional()`, or `undefined`. */
-function innerSchema(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
-  const def = schema._def as {
-    typeName?: string;
-    innerType?: z.ZodTypeAny;
-    schema?: z.ZodTypeAny;
-    type?: z.ZodTypeAny;
-    getter?: () => z.ZodTypeAny;
-  };
-  switch (def.typeName) {
-    case 'ZodOptional':
-    case 'ZodNullable':
-    case 'ZodDefault':
-    case 'ZodCatch':
-    case 'ZodBranded':
-    case 'ZodReadonly':
-      return def.innerType;
-    case 'ZodEffects':
-      return def.schema;
-    case 'ZodLazy':
-      return def.getter?.();
-    default:
-      return undefined;
-  }
-}
-
 /**
  * Whether `schema` is the common `DynamicBoolean` type, possibly wrapped.
  *
@@ -96,21 +76,21 @@ function innerSchema(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
  * so a schema defined in code and one loaded from a catalog document are
  * treated alike.
  */
-export function isDynamicBooleanSchema(schema: z.ZodTypeAny): boolean {
-  let current: z.ZodTypeAny | undefined = schema;
+export function isDynamicBooleanSchema(schema: AnyZodSchema): boolean {
+  let current: AnyZodSchema | undefined = schema;
   while (current) {
     if (typeof current.description === 'string' && DYNAMIC_BOOLEAN_REF.test(current.description)) {
       return true;
     }
-    current = innerSchema(current);
+    current = unwrapZodSchemaOnce(current);
   }
   return false;
 }
 
 /** The schema under every wrapper, such as `optional()` or `default()`. */
-function unwrap(schema: z.ZodTypeAny): z.ZodTypeAny {
+function unwrap(schema: AnyZodSchema): AnyZodSchema {
   let current = schema;
-  for (let inner = innerSchema(current); inner; inner = innerSchema(current)) {
+  for (let inner = unwrapZodSchemaOnce(current); inner; inner = unwrapZodSchemaOnce(current)) {
     current = inner;
   }
   return current;
@@ -131,7 +111,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * @param value The resolved value to coerce.
  * @return `value`, with every `DynamicBoolean` position coerced to a boolean.
  */
-export function coerceDynamicBooleans(schema: z.ZodTypeAny, value: unknown): unknown {
+export function coerceDynamicBooleans(schema: AnyZodSchema, value: unknown): unknown {
   if (isDynamicBooleanSchema(schema)) {
     return coerceDynamicBoolean(value);
   }
@@ -139,9 +119,9 @@ export function coerceDynamicBooleans(schema: z.ZodTypeAny, value: unknown): unk
     return value;
   }
   const core = unwrap(schema);
-  const def = core._def as {typeName?: string; type?: z.ZodTypeAny};
-  if (def.typeName === 'ZodArray' && Array.isArray(value) && def.type) {
-    const itemSchema = def.type;
+  const kind = zodKindOf(core);
+  if (kind === 'array' && Array.isArray(value)) {
+    const itemSchema = zodArrayElementOf(core);
     let changed = false;
     const items = value.map(item => {
       const coerced = coerceDynamicBooleans(itemSchema, item);
@@ -150,8 +130,8 @@ export function coerceDynamicBooleans(schema: z.ZodTypeAny, value: unknown): unk
     });
     return changed ? items : value;
   }
-  if (def.typeName === 'ZodObject' && isPlainObject(value)) {
-    const shape = (core as z.ZodObject<z.ZodRawShape>).shape;
+  if (kind === 'object' && isPlainObject(value)) {
+    const shape = zodObjectShapeOf(core);
     let changed = false;
     const result: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
@@ -172,6 +152,6 @@ export function coerceDynamicBooleans(schema: z.ZodTypeAny, value: unknown): unk
  * @param value The resolved value to coerce.
  * @return `value`, with every `DynamicBoolean` position coerced to a boolean.
  */
-export function coerceValidationResults(schema: z.ZodTypeAny, value: unknown): unknown {
+export function coerceValidationResults(schema: AnyZodSchema, value: unknown): unknown {
   return coerceDynamicBooleans(schema, value);
 }

@@ -186,6 +186,42 @@ jobs:
       - name: Verify NPM Publish Script
         run: yarn --cwd typescript/scripts test
 
+  # web_core's zod is a peer dependency (`^3.25.76 || ^4.6.6`): build and test
+  # it, and the Lit renderer on top of it, against both ends of that range.
+  # The workspace pins zod 4.6.7 for these packages; a root `resolutions` entry
+  # swaps it for the leg under test.
+  ci-zod:
+    needs: changes
+    if: ${{ needs.changes.outputs.renderers == 'true' }}
+    name: zod ${{ matrix.zod }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        zod: ["3.25.76", "4.6.7"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select zod ${{ matrix.zod }}
+        env:
+          ZOD: ${{ matrix.zod }}
+        run: node -e "const f='package.json',p=JSON.parse(require('fs').readFileSync(f));p.resolutions['zod@npm:4.6.7']=process.env.ZOD;require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\n')"
+      - uses: ./.github/actions/setup-node
+        with:
+          install: "false"
+          cache: "true"
+      # Not `--immutable`: the zod 3.25.76 leg changes the lockfile.
+      - name: Install dependencies
+        run: yarn workspaces focus @a2ui/web_core @a2ui/lit
+      - name: Setup Wireit Cache
+        uses: google/wireit@9d7c2e5346f8ef1b1ab6014c4e96c74e234f7ed5 # setup-github-actions-caching/v2.0.4
+      - name: Build
+        run: yarn workspaces foreach -A --include @a2ui/web_core --include @a2ui/lit -p --topological-dev run build
+      - name: Test
+        run: yarn workspaces foreach -A --include @a2ui/web_core --include @a2ui/lit -p --topological-dev run test
+
   # The timing cases of the conformance suites (`measure_growth` and
   # `measure_overhead`) time an operation on payloads of two sizes and compare
   # the medians, as conformance/agent/direct_json/scaling.yaml describes. A

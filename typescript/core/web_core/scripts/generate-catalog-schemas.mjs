@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import {readFileSync, writeFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
+import {emitBothFlavours} from './zod-generator-core.mjs';
 
 /**
  * @fileoverview Schema-driven catalog code generator.
@@ -353,7 +354,10 @@ function generateArrayNode(schema, ctx) {
  */
 export function generateObjectNode(schema, ctx, indent = '      ') {
   if (!schema.properties) {
-    return {code: 'z.record(z.any())', prediction: {type: 'object', additionalProperties: {}}};
+    return {
+      code: 'z.record(z.string(), z.any())',
+      prediction: {type: 'object', additionalProperties: {}},
+    };
   }
   const objProps = [];
   const properties = {};
@@ -761,10 +765,11 @@ export function generateComponentsFile(version, catalogJson, commonDefs, options
     }
 
     bodyCode += `    })\n`;
-    if (reproduce && description) {
-      bodyCode += `    .describe('${escapeStr(description)}')\n`;
-    }
+    // zod 4: `.strict()` clones the schema and drops its description, so it comes first.
     bodyCode += `    .strict()`;
+    if (reproduce && description) {
+      bodyCode += `\n    .describe('${escapeStr(description)}')`;
+    }
     if (reproduce) {
       const annotation = [`mixins: [${mixins.join(', ')}]`];
       const authoredRequired = (own.required || []).filter(
@@ -818,7 +823,7 @@ export function generateComponentsFile(version, catalogJson, commonDefs, options
   }
 
   let out = HEADER;
-  out += `import {z} from 'zod';
+  out += `import {z} from 'zod/v4';
 
 ${reproduce ? `import {${defsCode ? 'spec, specDef' : 'spec'}} from '${specImportPath}';\n` : ''}import {${reproduce ? 'CatalogDocumentOptions, ' : ''}ComponentApi} from '${typesImportPath}';
 import {
@@ -958,7 +963,7 @@ export function generateFunctionsFile(version, catalogJson, commonDefs, options 
   }
 
   let out = HEADER;
-  out += `import {z} from 'zod';\n`;
+  out += `import {z} from 'zod/v4';\n`;
   if (reproduce || usedImports.size > 0) {
     out += '\n';
   }
@@ -1020,7 +1025,7 @@ export function generateCatalogApi({
       typesImportPath,
       reproduceDocument: true,
     });
-    writeFileSync(componentsOutPath, componentsTs);
+    emitBothFlavours(componentsOutPath, componentsTs);
   }
 
   if (functionsOutPath) {
@@ -1029,6 +1034,6 @@ export function generateCatalogApi({
       specImportPath,
       reproduceDocument: true,
     });
-    writeFileSync(functionsOutPath, functionsTs);
+    emitBothFlavours(functionsOutPath, functionsTs);
   }
 }

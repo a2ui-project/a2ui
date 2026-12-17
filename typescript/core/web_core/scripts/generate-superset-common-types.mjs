@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import {readFileSync, writeFileSync, readdirSync, existsSync} from 'node:fs';
+import {readFileSync, readdirSync, existsSync} from 'node:fs';
+import {emitBothFlavours} from './zod-generator-core.mjs';
 import {join, dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -485,7 +486,7 @@ export function generateSupersetCommonTypes(options = {}) {
   ]);
 
   let outTs = HEADER;
-  outTs += `import {z} from 'zod';
+  outTs += `import {z} from 'zod/v4';
 import {isValidUax31Identifier} from '../common/uax31.js';
 import {markChildRef} from './child-ref-helpers.js';
 
@@ -587,7 +588,7 @@ import {markChildRef} from './child-ref-helpers.js';
       if (!isValidUax31Identifier(key)) {
         ctx.addIssue({
           path: [key],
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: \`Invalid extension key "\${key}": Keys MUST be Unicode identifiers (UAX #31).\`,
         });
       }
@@ -604,7 +605,7 @@ import {markChildRef} from './child-ref-helpers.js';
     }
 
     if (recursiveSchemas.has(name)) {
-      outTs += `export const ${name}Schema: z.ZodTypeAny = ${zodCode};\n`;
+      outTs += `export const ${name}Schema: z.ZodType = ${zodCode};\n`;
     } else {
       outTs += `export const ${name}Schema = ${zodCode};\n`;
     }
@@ -635,7 +636,7 @@ export const CommonSchemas = {
   }
   outTs += `};\n\n`;
 
-  writeFileSync(destinationFile, outTs);
+  emitBothFlavours(destinationFile, outTs);
   console.log(`Successfully generated superset common types in ${destinationFile}`);
 }
 

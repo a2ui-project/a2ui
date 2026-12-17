@@ -30,7 +30,17 @@
  * agents written before the `@` keys keep working during the transition.
  */
 
-import {z} from 'zod';
+import {
+  type AnyZodSchema,
+  isAnyZodSchema,
+  unwrapZodSchemaOnce,
+  zodArrayElementOf,
+  zodIntersectionOf,
+  zodKindOf,
+  zodObjectShapeOf,
+  zodPipeShapeOf,
+  zodUnionOptionsOf,
+} from '../common/zod_compat.js';
 import {A2uiValidationError} from '../errors.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {getSpecAnnotation} from './spec_annotations.js';
@@ -76,17 +86,17 @@ const standardMixinSchemas = new WeakSet<object>();
  * @param schema The mixin property's schema.
  * @return `schema`, for chaining.
  */
-export function markStandardMixinSchema<T extends z.ZodTypeAny>(schema: T): T {
+export function markStandardMixinSchema<T extends AnyZodSchema>(schema: T): T {
   standardMixinSchemas.add(schema);
   return schema;
 }
 
 for (const types of [CommonTypes, V09CommonTypes, V10CommonTypes]) {
   for (const [key, prop] of Object.entries(types.ComponentCommonSchema.shape)) {
-    if (key !== 'id') markStandardMixinSchema(prop as z.ZodTypeAny);
+    if (key !== 'id') markStandardMixinSchema(prop as AnyZodSchema);
   }
   for (const prop of Object.values(types.CheckableSchema.shape)) {
-    markStandardMixinSchema(prop as z.ZodTypeAny);
+    markStandardMixinSchema(prop as AnyZodSchema);
   }
   markStandardMixinSchema(types.CheckRuleSchema);
   markStandardMixinSchema(types.AccessibilityAttributesSchema);
@@ -112,30 +122,25 @@ export interface ComponentMixinLayout {
 const EMPTY_LAYOUT: ComponentMixinLayout = {customKeys: new Set(), schemaKeys: new Map()};
 const layoutCache = new WeakMap<object, ComponentMixinLayout>();
 
-const INNER_TYPE_WRAPPERS = new Set([
-  'ZodOptional',
-  'ZodNullable',
-  'ZodDefault',
-  'ZodCatch',
-  'ZodReadonly',
-]);
-
-/** Returns the inner schema wrapped by a single Zod wrapper node, if any. */
-function unwrapSchemaLayer(def: any): any {
-  const typeName = def?.typeName;
-  if (typeName === 'ZodEffects') return def.schema;
-  if (INNER_TYPE_WRAPPERS.has(typeName)) return def.innerType;
-  if (typeName === 'ZodBranded') return def.type;
-  if (typeName === 'ZodLazy') return def.getter();
-  return undefined;
+/**
+ * Returns the schema wrapped by a single Zod wrapper node (optional, nullable,
+ * default, catch, readonly, branded, lazy, or a transform), if any. The input
+ * of a real pipeline is not a wrapped schema, so it stops there.
+ */
+function unwrapSchemaLayer(schema: AnyZodSchema): AnyZodSchema | undefined {
+  if (zodKindOf(schema) === 'pipe') {
+    const pipe = zodPipeShapeOf(schema);
+    return pipe.kind === 'effects' ? pipe.inner : undefined;
+  }
+  return unwrapZodSchemaOnce(schema);
 }
 
 /** A property a component schema declares, with the object that declares it. */
 interface PropertyDeclaration {
   /** The property's schema. */
-  readonly schema: z.ZodTypeAny;
+  readonly schema: AnyZodSchema;
   /** The shape of the object that declares it, including the property. */
-  readonly siblings: Readonly<Record<string, z.ZodTypeAny>>;
+  readonly siblings: Readonly<Record<string, AnyZodSchema>>;
 }
 
 /**
@@ -153,18 +158,16 @@ interface PropertyDeclaration {
  * @return `declared`.
  */
 function collectDeclaredProperties(
-  schema: z.ZodTypeAny | undefined,
+  schema: AnyZodSchema | undefined,
   declared = new Map<string, PropertyDeclaration[]>(),
   visited = new Set<object>(),
 ): Map<string, PropertyDeclaration[]> {
-  let current: any = schema;
-  while (current && !visited.has(current)) {
+  let current: AnyZodSchema | undefined = schema;
+  while (current && isAnyZodSchema(current) && !visited.has(current)) {
     visited.add(current);
-    const def = current._def;
-    switch (def?.typeName) {
-      case 'ZodObject': {
-        const siblings: Record<string, z.ZodTypeAny> =
-          typeof current.shape === 'function' ? current.shape() : current.shape;
+    switch (zodKindOf(current)) {
+      case 'object': {
+        const siblings = zodObjectShapeOf(current);
         for (const [key, prop] of Object.entries(siblings)) {
           const declaration = {schema: prop, siblings};
           const declarations = declared.get(key);
@@ -176,30 +179,38 @@ function collectDeclaredProperties(
         }
         return declared;
       }
-      case 'ZodIntersection':
-        collectDeclaredProperties(def.left, declared, visited);
-        collectDeclaredProperties(def.right, declared, visited);
+      case 'intersection': {
+        const [left, right] = zodIntersectionOf(current);
+        collectDeclaredProperties(left, declared, visited);
+        collectDeclaredProperties(right, declared, visited);
         return declared;
-      case 'ZodUnion':
-      case 'ZodDiscriminatedUnion':
-        for (const option of def.options) collectDeclaredProperties(option, declared, visited);
+      }
+      case 'union':
+        for (const option of zodUnionOptionsOf(current)) {
+          collectDeclaredProperties(option, declared, visited);
+        }
         return declared;
-      case 'ZodPipeline':
-        // `exclusiveUnion` (JSON Schema `oneOf`) pipes a guard into a union.
-        collectDeclaredProperties(def.in, declared, visited);
-        collectDeclaredProperties(def.out, declared, visited);
-        return declared;
+      case 'pipe': {
+        const pipe = zodPipeShapeOf(current);
+        if (pipe.kind === 'pipeline') {
+          // `exclusiveUnion` (JSON Schema `oneOf`) pipes a guard into a union.
+          collectDeclaredProperties(pipe.in, declared, visited);
+          collectDeclaredProperties(pipe.out, declared, visited);
+          return declared;
+        }
+        break;
+      }
     }
-    current = unwrapSchemaLayer(def);
+    current = unwrapSchemaLayer(current);
   }
   return declared;
 }
 
 /** Unwraps optional, nullable, default, and effect wrappers of a property schema. */
-function unwrapProperty(schema: z.ZodTypeAny): any {
-  let current: any = schema;
+function unwrapProperty(schema: AnyZodSchema): AnyZodSchema {
+  let current = schema;
   while (current && !standardMixinSchemas.has(current)) {
-    const inner = unwrapSchemaLayer(current._def);
+    const inner = unwrapSchemaLayer(current);
     if (!inner) break;
     current = inner;
   }
@@ -224,7 +235,7 @@ function refDefName(schema: any): string | undefined {
  * a `metadata` object whose only property is `extensions`).
  */
 function isStandardMixinProperty(
-  componentSchema: z.ZodTypeAny,
+  componentSchema: AnyZodSchema,
   key: ComponentMixinKey,
   {schema: prop, siblings}: PropertyDeclaration,
 ): boolean {
@@ -234,17 +245,25 @@ function isStandardMixinProperty(
   switch (key) {
     case 'checks': {
       if (mixins.includes('Checkable')) return true;
-      if (inner?._def?.typeName !== 'ZodArray') return false;
-      const element = unwrapProperty(inner._def.type);
+      if (!isAnyZodSchema(inner) || zodKindOf(inner) !== 'array') return false;
+      const element = unwrapProperty(zodArrayElementOf(inner));
       return standardMixinSchemas.has(element) || refDefName(element) === 'CheckRule';
     }
     case 'accessibility':
       return refDefName(inner) === 'AccessibilityAttributes';
     case 'catalogId':
-      return Object.hasOwn(siblings, 'id') && inner?._def?.typeName === 'ZodString';
+      return (
+        Object.hasOwn(siblings, 'id') && isAnyZodSchema(inner) && zodKindOf(inner) === 'string'
+      );
     case 'metadata': {
-      if (!Object.hasOwn(siblings, 'id') || inner?._def?.typeName !== 'ZodObject') return false;
-      const keys = Object.keys(typeof inner.shape === 'function' ? inner.shape() : inner.shape);
+      if (
+        !Object.hasOwn(siblings, 'id') ||
+        !isAnyZodSchema(inner) ||
+        zodKindOf(inner) !== 'object'
+      ) {
+        return false;
+      }
+      const keys = Object.keys(zodObjectShapeOf(inner));
       return keys.length === 1 && keys[0] === 'extensions';
     }
   }
@@ -262,7 +281,7 @@ function isStandardMixinProperty(
  * @param schema The component's schema, if known.
  * @return The component's mixin layout.
  */
-export function componentMixinLayout(schema: z.ZodTypeAny | undefined): ComponentMixinLayout {
+export function componentMixinLayout(schema: AnyZodSchema | undefined): ComponentMixinLayout {
   if (!schema) return EMPTY_LAYOUT;
   const cached = layoutCache.get(schema);
   if (cached) return cached;
@@ -311,7 +330,7 @@ export function componentMixinLayout(schema: z.ZodTypeAny | undefined): Componen
 export function routeLegacyCatalogId(
   layout: ComponentMixinLayout,
   comp: Readonly<Record<string, unknown>>,
-  defaultCatalogSchema: z.ZodTypeAny | undefined,
+  defaultCatalogSchema: AnyZodSchema | undefined,
 ): ComponentMixinLayout {
   if (
     !layout.customKeys.has('catalogId') ||
@@ -430,8 +449,8 @@ export interface ComponentPayloadState {
 export function componentPayloadState(
   comp: Readonly<Record<string, unknown>>,
   protocolVersion: string | undefined,
-  schema: z.ZodTypeAny | undefined,
-  options?: {readonly defaultCatalogSchema: z.ZodTypeAny | undefined},
+  schema: AnyZodSchema | undefined,
+  options?: {readonly defaultCatalogSchema: AnyZodSchema | undefined},
 ): ComponentPayloadState {
   if (!isAtLeastVersion(protocolVersion, '1.0')) {
     const {id: _id, component: _component, ...properties} = comp;

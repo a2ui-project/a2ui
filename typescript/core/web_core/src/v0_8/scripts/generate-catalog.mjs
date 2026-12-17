@@ -24,9 +24,10 @@
  * from the models. The `styles` theme becomes `ThemeSchema`.
  */
 
-import {readFileSync, writeFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {emitBothFlavours} from '../../../scripts/zod-generator-core.mjs';
 
 import {
   annotationFor,
@@ -79,11 +80,12 @@ function strictObject(schema, ctx, extra = {}) {
   const node = generateObjectNode(schema, ctx, '    ');
   let code = node.code;
   const prediction = {...node.prediction, additionalProperties: false};
+  // zod 4: `.strict()` clones the schema and drops its description, so it comes first.
+  code += '.strict()';
   if (schema.description) {
     code += `.describe('${escapeStr(schema.description)}')`;
     prediction.description = schema.description;
   }
-  code += '.strict()';
   // A strict object whose schema writes no closure, such as the theme.
   const open = schema.additionalProperties === undefined;
   if (open) delete prediction.additionalProperties;
@@ -102,7 +104,7 @@ const catalogJson = JSON.parse(readFileSync(catalogPath, 'utf8'));
 const ctx = {commonDefs: {}, usedImports: new Set(), commonTypesUri: ''};
 
 let out = HEADER;
-out += `import {z} from 'zod';
+out += `import {z} from 'zod/v4';
 
 import {spec} from '../../../catalog/spec_annotations.js';
 import {CatalogDocumentOptions, ComponentApi} from '../../../catalog/types.js';
@@ -146,6 +148,6 @@ export const BASIC_CATALOG_DOCUMENT_OPTIONS = {
 } satisfies CatalogDocumentOptions;
 `;
 
-writeFileSync(outPath, out);
+emitBothFlavours(outPath, out);
 
 console.log('Successfully generated v0.8 Basic Catalog APIs.');

@@ -14,12 +14,28 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
 import {CatalogInterface} from '../catalog/types.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {isValidUax31Identifier} from '../common/uax31.js';
 import {A2uiErrorDetail, A2uiValidationError} from '../errors.js';
-import {formatZodIssue} from '../processing/format-zod-issue.js';
+import {
+  AnyZodSchema,
+  NormalizedIssue,
+  issuesOf,
+  safeParseAny,
+  unwrapZodSchemaOnce,
+  zodArrayElementOf,
+  zodIntersectionOf,
+  zodKindOf,
+  zodObjectShapeOf,
+  zodPipeOutOf,
+  zodRecordValueOf,
+  zodUnionDiscriminatorOf,
+  zodUnionOptionForDiscriminator,
+  zodUnionOptionsOf,
+} from '../common/zod_compat.js';
+import {formatZodIssue, receivedTypeOfIssue} from '../processing/format-zod-issue.js';
 import {getKnownSchemaKeys} from '../resolution/data-context.js';
 import {AccessibilityAttributesSchema, ComponentCommonSchema} from '../types/common-types.js';
 import {
@@ -311,10 +327,10 @@ export class PayloadValidator {
       );
     }
 
-    const result = componentApi.schema.safeParse(properties);
+    const result = safeParseAny(componentApi.schema, properties);
     if (!result.success) {
-      const formattedErrors = result.error.errors.map(formatZodIssue).join(', ');
-      const details = zodIssuesToDetails(result.error.issues);
+      const formattedErrors = issuesOf(result.error).map(formatZodIssue).join(', ');
+      const details = zodIssuesToDetails(issuesOf(result.error));
       const uniquePaths = new Set(details.map(d => d.path));
       const firstPath = uniquePaths.size === 1 ? details[0]?.path : undefined;
       throw new A2uiValidationError(
@@ -457,15 +473,15 @@ export class PayloadValidator {
    *   with paths under `path`.
    */
   private parseEnvelopeValue(
-    schema: z.ZodTypeAny,
+    schema: AnyZodSchema,
     value: unknown,
     path: string,
     {componentType, id}: {componentType: string; id: string},
   ): void {
-    const result = schema.safeParse(value);
+    const result = safeParseAny(schema, value);
     if (result.success) return;
-    const formattedErrors = result.error.errors.map(formatZodIssue).join(', ');
-    const details = zodIssuesToDetails(result.error.issues, path);
+    const formattedErrors = issuesOf(result.error).map(formatZodIssue).join(', ');
+    const details = zodIssuesToDetails(issuesOf(result.error), path);
     throw new A2uiValidationError(
       `Validation failed for component '${componentType}' (${id}): ${formattedErrors}`,
       details,
@@ -535,7 +551,7 @@ export class PayloadValidator {
     record: Record<string, unknown>,
     rawName: string,
     componentCatalogId: string | undefined,
-    slotSchema?: z.ZodTypeAny,
+    slotSchema?: AnyZodSchema,
   ): void {
     const rawArgs = record['args'];
     const argsDict = (rawArgs !== undefined ? rawArgs : {}) as Record<string, unknown>;
@@ -574,7 +590,7 @@ export class PayloadValidator {
   private assertPreV10ReturnType(
     record: Record<string, unknown>,
     rawName: string,
-    slotSchema?: z.ZodTypeAny,
+    slotSchema?: AnyZodSchema,
   ): void {
     const fn = this.catalog.functions.get(rawName);
     const declaredReturnType = record['returnType'];
@@ -604,7 +620,7 @@ export class PayloadValidator {
     val: unknown,
     componentCatalogId: string | undefined,
     currentPath = '',
-    schema?: z.ZodTypeAny,
+    schema?: AnyZodSchema,
   ): void {
     if (Array.isArray(val)) {
       this.validateNestedArray(val, componentCatalogId, currentPath, schema);
@@ -643,7 +659,7 @@ export class PayloadValidator {
     items: readonly unknown[],
     componentCatalogId: string | undefined,
     currentPath: string,
-    schema?: z.ZodTypeAny,
+    schema?: AnyZodSchema,
   ): void {
     const itemSchema = elementSchema(schema);
     for (let i = 0; i < items.length; i++) {
@@ -667,7 +683,7 @@ export class PayloadValidator {
     callName: string | undefined,
     componentCatalogId: string | undefined,
     currentPath: string,
-    schema?: z.ZodTypeAny,
+    schema?: AnyZodSchema,
   ): void {
     const callArgsSchema =
       callName !== undefined
@@ -689,7 +705,7 @@ export class PayloadValidator {
     record: Record<string, unknown>,
     rawName: string,
     componentCatalogId: string | undefined,
-  ): z.ZodTypeAny | undefined {
+  ): AnyZodSchema | undefined {
     if (!this.enforceIdentifiers) {
       return this.catalog.functions.get(rawName)?.schema;
     }
@@ -746,10 +762,10 @@ export class PayloadValidator {
       return (args ?? {}) as Record<string, unknown>;
     }
 
-    const result = fn.schema.safeParse(args ?? {});
+    const result = safeParseAny(fn.schema, args ?? {});
     if (!result.success) {
-      const formattedErrors = result.error.errors.map(formatZodIssue).join(', ');
-      const details = zodIssuesToDetails(result.error.issues, '/args');
+      const formattedErrors = issuesOf(result.error).map(formatZodIssue).join(', ');
+      const details = zodIssuesToDetails(issuesOf(result.error), '/args');
       throw new A2uiValidationError(
         `Validation failed for function '${name}': ${formattedErrors}`,
         details,
@@ -773,10 +789,10 @@ export class PayloadValidator {
     const themeSchema = this.catalog.themeSchema;
     if (!themeSchema) return theme;
 
-    const result = themeSchema.safeParse(theme);
+    const result = safeParseAny(themeSchema, theme);
     if (!result.success) {
-      const formattedErrors = result.error.errors.map(formatZodIssue).join(', ');
-      const details = zodIssuesToDetails(result.error.issues, '/theme');
+      const formattedErrors = issuesOf(result.error).map(formatZodIssue).join(', ');
+      const details = zodIssuesToDetails(issuesOf(result.error), '/theme');
       throw new A2uiValidationError(
         `Validation failed for theme: ${formattedErrors}`,
         details,
@@ -817,7 +833,7 @@ export class PayloadValidator {
 /**
  * Converts Zod validation issues into structured `A2uiErrorDetail` entries.
  */
-function zodIssuesToDetails(issues: readonly z.ZodIssue[], prefix = ''): A2uiErrorDetail[] {
+function zodIssuesToDetails(issues: readonly NormalizedIssue[], prefix = ''): A2uiErrorDetail[] {
   return issues.map(issue => {
     const segments = issue.path.map(s => String(s).replace(/~/g, '~0').replace(/\//g, '~1'));
     if (
@@ -831,7 +847,7 @@ function zodIssuesToDetails(issues: readonly z.ZodIssue[], prefix = ''): A2uiErr
     const relPath = segments.length > 0 ? `/${segments.join('/')}` : '';
     const fullPath = `${prefix}${relPath}` || '/';
     const isMissing =
-      (issue.code === 'invalid_type' && 'received' in issue && issue.received === 'undefined') ||
+      (issue.code === 'invalid_type' && receivedTypeOfIssue(issue) === 'undefined') ||
       issue.message === 'Required';
     return {
       path: fullPath,
@@ -894,38 +910,18 @@ const EXPECTED_DYNAMIC_RETURN_TYPES: Readonly<Record<string, string>> = {
   DynamicValue: 'any',
 };
 
-/** Unwraps one layer of Zod modifier (`optional`, `default`, `effects`, `lazy`, etc.). */
-function innerZodSchema(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
-  const def = schema._def as {
-    typeName?: string;
-    innerType?: z.ZodTypeAny;
-    schema?: z.ZodTypeAny;
-    type?: z.ZodTypeAny;
-    out?: z.ZodTypeAny;
-    getter?: () => z.ZodTypeAny;
-  };
-  switch (def.typeName) {
-    case 'ZodOptional':
-    case 'ZodNullable':
-    case 'ZodDefault':
-    case 'ZodCatch':
-    case 'ZodReadonly':
-      return def.innerType;
-    case 'ZodBranded':
-      return def.type;
-    case 'ZodEffects':
-      return def.schema;
-    case 'ZodPipeline':
-      return def.out;
-    case 'ZodLazy':
-      return def.getter?.();
-    default:
-      return undefined;
+/** Unwraps one layer of Zod modifier (`optional`, `default`, `pipe`, `lazy`, etc.). */
+function innerZodSchema(schema: AnyZodSchema): AnyZodSchema | undefined {
+  const inner = unwrapZodSchemaOnce(schema);
+  // A pipe whose input is `any` is the oneOf guard (see exclusive_union): the structure is the output.
+  if (inner && zodKindOf(schema) === 'pipe' && zodKindOf(inner) === 'any') {
+    return zodPipeOutOf(schema) ?? inner;
   }
+  return inner;
 }
 
 /** Unwraps all outer Zod modifiers down to the structural schema node. */
-function unwrapZodSchema(schema: z.ZodTypeAny | undefined): z.ZodTypeAny | undefined {
+function unwrapZodSchema(schema: AnyZodSchema | undefined): AnyZodSchema | undefined {
   let current = schema;
   for (
     let next = current && innerZodSchema(current);
@@ -938,7 +934,7 @@ function unwrapZodSchema(schema: z.ZodTypeAny | undefined): z.ZodTypeAny | undef
 }
 
 /** Returns the `Dynamic*` return type tag on `schema` or its outer wrappers, if any. */
-function directDynamicReturnType(schema: z.ZodTypeAny | undefined): string | undefined {
+function directDynamicReturnType(schema: AnyZodSchema | undefined): string | undefined {
   for (let current = schema; current; current = innerZodSchema(current)) {
     const desc = current.description;
     const match = typeof desc === 'string' ? DYNAMIC_TYPE_REF.exec(desc) : null;
@@ -953,35 +949,27 @@ function directDynamicReturnType(schema: z.ZodTypeAny | undefined): string | und
  * function call return type.
  */
 function allowedReturnTypesForSchema(
-  schema: z.ZodTypeAny | undefined,
+  schema: AnyZodSchema | undefined,
 ): ReadonlySet<string> | undefined {
   const direct = directDynamicReturnType(schema);
   if (direct !== undefined) {
     return direct === 'any' ? undefined : new Set([direct]);
   }
   const core = unwrapZodSchema(schema);
-  const def = core?._def as
-    | {
-        typeName?: string;
-        options?: z.ZodTypeAny[];
-        left?: z.ZodTypeAny;
-        right?: z.ZodTypeAny;
-      }
-    | undefined;
-  if (def?.typeName === 'ZodIntersection' && def.left && def.right) {
-    return allowedReturnTypesForSchema(def.left) ?? allowedReturnTypesForSchema(def.right);
+  if (!core) return undefined;
+  const kind = zodKindOf(core);
+  if (kind === 'intersection') {
+    const [left, right] = zodIntersectionOf(core);
+    return allowedReturnTypesForSchema(left) ?? allowedReturnTypesForSchema(right);
   }
-  if (
-    (def?.typeName === 'ZodUnion' || def?.typeName === 'ZodDiscriminatedUnion') &&
-    Array.isArray(def.options)
-  ) {
-    return allowedReturnTypesForUnion(def.options);
+  if (kind === 'union') {
+    return allowedReturnTypesForUnion(zodUnionOptionsOf(core));
   }
   return undefined;
 }
 
 function allowedReturnTypesForUnion(
-  options: readonly z.ZodTypeAny[],
+  options: readonly AnyZodSchema[],
 ): ReadonlySet<string> | undefined {
   const types = new Set<string>();
   for (const opt of options) {
@@ -994,28 +982,28 @@ function allowedReturnTypesForUnion(
   return types.size > 0 ? types : undefined;
 }
 
-function combineSchemas(schemas: readonly z.ZodTypeAny[]): z.ZodTypeAny | undefined {
+/**
+ * Combines candidate schemas for introspection only (the result is never parsed against, so
+ * author schemas of either zod major can be members).
+ */
+function combineSchemas(schemas: readonly AnyZodSchema[]): AnyZodSchema | undefined {
   if (schemas.length === 0) return undefined;
   if (schemas.length === 1) return schemas[0];
-  return z.union(schemas as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]]);
+  return z.union(schemas as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]]);
 }
 
 /** Returns the item schema of an array schema, if any. */
-function elementSchema(schema: z.ZodTypeAny | undefined): z.ZodTypeAny | undefined {
+function elementSchema(schema: AnyZodSchema | undefined): AnyZodSchema | undefined {
   const core = unwrapZodSchema(schema);
   if (!core) return undefined;
-  const def = core._def as {typeName?: string; type?: z.ZodTypeAny; options?: z.ZodTypeAny[]};
-  if (def.typeName === 'ZodArray') {
-    return def.type;
+  const kind = zodKindOf(core);
+  if (kind === 'array') {
+    return zodArrayElementOf(core);
   }
-  if (
-    (def.typeName === 'ZodUnion' || def.typeName === 'ZodDiscriminatedUnion') &&
-    Array.isArray(def.options) &&
-    directDynamicReturnType(schema) === undefined
-  ) {
-    const matches = def.options
+  if (kind === 'union' && directDynamicReturnType(schema) === undefined) {
+    const matches = zodUnionOptionsOf(core)
       .map(opt => elementSchema(opt))
-      .filter((item): item is z.ZodTypeAny => item !== undefined);
+      .filter((item): item is AnyZodSchema => item !== undefined);
     return combineSchemas(matches);
   }
   return undefined;
@@ -1023,94 +1011,72 @@ function elementSchema(schema: z.ZodTypeAny | undefined): z.ZodTypeAny | undefin
 
 /** Returns the property schema for `key` on an object/record/union schema, if any. */
 function propertySchema(
-  schema: z.ZodTypeAny | undefined,
+  schema: AnyZodSchema | undefined,
   key: string,
   record?: Record<string, unknown>,
-): z.ZodTypeAny | undefined {
+): AnyZodSchema | undefined {
   const core = unwrapZodSchema(schema);
   if (!core) return undefined;
-  const def = core._def as {
-    typeName?: string;
-    shape?: () => Record<string, z.ZodTypeAny>;
-    valueType?: z.ZodTypeAny;
-    left?: z.ZodTypeAny;
-    right?: z.ZodTypeAny;
-    options?: z.ZodTypeAny[];
-  };
-  switch (def.typeName) {
-    case 'ZodObject': {
-      const shape = def.shape?.();
+  switch (zodKindOf(core)) {
+    case 'object': {
+      const shape = zodObjectShapeOf(core);
       return shape && typeof shape === 'object' ? shape[key] : undefined;
     }
-    case 'ZodRecord':
-      return def.valueType;
-    case 'ZodIntersection':
-      return propertySchema(def.right, key, record) ?? propertySchema(def.left, key, record);
-    case 'ZodUnion':
-    case 'ZodDiscriminatedUnion':
-      return unionPropertySchema(schema, core, def.options, key, record);
+    case 'record':
+      return zodRecordValueOf(core);
+    case 'intersection': {
+      const [left, right] = zodIntersectionOf(core);
+      return propertySchema(right, key, record) ?? propertySchema(left, key, record);
+    }
+    case 'union':
+      return unionPropertySchema(schema, core, zodUnionOptionsOf(core), key, record);
     default:
       return undefined;
   }
 }
 
 function narrowUnionOptions(
-  core: z.ZodTypeAny,
-  options: readonly z.ZodTypeAny[],
+  core: AnyZodSchema,
+  options: readonly AnyZodSchema[],
   record?: Record<string, unknown>,
-): readonly z.ZodTypeAny[] {
+): readonly AnyZodSchema[] {
   if (!record) return options;
-  const def = core._def as {
-    typeName?: string;
-    discriminator?: string;
-    optionsMap?: Map<unknown, z.ZodTypeAny>;
-  };
-  if (
-    def.typeName === 'ZodDiscriminatedUnion' &&
-    typeof def.discriminator === 'string' &&
-    def.optionsMap instanceof Map
-  ) {
-    const match = def.optionsMap.get(record[def.discriminator]);
+  const discriminator = zodUnionDiscriminatorOf(core);
+  if (discriminator !== undefined) {
+    const match = zodUnionOptionForDiscriminator(core, record[discriminator]);
     return match ? [match] : options;
   }
-  const matching = options.filter(opt => opt.safeParse(record).success);
+  const matching = options.filter(opt => safeParseAny(opt, record).success);
   return matching.length > 0 ? matching : options;
 }
 
 function narrowRecordSchema(
-  schema: z.ZodTypeAny | undefined,
+  schema: AnyZodSchema | undefined,
   record: Record<string, unknown>,
-): z.ZodTypeAny | undefined {
+): AnyZodSchema | undefined {
   const core = unwrapZodSchema(schema);
   if (!core || directDynamicReturnType(schema) !== undefined) {
     return schema;
   }
-  const def = core._def as {
-    typeName?: string;
-    options?: z.ZodTypeAny[];
-  };
-  if (
-    (def.typeName === 'ZodUnion' || def.typeName === 'ZodDiscriminatedUnion') &&
-    Array.isArray(def.options)
-  ) {
-    return combineSchemas(narrowUnionOptions(core, def.options, record));
+  if (zodKindOf(core) === 'union') {
+    return combineSchemas(narrowUnionOptions(core, zodUnionOptionsOf(core), record));
   }
   return core;
 }
 
 function unionPropertySchema(
-  schema: z.ZodTypeAny | undefined,
-  core: z.ZodTypeAny,
-  options: readonly z.ZodTypeAny[] | undefined,
+  schema: AnyZodSchema | undefined,
+  core: AnyZodSchema,
+  options: readonly AnyZodSchema[] | undefined,
   key: string,
   record?: Record<string, unknown>,
-): z.ZodTypeAny | undefined {
+): AnyZodSchema | undefined {
   if (!Array.isArray(options) || directDynamicReturnType(schema) !== undefined) {
     return undefined;
   }
   const active = narrowUnionOptions(core, options, record);
   const matches = active
     .map(opt => propertySchema(opt, key, record))
-    .filter((found): found is z.ZodTypeAny => found !== undefined);
+    .filter((found): found is AnyZodSchema => found !== undefined);
   return combineSchemas(matches);
 }

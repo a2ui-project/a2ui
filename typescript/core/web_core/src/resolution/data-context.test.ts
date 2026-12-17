@@ -26,7 +26,8 @@ import {
   setSignalImplementation,
   _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION,
 } from '../reactivity/signals.js';
-import {z} from 'zod';
+import {z} from 'zod/v4';
+import {z as z3} from 'zod/v3';
 import {DataModel} from '../state/data-model.js';
 import {SurfaceModel} from '../state/surface-model.js';
 import {
@@ -526,8 +527,8 @@ describe('DataContext', () => {
           {
             code: 'invalid_type',
             expected: 'string',
-            received: 'number',
             path: ['foo'],
+            input: undefined,
             message: 'Expected string, received number',
           },
         ]);
@@ -789,33 +790,40 @@ describe('DataContext', () => {
   });
 
   describe('Function Argument Stripping & Resource Consumption (Issue #2384)', () => {
-    it('getKnownSchemaKeys extracts keys from ZodObject and ZodEffects', () => {
-      const objSchema = z.object({a: z.string(), b: z.number()});
-      assert.deepStrictEqual(getKnownSchemaKeys(objSchema), new Set(['a', 'b']));
+    for (const [label, lib] of [
+      ['zod 4', z],
+      ['zod 3', z3],
+    ] as const) {
+      it(`getKnownSchemaKeys extracts keys from objects, refinements, unions and intersections (${label})`, () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const zz = lib as any;
+        const objSchema = zz.object({a: zz.string(), b: zz.number()});
+        assert.deepStrictEqual(getKnownSchemaKeys(objSchema), new Set(['a', 'b']));
 
-      const refinedSchema = z
-        .object({value: z.any(), min: z.number().optional()})
-        .refine(data => data.value !== undefined);
-      assert.deepStrictEqual(getKnownSchemaKeys(refinedSchema), new Set(['value', 'min']));
+        const refinedSchema = zz
+          .object({value: zz.any(), min: zz.number().optional()})
+          .refine((data: {value?: unknown}) => data.value !== undefined);
+        assert.deepStrictEqual(getKnownSchemaKeys(refinedSchema), new Set(['value', 'min']));
 
-      const passthroughSchema = z.object({a: z.string()}).passthrough();
-      assert.strictEqual(getKnownSchemaKeys(passthroughSchema), null);
+        const passthroughSchema = zz.object({a: zz.string()}).passthrough();
+        assert.strictEqual(getKnownSchemaKeys(passthroughSchema), null);
 
-      const unionSchema = z.union([z.object({x: z.string()}), z.object({y: z.number()})]);
-      assert.deepStrictEqual(getKnownSchemaKeys(unionSchema), new Set(['x', 'y']));
+        const unionSchema = zz.union([zz.object({x: zz.string()}), zz.object({y: zz.number()})]);
+        assert.deepStrictEqual(getKnownSchemaKeys(unionSchema), new Set(['x', 'y']));
 
-      const intersectionSchema = z.intersection(
-        z.object({a: z.string()}),
-        z.object({b: z.number()}),
-      );
-      assert.deepStrictEqual(getKnownSchemaKeys(intersectionSchema), new Set(['a', 'b']));
+        const intersectionSchema = zz.intersection(
+          zz.object({a: zz.string()}),
+          zz.object({b: zz.number()}),
+        );
+        assert.deepStrictEqual(getKnownSchemaKeys(intersectionSchema), new Set(['a', 'b']));
 
-      const intersectionWithPassthrough = z.intersection(
-        z.object({a: z.string()}),
-        z.object({b: z.number()}).passthrough(),
-      );
-      assert.strictEqual(getKnownSchemaKeys(intersectionWithPassthrough), null);
-    });
+        const intersectionWithPassthrough = zz.intersection(
+          zz.object({a: zz.string()}),
+          zz.object({b: zz.number()}).passthrough(),
+        );
+        assert.strictEqual(getKnownSchemaKeys(intersectionWithPassthrough), null);
+      });
+    }
 
     it('validateFunctionArgs allows valid keys when schema is available', () => {
       const catalog = new Catalog(

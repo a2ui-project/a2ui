@@ -24,7 +24,7 @@
  */
 
 import type React from 'react';
-import type {ZodTypeAny} from 'zod';
+import type {AnyZodSchema} from '@a2ui/web_core/catalog';
 import type {A2uiMetadata, ComponentApi, ComponentContext, ComponentNode} from '@a2ui/web_core';
 import type {WebComponentImplementation} from '@a2ui/web_core/universal/host';
 
@@ -69,7 +69,7 @@ export type ReactRenderProps = {
 
 /** A catalog entry implemented as a React component. */
 export interface ReactComponentImplementation<
-  Schema extends ZodTypeAny = ZodTypeAny,
+  Schema extends AnyZodSchema = AnyZodSchema,
 > extends ComponentApi<Schema> {
   /**
    * The framework-specific rendering wrapper.
@@ -87,7 +87,7 @@ export interface ReactComponentImplementation<
 }
 
 /** Any entry a React catalog can hold: a React component or a Web Component. */
-export type ReactCatalogComponent<Schema extends ZodTypeAny = ZodTypeAny> =
+export type ReactCatalogComponent<Schema extends AnyZodSchema = AnyZodSchema> =
   | ReactComponentImplementation<Schema>
   | WebComponentImplementation<Schema>;
 

@@ -17,7 +17,7 @@
 import * as assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
 
 import {A2uiValidationError} from '../errors.js';
 import {AccessibilityAttributesSchema} from '../v1_0/schema/common-types.js';
@@ -91,7 +91,7 @@ describe('componentMixinLayout', () => {
   });
 
   describe('an inline catalogId or metadata', () => {
-    const extensionsOnly = z.object({extensions: z.record(z.unknown()).optional()});
+    const extensionsOnly = z.object({extensions: z.record(z.string(), z.unknown()).optional()});
 
     function layoutOf(shape: z.ZodRawShape) {
       return componentMixinLayout(z.object(shape));

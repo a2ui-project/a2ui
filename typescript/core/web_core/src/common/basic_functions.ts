@@ -21,7 +21,17 @@
  * factory functions consumed by all version-specific basic catalog definitions.
  */
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
+import {
+  type AnyZodSchema,
+  isZod4,
+  zodChecksOf,
+  zodKindOf,
+  zodObjectCatchallMode,
+  zodObjectShapeOf,
+  zodPipeOutOf,
+  zodPipeShapeOf,
+} from './zod_compat.js';
 import {ExpressionParser} from '../expressions/expression_parser.js';
 import {computed, isSignal, getValue, Signal} from '../reactivity/signals.js';
 import {
@@ -223,25 +233,33 @@ export function parseNumericValue(val: unknown): number {
  * `impl.schema` unchanged for static wire validation and `Catalog.toJson()`.
  */
 export function withStringValue(impl: FunctionImplementation): FunctionImplementation {
-  const effects: z.ZodEffectsDef['effect'][] = [];
-  let inner: z.ZodTypeAny = impl.schema;
-  while (inner instanceof z.ZodEffects) {
-    effects.push(inner._def.effect);
-    inner = inner._def.schema;
+  // Built-in function schemas are web_core's own zod 4 schemas; a transform is
+  // a pipe around the object, and refinements are checks on the object itself.
+  if (!isZod4(impl.schema)) return impl;
+  // Each transform pipe is peeled off and re-applied around the widened object.
+  const outputs: AnyZodSchema[] = [];
+  let inner: AnyZodSchema = impl.schema;
+  while (zodKindOf(inner) === 'pipe') {
+    const pipe = zodPipeShapeOf(inner);
+    if (pipe.kind !== 'effects' || pipe.effect !== 'transform') return impl;
+    outputs.push(zodPipeOutOf(inner)!);
+    inner = pipe.inner;
   }
-  if (!(inner instanceof z.ZodObject) || !('value' in inner.shape)) {
+  if (zodKindOf(inner) !== 'object' || !('value' in zodObjectShapeOf(inner))) {
     return impl;
   }
-  const valueSchema = inner.shape['value'] as z.ZodTypeAny;
-  let widenedValue: z.ZodTypeAny = z.union([valueSchema, z.string(), z.null(), z.undefined()]);
+  const shape = zodObjectShapeOf(inner) as Record<string, z.ZodType>;
+  const valueSchema = shape['value'];
+  let widenedValue: z.ZodType = z.union([valueSchema, z.string(), z.null(), z.undefined()]);
   if (valueSchema.description !== undefined) {
     widenedValue = widenedValue.describe(valueSchema.description);
   }
-  const baseObj = z.object({...inner.shape, value: widenedValue});
-  let widened: z.ZodTypeAny =
-    inner._def.unknownKeys === 'strict'
+  const baseObj = z.object({...shape, value: widenedValue});
+  const catchallMode = zodObjectCatchallMode(inner);
+  let widened: z.ZodType =
+    catchallMode === 'strict'
       ? baseObj.strict()
-      : inner._def.unknownKeys === 'passthrough'
+      : catchallMode === 'passthrough'
         ? baseObj.passthrough()
         : baseObj;
   if (inner.description !== undefined) {
@@ -251,19 +269,19 @@ export function withStringValue(impl: FunctionImplementation): FunctionImplement
     widened = widened.superRefine((args, ctx) => {
       if (!Object.hasOwn(args as Record<string, unknown>, 'value')) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['value'],
           message: 'Required',
         });
       }
     });
   }
-  for (let i = effects.length - 1; i >= 0; i--) {
-    widened = new z.ZodEffects({
-      schema: widened,
-      typeName: z.ZodFirstPartyTypeKind.ZodEffects,
-      effect: effects[i],
-    });
+  const checks = zodChecksOf(inner);
+  if (checks.length > 0) {
+    widened = widened.check(...(checks as Parameters<z.ZodType['check']>));
+  }
+  for (let i = outputs.length - 1; i >= 0; i--) {
+    widened = widened.pipe(outputs[i] as z.ZodType);
   }
   registerRuntimeArgumentSchema(impl, widened);
   return impl;

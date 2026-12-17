@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {type AnyZodSchema, zodMetaOf} from '../common/zod_compat.js';
 
 /**
  * Classification kind for a schema marked as a child reference.
@@ -22,13 +22,15 @@ import {z} from 'zod';
 export type ChildRefKind = 'component-id' | 'child-list';
 
 /**
- * Stamps the child-reference kind into the schema's zod metadata. Methods
- * like `.describe()` and `.optional()` rebuild schemas from `_def`, so the
- * flag survives them; the `REF:` description remains the wire-facing pointer
+ * Stamps the child-reference kind into the schema's zod definition object.
+ * Methods like `.describe()` and `.refine()` rebuild schemas from that
+ * definition, so the flag survives them (in either zod major); a wrapper such as
+ * `.optional()` is a new node, which the flag is reached through by unwrapping.
+ * The `REF:` description remains the wire-facing pointer
  * the capabilities generator resolves into a `$ref`.
  */
-export function markChildRef<T extends z.ZodTypeAny>(schema: T, ref: ChildRefKind): T {
-  (schema._def as {a2uiChildRef?: ChildRefKind}).a2uiChildRef = ref;
+export function markChildRef<T extends AnyZodSchema>(schema: T, ref: ChildRefKind): T {
+  zodMetaOf(schema)['a2uiChildRef'] = ref;
   return schema;
 }
 
@@ -38,8 +40,8 @@ export function markChildRef<T extends z.ZodTypeAny>(schema: T, ref: ChildRefKin
  * @param schema Zod schema to inspect.
  * @return The child reference kind or undefined if not marked.
  */
-export function childRefKindOf(schema: z.ZodTypeAny): ChildRefKind | undefined {
-  return (schema?._def as {a2uiChildRef?: ChildRefKind} | undefined)?.a2uiChildRef;
+export function childRefKindOf(schema: AnyZodSchema): ChildRefKind | undefined {
+  return schema ? (zodMetaOf(schema)['a2uiChildRef'] as ChildRefKind | undefined) : undefined;
 }
 
 /**

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type {z} from 'zod';
+import type {AnyZodSchema} from '../common/zod_compat.js';
 
 import {A2uiMetadata} from '../common/metadata.js';
 import type {JsonSchemaObject} from './spec_annotations.js';
@@ -103,7 +103,7 @@ export class JsonComponentApi {
   /** Name of the component as it appears in A2UI JSON. */
   readonly name: string;
   /** Zod schema of the component's properties, derived from `jsonSchema`. */
-  declare readonly schema: z.ZodTypeAny;
+  declare readonly schema: AnyZodSchema;
   /** Allowed parent component types, as the definition declares them. */
   declare readonly allowedParents?: string[];
   /** Allowed child component types, as the definition declares them. */
@@ -119,7 +119,7 @@ export class JsonComponentApi {
   constructor(
     name: string,
     jsonSchema: JsonSchemaObject,
-    deriveSchema: (jsonSchema: JsonSchemaObject) => z.ZodTypeAny,
+    deriveSchema: (jsonSchema: JsonSchemaObject) => AnyZodSchema,
   ) {
     this.name = name;
     definitions.set(this, jsonSchema);
@@ -157,7 +157,7 @@ export class JsonFunctionApi {
   /** Name of the function as it appears in A2UI JSON payloads. */
   readonly name: string;
   /** Zod schema of the function's arguments, derived from `jsonSchema`. */
-  declare readonly schema: z.ZodTypeAny;
+  declare readonly schema: AnyZodSchema;
   /** Return type identifier, as the definition declares it, or `'any'`. */
   declare readonly returnType: string;
   /** The definition's description. */
@@ -176,7 +176,7 @@ export class JsonFunctionApi {
   constructor(
     name: string,
     jsonSchema: JsonSchemaObject,
-    deriveSchema: (jsonSchema: JsonSchemaObject) => z.ZodTypeAny,
+    deriveSchema: (jsonSchema: JsonSchemaObject) => AnyZodSchema,
   ) {
     this.name = name;
     definitions.set(this, jsonSchema);

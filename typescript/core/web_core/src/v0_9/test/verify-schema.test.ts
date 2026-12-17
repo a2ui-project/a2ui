@@ -16,7 +16,7 @@
 
 import {describe, it} from 'node:test';
 import * as assert from 'node:assert';
-import {zodToJsonSchema} from 'zod-to-json-schema';
+import {z} from 'zod/v4';
 import {readFileSync, existsSync} from 'fs';
 import {resolve, join} from 'path';
 import {
@@ -56,7 +56,9 @@ function compareDefinitions(zodDefs: any, jsonDefs: any): Record<string, any> {
     if (!zodDefs[key]) diff[key] = {error: 'Missing in Zod schema'};
     else if (!jsonDefs[key]) diff[key] = {error: 'Missing in JSON schema'};
     else {
-      const defDiff = getObjectDiff(zodDefs[key], jsonDefs[key]);
+      // zod 4.0 copies the registry's `id` into the schema it names.
+      const {id, ...zodDef} = zodDefs[key];
+      const defDiff = getObjectDiff(id === key ? zodDef : zodDefs[key], jsonDefs[key]);
       if (Object.keys(defDiff).length > 0) {
         diff[key] = defDiff;
       }
@@ -142,11 +144,19 @@ function verifySchema(
 ) {
   console.log(`\nVerifying Zod schema for ${version}...`);
   // Generate JSON Schema from Zod
+  // Named definitions are registered by id so they come out as `$defs` entries
+  // referenced with `$ref`, like the official schema.
+  const definitionIds = z.registry<{id: string}>();
+  for (const [id, definition] of Object.entries(definitionsMap || {})) {
+    definitionIds.add(definition, {id});
+  }
   const jsonSchemaString = JSON.stringify(
-    zodToJsonSchema(zodSchemaSpec, {
-      target: 'jsonSchema2019-09', // Better matches draft 2020-12
-      definitions: definitionsMap || {},
-      name: 'A2uiMessage',
+    z.toJSONSchema(zodSchemaSpec, {
+      target: 'draft-2020-12',
+      io: 'input',
+      unrepresentable: 'any',
+      cycles: 'ref',
+      metadata: definitionIds,
     }),
     null,
     2,
@@ -174,8 +184,7 @@ function verifySchema(
     }
   }
 
-  const rootZodSchema =
-    (generatedSchema.definitions || generatedSchema.$defs || {})['A2uiMessage'] || {};
+  const rootZodSchema = generatedSchema;
 
   if (officialSchema.oneOf || officialSchema.anyOf) {
     const zodOneOf = rootZodSchema.anyOf || rootZodSchema.oneOf || [];

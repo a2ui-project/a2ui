@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {AnyZodSchema, InferAny, issuesOf, safeParseAny} from '../common/zod_compat.js';
 import type {ProtocolVersion} from '../processing/adapters/base.js';
 import {DataContext} from '../resolution/data-context.js';
 import {
@@ -97,7 +97,7 @@ export interface FunctionApi {
   /** Return type identifier for the function. */
   readonly returnType: A2uiReturnType;
   /** Zod schema validating the function's input arguments. */
-  readonly schema: z.ZodTypeAny;
+  readonly schema: AnyZodSchema;
   /** Allowed caller contexts for the function. */
   readonly allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
   /** Whether the function requires explicit user interaction before execution. */
@@ -139,9 +139,9 @@ export type ResolvedDynamic<T> = T extends (infer U)[]
 /**
  * Extracts and resolves execution-time argument types from a function's Zod validation schema.
  */
-export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
+export type ResolvedFunctionArgs<Schema extends AnyZodSchema> = InferAny<Schema>;
 
-const runtimeArgumentSchemas = new WeakMap<FunctionApi, z.ZodTypeAny>();
+const runtimeArgumentSchemas = new WeakMap<FunctionApi, AnyZodSchema>();
 
 /**
  * Package-internal helper that attaches a runtime-only argument schema to a
@@ -150,11 +150,11 @@ const runtimeArgumentSchemas = new WeakMap<FunctionApi, z.ZodTypeAny>();
  *
  * @internal
  */
-export function registerRuntimeArgumentSchema(fn: FunctionApi, runtimeSchema: z.ZodTypeAny): void {
+export function registerRuntimeArgumentSchema(fn: FunctionApi, runtimeSchema: AnyZodSchema): void {
   runtimeArgumentSchemas.set(fn, runtimeSchema);
 }
 
-function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
+function getRuntimeArgumentSchema(fn: FunctionApi): AnyZodSchema {
   return runtimeArgumentSchemas.get(fn) ?? fn.schema;
 }
 
@@ -166,7 +166,7 @@ function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
  * @return A complete FunctionImplementation object.
  */
 export function createFunctionImplementation<
-  Schema extends z.ZodTypeAny = z.ZodTypeAny,
+  Schema extends AnyZodSchema = AnyZodSchema,
   TReturn extends A2uiReturnType = A2uiReturnType,
 >(
   api: {
@@ -205,7 +205,7 @@ import {FunctionInvoker} from './function_invoker.js';
  *
  * @template Schema The Zod schema type for the component's properties.
  */
-export interface ComponentApi<Schema extends z.ZodTypeAny = z.ZodTypeAny> {
+export interface ComponentApi<Schema extends AnyZodSchema = AnyZodSchema> {
   /** Name of the component as it appears in A2UI JSON (e.g., 'Button'). */
   name: string;
 
@@ -230,10 +230,10 @@ export interface ComponentApi<Schema extends z.ZodTypeAny = z.ZodTypeAny> {
 /**
  * Infers the schema type from a ComponentApi.
  *
- * Uses `z.infer` on the `schema` property of a `ComponentApi` object to access
+ * Uses `InferAny` on the `schema` property of a `ComponentApi` object to access
  * component properties with type safety.
  */
-export type InferredComponentApiSchemaType<Api extends ComponentApi> = z.infer<Api['schema']>;
+export type InferredComponentApiSchemaType<Api extends ComponentApi> = InferAny<Api['schema']>;
 
 /**
  * The `anyComponent` and `anyFunction` unions a catalog document carries in
@@ -332,7 +332,7 @@ export interface CatalogDocumentOptions {
    * such as the theme of the v0.9 basic catalog's document. `toJson`
    * computes the definitions from them.
    */
-  defModels?: readonly z.ZodTypeAny[];
+  defModels?: readonly AnyZodSchema[];
   /**
    * Top-level document keys the fields above do not cover, as written: for
    * example `extensions`, or the theme of a v0.8 catalog (`styles`).
@@ -345,7 +345,7 @@ export interface CatalogDocumentOptions {
  */
 export interface CatalogOptions extends CatalogDocumentOptions {
   /** Schema for this catalog's theme parameters. */
-  themeSchema?: z.ZodTypeAny;
+  themeSchema?: AnyZodSchema;
 }
 
 /** Options for {@link Catalog.copyWith}. */
@@ -371,7 +371,7 @@ export interface CopyWithCatalogOptions<T extends ComponentApi, F extends Functi
    */
   agentFunctions?: ReadonlyArray<AgentFunction>;
   /** Replacement theme schema. Defaults to this catalog's theme schema. */
-  themeSchema?: z.ZodTypeAny;
+  themeSchema?: AnyZodSchema;
   /** Replacement system instructions. Defaults to this catalog's instructions. */
   instructions?: string;
 }
@@ -418,7 +418,7 @@ export declare interface CatalogInterface<
   /** Map of the functions that run on the renderer (not agent functions), keyed by name. */
   readonly rendererFunctions: ReadonlyMap<string, F>;
   /** Schema for theme parameters used by this catalog. */
-  readonly themeSchema?: z.ZodTypeAny;
+  readonly themeSchema?: AnyZodSchema;
   /** System instructions or usage guidelines for this catalog. */
   readonly instructions?: string;
   /** Invoker callback that delegates to this catalog's registered functions. */
@@ -452,7 +452,7 @@ export declare interface CatalogInterface<
   /** See {@link CatalogDocumentOptions.themeLocation}. */
   readonly themeLocation?: 'defs' | 'styles';
   /** See {@link CatalogDocumentOptions.defModels}. */
-  readonly defModels?: readonly z.ZodTypeAny[];
+  readonly defModels?: readonly AnyZodSchema[];
   /** Self-contained, bundled JSON Schema used to validate payloads against this catalog. */
   readonly validationSchema: Record<string, unknown>;
   /**
@@ -529,7 +529,7 @@ export class Catalog<
   /**
    * Schema for theme parameters used by this catalog.
    */
-  readonly themeSchema?: z.ZodTypeAny;
+  readonly themeSchema?: AnyZodSchema;
 
   /**
    * Optional system instructions or usage guidelines for this catalog.
@@ -592,7 +592,7 @@ export class Catalog<
   readonly themeLocation?: 'defs' | 'styles';
 
   /** See {@link CatalogDocumentOptions.defModels}. */
-  readonly defModels?: readonly z.ZodTypeAny[];
+  readonly defModels?: readonly AnyZodSchema[];
 
   private cachedValidationSchema?: Record<string, unknown>;
 
@@ -789,7 +789,7 @@ export class Catalog<
     described: {
       id: string;
       protocolVersion?: ProtocolVersion | string;
-      themeSchema?: z.ZodTypeAny;
+      themeSchema?: AnyZodSchema;
       schemaId?: string;
       title?: string;
       description?: string;
@@ -888,7 +888,7 @@ export class Catalog<
     protocolVersion: ProtocolVersion | string,
     components?: ReadonlyArray<T>,
     functions?: ReadonlyArray<F>,
-    themeSchemaOrOptions?: z.ZodTypeAny | CatalogOptions,
+    themeSchemaOrOptions?: AnyZodSchema | CatalogOptions,
     instructions?: string,
   );
   /**
@@ -908,21 +908,21 @@ export class Catalog<
     id: string,
     components?: ReadonlyArray<T>,
     functions?: ReadonlyArray<F>,
-    themeSchemaOrOptions?: z.ZodTypeAny | CatalogOptions,
+    themeSchemaOrOptions?: AnyZodSchema | CatalogOptions,
     instructions?: string,
   );
   constructor(
     id: string,
     protocolVersionOrComponents?: ProtocolVersion | string | ReadonlyArray<T>,
     componentsOrFunctions?: ReadonlyArray<T> | ReadonlyArray<F>,
-    functionsOrThemeSchemaOrOptions?: ReadonlyArray<F> | z.ZodTypeAny | CatalogOptions,
-    themeSchemaOrOptionsOrInstructions?: z.ZodTypeAny | CatalogOptions | string,
+    functionsOrThemeSchemaOrOptions?: ReadonlyArray<F> | AnyZodSchema | CatalogOptions,
+    themeSchemaOrOptionsOrInstructions?: AnyZodSchema | CatalogOptions | string,
     instructions?: string,
   ) {
     let protocolVersion: ProtocolVersion | string;
     let components: ReadonlyArray<T>;
     let functions: ReadonlyArray<F>;
-    let themeSchemaOrOptions: z.ZodTypeAny | CatalogOptions | undefined;
+    let themeSchemaOrOptions: AnyZodSchema | CatalogOptions | undefined;
     let resolvedInstructions: string | undefined;
 
     if (typeof protocolVersionOrComponents !== 'string') {
@@ -931,7 +931,7 @@ export class Catalog<
       components = protocolVersionOrComponents ?? [];
       functions = (componentsOrFunctions as ReadonlyArray<F>) ?? [];
       themeSchemaOrOptions = functionsOrThemeSchemaOrOptions as
-        | z.ZodTypeAny
+        | AnyZodSchema
         | CatalogOptions
         | undefined;
       resolvedInstructions = themeSchemaOrOptionsOrInstructions as string | undefined;
@@ -940,7 +940,7 @@ export class Catalog<
       components = (componentsOrFunctions as ReadonlyArray<T>) ?? [];
       functions = (functionsOrThemeSchemaOrOptions as ReadonlyArray<F> | undefined) ?? [];
       themeSchemaOrOptions = themeSchemaOrOptionsOrInstructions as
-        | z.ZodTypeAny
+        | AnyZodSchema
         | CatalogOptions
         | undefined;
       resolvedInstructions = instructions;
@@ -1280,11 +1280,11 @@ function createCatalogInvoker<F extends FunctionApi>(
         const safeArgs = runtimeSchema.parse(args);
         return execute.call(fn, safeArgs, callCtx, abortSignal);
       } catch (e: any) {
-        if (e?.name === 'ZodError' || e instanceof z.ZodError) {
+        if (e?.name === 'ZodError') {
           throw new A2uiExpressionError(
             `Validation failed for function '${name}': ${e.message}`,
             name,
-            e.errors ?? e.issues,
+            issuesOf(e),
           );
         }
         throw e;
@@ -1350,12 +1350,12 @@ function routeToAgent(
     let args = (resolvedArgs ?? {}) as Record<string, unknown>;
     if (fn) {
       args = coerceDynamicBooleans(fn.schema, args) as Record<string, unknown>;
-      const parsed = fn.schema.safeParse(args);
+      const parsed = safeParseAny(fn.schema, args);
       if (!parsed.success) {
         throw new A2uiExpressionError(
-          `Validation failed for function '${name}': ${parsed.error.message}`,
+          `Validation failed for function '${name}': ${(parsed.error as unknown as Error).message}`,
           name,
-          parsed.error.errors,
+          issuesOf(parsed.error),
         );
       }
       args = parsed.data as Record<string, unknown>;

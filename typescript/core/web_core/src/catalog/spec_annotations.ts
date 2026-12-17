@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-import {z} from 'zod';
+import {z} from 'zod/v4';
+
+import type {AnyZodSchema} from '../common/zod_compat.js';
 
 /**
  * A JSON Schema object, as written in a catalog document.
@@ -27,7 +29,7 @@ export type JsonSchemaObject = Readonly<Record<string, unknown>>;
  * catalog's common types document, or a model named with {@link specDef},
  * which the catalog document declares under `$defs`.
  */
-export type SpecMixin = string | z.ZodTypeAny;
+export type SpecMixin = string | AnyZodSchema;
 
 /**
  * What a catalog document writes about a Zod schema that the schema itself
@@ -67,13 +69,13 @@ export interface SpecAnnotation {
   /** The name under which a catalog document declares the model in `$defs`. */
   readonly defName?: string;
   /** The canonical model declared in `$defs` by {@link specDef}. */
-  readonly defModel?: z.ZodTypeAny;
+  readonly defModel?: AnyZodSchema;
 }
 
 const annotations = new WeakMap<object, SpecAnnotation>();
-const rawDescribeMethods = new WeakMap<object, (description: string) => z.ZodTypeAny>();
+const rawDescribeMethods = new WeakMap<object, (description: string) => AnyZodSchema>();
 
-function cloneSchema<T extends z.ZodTypeAny>(
+function cloneSchema<T extends AnyZodSchema>(
   schema: T,
   description: string | undefined = schema.description,
 ): T {
@@ -82,7 +84,7 @@ function cloneSchema<T extends z.ZodTypeAny>(
   return describeFn.call(schema, description as string) as T;
 }
 
-function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
+function cloneWithDefAnnotation<T extends AnyZodSchema>(
   schema: T,
   nextAnnotation: SpecAnnotation,
   description: string | undefined = schema.description,
@@ -90,7 +92,7 @@ function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
   const copy = cloneSchema(schema, description);
   rawDescribeMethods.set(copy, z.ZodType?.prototype?.describe ?? copy.describe);
   annotations.set(copy, nextAnnotation);
-  copy.describe = (nextDescription: string) =>
+  (copy as {describe: unknown}).describe = (nextDescription: string) =>
     cloneWithDefAnnotation(copy, annotations.get(copy) ?? nextAnnotation, nextDescription);
   return copy;
 }
@@ -107,7 +109,7 @@ function cloneWithDefAnnotation<T extends z.ZodTypeAny>(
  * @param annotation What the document writes about it.
  * @return An annotated copy of `schema`.
  */
-export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotation): T {
+export function spec<T extends AnyZodSchema>(schema: T, annotation: SpecAnnotation): T {
   const copy = cloneSchema(schema, schema.description);
   annotations.set(copy, {...annotations.get(schema), ...annotation});
   return copy;
@@ -123,7 +125,7 @@ export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotati
  * @param annotation Anything else the document writes about the model.
  * @return An annotated copy of `schema`.
  */
-export function specDef<T extends z.ZodTypeAny>(
+export function specDef<T extends AnyZodSchema>(
   name: string,
   schema: T,
   annotation: Omit<SpecAnnotation, 'defName' | 'defModel' | 'mixins'> = {},

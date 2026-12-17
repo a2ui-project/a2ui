@@ -27,7 +27,7 @@
  * them.
  */
 
-import type {z} from 'zod';
+import type {z} from 'zod/v4';
 
 import {effect, getValue, signal, type Signal} from '../reactivity/signals.js';
 import type {ComponentContext} from '../resolution/component-context.js';

@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 
-import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs';
+import {readFileSync, mkdirSync, existsSync} from 'node:fs';
 import {join, dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
   getHeader,
   analyzeDependencies,
   compileDefToZod,
+  emitGeneratedFile,
+  forEachFlavour,
   writeIndexFile,
 } from '../../../scripts/zod-generator-core.mjs';
 
@@ -46,7 +48,7 @@ function generateCommonTypes() {
 
   let commonTs =
     getHeader(VERSION_TAG, SCRIPT_SOURCE) +
-    "import {z} from 'zod';\n" +
+    "import {z} from 'zod/v4';\n" +
     "import {markChildRef} from '../../types/child-ref-helpers.js';\n\n";
 
   const defKeys = [
@@ -115,7 +117,7 @@ function generateCommonTypes() {
   const commonEntries = defKeys.map(k => `  ${k}: ${k}Schema,`).join('\n');
   commonTs += `export const CommonSchemas = {\n${commonEntries}\n};\n\n`;
 
-  writeFileSync(join(destDir, 'common-types.ts'), commonTs);
+  emitGeneratedFile(join(destDir, 'common-types.ts'), commonTs);
 
   const allExportNames = new Set(Object.keys(commonJson.$defs));
   const helpersPath = join(destDir, 'helpers.ts');
@@ -158,7 +160,7 @@ function generateIncomingMessageSchemas(commonDefNames) {
     .filter(schemaName => new RegExp('\\b' + schemaName + '\\b').test(bodyCode))
     .sort();
 
-  let outTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod';\n";
+  let outTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod/v4';\n";
   if (neededImports.length > 0) {
     outTs += `import {${neededImports.join(', ')}} from './common-types.js';\n\n`;
   } else {
@@ -166,7 +168,7 @@ function generateIncomingMessageSchemas(commonDefNames) {
   }
   outTs += bodyCode;
 
-  writeFileSync(join(destDir, 'server-to-client.ts'), outTs);
+  emitGeneratedFile(join(destDir, 'server-to-client.ts'), outTs);
 }
 
 /**
@@ -176,7 +178,7 @@ function generateOutgoingMessageSchemas() {
   const c2sJson = JSON.parse(readFileSync(join(specDir, 'client_to_server.json'), 'utf8'));
   const cdmJson = JSON.parse(readFileSync(join(specDir, 'client_data_model.json'), 'utf8'));
 
-  let c2sTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod';\n\n";
+  let c2sTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod/v4';\n\n";
 
   let actionCode = compileDefToZod(c2sJson.properties.action, 'A2uiClientAction');
   actionCode = actionCode.replace(/\.passthrough\(\)/g, '.strict()');
@@ -207,7 +209,7 @@ function generateOutgoingMessageSchemas() {
   c2sTs += `export const A2uiClientMessageListSchema = z\n  .array(A2uiClientMessageSchema)\n  .describe('A list of client messages.');\nexport type A2uiClientMessageList = z.infer<typeof A2uiClientMessageListSchema>;\n\n`;
   c2sTs += `export const A2uiClientMessageListWrapperSchema = z\n  .object({\n    messages: A2uiClientMessageListSchema,\n  })\n  .strict()\n  .describe('An object wrapping a list of client messages.');\nexport type A2uiClientMessageListWrapper = z.infer<typeof A2uiClientMessageListWrapperSchema>;\n`;
 
-  writeFileSync(join(destDir, 'client-to-server.ts'), c2sTs);
+  emitGeneratedFile(join(destDir, 'client-to-server.ts'), c2sTs);
 }
 
 /**
@@ -217,7 +219,7 @@ function generateCapabilitiesSchemas() {
   const ccJson = JSON.parse(readFileSync(join(specDir, 'client_capabilities.json'), 'utf8'));
   let ccTs =
     getHeader(VERSION_TAG, SCRIPT_SOURCE) +
-    `import {z} from 'zod';\n\nexport type JsonSchema = Record<string, unknown>;\n\n`;
+    `import {z} from 'zod/v4';\n\nexport type JsonSchema = Record<string, unknown>;\n\n`;
 
   for (const [name, def] of Object.entries(ccJson.$defs || {})) {
     const typeName = name === 'Catalog' ? 'InlineCatalog' : name;
@@ -229,18 +231,21 @@ function generateCapabilitiesSchemas() {
   v09CapsCode = v09CapsCode.replace(/CatalogSchema/g, 'InlineCatalogSchema');
   ccTs += v09CapsCode + '\n';
 
-  writeFileSync(join(destDir, 'client-capabilities.ts'), ccTs);
+  emitGeneratedFile(join(destDir, 'client-capabilities.ts'), ccTs);
 }
 
 export function generateSchemas() {
   console.log('Generating v0.9 Zod schemas dynamically from JSON specification...');
   mkdirSync(destDir, {recursive: true});
 
-  const commonDefNames = generateCommonTypes();
-  generateIncomingMessageSchemas(commonDefNames);
-  generateOutgoingMessageSchemas();
-  generateCapabilitiesSchemas();
-  writeIndexFile(destDir, VERSION_TAG, SCRIPT_SOURCE);
+  // Emit the default (zod 4) tree, then the zod3 mirror tree from the same JSON Schema.
+  forEachFlavour(() => {
+    const commonDefNames = generateCommonTypes();
+    generateIncomingMessageSchemas(commonDefNames);
+    generateOutgoingMessageSchemas();
+    generateCapabilitiesSchemas();
+    writeIndexFile(destDir, VERSION_TAG, SCRIPT_SOURCE);
+  });
 
   console.log('Successfully generated v0.9 Zod schemas.');
 }

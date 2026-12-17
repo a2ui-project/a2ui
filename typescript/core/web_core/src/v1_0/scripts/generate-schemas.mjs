@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 
-import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs';
+import {readFileSync, mkdirSync, existsSync} from 'node:fs';
 import {join, dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
   getHeader,
   analyzeDependencies,
   compileDefToZod,
+  emitGeneratedFile,
+  forEachFlavour,
   writeIndexFile,
 } from '../../../scripts/zod-generator-core.mjs';
 
@@ -46,7 +48,7 @@ function generateCommonTypes() {
 
   let commonTs =
     getHeader(VERSION_TAG, SCRIPT_SOURCE) +
-    "import {z} from 'zod';\n" +
+    "import {z} from 'zod/v4';\n" +
     "import {isValidUax31Identifier} from '../../common/uax31.js';\n" +
     "import {markChildRef} from '../../types/child-ref-helpers.js';\n\n";
 
@@ -161,7 +163,7 @@ export type IndexSystemFunction = z.infer<typeof IndexSystemFunctionSchema>;`;
       if (!isValidUax31Identifier(key)) {
         ctx.addIssue({
           path: [key],
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: \`Invalid extension key "\${key}": Keys MUST be Unicode identifiers (UAX #31).\`,
         });
       }
@@ -195,7 +197,7 @@ export type Extensions = z.infer<typeof ExtensionsSchema>;`;
     const hasError = 'error' in val;
     if ((hasValue && hasError) || (!hasValue && !hasError)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'FunctionResponse must have either "value" or "error", but not both or neither.',
       });
     }
@@ -212,7 +214,7 @@ export type FunctionResponse = z.infer<typeof FunctionResponseSchema>;`;
   const commonEntries = defKeys.map(k => `  ${k}: ${k}Schema,`).join('\n');
   commonTs += `export const CommonSchemas = {\n${commonEntries}\n};\n\n`;
 
-  writeFileSync(join(destDir, 'common-types.ts'), commonTs);
+  emitGeneratedFile(join(destDir, 'common-types.ts'), commonTs);
 
   const pureCommonNames = new Set(Object.keys(commonJson.$defs));
   const helperNames = new Set();
@@ -244,7 +246,7 @@ function generateCatalogDefinition({pureCommonNames, helperNames}) {
         `.superRefine((val, ctx) => {
         if (val && val.requiresUserActivation && val.allowedCallers !== 'rendererOnly') {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: 'custom',
             message: "requiresUserActivation=true must have allowedCallers='rendererOnly'.",
             path: ['allowedCallers'],
           });
@@ -309,7 +311,7 @@ function generateCatalogDefinition({pureCommonNames, helperNames}) {
     .filter(schemaName => new RegExp('\\b' + schemaName + '\\b').test(bodyCode))
     .sort();
 
-  let catalogDefTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod';\n";
+  let catalogDefTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod/v4';\n";
   if (commonImports.length > 0) {
     catalogDefTs += `import {${commonImports.join(', ')}} from './common-types.js';\n`;
   }
@@ -318,7 +320,7 @@ function generateCatalogDefinition({pureCommonNames, helperNames}) {
   }
   catalogDefTs += '\n' + bodyCode;
 
-  writeFileSync(join(destDir, 'catalog-definition.ts'), catalogDefTs);
+  emitGeneratedFile(join(destDir, 'catalog-definition.ts'), catalogDefTs);
 }
 
 /**
@@ -354,7 +356,7 @@ function generateIncomingMessageSchemas({pureCommonNames, helperNames}) {
     .filter(schemaName => new RegExp('\\b' + schemaName + '\\b').test(bodyCode))
     .sort();
 
-  let a2rTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod';\n";
+  let a2rTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod/v4';\n";
   if (commonImports.length > 0) {
     a2rTs += `import {${commonImports.join(', ')}} from './common-types.js';\n`;
   }
@@ -363,7 +365,7 @@ function generateIncomingMessageSchemas({pureCommonNames, helperNames}) {
   }
   a2rTs += '\n' + bodyCode;
 
-  writeFileSync(join(destDir, 'agent-to-renderer.ts'), a2rTs);
+  emitGeneratedFile(join(destDir, 'agent-to-renderer.ts'), a2rTs);
 }
 
 /**
@@ -405,7 +407,7 @@ function generateOutgoingMessageSchemas({pureCommonNames, helperNames}) {
     .filter(schemaName => new RegExp('\\b' + schemaName + '\\b').test(bodyCode))
     .sort();
 
-  let r2aTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod';\n";
+  let r2aTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod/v4';\n";
   if (commonImports.length > 0) {
     r2aTs += `import {${commonImports.join(', ')}} from './common-types.js';\n`;
   }
@@ -414,7 +416,7 @@ function generateOutgoingMessageSchemas({pureCommonNames, helperNames}) {
   }
   r2aTs += '\n' + bodyCode;
 
-  writeFileSync(join(destDir, 'renderer-to-agent.ts'), r2aTs);
+  emitGeneratedFile(join(destDir, 'renderer-to-agent.ts'), r2aTs);
 }
 
 /**
@@ -426,23 +428,26 @@ function generateCapabilitiesSchemas() {
   let v10Code = compileDefToZod(v10Props, 'V10RendererCapabilities');
   v10Code = v10Code.replace(/\.passthrough\(\)/g, '.strict()');
 
-  let rcTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod';\n\n";
+  let rcTs = getHeader(VERSION_TAG, SCRIPT_SOURCE) + "import {z} from 'zod/v4';\n\n";
   rcTs += `/** Zod schema validating the strict v1.0 protocol renderer capabilities payload. */\n`;
   rcTs += v10Code + '\n';
 
-  writeFileSync(join(destDir, 'renderer-capabilities.ts'), rcTs);
+  emitGeneratedFile(join(destDir, 'renderer-capabilities.ts'), rcTs);
 }
 
 export function generateSchemas() {
   console.log('Generating v1.0 Zod schemas dynamically from JSON specification...');
   mkdirSync(destDir, {recursive: true});
 
-  const commonDefNames = generateCommonTypes();
-  generateCatalogDefinition(commonDefNames);
-  generateIncomingMessageSchemas(commonDefNames);
-  generateOutgoingMessageSchemas(commonDefNames);
-  generateCapabilitiesSchemas();
-  writeIndexFile(destDir, VERSION_TAG, SCRIPT_SOURCE);
+  // Emit the default (zod 4) tree, then the zod3 mirror tree from the same JSON Schema.
+  forEachFlavour(() => {
+    const commonDefNames = generateCommonTypes();
+    generateCatalogDefinition(commonDefNames);
+    generateIncomingMessageSchemas(commonDefNames);
+    generateOutgoingMessageSchemas(commonDefNames);
+    generateCapabilitiesSchemas();
+    writeIndexFile(destDir, VERSION_TAG, SCRIPT_SOURCE);
+  });
 
   console.log('Successfully generated v1.0 Zod schemas.');
 }

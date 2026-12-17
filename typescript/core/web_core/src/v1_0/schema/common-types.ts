@@ -16,7 +16,7 @@
 
 // AUTO-GENERATED FILE - DO NOT EDIT MANUALLY
 // Generated from specification/v1.0/json/ via src/v1_0/scripts/generate-schemas.mjs
-import {z} from 'zod';
+import {z} from 'zod/v4';
 import {isValidUax31Identifier} from '../../common/uax31.js';
 import {markChildRef} from '../../types/child-ref-helpers.js';
 
@@ -108,7 +108,7 @@ export const ExtensionsSchema = z
       if (!isValidUax31Identifier(key)) {
         ctx.addIssue({
           path: [key],
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: `Invalid extension key "${key}": Keys MUST be Unicode identifiers (UAX #31).`,
         });
       }
@@ -297,7 +297,7 @@ export const FunctionResponseSchema = z
     const hasError = 'error' in val;
     if ((hasValue && hasError) || (!hasValue && !hasError)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'FunctionResponse must have either "value" or "error", but not both or neither.',
       });
     }
