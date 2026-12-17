@@ -171,14 +171,6 @@ function parseTimestamp(rawValue: unknown): {shifted: Date; instant: Date} | nul
   return {shifted, instant};
 }
 
-export {
-  FormatCurrencyFunctionApi,
-  FormatDateFunctionApi,
-  FormatNumberFunctionApi,
-  FormatStringFunctionApi,
-  PluralizeFunctionApi,
-};
-
 /**
  * Parses an expression template string and returns a reactive computed string combining literal
  * text and resolved bindings.

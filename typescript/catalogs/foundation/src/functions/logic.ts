@@ -63,15 +63,6 @@ function deepEqual(a: unknown, b: unknown, seen = new WeakMap<object, WeakSet<ob
   return keysA.every(k => Object.hasOwn(objB, k) && deepEqual(objA[k], objB[k], seen));
 }
 
-export {
-  AndFunctionApi,
-  CompareFunctionApi,
-  EqualsFunctionApi,
-  NotFunctionApi,
-  OrFunctionApi,
-  SelectFunctionApi,
-};
-
 /**
  * Evaluates logical conjunction over at least two dynamic boolean or `ValidationResult` values,
  * throwing `A2uiExpressionError` when fewer than two values are given.

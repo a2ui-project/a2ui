@@ -67,16 +67,6 @@ function toAggregationNumber(val: unknown): number | undefined {
   return undefined;
 }
 
-export {
-  AddFunctionApi,
-  AggregateFunctionApi,
-  ClampFunctionApi,
-  DivideFunctionApi,
-  MultiplyFunctionApi,
-  RoundFunctionApi,
-  SubtractFunctionApi,
-};
-
 /**
  * Returns the sum of `a` and `b` coerced to numbers.
  */

@@ -25,8 +25,6 @@ import {
 } from '../v1/generated_apis.js';
 import {parseNumericValue} from './validation.js';
 
-export {AdjustValueFunctionApi, OpenUrlFunctionApi, SetValueFunctionApi, ToggleValueFunctionApi};
-
 /**
  * Opens a validated `http:`, `https:`, `mailto:`, or `tel:` URL in a new browser tab,
  * throwing `A2uiExpressionError` on invalid or unsupported URLs.

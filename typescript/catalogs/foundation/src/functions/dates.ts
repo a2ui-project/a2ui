@@ -48,8 +48,6 @@ function parseIsoDateKey(value: unknown): string | undefined {
   return datePart;
 }
 
-export {DateEqualsFunctionApi, DateIsBeforeFunctionApi, DateIsBeforeOrEqualFunctionApi};
-
 /**
  * Returns `true` when `a` and `b` represent the same valid ISO calendar date (`YYYY-MM-DD`).
  */
