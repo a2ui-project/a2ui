@@ -189,7 +189,7 @@ export function spec<T extends z.ZodTypeAny>(schema: T, annotation: SpecAnnotati
   const prev = annotations.get(schema);
   const copy = cloneSchema(schema, schema.description);
   const inheritedUrlCtx =
-    annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false) : undefined;
+    annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false, true) : undefined;
   const baseKeywords =
     inheritedUrlCtx !== undefined
       ? mergeSpecKeywords(prev?.keywords, {[URL_CONTEXT_KEYWORD]: inheritedUrlCtx})
@@ -228,7 +228,7 @@ export function specDef<T extends z.ZodTypeAny>(
   assertUrlContextIsString(annotation.keywords);
   const prev = annotations.get(schema);
   const inheritedUrlCtx =
-    annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false) : undefined;
+    annotation.keywords !== undefined ? readSpecUrlContext(schema._def, false, true) : undefined;
   const baseKeywords =
     inheritedUrlCtx !== undefined
       ? mergeSpecKeywords(prev?.keywords, {[URL_CONTEXT_KEYWORD]: inheritedUrlCtx})
@@ -272,14 +272,12 @@ const WRAPPER_CHILD_KEY = new Map<string, 'innerType' | 'schema' | 'type'>([
 
 function unwrapChildDef(
   def: Record<string, unknown>,
-  unwrapCollapsedUnions: boolean,
+  unwrapNullable: boolean,
 ): unknown | undefined {
   const typeName = typeof def.typeName === 'string' ? def.typeName : undefined;
   if (!typeName) return undefined;
   const key =
-    unwrapCollapsedUnions && typeName === 'ZodNullable'
-      ? 'innerType'
-      : WRAPPER_CHILD_KEY.get(typeName);
+    unwrapNullable && typeName === 'ZodNullable' ? 'innerType' : WRAPPER_CHILD_KEY.get(typeName);
   const child = key ? (def[key] as {_def?: unknown} | undefined) : undefined;
   return child?._def;
 }
@@ -289,18 +287,25 @@ function unwrapChildDef(
  * unwrapping `ZodNullable`/`ZodUnion` wrappers that `zod-to-json-schema`
  * collapses without invoking `postProcess` on inner nodes.
  */
-export function readSpecUrlContext(def: unknown, unwrapCollapsedUnions = true): string | undefined {
+export function readSpecUrlContext(
+  def: unknown,
+  unwrapCollapsedUnions = true,
+  unwrapNullable = unwrapCollapsedUnions,
+): string | undefined {
   if (!def || typeof def !== 'object') return undefined;
   const rawKw = getSpecAnnotation(def)?.keywords?.[URL_CONTEXT_KEYWORD];
   let best = typeof rawKw === 'string' ? rawKw : undefined;
   const rec = def as Record<string, unknown>;
-  const childDef = unwrapChildDef(rec, unwrapCollapsedUnions);
+  const childDef = unwrapChildDef(rec, unwrapNullable);
   if (childDef) {
-    return mergeUrlContext(best, readSpecUrlContext(childDef, unwrapCollapsedUnions));
+    return mergeUrlContext(
+      best,
+      readSpecUrlContext(childDef, unwrapCollapsedUnions, unwrapNullable),
+    );
   }
   if (unwrapCollapsedUnions && rec.typeName === 'ZodUnion' && Array.isArray(rec.options)) {
     for (const option of rec.options as ReadonlyArray<{_def?: unknown}>) {
-      best = mergeUrlContext(best, readSpecUrlContext(option?._def, true));
+      best = mergeUrlContext(best, readSpecUrlContext(option?._def, true, true));
     }
   }
   return best;

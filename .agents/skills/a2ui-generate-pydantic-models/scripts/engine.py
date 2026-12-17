@@ -618,9 +618,13 @@ class PydanticCodegen:
             ref_item = item
             if isinstance(item, dict) and "allOf" in item:
                 ref_item = item["allOf"][0]
-            mapped = self.with_published_keywords(
-                self.map_json_type_to_python("", ref_item), ref_item
+            mapped = self.map_json_type_to_python("", ref_item)
+            keyword_node = (
+                {**ref_item, **item}
+                if ref_item is not item and isinstance(ref_item, dict)
+                else ref_item
             )
+            mapped = self.with_published_keywords(mapped, keyword_node)
             if mapped not in mapped_items:
                 mapped_items.append(mapped)
 

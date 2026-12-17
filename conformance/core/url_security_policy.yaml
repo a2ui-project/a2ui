@@ -1063,8 +1063,8 @@
   features: [F-CORE-47]
   description: >-
     A rewrite may return a relative URL. The baseline checks it like any other
-    relative URL: it passes in media and navigation when allowRelative names them,
-    and never in embed.
+    relative URL: it passes in media (the baseline allows relative media URLs),
+    passes in navigation when allowRelative names navigation, and never in embed.
   action: url_policy_check
   policy:
     type: allowlist
@@ -1090,17 +1090,23 @@
 - name: allowlist_rewrite_relative_output_blocked_without_opt_in
   features: [F-CORE-47]
   description: >-
-    Without allowRelative, a relative rewrite output is blocked in navigation and
-    in embed even though the original URL's host is on the list.
+    Without allowRelative, a relative rewrite output still passes in media (the
+    baseline allows relative media URLs) but is blocked in navigation and embed
+    even though the original URL's host is on the list.
   action: url_policy_check
   policy:
     type: allowlist
+    media: [cdn.example.com]
     navigation: [example.com]
     embed: [apps.example.com]
     rewrite:
+      media: {prefix: "/proxy?u="}
       navigation: {prefix: "/proxy?u="}
       embed: {prefix: "/proxy?u="}
   steps:
+    - url: "https://cdn.example.com/a.png"
+      context: media
+      expect: "/proxy?u=https%3A%2F%2Fcdn.example.com%2Fa.png"
     - url: "https://example.com/page"
       context: navigation
       expect: null

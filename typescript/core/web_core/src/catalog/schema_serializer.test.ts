@@ -2215,6 +2215,9 @@ describe('x-a2ui-url-context annotation preservation', () => {
 
     // Spec-shaped (mixins-bearing) components must also preserve inner embed across outer keywords.
     const wrappedDeprecated = spec(markedEmbed.optional(), {keywords: {deprecated: true}});
+    const wrappedNullableNone = spec(markedEmbed.nullable(), {
+      keywords: {'x-a2ui-url-context': 'none'},
+    });
     const specShapedCat = new Catalog(
       'https://example.com/catalogs/url-spec-shaped/v1/catalog.json',
       '1.0',
@@ -2225,6 +2228,7 @@ describe('x-a2ui-url-context annotation preservation', () => {
             z.object({
               wrappedNone,
               wrappedDeprecated,
+              wrappedNullableNone,
             }),
             {mixins: []},
           ),
@@ -2236,6 +2240,7 @@ describe('x-a2ui-url-context annotation preservation', () => {
     assert.strictEqual(specShapedProps.wrappedNone['x-a2ui-url-context'], 'embed');
     assert.strictEqual(specShapedProps.wrappedDeprecated['x-a2ui-url-context'], 'embed');
     assert.strictEqual(specShapedProps.wrappedDeprecated.deprecated, true);
+    assert.strictEqual(specShapedProps.wrappedNullableNone['x-a2ui-url-context'], 'embed');
   });
 
   it('rejects a non-string x-a2ui-url-context in spec() and specDef() and keeps the valid mark', () => {

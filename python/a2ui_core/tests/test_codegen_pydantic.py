@@ -1768,6 +1768,27 @@ def test_generate_basic_catalog_styles_imports_helpers_for_nested_url_context():
     ast.parse(generated)
 
 
+def test_compile_union_def_preserves_allof_sibling_url_context():
+    """Lenient union codegen keeps published keywords written beside allOf."""
+    cg = engine.PydanticCodegen("v1.0")
+    cg.strict = False
+    cg.spec_fidelity = True
+    out = cg.compile_union_def(
+        "MediaOrNumber",
+        {
+            "oneOf": [
+                {
+                    "allOf": [{"type": "string", "format": "uri"}],
+                    "x-a2ui-url-context": "media",
+                },
+                {"type": "number"},
+            ]
+        },
+    )
+    assert '"x-a2ui-url-context": "media"' in out
+    assert '"format": "uri"' in out
+
+
 def test_compile_union_def_preserves_url_context_on_members():
     """Union defs keep x-a2ui-url-context on their members in both modes."""
     expected = (
