@@ -264,6 +264,10 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       false,
       'styles.css must not globally override host :root color-scheme',
     );
+    assert.ok(
+      distCss.includes('.a2ui-f-option-check'),
+      'styles.css must style .a2ui-f-option-check',
+    );
     assert.match(
       distCss,
       /\.a2ui-f-progress-linear-bar\s*\{[^}]*display:\s*block;/,
@@ -329,6 +333,11 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       distCss,
       /:where\(\*,\s*\*::before,\s*\*::after\)\s*\{\s*box-sizing:\s*border-box;/,
       'styles.css must apply box-sizing: border-box to descendants of foundation elements',
+    );
+    assert.match(
+      distCss,
+      /\.a2ui-f-select-control\s*\{[^}]*padding-inline:\s*0\.625rem\s+2\.25rem;/,
+      'styles.css must use logical padding-inline on .a2ui-f-select-control for RTL support',
     );
   });
 });

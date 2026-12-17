@@ -25,6 +25,11 @@ import {A2uiFoundationIcon} from './content/icon.js';
 import {A2uiFoundationImage} from './content/image.js';
 import {A2uiFoundationProgressIndicator} from './content/progress_indicator.js';
 import {A2uiFoundationText} from './content/text.js';
+import {A2uiFoundationCheckbox} from './inputs/checkbox.js';
+import {A2uiFoundationChips} from './inputs/chips.js';
+import {A2uiFoundationOptionSelector} from './inputs/option_selector.js';
+import {A2uiFoundationRadioButton} from './inputs/radio_button.js';
+import {A2uiFoundationSwitch} from './inputs/switch.js';
 import {A2uiFoundationColumn} from './layout/column.js';
 import {A2uiFoundationDivider} from './layout/divider.js';
 import {A2uiFoundationRow} from './layout/row.js';
@@ -41,8 +46,13 @@ export const FOUNDATION_COMPONENTS: WebComponentImplementation[] = [
   A2uiFoundationBadge,
   A2uiFoundationButton,
   A2uiFoundationButtonGroup,
+  A2uiFoundationCheckbox,
+  A2uiFoundationChips,
   A2uiFoundationDivider,
   A2uiFoundationIconButton,
   A2uiFoundationProgressIndicator,
+  A2uiFoundationRadioButton,
   A2uiFoundationSegmentedButton,
+  A2uiFoundationSwitch,
+  A2uiFoundationOptionSelector,
 ];
