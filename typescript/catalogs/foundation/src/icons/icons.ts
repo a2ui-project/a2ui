@@ -57,8 +57,29 @@ export const ICON_SIZE_PX: Record<IconSizePreset, number> = {
   'extra-large': 48,
 };
 
-/** Custom callback invoked by {@link renderIconElement} to render an icon DOM element. */
-export type IconRenderer = (name: string, sizePx: number) => Element | null;
+/**
+ * Custom icon renderer callback registered via {@link setIconRenderer} and
+ * invoked by {@link renderIconElement} for valid Foundation `IconToken`
+ * (`sys-icon-*`) and `CustomIcon` (`custom:<name>`) names.
+ *
+ * Implementations receive the normalized icon name, resolved pixel size, and
+ * the hosting component's `ownerDocument` (`doc`) so reusable iconsets can
+ * create elements via `doc.createElement` / `doc.createElementNS` without
+ * relying on the global `document`. Return `null` to fall back to the built-in
+ * Lucide SVG renderer (or the text fallback for unregistered `custom:<name>`
+ * icons).
+ *
+ * Foundation automatically adds the `a2ui-f-icon` class, sets `data-icon-name`
+ * when absent, and applies ARIA attributes (`role="img"`, `aria-label`, or
+ * `aria-hidden="true"`) without clobbering attributes already set on the
+ * returned element.
+ *
+ * @param name Normalized lowercase icon name (`sys-icon-*` or `custom:<name>`).
+ * @param sizePx Positive pixel dimension resolved from the icon size preset.
+ * @param doc Document that owns the hosting component (`ownerDocument`).
+ * @return Rendered icon `Element`, or `null` to fall back to the default renderer.
+ */
+export type IconRenderer = (name: string, sizePx: number, doc: Document) => Element | null;
 
 let customIconRenderer: IconRenderer | undefined;
 
@@ -136,8 +157,12 @@ export function renderIconElement(
       : ICON_SIZE_PX['medium'];
 
   if (customIconRenderer && isValidIconName(normalized)) {
-    const custom = customIconRenderer(normalized, safeSizePx);
+    const custom = customIconRenderer(normalized, safeSizePx, doc);
     if (custom) {
+      custom.classList?.add('a2ui-f-icon');
+      if (!custom.hasAttribute('data-icon-name')) {
+        custom.setAttribute('data-icon-name', normalized);
+      }
       applyIconAria(custom, label);
       return custom;
     }

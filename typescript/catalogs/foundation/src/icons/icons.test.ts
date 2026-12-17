@@ -120,21 +120,22 @@ describe('Foundation icon registry and SVG renderer', () => {
     assert.equal(labeled.getAttribute('aria-hidden'), null);
   });
 
-  it('supports setIconRenderer for sys-icon-* and custom:* names, applies ARIA without clobbering, and restores default', () => {
+  it('supports setIconRenderer for sys-icon-* and custom:* names, passes doc, stamps class/data-icon-name, applies ARIA without clobbering, and restores default', () => {
     assert.equal(getIconRenderer(), undefined);
 
-    const calls: Array<{name: string; sizePx: number}> = [];
-    const renderer = (name: string, sizePx: number): Element | null => {
-      calls.push({name, sizePx});
+    const calls: Array<{name: string; sizePx: number; doc: Document}> = [];
+    const renderer = (name: string, sizePx: number, ownerDoc: Document): Element | null => {
+      calls.push({name, sizePx, doc: ownerDoc});
       if (name === 'custom:fallback-to-builtin') {
         return null;
       }
-      const el = doc.createElement('i');
+      const el = ownerDoc.createElement('i');
       el.className = 'custom-icon-font';
       el.textContent = name;
       if (name === 'custom:preset-aria') {
         el.setAttribute('role', 'presentation');
         el.setAttribute('aria-label', 'Already labeled');
+        el.setAttribute('data-icon-name', 'custom:explicit');
       }
       return el;
     };
@@ -142,22 +143,29 @@ describe('Foundation icon registry and SVG renderer', () => {
     setIconRenderer(renderer);
     assert.equal(getIconRenderer(), renderer);
 
-    // Custom renderer receives exact normalized custom:<name> and gets default ARIA applied.
+    // Custom renderer receives exact normalized custom:<name>, sizePx, and ownerDocument,
+    // gets a2ui-f-icon + data-icon-name + default ARIA without clobbering existing classes.
     const decorative = renderIconElement(doc, 'custom:company-mark', 20);
     assert.equal(decorative.tagName.toLowerCase(), 'i');
     assert.equal(decorative.textContent, 'custom:company-mark');
+    assert.equal(decorative.classList.contains('custom-icon-font'), true);
+    assert.equal(decorative.classList.contains('a2ui-f-icon'), true);
+    assert.equal(decorative.getAttribute('data-icon-name'), 'custom:company-mark');
     assert.equal(decorative.getAttribute('aria-hidden'), 'true');
-    assert.deepEqual(calls[0], {name: 'custom:company-mark', sizePx: 20});
+    assert.deepEqual(calls[0], {name: 'custom:company-mark', sizePx: 20, doc});
 
     const labeled = renderIconElement(doc, 'sys-icon-home', 24, 'Go home');
+    assert.equal(labeled.classList.contains('a2ui-f-icon'), true);
+    assert.equal(labeled.getAttribute('data-icon-name'), 'sys-icon-home');
     assert.equal(labeled.getAttribute('role'), 'img');
     assert.equal(labeled.getAttribute('aria-label'), 'Go home');
     assert.equal(labeled.getAttribute('aria-hidden'), null);
 
-    // Existing role / aria-label on custom output are preserved.
+    // Existing role / aria-label / data-icon-name on custom output are preserved.
     const preset = renderIconElement(doc, 'custom:preset-aria', 24, 'Override attempt');
     assert.equal(preset.getAttribute('role'), 'presentation');
     assert.equal(preset.getAttribute('aria-label'), 'Already labeled');
+    assert.equal(preset.getAttribute('data-icon-name'), 'custom:explicit');
 
     // Returning null falls back to built-in SVG/span renderer.
     const fallback = renderIconElement(doc, 'custom:fallback-to-builtin', 18);
