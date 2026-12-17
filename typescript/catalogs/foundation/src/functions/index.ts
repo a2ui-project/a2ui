@@ -16,8 +16,145 @@
 
 import type {FunctionApi, FunctionImplementation} from '@a2ui/web_core/catalog';
 
-/** Registered Foundation Catalog (v1) function API declarations. */
-export const FOUNDATION_FUNCTION_APIS: FunctionApi[] = [];
+import {
+  AdjustValueFunctionApi,
+  AdjustValueImplementation,
+  OpenUrlFunctionApi,
+  OpenUrlImplementation,
+  SetValueFunctionApi,
+  SetValueImplementation,
+  ToggleValueFunctionApi,
+  ToggleValueImplementation,
+} from './actions.js';
+import {
+  AddFunctionApi,
+  AddImplementation,
+  AggregateFunctionApi,
+  AggregateImplementation,
+  ClampFunctionApi,
+  ClampImplementation,
+  DivideFunctionApi,
+  DivideImplementation,
+  MultiplyFunctionApi,
+  MultiplyImplementation,
+  RoundFunctionApi,
+  RoundImplementation,
+  SubtractFunctionApi,
+  SubtractImplementation,
+} from './arithmetic.js';
+import {
+  DateEqualsFunctionApi,
+  DateEqualsImplementation,
+  DateIsBeforeFunctionApi,
+  DateIsBeforeImplementation,
+  DateIsBeforeOrEqualFunctionApi,
+  DateIsBeforeOrEqualImplementation,
+} from './dates.js';
+import {
+  createFormatCurrencyImplementation,
+  createFormatDateImplementation,
+  createFormatNumberImplementation,
+  createPluralizeImplementation,
+  FormatCurrencyFunctionApi,
+  FormatDateFunctionApi,
+  FormatNumberFunctionApi,
+  FormatStringFunctionApi,
+  FormatStringImplementation,
+  PluralizeFunctionApi,
+} from './formatting.js';
+import {
+  AndFunctionApi,
+  AndImplementation,
+  CompareFunctionApi,
+  CompareImplementation,
+  EqualsFunctionApi,
+  EqualsImplementation,
+  NotFunctionApi,
+  NotImplementation,
+  OrFunctionApi,
+  OrImplementation,
+  SelectFunctionApi,
+  SelectImplementation,
+} from './logic.js';
+import {
+  AreComponentsValidFunctionApi,
+  AreComponentsValidImplementation,
+  EmailFunctionApi,
+  EmailImplementation,
+  LengthFunctionApi,
+  LengthImplementation,
+  NumericFunctionApi,
+  NumericImplementation,
+  RegexFunctionApi,
+  RegexImplementation,
+  RequiredFunctionApi,
+  RequiredImplementation,
+} from './validation.js';
+
+export {
+  AddFunctionApi,
+  AddImplementation,
+  AdjustValueFunctionApi,
+  AdjustValueImplementation,
+  AggregateFunctionApi,
+  AggregateImplementation,
+  AndFunctionApi,
+  AndImplementation,
+  AreComponentsValidFunctionApi,
+  AreComponentsValidImplementation,
+  ClampFunctionApi,
+  ClampImplementation,
+  CompareFunctionApi,
+  CompareImplementation,
+  DateEqualsFunctionApi,
+  DateEqualsImplementation,
+  DateIsBeforeFunctionApi,
+  DateIsBeforeImplementation,
+  DateIsBeforeOrEqualFunctionApi,
+  DateIsBeforeOrEqualImplementation,
+  DivideFunctionApi,
+  DivideImplementation,
+  EmailFunctionApi,
+  EmailImplementation,
+  EqualsFunctionApi,
+  EqualsImplementation,
+  FormatCurrencyFunctionApi,
+  FormatDateFunctionApi,
+  FormatNumberFunctionApi,
+  FormatStringFunctionApi,
+  FormatStringImplementation,
+  LengthFunctionApi,
+  LengthImplementation,
+  MultiplyFunctionApi,
+  MultiplyImplementation,
+  NotFunctionApi,
+  NotImplementation,
+  NumericFunctionApi,
+  NumericImplementation,
+  OpenUrlFunctionApi,
+  OpenUrlImplementation,
+  OrFunctionApi,
+  OrImplementation,
+  PluralizeFunctionApi,
+  RegexFunctionApi,
+  RegexImplementation,
+  RequiredFunctionApi,
+  RequiredImplementation,
+  RoundFunctionApi,
+  RoundImplementation,
+  SelectFunctionApi,
+  SelectImplementation,
+  SetValueFunctionApi,
+  SetValueImplementation,
+  SubtractFunctionApi,
+  SubtractImplementation,
+  ToggleValueFunctionApi,
+  ToggleValueImplementation,
+  createFormatCurrencyImplementation,
+  createFormatDateImplementation,
+  createFormatNumberImplementation,
+  createPluralizeImplementation,
+};
 
 /** Configuration options for {@link createFoundationCatalogFunctions}. */
 export interface FoundationCatalogFunctionOptions {
@@ -30,13 +167,85 @@ export interface FoundationCatalogFunctionOptions {
 }
 
 /**
- * Creates Foundation Catalog (v1) function implementations configured with optional locale settings.
+ * All 31 Foundation Catalog (v1) function API schemas.
+ */
+export const FOUNDATION_FUNCTION_APIS: readonly FunctionApi[] = [
+  AreComponentsValidFunctionApi,
+  DateIsBeforeOrEqualFunctionApi,
+  DateIsBeforeFunctionApi,
+  DateEqualsFunctionApi,
+  RequiredFunctionApi,
+  RegexFunctionApi,
+  LengthFunctionApi,
+  NumericFunctionApi,
+  EmailFunctionApi,
+  FormatStringFunctionApi,
+  FormatNumberFunctionApi,
+  FormatCurrencyFunctionApi,
+  FormatDateFunctionApi,
+  PluralizeFunctionApi,
+  OpenUrlFunctionApi,
+  AndFunctionApi,
+  OrFunctionApi,
+  NotFunctionApi,
+  SetValueFunctionApi,
+  ToggleValueFunctionApi,
+  AdjustValueFunctionApi,
+  AddFunctionApi,
+  SubtractFunctionApi,
+  MultiplyFunctionApi,
+  DivideFunctionApi,
+  RoundFunctionApi,
+  ClampFunctionApi,
+  AggregateFunctionApi,
+  EqualsFunctionApi,
+  CompareFunctionApi,
+  SelectFunctionApi,
+];
+
+/**
+ * Creates all 31 Foundation Catalog (v1) function implementations.
  */
 export function createFoundationCatalogFunctions(
-  _options?: FoundationCatalogFunctionOptions,
+  options?: FoundationCatalogFunctionOptions,
 ): FunctionImplementation[] {
-  return [];
+  const locale = options?.locale;
+  return [
+    AreComponentsValidImplementation,
+    DateIsBeforeOrEqualImplementation,
+    DateIsBeforeImplementation,
+    DateEqualsImplementation,
+    RequiredImplementation,
+    RegexImplementation,
+    LengthImplementation,
+    NumericImplementation,
+    EmailImplementation,
+    FormatStringImplementation,
+    createFormatNumberImplementation(locale),
+    createFormatCurrencyImplementation(locale),
+    createFormatDateImplementation(locale),
+    createPluralizeImplementation(locale),
+    OpenUrlImplementation,
+    AndImplementation,
+    OrImplementation,
+    NotImplementation,
+    SetValueImplementation,
+    ToggleValueImplementation,
+    AdjustValueImplementation,
+    AddImplementation,
+    SubtractImplementation,
+    MultiplyImplementation,
+    DivideImplementation,
+    RoundImplementation,
+    ClampImplementation,
+    AggregateImplementation,
+    EqualsImplementation,
+    CompareImplementation,
+    SelectImplementation,
+  ];
 }
 
-/** Default Foundation Catalog (v1) function implementations. */
+/**
+ * Default Foundation Catalog (v1) function implementations (en-US locale).
+ */
 export const FOUNDATION_FUNCTIONS: FunctionImplementation[] = createFoundationCatalogFunctions();
