@@ -138,16 +138,19 @@ Try a different keyword, or press <kbd class="astro-wtntqkmy">Esc</kbd> to close
 <p><strong>A2UI v1.0</strong> is the current specification. Compared to <a href="/specification/v0.9.1-a2ui/">v0.9.1</a>, v1.0 renames the wire envelopes to <code dir="auto">agent_to_renderer</code> and <code dir="auto">renderer_to_agent</code>, prefixes dynamic bindings with <code dir="auto">@</code> (<code dir="auto">@path</code> and <code dir="auto">@call</code>) and component envelope keys with <code dir="auto">@</code> (<code dir="auto">@catalogId</code>, <code dir="auto">@accessibility</code>, <code dir="auto">@metadata</code>, <code dir="auto">@checks</code>), adds bidirectional function RPC messages (<code dir="auto">callRendererFunction</code>, <code dir="auto">callAgentFunction</code>, <code dir="auto">rendererFunctionResponse</code>, <code dir="auto">agentFunctionResponse</code>), and supports per-component <code dir="auto">@catalogId</code> mixing and single-message <code dir="auto">createSurface</code> payloads. See the <a href="/specification/v1.0-evolution-guide/">v1.0 Evolution Guide</a> and <a href="/specification/v1.0/schemas/">v1.0 JSON Schemas</a>.</p>
 </div>
 <p>A Specification for a JSON-Based, Streaming UI Protocol.</p>
-<p><strong>Version:</strong> 1.0 · <strong>Status:</strong> Current · <strong>Created:</strong> Nov 20, 2025 · <strong>Last Updated:</strong> Jun 8, 2026</p>
+<p><strong>Version:</strong> 1.0 · <strong>Status:</strong> Current · <strong>Created:</strong> Jun 8, 2026 · <strong>Last Updated:</strong> Dec 15, 2026</p>
 <h2 id="introduction">Introduction</h2>
 <p>The A2UI Protocol is designed for dynamically rendering user interfaces from a stream of JSON objects sent from an agent. Its core philosophy emphasizes a clean separation of UI structure and application data, enabling progressive rendering as the renderer processes each message.</p>
-<p>Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines four message types:</p>
+<p>Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines six message types:</p>
 <ul>
 <li><code dir="auto">createSurface</code>: Signals the renderer to create a new surface and begin rendering it.</li>
 <li><code dir="auto">updateComponents</code>: Provides a list of component definitions to be added to or updated in a specific surface.</li>
 <li><code dir="auto">updateDataModel</code>: Provides new data to be inserted into or to replace a surface's data model.</li>
 <li><code dir="auto">deleteSurface</code>: Explicitly removes a surface and its contents from the UI.</li>
+<li><code dir="auto">callRendererFunction</code>: Asks the renderer to execute a function from its catalog. The renderer answers with a <code dir="auto">rendererFunctionResponse</code>.</li>
+<li><code dir="auto">agentFunctionResponse</code>: Returns the result or error of a function that the renderer called with <code dir="auto">callAgentFunction</code>.</li>
 </ul>
+<p>The renderer-to-agent protocol defines four message types: <code dir="auto">action</code>, <code dir="auto">callAgentFunction</code>, <code dir="auto">rendererFunctionResponse</code>, and <code dir="auto">error</code>.</p>
 <p>End of agent turn is signaled by <a href="/concepts/messages/">transport layer</a>.</p>
 <h2 id="changes-from-previous-versions">Changes from previous versions</h2>
 <p>The major differences between version 1.0 and 0.9 (including 0.9.1) are:</p>
@@ -160,7 +163,7 @@ Try a different keyword, or press <kbd class="astro-wtntqkmy">Esc</kbd> to close
 </ul>
 <p>See <a href="/specification/v1.0-evolution-guide/">the evolution guide</a> for a detailed explanation of the differences between v0.9 and v1.0.</p>
 <h2 id="protocol-overview--data-flow">Protocol overview &#x26; data flow</h2>
-<p>The A2UI protocol uses a unidirectional stream of JSON messages from the agent to the renderer to describe and update the UI. The renderer consumes this stream, builds the UI, and renders it. User interactions are handled separately, typically by sending events to a different endpoint, which may in turn trigger new messages on the UI stream.</p>
+<p>The agent describes and updates the UI with a stream of JSON messages to the renderer. The renderer consumes this stream, builds the UI, and renders it. Messages also flow from the renderer to the agent: user interactions (<code dir="auto">action</code>), function calls the renderer makes (<code dir="auto">callAgentFunction</code>), its responses to the agent's calls (<code dir="auto">rendererFunctionResponse</code>), and errors (<code dir="auto">error</code>). These may in turn trigger new messages on the UI stream.</p>
 <p>Here is an example sequence of events (which don't have to be in exactly this order):</p>
 <ol>
 <li><strong>Create Surface:</strong> The agent sends a <code dir="auto">createSurface</code> message to initialize the surface.</li>
@@ -188,12 +191,12 @@ Try a different keyword, or press <kbd class="astro-wtntqkmy">Esc</kbd> to close
 <li><strong>Capabilities exchange</strong>: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific mechanisms (like Agent Cards in A2A, or <code dir="auto">server/discover</code>, per-request <code dir="auto">_meta</code>, and session initialization in MCP).</li>
 </ul>
 </li>
-<li><strong>Bidirectional capability (optional)</strong>: While the rendering stream is unidirectional (Agent -> Renderer), interactive applications require a return channel for <code dir="auto">action</code> messages (Renderer -> Agent).</li>
+<li><strong>Bidirectional capability (optional)</strong>: The UI is rendered from messages that flow from the agent to the renderer. Interactive applications also require a return channel (Renderer -> Agent) for <code dir="auto">action</code> and <code dir="auto">error</code> messages, for renderer-initiated function calls (<code dir="auto">callAgentFunction</code>), and for responses to agent-initiated calls (<code dir="auto">rendererFunctionResponse</code>).</li>
 </ol>
 <h3 id="transport-bindings">Transport bindings</h3>
 <p>While A2UI is transport agnostic, it is most commonly used with the following transports.</p>
-<h4 id="ag-ui-agent-to-user-interface-binding">AG-UI (Agent-to-User Interface) binding</h4>
-<p><strong><a href="https://docs.ag-ui.com/introduction">AG-UI</a></strong> is the standard transport binding for Agent-to-User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.</p>
+<h4 id="ag-ui-agentuser-interaction-binding">AG-UI (Agent–User Interaction) binding</h4>
+<p><strong><a href="https://docs.ag-ui.com/introduction">AG-UI</a></strong> is the standard transport binding for Agent–User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.</p>
 <h4 id="a2a-agent-to-agent-binding">A2A (Agent-to-Agent) binding</h4>
 <p>The <strong><a href="/specification/v1.0-a2ui-extension-specification/">A2A Extension</a></strong> maps A2UI over the <strong><a href="https://a2a-protocol.org">A2A Protocol</a></strong>. It standardizes metadata placement, renderer-to-agent capability negotiation, and bidirectional data model synchronization for agent-to-agent interactions.</p>
 <h4 id="mcp-model-context-protocol-binding">MCP (Model Context Protocol) binding</h4>
