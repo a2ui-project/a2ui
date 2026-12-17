@@ -646,6 +646,17 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
       } finally {
         extStyle.remove();
       }
+
+      // Some browsers (e.g., Firefox in a hidden iframe) return null from getComputedStyle.
+      document.head
+        .querySelectorAll('style[data-a2ui-foundation-styles]')
+        .forEach(el => el.remove());
+      win.getComputedStyle = (() => null) as unknown as typeof window.getComputedStyle;
+      await assert.doesNotReject(() => injectFoundationStyles(document));
+      assert.equal(
+        document.head.querySelectorAll('style[data-a2ui-foundation-styles="true"]').length,
+        1,
+      );
     } finally {
       win.getComputedStyle = origGetComputedStyle;
     }

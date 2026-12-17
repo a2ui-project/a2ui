@@ -323,11 +323,11 @@ export abstract class A2uiFoundationElement<
         };
       });
       const a11yNode = new Proxy(boundNode, {
-        get(target, prop) {
+        get(target, prop, receiver) {
           if (prop === 'props') {
             return a11yProps;
           }
-          return Reflect.get(target, prop, target);
+          return Reflect.get(target, prop, receiver);
         },
       });
       this._stopHostA11y = bindHostAccessibility(this, a11yNode, this.accessibilityTargets);

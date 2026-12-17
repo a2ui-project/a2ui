@@ -114,6 +114,7 @@ const SHAPE_TOKEN_SET: ReadonlySet<string> = new Set(SHAPE_TOKENS);
 const SPACING_TOKEN_SET: ReadonlySet<string> = new Set(SPACING_TOKENS);
 const PADDING_TOKEN_SET: ReadonlySet<string> = new Set(CONTAINER_PADDING_TOKENS);
 const TYPOGRAPHY_TOKEN_SET: ReadonlySet<string> = new Set(TYPOGRAPHY_TOKENS);
+// Matches `$defs.CustomColor` in `catalogs/foundation/v1/catalog.json` (strictly 6- or 8-digit hex).
 const HEX_COLOR_PATTERN = /^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/;
 
 const CONTAINER_TO_FOREGROUND: Partial<Record<ColorToken, ColorToken>> = {

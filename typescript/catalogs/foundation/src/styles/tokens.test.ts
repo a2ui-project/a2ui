@@ -66,8 +66,11 @@ describe('Foundation design token resolvers', () => {
       '#000000',
     );
 
-    // Rejects invalid hex in lightMode; ignores invalid hex in optional contrast modes.
+    // Rejects invalid hex and 3/4-digit shorthand per `$defs.CustomColor` in catalog.json;
+    // ignores invalid hex in optional contrast modes.
     assert.equal(resolveColorCss({lightMode: 'not-a-hex'}), undefined);
+    assert.equal(resolveColorCss({lightMode: '#fff'}), undefined);
+    assert.equal(resolveColorCss({lightMode: '#ffff'}), undefined);
     assert.equal(
       resolveColorCss(
         {lightMode: '#112233', darkMode: '#aabbcc', highContrastLightMode: 'expression(1)'},

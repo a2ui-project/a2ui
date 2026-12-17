@@ -90,8 +90,8 @@ function hasDocumentStylesLoaded(doc: Document): boolean {
     return true;
   }
   try {
-    const loaded =
-      win.getComputedStyle(doc.documentElement).getPropertyValue(SENTINEL_PROP).trim() === '1';
+    const computedStyle = win.getComputedStyle(doc.documentElement);
+    const loaded = computedStyle?.getPropertyValue(SENTINEL_PROP)?.trim() === '1';
     if (loaded && styleCount > 0) {
       externalLoadedStyleCount.set(doc, styleCount);
     } else {
