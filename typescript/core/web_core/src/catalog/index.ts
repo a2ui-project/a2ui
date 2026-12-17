@@ -45,5 +45,5 @@ export {
   type CatalogApi,
 } from './types.js';
 export type {FunctionInvoker} from './function_invoker.js';
-export {JsonComponentApi, JsonFunctionApi} from './json_entries.js';
+export {copyLoadedDefinition, JsonComponentApi, JsonFunctionApi} from './json_entries.js';
 export {spec, specDef, type SpecAnnotation, type SpecMixin} from './spec_annotations.js';

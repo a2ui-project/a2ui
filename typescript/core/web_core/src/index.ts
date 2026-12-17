@@ -22,6 +22,7 @@
  */
 
 export {
+  copyLoadedDefinition,
   JsonComponentApi,
   JsonFunctionApi,
   spec,

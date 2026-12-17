@@ -30,7 +30,7 @@ import {basicCatalog as v08BasicCatalog} from '../v0_8/basic_catalog/catalog.js'
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {A2uiText as V09Text} from '../v0_9/basic_catalog/components/index.js';
 import {exclusiveUnion} from './exclusive_union.js';
-import {JsonComponentApi, JsonFunctionApi} from './json_entries.js';
+import {copyLoadedDefinition, JsonComponentApi, JsonFunctionApi} from './index.js';
 import {generateValidationSchema} from './schema_generator.js';
 import {DEFAULT_PROTOCOL_VERSION} from './schema_loader.js';
 import {getSpecAnnotation, spec, specDef} from './spec_annotations.js';
@@ -1352,6 +1352,90 @@ describe('entry definitions', () => {
       'variant',
       'weight',
     ]);
+  });
+
+  it('preserves a loaded component definition via copyLoadedDefinition without eagerly deriving schema', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedText = loaded.components.get('Text')!;
+    let schemaReads = 0;
+    const rawComp = (loadedText as JsonComponentApi).jsonSchema;
+    const countedApi = new JsonComponentApi('Text', rawComp, () => {
+      schemaReads++;
+      return loadedText.schema;
+    });
+
+    const wrapped = Object.defineProperties(
+      {tagName: 'custom-text'},
+      Object.getOwnPropertyDescriptors(countedApi),
+    ) as unknown as ComponentApi & {tagName: string};
+    copyLoadedDefinition(countedApi, wrapped);
+
+    assert.strictEqual(schemaReads, 0, 'wrapping does not evaluate schema');
+    const rebuilt = loaded.withEntries([wrapped], []);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().components as Record<string, unknown>).Text,
+      document.components.Text,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(wrapped.schema, loadedText.schema);
+    assert.strictEqual(schemaReads, 1);
+  });
+
+  it('preserves a loaded function definition and keeps schema lazy in createFunctionImplementation', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedFormatNumber = loaded.functions.get('formatNumber') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedApi = new JsonFunctionApi('formatNumber', loadedFormatNumber.jsonSchema, () => {
+      schemaReads++;
+      return loadedFormatNumber.schema;
+    });
+
+    const impl = createFunctionImplementation(countedApi, () => '42');
+    assert.strictEqual(schemaReads, 0, 'createFunctionImplementation does not evaluate schema');
+
+    const rebuilt = loaded.withEntries([], [impl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).formatNumber,
+      document.functions.formatNumber,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(impl.schema, loadedFormatNumber.schema);
+    assert.strictEqual(schemaReads, 1);
+
+    // Spreading the implementation drops the WeakMap-backed definition so an
+    // overridden schema serializes from the new Zod schema instead.
+    const altered = {
+      ...impl,
+      schema: z.object({customArg: z.string()}),
+    };
+    const alteredOut = new Catalog('https://example.com/altered', '1.0', [], [altered]).toJson();
+    const alteredFunctions = alteredOut.functions as Record<
+      string,
+      {properties: {args: {properties: Record<string, unknown>}}}
+    >;
+    assert.deepStrictEqual(Object.keys(alteredFunctions.formatNumber.properties.args.properties), [
+      'customArg',
+    ]);
+  });
+
+  it('preserves prototype and this-bound getters in createFunctionImplementation', () => {
+    let reads = 0;
+    class CustomFnApi {
+      readonly name = 'custom';
+      readonly returnType = 'string' as const;
+      private readonly _schema = z.object({x: z.string()});
+      get schema(): z.ZodObject<{x: z.ZodString}> {
+        reads++;
+        return this._schema;
+      }
+    }
+    const api = new CustomFnApi();
+    const impl = createFunctionImplementation(api, args => args.x);
+    assert.strictEqual(reads, 0);
+    assert.strictEqual(impl.schema, api.schema);
+    assert.strictEqual(reads, 2);
   });
 
   it('cannot be changed through the catalog', () => {

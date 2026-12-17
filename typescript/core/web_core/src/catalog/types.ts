@@ -15,6 +15,9 @@
  */
 
 import {z} from 'zod';
+// Imported before `data-context.js` (which cycles into `system_functions.js` and calls
+// `createFunctionImplementation` at module evaluation time) so `json_entries.js` initializes first.
+import {copyLoadedDefinition} from './json_entries.js';
 import type {ProtocolVersion} from '../processing/adapters/base.js';
 import {DataContext} from '../resolution/data-context.js';
 import {
@@ -158,8 +161,24 @@ function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
   return runtimeArgumentSchemas.get(fn) ?? fn.schema;
 }
 
+function findPropertyDescriptor(target: object, key: PropertyKey): PropertyDescriptor | undefined {
+  let current: object | null = target;
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor !== undefined) {
+      return descriptor;
+    }
+    current = Object.getPrototypeOf(current);
+  }
+  return undefined;
+}
+
 /**
  * Creates a typed FunctionImplementation from an API definition and an execution callback.
+ *
+ * Preserves lazy property getters (such as `JsonFunctionApi.schema`) and any
+ * authored JSON Schema definition loaded by `Catalog.fromJson` so
+ * `Catalog.toJson()` continues to serialize the original definition verbatim.
  *
  * @param api The function API definition containing name, schema, and metadata.
  * @param execute The execution handler callback.
@@ -183,19 +202,34 @@ export function createFunctionImplementation<
     abortSignal?: AbortSignal,
   ) => InferA2uiReturnType<TReturn> | Signal<InferA2uiReturnType<TReturn>>,
 ): FunctionImplementation {
-  return {
-    name: api.name,
-    returnType: api.returnType,
-    schema: api.schema,
-    allowedCallers: api.allowedCallers,
-    requiresUserActivation: api.requiresUserActivation,
-    description: api.description,
-    execute: execute as (
-      args: Record<string, unknown>,
-      ctx: DataContext,
-      ab?: AbortSignal,
-    ) => unknown,
-  };
+  const impl: Record<string, unknown> = {};
+  const keys = [
+    'name',
+    'returnType',
+    'schema',
+    'allowedCallers',
+    'requiresUserActivation',
+    'description',
+  ] as const;
+  for (const key of keys) {
+    const descriptor = findPropertyDescriptor(api, key);
+    if (descriptor?.get) {
+      Object.defineProperty(impl, key, {
+        enumerable: true,
+        configurable: true,
+        get: () => api[key],
+      });
+    } else {
+      impl[key] = api[key];
+    }
+  }
+  impl['execute'] = execute as (
+    args: Record<string, unknown>,
+    ctx: DataContext,
+    ab?: AbortSignal,
+  ) => unknown;
+  copyLoadedDefinition(api, impl);
+  return impl as unknown as FunctionImplementation;
 }
 
 import {FunctionInvoker} from './function_invoker.js';

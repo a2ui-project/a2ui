@@ -137,6 +137,7 @@ export {
   V10_VALIDATION_FUNCTION_IMPLEMENTATIONS,
 } from './functions/validation_functions.js';
 export {
+  copyLoadedDefinition,
   JsonComponentApi,
   JsonFunctionApi,
   spec,
