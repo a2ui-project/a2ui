@@ -23,7 +23,7 @@ import 'analytics/analytics_state.dart' show analyticsFirstRunNotice;
 import 'commands/codegen_command.dart';
 import 'commands/lint_command.dart';
 
-const String _defaultPackageVersion = '0.6.0';
+const String _defaultPackageVersion = '0.7.0';
 
 /// The current version of the A2UI CLI package. Can be overridden at
 /// compile-time via `-DCLI_VERSION=<version>` during binary builds.

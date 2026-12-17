@@ -29,7 +29,13 @@ public final class NodeResolver: Sendable {
   // MARK: - Properties
 
   public let surfaceID: String
-  public let catalogs: [String: AnyCatalog]
+  public private(set) var catalogs: [String: AnyCatalog]
+
+  package func addCatalog(_ catalog: AnyCatalog) {
+    catalogs[catalog.id] = catalog
+    let prefix = "\(catalog.id):"
+    schemaCache = schemaCache.filter { !$0.key.hasPrefix(prefix) }
+  }
   public let defaultCatalogID: String?
   public let componentsModel: SurfaceComponentsModel
   public let dataModel: DataModel
@@ -1369,7 +1375,8 @@ public final class NodeResolver: Sendable {
       scopeKey: basePath,
       dataContextPath: effectiveDataPath,
       properties: resolvedProperties,
-      metadata: component.metadata
+      metadata: component.metadata,
+      protocolVersion: effectiveProtocolVersion
     )
     recordNodeReplacementIfNeeded(for: nodeKey, newNode: node)
     setActiveNode(node, for: nodeKey)
@@ -2769,10 +2776,12 @@ public final class NodeResolver: Sendable {
     basePath: String?,
     index: Int?,
     componentID: String,
+    sourceCatalogID: String? = nil,
     isUserActivated: Bool = true,
     actionCache: AgentCallCache = AgentCallCache()
   ) {
     guard !isDisposed, !actionCache.isStopped else { return }
+    let resolvedCatalogID = sourceCatalogID ?? componentsModel.get(componentID)?.catalogID
     let context = DataContext(
       dataModel: dataModel,
       path: basePath ?? "",
@@ -2790,6 +2799,7 @@ public final class NodeResolver: Sendable {
         basePath: basePath,
         index: index,
         componentID: componentID,
+        sourceCatalogID: resolvedCatalogID,
         isUserActivated: isUserActivated,
         actionCache: actionCache
       )
@@ -2842,8 +2852,9 @@ public final class NodeResolver: Sendable {
         userMessage: resolvedUserMessage
       ),
       sourceComponentID: componentID,
+      sourceCatalogID: resolvedCatalogID,
       metadata: metadata,
-      trigger: {}
+      triggerWithUserActivation: { _, _ in }
     )
     actionHandler?.handle(action: triggerAction, from: surfaceID)
   }

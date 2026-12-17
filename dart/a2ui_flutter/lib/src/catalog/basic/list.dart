@@ -37,6 +37,6 @@ Widget buildList(
   return SingleChildScrollView(
     scrollDirection: direction,
     primary: false,
-    child: flexContainer(direction, props, buildChild),
+    child: flexContainer(direction, props),
   );
 }

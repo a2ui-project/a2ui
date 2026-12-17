@@ -186,15 +186,6 @@ const KNOWN_DIVERGENCES = new Map([
       ],
     ]),
   ],
-  [
-    'core/message_processor_v1_0.yaml',
-    new Map([
-      [
-        'test_v10_custom_envelope_properties_declared_in_combiner_branches',
-        "TS Catalog.fromJson does not load oneOf/anyOf nested in a component's allOf",
-      ],
-    ]),
-  ],
 ]);
 
 /**
@@ -303,6 +294,7 @@ const UNIMPLEMENTED_ACTIONS = new Map([
   ['transform_catalog', 'catalog transformers are agent-side only'],
   ['provide_catalog', 'catalog providers are agent-side only'],
   ['resolve_catalogs', 'catalog resolution is agent-side only'],
+  ['catalog_inspector', 'catalog schema inspection is agent-side only'],
   [
     'read_renderer_capabilities',
     'reading renderer capabilities from transport metadata is agent-side only',
