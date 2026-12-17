@@ -89,7 +89,7 @@ every field, so the card can only show what the agent actually said.
 
 Have them edit the reply in the text box. The check runs again as they type:
 
-- _Order ORD-5521 for $64.00 shipped with Parcel Pro and should arrive
+- _Order ORD-5521 for $64.00 shipped via Parcel Pro and should arrive
   Friday._ gets an order card with those values.
 - _Order ORD-5521 is on its way._ stays text, with the reason
   `missing field '/status'`.

@@ -25,8 +25,6 @@ Paste one of these prompts into your coding agent:
 - **Card Dealer (quick):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/card-dealer.md to run the A2UI decision models quickstart with the Card Dealer sample and explain it to me.`
 - **Typeahead (full tour):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/typeahead.md to run the A2UI decision models quickstart with the Typeahead sample and explain it to me.`
 
-Or run the samples yourself: [Card Dealer](#quick-start-card-dealer), then the [Typeahead tour](#full-tour-typeahead).
-
 > **Note**
   Card Dealer and Typeahead live in A2UI Labs, at
   [samples/card-dealer](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer) and
@@ -63,7 +61,7 @@ labelled keyword-rule stand-in for a decision model.
    has a `source_span`, the words in the reply it came from.
 
 4. Change the reply and watch the result update as you type:
-   - _Order ORD-5521 for $64.00 shipped with Parcel Pro and should arrive
+   - _Order ORD-5521 for $64.00 shipped via Parcel Pro and should arrive
      Friday._ gets an order card with those values.
    - _Order ORD-5521 is on its way._ stays text, with the reason
      `missing field '/status'`: the card can only show what the reply says.
@@ -104,7 +102,8 @@ You need **Python 3.12+**, [uv](https://docs.astral.sh/uv/) and **Node 22+**
 with npm. No API key is needed: without one, the sample runs on
 `RuleStandIn`, a labelled keyword-rule stand-in for a decision model.
 
-1. Get the code and start the sample:
+1. Stop Card Dealer if it is still running on port 8010, then get the code
+   and start Typeahead (skip `git clone` if you already cloned `labs` above):
 
    ```bash
    git clone https://github.com/a2ui-project/labs
@@ -121,8 +120,9 @@ with npm. No API key is needed: without one, the sample runs on
    on the left, and the **Decision calls** panel on the right lists every
    question, its answer and its probability.
 
-Type each input below into the request box, in order. **Play example** runs
-the same inputs for you.
+Type each input below into the request box, in order. **Play example** types
+the meeting sentence and both agendas for you; type the last two inputs, the
+baggage fee and the dinner bill, by hand.
 
 ### The gate: does this need a screen?
 
@@ -208,7 +208,8 @@ DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh --no-ex
 
 The page names the real model in place of the stand-in, and the panel shows
 its probabilities and the latency of each batch. Type the inputs again, or
-click **Play example**, and watch the card keep pace with the typing.
+click **Play example** for the meeting sentence and agendas, and watch the
+card keep pace with the typing.
 `Split the dinner bill with Sam` now gets a screen from the Express fallback.
 
 ## Next steps
