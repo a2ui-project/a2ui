@@ -197,6 +197,7 @@ export default defineConfig({
             {
               label: 'Decision Models Quickstart',
               slug: 'quickstart/decision-models',
+              badge: {text: 'Experimental', variant: 'caution'},
             },
             {
               label: 'When to Use A2UI',

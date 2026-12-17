@@ -89,7 +89,7 @@ every field, so the card can only show what the agent actually said.
 
 Have them edit the reply in the text box. The check runs again as they type:
 
-- _Order ORD-5521 for $64.00 shipped with Parcel Pro and should arrive
+- _Order ORD-5521 for $64.00 shipped via Parcel Pro and should arrive
   Friday._ gets an order card with those values.
 - _Order ORD-5521 is on its way._ stays text, with the reason
   `missing field '/status'`.
@@ -113,8 +113,13 @@ restart it from their own terminal, so the key never passes through you:
 
 ```bash
 export GEMINI_API_KEY=...   # they type this themselves
-DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh
+DECISION_BACKEND=gemini ./run.sh
 ```
+
+The sample runs `gemini-decision-1`, the model its bundled calibration was
+fitted on. `GEMINI_DECISION_MODEL=gemini-decision-2` selects the newer model,
+but the sample has no calibration profile for it yet, so its probabilities are
+not calibrated. Mention this only if they ask for `gemini-decision-2`.
 
 The page names the real model in place of the stand-in, the panel shows real
 latencies, and **Live Chat** turns on: an unmodified Gemini chat agent whose system prompt the page

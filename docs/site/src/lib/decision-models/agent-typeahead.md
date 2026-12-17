@@ -44,7 +44,8 @@ Check for **Python 3.12+**, **uv** (https://docs.astral.sh/uv/) and **Node
 
 ## Step 2: Run it
 
-Get the code and start the sample:
+Stop any sample still running on port 8010, then get the code and start
+Typeahead (reuse an existing `labs` clone if it is already on disk):
 
 ```bash
 git clone {{LABS_REPO}}
@@ -67,7 +68,7 @@ which lists every question, its answer and its probability.
 
 ## Step 3: Explain how it works
 
-Six short lessons, in the order the sample's own example runs. Have them type
+Six short lessons, in order. Have them type
 each input into the request box. Each lesson starts from something on screen
 and ends with one friendly check question.
 
@@ -159,12 +160,18 @@ restart it from their own terminal, so the key never passes through you:
 
 ```bash
 export GEMINI_API_KEY=...   # they type this themselves
-DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh --no-extract
+DECISION_BACKEND=gemini ./run.sh --no-extract
 ```
 
+The sample runs `gemini-decision-1`, the model its bundled calibration was
+fitted on. `GEMINI_DECISION_MODEL=gemini-decision-2` selects the newer model,
+but the sample has no calibration profile for it yet, so its probabilities are
+not calibrated. Mention this only if they ask for `gemini-decision-2`.
+
 The page names the real model in place of the stand-in, and the panel shows
-its probabilities and the latency of each batch. Have them run the six inputs again, or click
-**Play example**, and watch the card keep pace with the typing.
+its probabilities and the latency of each batch. Have them type the inputs again, or click
+**Play example** for the meeting sentence and agendas, and watch the card keep
+pace with the typing.
 `Split the dinner bill with Sam` now gets a screen from the Express fallback.
 
 ## Next
