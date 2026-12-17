@@ -19,7 +19,12 @@ import preset from '../../../eslint.preset.mjs';
 export default [
   ...preset,
   {
-    ignores: ['demo/**', 'src/v1/generated_apis.ts', 'src/styles/foundation_css.ts'],
+    ignores: [
+      'demo/**',
+      'src/v1/generated_apis.ts',
+      'src/styles/foundation_css.ts',
+      'src/icons/generated_icons.ts',
+    ],
   },
   {
     files: ['**/*.ts'],
@@ -68,6 +73,11 @@ export default [
             {
               group: ['lit', 'lit/*'],
               message: '@a2ui/catalog-foundation is zero-Lit.',
+            },
+            {
+              group: ['lucide', 'lucide/*'],
+              message:
+                '@a2ui/catalog-foundation generates icons from lucide at build time; import from ./generated_icons.js instead of lucide at runtime.',
             },
             {
               group: ['zod', 'zod/*'],

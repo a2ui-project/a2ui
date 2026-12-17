@@ -73,6 +73,7 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     };
     assert.equal(pkgJson.dependencies?.['lit'], undefined);
     assert.equal(pkgJson.dependencies?.['basecoat-css'], undefined);
+    assert.equal(pkgJson.dependencies?.['lucide'], undefined);
     assert.equal(pkgJson.dependencies?.['zod'], undefined);
 
     for (const [subpath, target] of Object.entries(pkgJson.exports ?? {})) {
@@ -105,6 +106,11 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
         /from\s+['"]zod(\/|['"])/.test(contents),
         false,
         `Unexpected zod import in ${filePath}`,
+      );
+      assert.equal(
+        /from\s+['"]lucide(\/|['"])/.test(contents),
+        false,
+        `Unexpected runtime lucide import in ${filePath}`,
       );
       assert.equal(
         /from\s+['"]@a2ui\/web_core\/(v1_0['"]|v0_9\/universal(\/|['"])|universal(\/index\.js)?['"]|catalogs\/basic)/.test(
@@ -144,6 +150,34 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     assert.ok(
       distGeneratedApisJs.length < canonicalRaw.length * 0.6,
       'dist/v1/generated_apis.js should strip nested schema prose for runtime bundle size',
+    );
+
+    // Built-in Lucide icon shapes must preserve ISC attribution in dist/ and THIRD_PARTY_LICENSES.
+    const distGeneratedIconsJs = readFileSync(
+      resolve(pkgRoot, 'dist/icons/generated_icons.js'),
+      'utf8',
+    );
+    assert.match(
+      distGeneratedIconsJs,
+      /@license lucide v[\d.]+ - ISC/,
+      'dist/icons/generated_icons.js must preserve the Lucide @license header',
+    );
+    assert.ok(
+      distGeneratedIconsJs.includes('https://github.com/lucide-icons/lucide/blob/main/LICENSE') &&
+        distGeneratedIconsJs.includes('THIRD_PARTY_LICENSES'),
+      'dist/icons/generated_icons.js must reference Lucide LICENSE and THIRD_PARTY_LICENSES',
+    );
+    const pkgThirdPartyLicenses = readFileSync(resolve(pkgRoot, 'THIRD_PARTY_LICENSES'), 'utf8');
+    const distThirdPartyLicenses = readFileSync(
+      resolve(pkgRoot, 'dist/THIRD_PARTY_LICENSES'),
+      'utf8',
+    );
+    assert.equal(distThirdPartyLicenses, pkgThirdPartyLicenses);
+    assert.ok(
+      distThirdPartyLicenses.includes('ISC License') &&
+        distThirdPartyLicenses.includes('Lucide Contributors') &&
+        distThirdPartyLicenses.includes('Cole Bemis'),
+      'dist/THIRD_PARTY_LICENSES must include Lucide ISC and Feather copyright notices',
     );
 
     const distCss = readFileSync(resolve(pkgRoot, 'dist/styles.css'), 'utf8');
