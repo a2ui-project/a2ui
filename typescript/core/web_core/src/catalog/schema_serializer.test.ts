@@ -24,8 +24,9 @@ import {z} from 'zod';
 
 import {basicCatalog as v10BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {A2uiText as V10Text} from '../catalogs/basic/v1/components/index.js';
-import {A2uiCatalogError, A2uiValidationError} from '../errors.js';
+import {A2uiCatalogError, A2uiExpressionError, A2uiValidationError} from '../errors.js';
 import {MessageProcessor, STRICT_VALIDATION} from '../processing/message-processor.js';
+import type {DataContext} from '../resolution/data-context.js';
 import {basicCatalog as v08BasicCatalog} from '../v0_8/basic_catalog/catalog.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {A2uiText as V09Text} from '../v0_9/basic_catalog/components/index.js';
@@ -1404,7 +1405,9 @@ describe('entry definitions', () => {
       return loadedFormatNumber.schema;
     });
 
-    const impl = createFunctionImplementation(countedApi, () => '42');
+    const impl = createFunctionImplementation(countedApi, args =>
+      String((args as {value: number}).value),
+    );
     assert.strictEqual(schemaReads, 0, 'createFunctionImplementation does not evaluate schema');
 
     const rebuilt = loaded.withEntries([], [impl]);
@@ -1413,8 +1416,16 @@ describe('entry definitions', () => {
       document.functions.formatNumber,
     );
     assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(rebuilt.invoker('formatNumber', {value: 42}, {} as DataContext), '42');
+    assert.strictEqual(schemaReads, 1, 'invoker derives schema lazily on first call');
     assert.strictEqual(impl.schema, loadedFormatNumber.schema);
-    assert.strictEqual(schemaReads, 1);
+    assert.strictEqual(schemaReads, 1, 'derived schema stays cached after invocation');
+    assert.throws(
+      () => rebuilt.invoker('formatNumber', {value: 'not-a-number'}, {} as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError &&
+        /Validation failed for function 'formatNumber'/.test(err.message),
+    );
 
     // Spreading the implementation drops the WeakMap-backed definition so an
     // overridden schema serializes from the new Zod schema instead.
@@ -1432,22 +1443,157 @@ describe('entry definitions', () => {
     ]);
   });
 
+  it('enforces permission getters through invoker on wrapped JsonFunctionApi', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedOpenUrl = loaded.functions.get('openUrl') as JsonFunctionApi;
+    const opened: string[] = [];
+    const openUrlImpl = createFunctionImplementation(loadedOpenUrl, args => {
+      opened.push((args as {url: string}).url);
+    });
+    assert.strictEqual(openUrlImpl.requiresUserActivation, true);
+
+    const rebuilt = loaded.withEntries([], [openUrlImpl]);
+    assert.throws(
+      () =>
+        rebuilt.invoker('openUrl', {url: 'https://example.com'}, {
+          isPassiveEvaluation: true,
+        } as unknown as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError && /requires user activation/.test(err.message),
+    );
+    assert.deepStrictEqual(opened, []);
+
+    rebuilt.invoker('openUrl', {url: 'https://example.com'}, {
+      isUserActivated: true,
+    } as unknown as DataContext);
+    assert.deepStrictEqual(opened, ['https://example.com']);
+
+    const agentOnlyDoc = {
+      catalogId: 'https://example.com/agent-only',
+      protocolVersion: '1.0',
+      components: {},
+      functions: {
+        secretOp: {
+          type: 'object',
+          description: 'Agent-only operation.',
+          returnType: 'string',
+          allowedCallers: 'agentOnly',
+          properties: {
+            '@call': {const: 'secretOp'},
+            args: {
+              type: 'object',
+              properties: {token: {type: 'string'}},
+              required: ['token'],
+              unevaluatedProperties: false,
+            },
+          },
+          required: ['@call', 'args'],
+        },
+      },
+    };
+    const agentLoaded = Catalog.fromJson(agentOnlyDoc);
+    const secretImpl = createFunctionImplementation(
+      agentLoaded.functions.get('secretOp') as JsonFunctionApi,
+      args => (args as {token: string}).token,
+    );
+    assert.strictEqual(secretImpl.allowedCallers, 'agentOnly');
+
+    const agentRebuilt = agentLoaded.withEntries([], [secretImpl]);
+    assert.throws(
+      () => agentRebuilt.invoker('secretOp', {token: 'abc'}, {} as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError &&
+        /cannot be called by renderer \(allowedCallers is agentOnly\)/.test(err.message),
+    );
+  });
+
+  it('preserves a loaded v0.9 function definition in createFunctionImplementation', () => {
+    const document = readRepoJson('catalogs/basic/v0_9/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    assert.strictEqual(loaded.protocolVersion, '0.9');
+
+    const loadedFormatNumber = loaded.functions.get('formatNumber') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedApi = new JsonFunctionApi('formatNumber', loadedFormatNumber.jsonSchema, () => {
+      schemaReads++;
+      return loadedFormatNumber.schema;
+    });
+
+    const impl = createFunctionImplementation(
+      countedApi,
+      args => `v0.9:${(args as {value: number}).value}`,
+    );
+    assert.strictEqual(schemaReads, 0, 'createFunctionImplementation does not evaluate schema');
+
+    const rebuilt = loaded.withEntries([], [impl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).formatNumber,
+      document.functions.formatNumber,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(rebuilt.invoker('formatNumber', {value: 7}, {} as DataContext), 'v0.9:7');
+    assert.strictEqual(schemaReads, 1);
+  });
+
   it('preserves prototype and this-bound getters in createFunctionImplementation', () => {
-    let reads = 0;
+    const reads = {
+      returnType: 0,
+      schema: 0,
+      allowedCallers: 0,
+      requiresUserActivation: 0,
+      description: 0,
+    };
     class CustomFnApi {
       readonly name = 'custom';
-      readonly returnType = 'string' as const;
+      private readonly _returnType = 'string' as const;
       private readonly _schema = z.object({x: z.string()});
+      private readonly _allowedCallers = 'rendererOrAgent' as const;
+      private readonly _requiresUserActivation = true;
+      private readonly _description = 'Custom description';
+
+      get returnType(): 'string' {
+        reads.returnType++;
+        return this._returnType;
+      }
       get schema(): z.ZodObject<{x: z.ZodString}> {
-        reads++;
+        reads.schema++;
         return this._schema;
+      }
+      get allowedCallers(): 'rendererOrAgent' {
+        reads.allowedCallers++;
+        return this._allowedCallers;
+      }
+      get requiresUserActivation(): boolean {
+        reads.requiresUserActivation++;
+        return this._requiresUserActivation;
+      }
+      get description(): string {
+        reads.description++;
+        return this._description;
       }
     }
     const api = new CustomFnApi();
     const impl = createFunctionImplementation(api, args => args.x);
-    assert.strictEqual(reads, 0);
+    assert.deepStrictEqual(reads, {
+      returnType: 0,
+      schema: 0,
+      allowedCallers: 0,
+      requiresUserActivation: 0,
+      description: 0,
+    });
+    assert.strictEqual(impl.returnType, api.returnType);
     assert.strictEqual(impl.schema, api.schema);
-    assert.strictEqual(reads, 2);
+    assert.strictEqual(impl.allowedCallers, api.allowedCallers);
+    assert.strictEqual(impl.requiresUserActivation, api.requiresUserActivation);
+    assert.strictEqual(impl.description, api.description);
+    assert.deepStrictEqual(reads, {
+      returnType: 2,
+      schema: 2,
+      allowedCallers: 2,
+      requiresUserActivation: 2,
+      description: 2,
+    });
   });
 
   it('cannot be changed through the catalog', () => {
