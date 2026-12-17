@@ -92,6 +92,39 @@ describe('A2uiSurface v1.0 & Universal Custom Elements', () => {
     await waitFor(() => expect(container.textContent).toContain('Updated v1.0 Greeting'));
   });
 
+  it('marks rendered elements with their component id as data-a2ui-id', async () => {
+    const processor = new MessageProcessor([basicCatalog]);
+    processor.processMessages([
+      {version: '1.0', createSurface: {surfaceId: 's1', catalogId: V1_0_CATALOG_ID}},
+      {
+        version: '1.0',
+        updateDataModel: {surfaceId: 's1', path: '/items', value: [{t: 'A'}, {t: 'B'}, {t: 'C'}]},
+      },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 's1',
+          components: [
+            {id: 'root', component: 'Column', children: ['header_text', 'items']},
+            {id: 'header_text', component: 'Text', text: 'Hello'},
+            {id: 'items', component: 'List', children: {componentId: 'item', path: '/items'}},
+            {id: 'item', component: 'Text', text: {'@path': 't'}},
+          ],
+        },
+      },
+    ]);
+
+    const {container} = render(<A2uiSurface surface={processor.model.getSurface('s1')!} />);
+    await waitFor(() => expect(container.textContent).toContain('C'));
+
+    expect(container.querySelector('[data-a2ui-id="root"]')?.localName).toBe('a2ui-basic-column');
+    expect(container.querySelector('[data-a2ui-id="header_text"]')?.localName).toBe(
+      'a2ui-basic-text',
+    );
+    // Template instances share their component's id.
+    expect(container.querySelectorAll('[data-a2ui-id="item"]')).toHaveLength(3);
+  });
+
   it('renders v1.0 TextField.placeholder, Video.posterUrl, and Slider.steps with validation errors', async () => {
     const processor = new MessageProcessor([basicCatalog]);
     processor.processMessages([
@@ -444,6 +477,17 @@ describe('A2uiSurface v1.0 & Universal Custom Elements', () => {
       const binderlessWrapper = getByTestId('custom-binderless-wrapper');
       expect(binderlessWrapper.textContent).toContain('Universal Child Inside Binderless React');
     });
+
+    for (const id of [
+      'root',
+      'main_col',
+      'react_box',
+      'inner_universal_text',
+      'binderless_box',
+      'inner_universal_btn_text',
+    ]) {
+      expect(container.querySelectorAll(`[data-a2ui-id="${id}"]`), id).toHaveLength(1);
+    }
   });
 
   describe('enforces composition constraints declared on custom React components', () => {

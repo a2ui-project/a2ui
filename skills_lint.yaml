@@ -19,5 +19,6 @@ skills_lint:
   directories:
     - path: ".agents/skills"
     - path: "blueprints/skills"
+    - path: "catalogs/foundation/v1/skills"
     - path: "eval/iterative_format_optimizer/skills"
     - path: "skills"

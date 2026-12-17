@@ -1,0 +1,83 @@
+{
+  "name": "@a2ui/simple-chat-react-text-only",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The text-only chat prototype, ported to React: a Gemini model guides the user to a product, answering in Markdown.",
+  "type": "module",
+  "scripts": {
+    "dev": "wireit",
+    "build": "wireit",
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "test": "wireit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "clean": "rm -rf dist .wireit"
+  },
+  "wireit": {
+    "_deps": {
+      "dependencies": [
+        "../shared:build"
+      ]
+    },
+    "dev": {
+      "command": "vite",
+      "dependencies": [
+        "_deps"
+      ]
+    },
+    "build": {
+      "command": "tsc -p tsconfig.json && vite build",
+      "dependencies": [
+        "_deps"
+      ],
+      "files": [
+        "src/**/*",
+        "index.html",
+        "tsconfig.json",
+        "vite.config.ts",
+        "../../../prototype/blueprints/**/*.md",
+        "../../../prototype/domain/**/*.md"
+      ],
+      "output": [
+        "dist/"
+      ]
+    },
+    "test": {
+      "command": "vitest run",
+      "dependencies": [
+        "_deps"
+      ],
+      "files": [
+        "src/**/*",
+        "tests/**/*",
+        "vite.config.ts",
+        "../../../prototype/blueprints/**/*.md",
+        "../../../prototype/domain/**/*.md"
+      ],
+      "output": []
+    }
+  },
+  "dependencies": {
+    "@a2ui/simple-chat-react-shared": "workspace:*",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.2",
+    "eslint": "^10.4.1",
+    "gts": "^7.0.0",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.8.4",
+    "typescript": "6.0.3",
+    "vite": "^8.0.16",
+    "vitest": "^4.1.8",
+    "wireit": "^0.15.0-pre.2"
+  }
+}
