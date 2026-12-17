@@ -66,4 +66,5 @@ export {
   A2uiCatalogError,
   A2uiIntegrityError,
   A2uiRecursionError,
+  A2uiUrlBlockedError,
 } from '../errors.js';

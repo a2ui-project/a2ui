@@ -256,26 +256,56 @@ function rewriteRefMarkers(
   }
   if (!isObject(node)) return;
 
-  if (typeof node.description === 'string' && node.description.startsWith('REF:')) {
+  const isOptionalAnyOfNode =
+    Array.isArray(node.anyOf) &&
+    node.anyOf.length === 2 &&
+    isObject(node.anyOf[0]) &&
+    Object.keys(node.anyOf[0]).length === 1 &&
+    isObject(node.anyOf[0].not) &&
+    Object.keys(node.anyOf[0].not).length === 0;
+
+  if (
+    isOptionalAnyOfNode &&
+    typeof node.description === 'string' &&
+    node.description.startsWith('REF:')
+  ) {
+    delete node.description;
+  } else if (typeof node.description === 'string' && node.description.startsWith('REF:')) {
     const content = node.description.substring(4);
     const pipeIndex = content.indexOf('|');
     const ref = pipeIndex === -1 ? content : content.substring(0, pipeIndex);
     const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
     const savedDefault = node.default;
     const savedUrlContext = node[URL_CONTEXT_KEYWORD];
+    // `zod-to-json-schema` appends `{type: 'null'}` directly onto a union's
+    // `anyOf` for `ZodNullable(ZodUnion)` (such as `mediaUrl().nullable()`),
+    // keeping the inner union's `REF:` description on the outer node. Preserve
+    // the null branch alongside the rewritten `$ref`.
+    const hasNullAnyOfBranch =
+      Array.isArray(node.anyOf) &&
+      node.anyOf.some(
+        branch => isObject(branch) && branch.type === 'null' && Object.keys(branch).length === 1,
+      );
     for (const key of Object.keys(node)) delete node[key];
     // The first segment names the definition; a deeper pointer into it, such as
     // `/oneOf/0`, is kept whole.
     const pointer = ref.split(/#\/(?:\$defs|definitions)\//)[1];
     const defName = pointer?.split('/')[0];
-    node.$ref =
+    const resolvedRef =
       defName === undefined
         ? ref
         : ref.startsWith('#') && localDefs.has(defName)
           ? ref
           : `${commonTypesUri}#/$defs/${pointer}`;
+    if (hasNullAnyOfBranch) {
+      const refBranch: JsonObject = {$ref: resolvedRef};
+      if (savedUrlContext !== undefined) refBranch[URL_CONTEXT_KEYWORD] = savedUrlContext;
+      node.anyOf = [refBranch, {type: 'null'}];
+    } else {
+      node.$ref = resolvedRef;
+      if (savedUrlContext !== undefined) node[URL_CONTEXT_KEYWORD] = savedUrlContext;
+    }
     if (savedDefault !== undefined) node.default = savedDefault;
-    if (savedUrlContext !== undefined) node[URL_CONTEXT_KEYWORD] = savedUrlContext;
     if (desc) node.description = desc;
     return;
   }
