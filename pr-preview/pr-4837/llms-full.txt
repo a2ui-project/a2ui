@@ -3694,70 +3694,11 @@ Instead of requiring every MCP client (such as Claude Desktop, the MCP Inspector
 
 <span id="quick-start-run-the-sample"></span>
 
-## Quick start: run the community sample
+## Reference sample
 
-The [`samples/community/mcp/a2ui-in-mcpapps/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-in-mcpapps/README.md) directory contains a runnable end-to-end sample with a Python MCP server (`server/server.py`), two single-file Angular micro-apps (`ui://editor/app` for a generative document editor and `ui://basic/app` for a counter), and a sample Angular MCP Apps host (`client/`) that runs a double-iframe sandbox on `http://localhost:4200`.
+The `a2ui-in-mcpapps` sample, removed from the A2UI repository, implemented this pattern end to end, and you can still read [its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/). It had a Python MCP server (`server/server.py`), two single-file Angular micro-apps (`ui://editor/app` for a generative document editor and `ui://basic/app` for a counter), and an Angular MCP Apps host (`client/`) that ran a double-iframe sandbox.
 
-> **Note**
-  The community sample currently emits A2UI `v0.8` messages (`surfaceUpdate`, `dataModelUpdate`, and
-  `beginRendering`) rendered by `@a2ui/angular` `0.10.x` inside the micro-apps. The implementation
-  walkthrough below updates this pattern to `v1.0` and `v0.9.1` wire payloads with `@a2ui/lit` and
-  `@a2ui/web_core`.
-
-### Prerequisites
-
-Install these tools before building and running the sample from a clone of the A2UI repository:
-
-1. Python 3.10 or later and [`uv`](https://docs.astral.sh/uv/) for the Python MCP server (`server/.python-version` targets Python 3.13 when managed by `uv`).
-2. Node.js 22.12 or later with Corepack enabled (`corepack enable`) so `yarn` resolves the standalone Yarn workspace under `samples/community/`.
-3. A `GOOGLE_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) so `server/smart_editor_agent.py` can initialize its Gemini client at startup and generate contextual editor controls (if a Gemini call fails at runtime, the editor falls back to preset slider controls).
-
-### Build the sandbox relay and micro-apps
-
-The server serves single-file HTML bundles from `server/apps/public/`, which are git-ignored in a fresh checkout. Install the `samples/community` workspace dependencies, build the host's outer sandbox relay, and build both micro-apps from the repository root:
-
-```bash
-cd samples/community
-yarn install
-
-# Build the host's outer sandbox relay (client/public/sandbox_iframe/)
-yarn workspace a2ui-in-mcpapps-client run build:sandbox
-
-# Build and inline the Editor micro-app (server/apps/public/editor.html)
-yarn workspace basic-mcp-app-angular-editor run build:all
-
-# Build and inline the Basic Counter micro-app (server/apps/public/app.html)
-yarn workspace basic-mcp-app-angular run build:all
-```
-
-When iterating on a single micro-app, you can run `yarn build:all` directly inside `samples/community/mcp/a2ui-in-mcpapps/server/apps/editor` or `samples/community/mcp/a2ui-in-mcpapps/server/apps/src`.
-
-### Start the MCP server and host client
-
-Open two terminals starting from the repository root.
-
-1. In the first terminal, start the Python MCP server over Server-Sent Events (SSE) on `http://127.0.0.1:8000/sse` (pass `--transport stdio` instead when connecting a desktop MCP host over standard input/output):
-
-   ```bash
-   cd samples/community/mcp/a2ui-in-mcpapps/server
-   export GOOGLE_API_KEY="your-api-key"  # Required at startup by smart_editor_agent.py
-   uv sync
-   uv run python server.py --transport sse --port 8000
-   ```
-
-2. In the second terminal, start the sample Angular MCP Apps host on `http://localhost:4200`:
-
-   ```bash
-   cd samples/community/mcp/a2ui-in-mcpapps/client
-   yarn start
-   ```
-
-### Try both views in the browser
-
-Open `http://localhost:4200` to test how the sandboxed micro-apps render A2UI payloads returned by the MCP server:
-
-1. Keep **Generative Editor App** selected and click **Load Selected App**. The host calls `get_editor_app` and loads `ui://editor/app` (`editor.html`). Select more than 10 characters of text inside any Editor.js paragraph; the app calls `smart_editor_get_controls`, renders generated A2UI controls (`Slider`, `CheckBox`, or `MultipleChoice`) in the right-hand panel, and calls `smart_editor_apply` when you click **Generate Revision** to rewrite the passage and swap in **Accept** and **Reject** A2UI buttons.
-2. Switch the selector to **Basic Counter App** and click **Load Selected App**. The host calls `get_basic_app`, mounts `ui://basic/app` (`app.html`), and delivers the initial A2UI counter surface via `ui/notifications/tool-result`. Clicking **Increase counter** inside the rendered A2UI card calls `increase_counter` on the MCP server and updates `/counter` in place.
+The sample emitted A2UI `v0.8` messages (`surfaceUpdate`, `dataModelUpdate`, and `beginRendering`), rendered by `@a2ui/angular` `0.10.x` inside the micro-apps. The implementation walkthrough below updates this pattern to `v1.0` and `v0.9.1` wire payloads with `@a2ui/lit` and `@a2ui/web_core`.
 
 ---
 
@@ -3769,7 +3710,7 @@ In a native A2UI client integration, the outer host application owns `MessagePro
 2. The **MCP host application** connects to the MCP server, inspects `_meta.ui.resourceUri` on the invoked tool, fetches the `ui://` HTML via `resources/read`, and mounts an outer sandbox proxy iframe (`sandbox.html`) that injects the HTML into an inner `srcdoc` iframe with `sandbox="allow-scripts"`.
 3. The **embedded MCP App** runs inside that opaque-origin `srcdoc` frame. It bundles its own A2UI web renderer (`MessageProcessor`, component catalogs, and `<a2ui-surface>`), renders `application/a2ui+json` payloads alongside any custom web views (such as the Editor.js canvas in `ui://editor/app`), and translates A2UI action events into JSON-RPC 2.0 `tools/call` requests relayed through the host.
 
-MCP Apps tool descriptors also scope which actor can invoke each tool via `_meta.ui.visibility` (as shown in [`server/server.py`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-in-mcpapps/server/server.py)):
+MCP Apps tool descriptors also scope which actor can invoke each tool via `_meta.ui.visibility` (as the reference sample does in [`server/server.py`](https://github.com/a2ui-project/a2ui/blob/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/server/server.py)):
 
 1. Entry tools such as `get_editor_app` and `get_basic_app` declare `_meta.ui.resourceUri` and `visibility: ["model"]`, exposing a single launcher tool to the language model.
 2. Fine-grained UI interaction tools such as `increase_counter`, `smart_editor_get_controls`, and `smart_editor_apply` declare `visibility: ["app"]`, allowing the sandboxed view to call them via `tools/call` without adding UI callback noise to the model's tool list.
@@ -4376,7 +4317,7 @@ app.ontoolresult = params => {
 await app.connect();
 ```
 
-If you need to include full form state from the surface `DataModel` alongside explicit `action.context` entries (as the Editor sample does when submitting slider and checkbox adjustments to `smart_editor_apply`), read `processor.getSurface(action.surfaceId)?.dataModel.get('/')` inside the action callback and merge it into `arguments`. You can also speak the underlying JSON-RPC 2.0 `window.parent.postMessage` protocol directly without `@modelcontextprotocol/ext-apps`; see [`server/apps/src/src/main.ts`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-in-mcpapps/server/apps/src/src/main.ts) for a zero-wrapper reference.
+If you need to include full form state from the surface `DataModel` alongside explicit `action.context` entries (as the editor micro-app of the reference sample does when submitting slider and checkbox adjustments to `smart_editor_apply`), read `processor.getSurface(action.surfaceId)?.dataModel.get('/')` inside the action callback and merge it into `arguments`. You can also speak the underlying JSON-RPC 2.0 `window.parent.postMessage` protocol directly without `@modelcontextprotocol/ext-apps`; see [`server/apps/src/src/main.ts`](https://github.com/a2ui-project/a2ui/blob/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/server/apps/src/src/main.ts) in the reference sample for a zero-wrapper reference.
 
 ### Step 3: Bundle into a single self-contained HTML file
 
@@ -4401,7 +4342,7 @@ export default defineConfig({
 
 #### Angular CLI + esbuild
 
-Angular production builds emit split ES module chunks and `<link rel="modulepreload">` tags by default. Follow [`samples/community/mcp/a2ui-in-mcpapps/server/apps/inline.js`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-in-mcpapps/server/apps/inline.js): run `ng build`, bundle `main.js` into one ESM file with `esbuild --bundle --format=esm`, inline `<script type="module">` and `<style>` blocks into `index.html`, and strip `<link rel="modulepreload">` tags so the iframe does not issue blocked relative requests.
+Angular production builds emit split ES module chunks and `<link rel="modulepreload">` tags by default. Follow [`server/apps/inline.js`](https://github.com/a2ui-project/a2ui/blob/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/server/apps/inline.js) in the reference sample: run `ng build`, bundle `main.js` into one ESM file with `esbuild --bundle --format=esm`, inline `<script type="module">` and `<style>` blocks into `index.html`, and strip `<link rel="modulepreload">` tags so the iframe does not issue blocked relative requests.
 
 ---
 
@@ -4549,69 +4490,41 @@ Instead of repeating the component tree on every tool invocation, the server sen
 
 ---
 
-## Quick start: run the recipe sample
+## Quick start: run the filesystem sample
 
-The repository includes an end-to-end recipe studio sample ([`samples/community/mcp/a2ui-over-mcp-recipe/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-over-mcp-recipe/README.md)) with a Python MCP server and a Lit web client. The recipe sample emits A2UI `v0.9` messages; for a client-side A2UI `v1.0` sample built on `basicCatalog` and `mcpCatalog`, see [`samples/community/mcp/a2ui-over-mcp-filesystem/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-over-mcp-filesystem/README.md).
+The filesystem browser sample ([`samples/a2ui-over-mcp-filesystem/`](https://github.com/a2ui-project/labs/tree/main/samples/a2ui-over-mcp-filesystem) in [A2UI Labs](https://github.com/a2ui-project/labs)) renders an A2UI `v1.0` surface whose buttons call the tools of the reference [filesystem MCP server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) through `callMcpTool`. It shows the client side of this guide: a web renderer with `basicCatalog` and `mcpCatalog` that calls MCP tools and writes their results into the data model.
+
+The filesystem server is a standard MCP server, so it publishes no `a2ui://` templates. The steps below build a server that does. The recipe sample, removed from the A2UI repository, implemented that server with Python and A2UI `v0.9` messages, and you can still read [its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-over-mcp-recipe/).
 
 ### Prerequisites
 
-Install these tools before running the sample from a clone of the A2UI repository:
+Install Node.js 22.12 or later with Corepack enabled (`corepack enable`), so `yarn` uses the version the sample pins. The sample installs the published `@a2ui/*` packages, so you don't need to build the A2UI repository first.
 
-1. Python 3.10 or later for the MCP server.
-2. [`uv`](https://docs.astral.sh/uv/) to install Python dependencies and run the server.
-3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) for the MCP Inspector and the web client.
+### Start the sample
 
-### Start the MCP server
-
-Start the recipe MCP server on `http://127.0.0.1:8000/sse` using Server-Sent Events (SSE):
+From the root of a clone of the A2UI Labs repository, install the dependencies and start the sample:
 
 ```bash
-cd samples/community/mcp/a2ui-over-mcp-recipe
-uv run .
+cd samples/a2ui-over-mcp-filesystem
+yarn install
+yarn dev
 ```
+
+`yarn dev` starts two processes. `mcp-proxy` runs the filesystem MCP server over the sample's `sample-files` folder and relays it over Streamable HTTP on `127.0.0.1:8787`. Vite serves the page on `http://localhost:5174` and proxies `/mcp` to the relay, so the page and the MCP server share one origin.
 
 > **Note**
-  The sample points at the local Agent SDK package in the monorepo. In standalone Python projects,
-  install `a2ui-agent-sdk` from PyPI (`pip install a2ui-agent-sdk` or `uv add a2ui-agent-sdk`).
+  While the sample runs, the page can call every filesystem tool, including `write_file`,
+  `edit_file`, and `move_file`. The only boundary of the filesystem server is the folder it serves,
+  which is `sample-files` unless you set `A2UI_FS_ROOT` to another folder. Stop the sample when you
+  are done with it.
 
-### Inspect with the MCP Inspector
+### Things to try in the browser
 
-In a second terminal, open the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) against the running SSE endpoint:
+Open `http://localhost:5174`. The page opens on the `sample-files` folder:
 
-```bash
-npx @modelcontextprotocol/inspector@latest --web --transport sse --server-url http://localhost:8000/sse
-```
-
-Open `http://localhost:6274` in your browser to inspect the templates and tool outputs directly:
-
-1. Select **List Resources** to view `a2ui://recipe-form` and `a2ui://recipe-card`.
-2. Read either resource to inspect the static A2UI template (`createSurface` and `updateComponents`) and its data-binding paths.
-3. Select **List Tools** to view `get_recipe_form_a2ui` and `get_recipe_a2ui`, each carrying a `_meta.ui.resourceUri` pointer to its template resource.
-4. Run `get_recipe_form_a2ui` to inspect the initial form selection values wrapped in an `updateDataModel` message.
-5. Run `get_recipe_a2ui` with `cookingStyle` and `protein` arguments to inspect the generated recipe fields returned as an `updateDataModel` message.
-
-### Run the web client
-
-In a separate terminal starting from the repository root, build the local TypeScript packages used by the sample, install the `samples/community` workspace dependencies, and start Vite:
-
-```bash
-yarn install
-yarn workspace @a2ui/catalog-mcp run build
-yarn workspace @a2ui/lit run build
-
-cd samples/community
-yarn install
-yarn workspace a2ui-over-mcp-recipe-client run dev
-```
-
-Open `http://localhost:5173`. On startup, the client connects to the MCP server over SSE and calls `get_recipe_form_a2ui`. It reads `_meta.ui.resourceUri` to fetch and cache `a2ui://recipe-form`, creates the form surface, and applies the returned `updateDataModel` (`Grilled` and `Chicken`). Selecting new preferences and clicking **Get Recipe** invokes `get_recipe_a2ui`, fetches `a2ui://recipe-card` on first use, and populates the recipe card on the right.
-
-<img
-  src={`${baseUrl}/assets/recipe_sample.gif`}
-  alt="Recipe Studio sample showing preference pickers on the left and a generated recipe card on the right"
-/>
-
-Browse additional MCP integrations in [`samples/community/mcp/`](https://github.com/a2ui-project/a2ui/tree/main/samples/community/mcp).
+1. Click a folder row. The button calls `list_directory_with_sizes`, and the catalog functions `split`, `regexCapture`, `transformData`, and `updateDataModel` turn the plain-text answer of the server into rows in the data model.
+2. Click a file row. The button calls `read_text_file` and writes the result to `/currentFile` through `targetDataPath`, and the viewer on the right renders its text.
+3. Enter a glob such as `**/*.md` in **Search in directory (glob)** and click **Search in directory**. The button calls `search_files` below the current folder.
 
 ---
 
@@ -5507,7 +5420,7 @@ Pass an `errorHandler` in `MessageProcessorOptions` (or call `processor.processM
 1. Configure `@a2ui/catalog-mcp`, `callMcpTool`, and client-side data functions (`transformData`, `split`, `regexCapture`) in [Call MCP Tools from A2UI](/guides/mcp-catalog/).
 2. Embed sandboxed HTML MCP Apps (`ui://`) inside A2UI surfaces in [Embed MCP Apps in A2UI Surfaces](/guides/mcp-apps-in-a2ui/).
 3. Render A2UI surfaces inside a standalone MCP App iframe in [Render A2UI Inside an MCP App](/guides/a2ui-in-mcp-apps/).
-4. Explore runnable MCP servers and clients in [`samples/community/mcp/`](https://github.com/a2ui-project/a2ui/tree/main/samples/community/mcp).
+4. Explore runnable MCP samples in [A2UI Labs](https://github.com/a2ui-project/labs/tree/main/samples).
 
 ---
 
@@ -7442,7 +7355,7 @@ export const appConfig: ApplicationConfig = {
 export class AppComponent {}
 ```
 
-If your app targets v0.9.1, pass `'0.9'` as the catalog version and import from `'@a2ui/lit/v0_9'`, `'@a2ui/react/v0_9'`, `'@a2ui/web_core/v0_9'`, `'@a2ui/web_core/v0_9/basic_catalog'`, or `provideA2Ui({useUniversalComponents: true, ...})` from `'@a2ui/angular/v0_9'`. For agent transport setup, see [How to Integrate A2UI into a Client](/guides/client-integration/).
+If your app targets v0.9.1, pass `'0.9'` as the catalog version and import from `'@a2ui/lit/v0_9'`, `'@a2ui/react/v0_9'`, `'@a2ui/web_core/v0_9'`, `'@a2ui/web_core/v0_9/basic_catalog'`, or `provideA2Ui(...)` from `'@a2ui/angular/v0_9'`. For agent transport setup, see [How to Integrate A2UI into a Client](/guides/client-integration/).
 
 When your agent streams surface creation, data model, and component messages, the host renderer mounts `<a2ui-stat-card>` with the resolved properties:
 
@@ -9816,7 +9729,7 @@ Each sample's README lists its prerequisites, the `./run.sh` launcher and the in
 
 ### Decision playground
 
-The [decision playground](https://github.com/a2ui-project/a2ui/tree/main/samples/agent/adk/decision_playground) in the A2UI repository runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
+The [decision playground](https://github.com/a2ui-project/labs/tree/main/samples/decision-playground) in A2UI Labs runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
 
 ## Latency and evaluation
 
@@ -12642,7 +12555,7 @@ When multiple registered v1.0 catalogs define a component with the same name, sp
 ### Related resources
 
 - [Macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md) for full `@macro` and `MacroExpander` API details.
-- [Macros community sample](https://github.com/a2ui-project/a2ui/tree/main/samples/community/macros) for a runnable FastAPI agent and React client using server-side macros.
+- [Macros sample](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/macros), removed from the repository (the link shows its last version), for a FastAPI agent and React client using server-side macros.
 - [Inference Formats](/concepts/inference-formats/) for details on Express and Direct JSON.
 
 ---
@@ -12791,34 +12704,35 @@ a2ui-mcp-app {
 
 ## Quick start: run the Kanban showcase
 
-The fastest way to see an MCP App working inside an A2UI v1.0 surface is to run the Kanban board showcase ([`samples/community/mcp/a2ui-kanban/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-kanban/README.md)). It connects three local processes: an MCP server that provides a drag-and-drop board widget (`ui://kanban/board`), a Python agent, and a Lit chat app built with `basicCatalog` and `mcpCatalog`.
+The fastest way to see an MCP App working inside an A2UI v1.0 surface is to run the Kanban board showcase ([`samples/a2ui-kanban/`](https://github.com/a2ui-project/labs/tree/main/samples/a2ui-kanban) in [A2UI Labs](https://github.com/a2ui-project/labs)). It connects three local processes: an MCP server that provides a drag-and-drop board widget (`ui://kanban/board`), a Python agent, and a Lit chat app built with `basicCatalog` and `mcpCatalog`.
 
 ### Prerequisites
 
-Install these tools before running the sample from a clone of the A2UI repository:
+Install these tools before running the sample from a clone of the [A2UI Labs repository](https://github.com/a2ui-project/labs):
 
 1. Python 3.10 or later for the agent backend.
 2. [`uv`](https://docs.astral.sh/uv/) to install Python dependencies and start the agent.
-3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) so `yarn` uses the repository's configured workspace manager.
+3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) so `yarn` uses the version each project pins.
 4. A `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey), or `KANBAN_AGENT=scripted` to try the guided walkthrough without an API key.
 
 ### Start the three services
 
-Open three terminals starting from the root of the A2UI repository.
-
-#### Build the packages and start the MCP server
-
-In the first terminal, build `@a2ui/catalog-mcp` and `@a2ui/lit`, install the `samples/community` dependencies, and start the Kanban MCP server on `http://localhost:8788/mcp`:
+The MCP server and the chat app are separate Yarn projects that install the published `@a2ui/*` packages. From the root of the A2UI Labs repository, install the dependencies of each:
 
 ```bash
-yarn install
-yarn workspace @a2ui/catalog-mcp run build
-yarn workspace @a2ui/lit run build
+cd samples/a2ui-kanban
+(cd mcp-server && yarn install)
+(cd client && yarn install)
+```
 
-cd samples/community
-yarn install
+Then open three terminals starting from the root of the A2UI Labs repository.
 
-cd mcp/a2ui-kanban/mcp-server
+#### Start the MCP server
+
+In the first terminal, build the server and the board widget, and start the Kanban MCP server on `http://localhost:8788/mcp`:
+
+```bash
+cd samples/a2ui-kanban/mcp-server
 yarn build
 yarn start
 ```
@@ -12828,9 +12742,9 @@ yarn start
 In the second terminal, start the Python A2A agent on `http://localhost:10007`:
 
 ```bash
-cd samples/community/mcp/a2ui-kanban/agent
+cd samples/a2ui-kanban/agent
 export GEMINI_API_KEY="your-api-key"  # or: export KANBAN_AGENT=scripted
-uv run .
+uv run python .
 ```
 
 #### Start the chat app
@@ -12838,7 +12752,7 @@ uv run .
 In the third terminal, start the Vite dev server on `http://localhost:5173`:
 
 ```bash
-cd samples/community/mcp/a2ui-kanban/client
+cd samples/a2ui-kanban/client
 yarn dev
 ```
 
@@ -12852,82 +12766,18 @@ Open `http://localhost:5173/` and try these interactions to see the widget, the 
 4. Click a card to select it, then ask the agent in chat to split or move that card using the selection context shared by the widget.
 5. Open the **Protocol Debug Inspector** drawer on the right side of the page to inspect the live A2UI messages, `postMessage` frames, and MCP tool calls behind each action.
 
-<details>
-<summary>Pre-1.0 sample (Calculator and Pong)</summary>
-
-This earlier sample predates A2UI v1.0 and `@a2ui/catalog-mcp` (using protocol v0.9) and defines its own sample-local custom component rather than importing `McpApp` from `@a2ui/catalog-mcp`.
-
-#### Calculator and Pong (Angular v0.9 + proxy agent + MCP server)
-
-This sample runs an SSE Calculator MCP server, a Python ADK proxy agent, and an Angular client hosting calculator and Pong widgets in separate sandboxed iframes:
-
-1. Start the Calculator MCP server on `http://localhost:8000` (pass `--port 8001` if port `8000` is in use):
-
-   ```bash
-   cd samples/community/mcp/mcp-apps-calculator/
-   uv run .
-   ```
-
-2. In a second terminal, start the MCP proxy agent on `http://localhost:10006`:
-
-   ```bash
-   cd samples/community/agent/adk/mcp_app_proxy/
-   export GEMINI_API_KEY="your-api-key"
-   uv run .
-   ```
-
-3. Build the monorepo renderer packages at the repository root, then install and start the Angular client on `http://localhost:4200`:
-
-   ```bash
-   yarn build:all
-   cd samples/community/client/angular/
-   yarn install
-   yarn start mcp_calculator
-   ```
-
-4. Open `http://localhost:4200/?disable_security_self_test=true` in your browser. Because this pre-v1.0 sample serves its proxy iframe on the same `localhost` origin without `@a2ui/catalog-mcp`'s automatic origin check, pass `?disable_security_self_test=true` in the URL to skip the cross-origin self-test during local development:
-
-   <table>
-     <thead>
-       <tr>
-         <th>Calculator App</th>
-         <th>Pong App</th>
-       </tr>
-     </thead>
-     <tbody>
-       <tr>
-         <td>
-           <img
-             src={`${baseUrl}/assets/calculator_demo.gif`}
-             alt="Animated GIF of the calculator app performing multiplications."
-           />
-         </td>
-         <td>
-           <img
-             src={`${baseUrl}/assets/pong_demo.gif`}
-             alt="Animated GIF of the Pong app updating a sibling A2UI scoreboard."
-           />
-         </td>
-       </tr>
-     </tbody>
-   </table>
-
-</details>
+An earlier v0.9 sample, with Calculator and Pong widgets in an Angular client, has been removed from the repository. Its last version is in the history: the [Calculator MCP server](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/mcp-apps-calculator), the [proxy agent](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/agent/adk/mcp_app_proxy) and the [Angular client](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/client/angular).
 
 <details>
-<summary>Troubleshooting the samples</summary>
+<summary>Troubleshooting the Kanban showcase</summary>
 
-If a sample fails to build or load, check these common issues:
+If the sample fails to build or load, check these common issues:
 
-| Symptom                                                           | Fix                                                                                                                                              |
-| :---------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GEMINI_API_KEY environment variable not set`                     | Export `GEMINI_API_KEY` in that terminal, add a `.env` file in the agent directory, or set `KANBAN_AGENT=scripted` for the Kanban agent.         |
-| Kanban client fails to compile `@a2ui/catalog-mcp` or `@a2ui/lit` | Run `yarn install`, `yarn workspace @a2ui/catalog-mcp run build`, and `yarn workspace @a2ui/lit run build` at the repository root first.         |
-| Port `8788` or `10007` is already in use on Kanban                | Start the service on another port and pass `?mcp_url=http://localhost:<port>/mcp&agent_url=http://localhost:<port>` to `http://localhost:5173/`. |
-| Angular client shows a blank page or missing renderer imports     | Run `yarn build:all` at the repository root before running `yarn start mcp_calculator` in `samples/community/client/angular/`.                   |
-| `ng serve` not found in the Angular sample                        | Run `yarn install` inside `samples/community/client/angular/` to install `@angular/cli`.                                                         |
-| `"URL with hostname not allowed"` in Angular                      | Open `http://localhost:4200/` rather than `0.0.0.0` (Angular's dev server restricts allowed hosts by default).                                   |
-| Security self-test error in the pre-1.0 Angular sample            | Append `?disable_security_self_test=true` to `http://localhost:4200/`.                                                                           |
+| Symptom                                       | Fix                                                                                                                                              |
+| :-------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GEMINI_API_KEY environment variable not set` | Export `GEMINI_API_KEY` in that terminal, add a `.env` file in the agent directory, or set `KANBAN_AGENT=scripted`.                              |
+| Port `8788` or `10007` is already in use      | Start the service on another port and pass `?mcp_url=http://localhost:<port>/mcp&agent_url=http://localhost:<port>` to `http://localhost:5173/`. |
+| The agent or MCP server answers `403`         | Open the chat app at `http://localhost:5173` or `http://127.0.0.1:5173`, or list your origin in `KANBAN_ALLOWED_ORIGINS`.                        |
 
 </details>
 
@@ -13503,8 +13353,8 @@ A Specification for a JSON-Based, Streaming UI Protocol.
 
 **Version:** 1.0
 **Status:** Current
-**Created:** Nov 20, 2025
-**Last Updated:** Jun 8, 2026
+**Created:** Jun 8, 2026
+**Last Updated:** Dec 15, 2026
 
 A Specification for a JSON-Based, Streaming UI Protocol
 
@@ -13512,12 +13362,16 @@ A Specification for a JSON-Based, Streaming UI Protocol
 
 The A2UI Protocol is designed for dynamically rendering user interfaces from a stream of JSON objects sent from an agent. Its core philosophy emphasizes a clean separation of UI structure and application data, enabling progressive rendering as the renderer processes each message.
 
-Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines four message types:
+Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines six message types:
 
 - `createSurface`: Signals the renderer to create a new surface and begin rendering it.
 - `updateComponents`: Provides a list of component definitions to be added to or updated in a specific surface.
 - `updateDataModel`: Provides new data to be inserted into or to replace a surface's data model.
 - `deleteSurface`: Explicitly removes a surface and its contents from the UI.
+- `callRendererFunction`: Asks the renderer to execute a function from its catalog. The renderer answers with a `rendererFunctionResponse`.
+- `agentFunctionResponse`: Returns the result or error of a function that the renderer called with `callAgentFunction`.
+
+The renderer-to-agent protocol defines four message types: `action`, `callAgentFunction`, `rendererFunctionResponse`, and `error`.
 
 End of agent turn is signaled by [transport layer](/docs/site/src/content/docs/concepts/messages.mdx).
 
@@ -13535,7 +13389,7 @@ See [the evolution guide](evolution_guide.md) for a detailed explanation of the 
 
 ## Protocol overview & data flow
 
-The A2UI protocol uses a unidirectional stream of JSON messages from the agent to the renderer to describe and update the UI. The renderer consumes this stream, builds the UI, and renders it. User interactions are handled separately, typically by sending events to a different endpoint, which may in turn trigger new messages on the UI stream.
+The agent describes and updates the UI with a stream of JSON messages to the renderer. The renderer consumes this stream, builds the UI, and renders it. Messages also flow from the renderer to the agent: user interactions (`action`), function calls the renderer makes (`callAgentFunction`), its responses to the agent's calls (`rendererFunctionResponse`), and errors (`error`). These may in turn trigger new messages on the UI stream.
 
 Here is an example sequence of events (which don't have to be in exactly this order):
 
@@ -13582,15 +13436,15 @@ To support A2UI, a transport layer must fulfill the following contract:
 3.  **Metadata support**: The transport must provide a mechanism to associate metadata with messages. This is critical for:
     - **Data model synchronization**: The `sendDataModel` feature requires the renderer to send the current data model state as metadata alongside user actions.
     - **Capabilities exchange**: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific mechanisms (like Agent Cards in A2A, or `server/discover`, per-request `_meta`, and session initialization in MCP).
-4.  **Bidirectional capability (optional)**: While the rendering stream is unidirectional (Agent -> Renderer), interactive applications require a return channel for `action` messages (Renderer -> Agent).
+4.  **Bidirectional capability (optional)**: The UI is rendered from messages that flow from the agent to the renderer. Interactive applications also require a return channel (Renderer -> Agent) for `action` and `error` messages, for renderer-initiated function calls (`callAgentFunction`), and for responses to agent-initiated calls (`rendererFunctionResponse`).
 
 ### Transport bindings
 
 While A2UI is transport agnostic, it is most commonly used with the following transports.
 
-#### AG-UI (Agent-to-User Interface) binding
+#### AG-UI (Agent–User Interaction) binding
 
-**[AG-UI](https://docs.ag-ui.com/introduction)** is the standard transport binding for Agent-to-User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.
+**[AG-UI](https://docs.ag-ui.com/introduction)** is the standard transport binding for Agent–User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.
 
 #### A2A (Agent-to-Agent) binding
 
@@ -14855,10 +14709,10 @@ Before any matching, the renderer applies a static safety check and rejects the 
    - is nullable and can consume characters (such as `(a?){1000}` or `(a?)+`),
    - is zero-width and repeated unboundedly or more than 16 times (such as `(?:)+` or `(?:){65535}`), or
    - has internal backtracking ambiguity that amplifies across iterations past the bounded choice budget of 4,096 (such as `(a{1,2})+` or `(a{1,2}){30}`).
-3. An alternation where two branches can start with the same character appears inside an unbounded quantifier, or inside a bounded quantifier whose cumulative branch factor (including any backtracking span of that quantifier) exceeds 4,096. Short bounded alternations such as `(?:foo|bar|baz){1,5}` remain accepted.
+3. An alternation where two branches can start with the same character appears inside an unbounded quantifier, or inside a bounded quantifier whose cumulative branch factor exceeds 4,096. The cumulative branch factor multiplies all branches of the alternation across enclosing repeat bounds (for example, `^(?:a|ab|c){8}$` evaluates `3^8 = 6,561` and is rejected), and also multiplies by the quantifier's span (`max - min + 1`) when the repeated body's character set overlaps what can follow it or a lookahead (so `^(?:a|ab){11,12}c$` passes while `^(?:a|ab){11,12}a$` fails). Short bounded alternations such as `(?:foo|bar|baz){1,5}` remain accepted.
 4. Adjacent or chained quantifiers can backtrack past the safety budget:
-   - two unbounded quantifiers with overlapping character sets, or an unbounded quantifier and a variable bounded quantifier with span above 64 whose facing edge character set (`first` when following, `last` when preceding) overlaps the unbounded quantifier's character set, separated only by zero-width assertions or nullable items in one concatenation; or
-   - a pattern whose worst-case backtracking estimate over a 4,096-code-point value (accounting for unanchored start-offset retries, chained quantifiers, and lookaheads after backtracking prefixes) exceeds 4,096 bounded choices or `4 * 4096^2` work steps.
+   - two unbounded quantifiers with overlapping character sets, or an unbounded quantifier and a variable bounded quantifier with span `max - min > 64` (so `^a+a{1,65}b$` passes while `^a+a{0,65}b$` fails) whose facing edge character set (`first` when following, `last` when preceding) overlaps the unbounded quantifier's character set, separated only by zero-width assertions or nullable items in one concatenation; or
+   - a pattern whose worst-case backtracking estimate over a 4,096-code-point value (accounting for unanchored start-offset retries, chained quantifiers, and lookaheads after backtracking prefixes) exceeds 4,096 bounded choices or an implementation-defined work budget (for example, rejecting unanchored `.*a.*b` and chained `^.*a.*a.*a.*b$` while accepting anchored two-wildcard patterns such as `^.*foo.*bar$`).
 
 `?` and `{0,1}` count as upper bound 1. A group whose only content is one quantified atom counts as that atom. Rule 3 compares the first-character sets of the branches after unwrapping groups.
 

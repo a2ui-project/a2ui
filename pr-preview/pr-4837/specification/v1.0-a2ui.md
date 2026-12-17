@@ -11,8 +11,8 @@ A Specification for a JSON-Based, Streaming UI Protocol.
 
 **Version:** 1.0
 **Status:** Current
-**Created:** Nov 20, 2025
-**Last Updated:** Jun 8, 2026
+**Created:** Jun 8, 2026
+**Last Updated:** Dec 15, 2026
 
 A Specification for a JSON-Based, Streaming UI Protocol
 
@@ -20,12 +20,16 @@ A Specification for a JSON-Based, Streaming UI Protocol
 
 The A2UI Protocol is designed for dynamically rendering user interfaces from a stream of JSON objects sent from an agent. Its core philosophy emphasizes a clean separation of UI structure and application data, enabling progressive rendering as the renderer processes each message.
 
-Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines four message types:
+Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines six message types:
 
 - `createSurface`: Signals the renderer to create a new surface and begin rendering it.
 - `updateComponents`: Provides a list of component definitions to be added to or updated in a specific surface.
 - `updateDataModel`: Provides new data to be inserted into or to replace a surface's data model.
 - `deleteSurface`: Explicitly removes a surface and its contents from the UI.
+- `callRendererFunction`: Asks the renderer to execute a function from its catalog. The renderer answers with a `rendererFunctionResponse`.
+- `agentFunctionResponse`: Returns the result or error of a function that the renderer called with `callAgentFunction`.
+
+The renderer-to-agent protocol defines four message types: `action`, `callAgentFunction`, `rendererFunctionResponse`, and `error`.
 
 End of agent turn is signaled by [transport layer](/docs/site/src/content/docs/concepts/messages.mdx).
 
@@ -43,7 +47,7 @@ See [the evolution guide](evolution_guide.md) for a detailed explanation of the 
 
 ## Protocol overview & data flow
 
-The A2UI protocol uses a unidirectional stream of JSON messages from the agent to the renderer to describe and update the UI. The renderer consumes this stream, builds the UI, and renders it. User interactions are handled separately, typically by sending events to a different endpoint, which may in turn trigger new messages on the UI stream.
+The agent describes and updates the UI with a stream of JSON messages to the renderer. The renderer consumes this stream, builds the UI, and renders it. Messages also flow from the renderer to the agent: user interactions (`action`), function calls the renderer makes (`callAgentFunction`), its responses to the agent's calls (`rendererFunctionResponse`), and errors (`error`). These may in turn trigger new messages on the UI stream.
 
 Here is an example sequence of events (which don't have to be in exactly this order):
 
@@ -90,15 +94,15 @@ To support A2UI, a transport layer must fulfill the following contract:
 3.  **Metadata support**: The transport must provide a mechanism to associate metadata with messages. This is critical for:
     - **Data model synchronization**: The `sendDataModel` feature requires the renderer to send the current data model state as metadata alongside user actions.
     - **Capabilities exchange**: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific mechanisms (like Agent Cards in A2A, or `server/discover`, per-request `_meta`, and session initialization in MCP).
-4.  **Bidirectional capability (optional)**: While the rendering stream is unidirectional (Agent -> Renderer), interactive applications require a return channel for `action` messages (Renderer -> Agent).
+4.  **Bidirectional capability (optional)**: The UI is rendered from messages that flow from the agent to the renderer. Interactive applications also require a return channel (Renderer -> Agent) for `action` and `error` messages, for renderer-initiated function calls (`callAgentFunction`), and for responses to agent-initiated calls (`rendererFunctionResponse`).
 
 ### Transport bindings
 
 While A2UI is transport agnostic, it is most commonly used with the following transports.
 
-#### AG-UI (Agent-to-User Interface) binding
+#### AG-UI (Agent–User Interaction) binding
 
-**[AG-UI](https://docs.ag-ui.com/introduction)** is the standard transport binding for Agent-to-User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.
+**[AG-UI](https://docs.ag-ui.com/introduction)** is the standard transport binding for Agent–User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.
 
 #### A2A (Agent-to-Agent) binding
 
@@ -1363,10 +1367,10 @@ Before any matching, the renderer applies a static safety check and rejects the 
    - is nullable and can consume characters (such as `(a?){1000}` or `(a?)+`),
    - is zero-width and repeated unboundedly or more than 16 times (such as `(?:)+` or `(?:){65535}`), or
    - has internal backtracking ambiguity that amplifies across iterations past the bounded choice budget of 4,096 (such as `(a{1,2})+` or `(a{1,2}){30}`).
-3. An alternation where two branches can start with the same character appears inside an unbounded quantifier, or inside a bounded quantifier whose cumulative branch factor (including any backtracking span of that quantifier) exceeds 4,096. Short bounded alternations such as `(?:foo|bar|baz){1,5}` remain accepted.
+3. An alternation where two branches can start with the same character appears inside an unbounded quantifier, or inside a bounded quantifier whose cumulative branch factor exceeds 4,096. The cumulative branch factor multiplies all branches of the alternation across enclosing repeat bounds (for example, `^(?:a|ab|c){8}$` evaluates `3^8 = 6,561` and is rejected), and also multiplies by the quantifier's span (`max - min + 1`) when the repeated body's character set overlaps what can follow it or a lookahead (so `^(?:a|ab){11,12}c$` passes while `^(?:a|ab){11,12}a$` fails). Short bounded alternations such as `(?:foo|bar|baz){1,5}` remain accepted.
 4. Adjacent or chained quantifiers can backtrack past the safety budget:
-   - two unbounded quantifiers with overlapping character sets, or an unbounded quantifier and a variable bounded quantifier with span above 64 whose facing edge character set (`first` when following, `last` when preceding) overlaps the unbounded quantifier's character set, separated only by zero-width assertions or nullable items in one concatenation; or
-   - a pattern whose worst-case backtracking estimate over a 4,096-code-point value (accounting for unanchored start-offset retries, chained quantifiers, and lookaheads after backtracking prefixes) exceeds 4,096 bounded choices or `4 * 4096^2` work steps.
+   - two unbounded quantifiers with overlapping character sets, or an unbounded quantifier and a variable bounded quantifier with span `max - min > 64` (so `^a+a{1,65}b$` passes while `^a+a{0,65}b$` fails) whose facing edge character set (`first` when following, `last` when preceding) overlaps the unbounded quantifier's character set, separated only by zero-width assertions or nullable items in one concatenation; or
+   - a pattern whose worst-case backtracking estimate over a 4,096-code-point value (accounting for unanchored start-offset retries, chained quantifiers, and lookaheads after backtracking prefixes) exceeds 4,096 bounded choices or an implementation-defined work budget (for example, rejecting unanchored `.*a.*b` and chained `^.*a.*a.*a.*b$` while accepting anchored two-wildcard patterns such as `^.*foo.*bar$`).
 
 `?` and `{0,1}` count as upper bound 1. A group whose only content is one quantified atom counts as that atom. Rule 3 compares the first-character sets of the branches after unwrapping groups.
 
