@@ -316,7 +316,8 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       'dist/styles/inject.js must lazy-load ./foundation_css.js via dynamic import()',
     );
 
-    // dist/v1/catalog.json and FOUNDATION_V1_SCHEMA_CATALOG.toJson() preserve canonical prose verbatim.
+    // dist/v1/catalog.json, FOUNDATION_V1_SCHEMA_CATALOG.toJson(), and foundationV1Catalog.toJson()
+    // preserve canonical catalog definitions and prose verbatim.
     const distCatalogJson = readFileSync(resolve(pkgRoot, 'dist/v1/catalog.json'), 'utf8');
     const canonicalRaw = readFileSync(
       resolve(pkgRoot, '../../../catalogs/foundation/v1/catalog.json'),
@@ -329,6 +330,22 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       FOUNDATION_V1_SCHEMA_CATALOG.withEntries([], [...FOUNDATION_FUNCTIONS]).toJson()['functions'],
       canonicalParsed['functions'],
     );
+
+    const runtimeDoc = foundationV1Catalog.toJson();
+    assert.deepEqual(runtimeDoc['components'], canonicalParsed['components']);
+    assert.deepEqual(runtimeDoc['functions'], canonicalParsed['functions']);
+    const runtimeDefs = runtimeDoc['$defs'] as Record<string, Record<string, unknown>>;
+    const canonicalDefs = canonicalParsed['$defs'] as Record<string, Record<string, unknown>>;
+    for (const [defName, defSchema] of Object.entries(canonicalDefs)) {
+      if (defName === 'anyComponent' || defName === 'anyFunction') {
+        const sortRefs = (list: unknown) =>
+          (list as Array<{$ref: string}>).map(item => item.$ref).sort();
+        assert.deepEqual(sortRefs(runtimeDefs[defName]?.['oneOf']), sortRefs(defSchema['oneOf']));
+        assert.deepEqual(runtimeDefs[defName]?.['discriminator'], defSchema['discriminator']);
+      } else {
+        assert.deepEqual(runtimeDefs[defName], defSchema);
+      }
+    }
 
     // Built-in Lucide icon shapes must preserve ISC attribution in dist/ and THIRD_PARTY_LICENSES.
     const distGeneratedIconsJs = readFileSync(

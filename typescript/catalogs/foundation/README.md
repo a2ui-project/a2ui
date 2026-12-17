@@ -2,7 +2,7 @@
 
 Standard Web Component implementation of the **A2UI Foundation Catalog (`v1`, `1.0.0-alpha.12`)** for protocol v1.0, matching [`catalogs/foundation/v1/catalog.json`](../../../catalogs/foundation/v1/catalog.json).
 
-Each component extends `HTMLElement` and implements `A2uiWebComponentElement` from `@a2ui/web_core/universal/host`, so the catalog runs in `@a2ui/react`, `@a2ui/lit`, and `@a2ui/angular`. The package ships its own stylesheet (`@a2ui/catalog-foundation/styles.css`) covering all 26 components and reads shared CSS custom properties (such as Basecoat and shadcn/ui theme variables) when present.
+Each component extends `HTMLElement` and implements `A2uiWebComponentElement` from `@a2ui/web_core/universal/host`, so the catalog runs in `@a2ui/react`, `@a2ui/lit`, and `@a2ui/angular`. The package ships its own stylesheet (`@a2ui/catalog-foundation/styles.css`) wrapped in `@layer a2ui-foundation` covering all 26 components, with built-in light/dark defaults and namespaced `--a2ui-host-*` tokens for bridging any host design system.
 
 ## Installation
 
@@ -140,7 +140,9 @@ export class AppComponent {
 
 ## Styling and theming
 
-Styling requires only `@a2ui/catalog-foundation/styles.css`. Every internal element uses scoped `a2ui-f-*` class names to keep catalog styles isolated from host application rules.
+Styling requires only `@a2ui/catalog-foundation/styles.css`. Every internal element uses scoped `a2ui-f-*` class names, and all rules are wrapped in `@layer a2ui-foundation` so unlayered host application stylesheets always win regardless of import order or `adoptedStyleSheets` cascade precedence.
+
+> **Tailwind CSS v4 note:** Tailwind v4 wraps its Preflight reset in `@layer base`. Import `@a2ui/catalog-foundation/styles.css` **after** your Tailwind stylesheet (or declare `@layer base, a2ui-foundation;` at the top of your stylesheet) so Preflight does not override Foundation rules.
 
 ### Customizing tokens
 
@@ -156,32 +158,70 @@ Override `--a2ui-sys-*` and `--a2ui-font-family-*` CSS custom properties on `:ro
 }
 ```
 
-### Inheriting Basecoat and shadcn/ui theme variables
+### Bridging a host design system (`--a2ui-host-*`)
 
-When your application defines Basecoat or shadcn/ui CSS custom properties, Foundation tokens read those variables first and fall back to built-in `light-dark()` values when they are absent:
+Foundation does not read un-namespaced variables such as `--background` or `--border` directly, preventing format collisions with frameworks that store raw channel triplets (for example, Tailwind v3 / shadcn v3 HSL variables like `0 0% 100%`). Instead, Foundation tokens read optional namespaced `--a2ui-host-*` variables first—still participating in automatic medium/high contrast blending—and fall back to built-in `light-dark()` values when absent:
 
-| Foundation token                      | Host variable read first       | Built-in fallback                                     |
-| ------------------------------------- | ------------------------------ | ----------------------------------------------------- |
-| `--a2ui-sys-color-background`         | `--background`                 | `light-dark(#ffffff, #0a0a0a)`                        |
-| `--a2ui-sys-color-foreground`         | `--foreground`                 | `light-dark(#0a0a0a, #fafafa)`                        |
-| `--a2ui-sys-color-foreground-muted`   | `--muted-foreground`           | `light-dark(#737373, #a3a3a3)`                        |
-| `--a2ui-sys-color-surface`            | `--card`                       | `light-dark(#ffffff, #171717)`                        |
-| `--a2ui-sys-color-surface-muted`      | `--muted`                      | `light-dark(#f5f5f5, #262626)`                        |
-| `--a2ui-sys-color-primary`            | `--primary`                    | `light-dark(#171717, #e5e5e5)`                        |
-| `--a2ui-sys-color-primary-foreground` | `--primary-foreground`         | `light-dark(#fafafa, #171717)`                        |
-| `--a2ui-sys-color-outline`            | `--border`                     | `light-dark(#e5e5e5, rgba(255, 255, 255, 0.14))`      |
-| `--a2ui-sys-color-danger`             | `--destructive`                | `light-dark(#dc2626, #f87171)`                        |
-| `--a2ui-sys-color-danger-foreground`  | `--destructive-foreground`     | `light-dark(#ffffff, #450a0a)`                        |
-| `--a2ui-sys-shape-small`              | `--radius-sm`, then `--radius` | `max(0px, calc(var(--radius, 0.625rem) - 0.25rem))`   |
-| `--a2ui-sys-shape-medium`             | `--radius-md`, then `--radius` | `max(0px, calc(var(--radius, 0.625rem) - 0.125rem))`  |
-| `--a2ui-sys-shape-large`              | `--radius-xl`, then `--radius` | `calc(var(--radius, 0.625rem) + 0.25rem)`             |
-| `--a2ui-font-family-body`             | `--font-sans`                  | `ui-sans-serif, system-ui, -apple-system, sans-serif` |
-| `--a2ui-font-family-title`            | (inherits body font)           | `inherit`                                             |
-| `--a2ui-font-family-monospace`        | `--font-mono`                  | `ui-monospace, monospace`                             |
+| Foundation token                      | Host adapter variable                              | Built-in fallback                                              |
+| ------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------- |
+| `--a2ui-sys-color-background`         | `--a2ui-host-background`                           | `light-dark(#ffffff, #0a0a0a)`                                 |
+| `--a2ui-sys-color-foreground`         | `--a2ui-host-foreground`                           | `light-dark(#0a0a0a, #fafafa)`                                 |
+| `--a2ui-sys-color-foreground-muted`   | `--a2ui-host-foreground-muted`                     | `light-dark(#737373, #a3a3a3)`                                 |
+| `--a2ui-sys-color-surface`            | `--a2ui-host-surface`                              | `light-dark(#ffffff, #171717)`                                 |
+| `--a2ui-sys-color-surface-muted`      | `--a2ui-host-surface-muted`                        | `light-dark(#f5f5f5, #262626)`                                 |
+| `--a2ui-sys-color-primary`            | `--a2ui-host-primary`                              | `light-dark(#171717, #e5e5e5)`                                 |
+| `--a2ui-sys-color-primary-foreground` | `--a2ui-host-primary-foreground`                   | `light-dark(#fafafa, #171717)`                                 |
+| `--a2ui-sys-color-brand`              | `--a2ui-host-brand`                                | `light-dark(#2563eb, #60a5fa)`                                 |
+| `--a2ui-sys-color-brand-foreground`   | `--a2ui-host-brand-foreground`                     | `light-dark(#ffffff, #09090b)`                                 |
+| `--a2ui-sys-color-outline`            | `--a2ui-host-outline`                              | `light-dark(#e5e5e5, rgba(255, 255, 255, 0.14))`               |
+| `--a2ui-sys-color-info`               | `--a2ui-host-info`                                 | `light-dark(#0369a1, #38bdf8)`                                 |
+| `--a2ui-sys-color-info-foreground`    | `--a2ui-host-info-foreground`                      | `light-dark(#ffffff, #082f49)`                                 |
+| `--a2ui-sys-color-success`            | `--a2ui-host-success`                              | `light-dark(#15803d, #4ade80)`                                 |
+| `--a2ui-sys-color-success-foreground` | `--a2ui-host-success-foreground`                   | `light-dark(#ffffff, #052e16)`                                 |
+| `--a2ui-sys-color-warning`            | `--a2ui-host-warning`                              | `light-dark(#b45309, #fbbf24)`                                 |
+| `--a2ui-sys-color-warning-foreground` | `--a2ui-host-warning-foreground`                   | `light-dark(#ffffff, #451a03)`                                 |
+| `--a2ui-sys-color-danger`             | `--a2ui-host-danger`                               | `light-dark(#dc2626, #f87171)`                                 |
+| `--a2ui-sys-color-danger-foreground`  | `--a2ui-host-danger-foreground`                    | `light-dark(#ffffff, #450a0a)`                                 |
+| `--a2ui-sys-shape-small`              | `--a2ui-host-radius-sm`, then `--a2ui-host-radius` | `max(0px, calc(var(--a2ui-host-radius, 0.625rem) - 0.25rem))`  |
+| `--a2ui-sys-shape-medium`             | `--a2ui-host-radius-md`, then `--a2ui-host-radius` | `max(0px, calc(var(--a2ui-host-radius, 0.625rem) - 0.125rem))` |
+| `--a2ui-sys-shape-large`              | `--a2ui-host-radius-xl`, then `--a2ui-host-radius` | `calc(var(--a2ui-host-radius, 0.625rem) + 0.25rem)`            |
+| `--a2ui-font-family-body`             | `--a2ui-host-font-sans`                            | `ui-sans-serif, system-ui, -apple-system, sans-serif`          |
+| `--a2ui-font-family-title`            | (inherits body font)                               | `inherit`                                                      |
+| `--a2ui-font-family-monospace`        | `--a2ui-host-font-mono`                            | `ui-monospace, monospace`                                      |
+
+Write a small host adapter stylesheet to connect your design system. For CSS color variables (such as Basecoat or shadcn/ui on Tailwind v4):
+
+```css
+:where(:root, .dark, .light, [data-theme]) {
+  --a2ui-host-background: var(--background);
+  --a2ui-host-foreground: var(--foreground);
+  --a2ui-host-foreground-muted: var(--muted-foreground);
+  --a2ui-host-surface: var(--card);
+  --a2ui-host-surface-muted: var(--muted);
+  --a2ui-host-primary: var(--primary);
+  --a2ui-host-primary-foreground: var(--primary-foreground);
+  --a2ui-host-outline: var(--border);
+  --a2ui-host-danger: var(--destructive);
+  --a2ui-host-danger-foreground: var(--destructive-foreground);
+  --a2ui-host-radius: var(--radius);
+  --a2ui-host-font-sans: var(--font-sans);
+  --a2ui-host-font-mono: var(--font-mono);
+}
+```
+
+For design systems that expose bare channel triplets (such as Tailwind v3 / shadcn v3), wrap each channel token in `hsl(...)`:
+
+```css
+:where(:root, .dark) {
+  --a2ui-host-background: hsl(var(--background));
+  --a2ui-host-foreground: hsl(var(--foreground));
+  --a2ui-host-outline: hsl(var(--border));
+}
+```
 
 ### Shadow DOM style injection
 
-When a Foundation element connects to a `Document` or a `ShadowRoot`, it calls `injectFoundationStyles(this.getRootNode())`. In Light DOM apps that already import `@a2ui/catalog-foundation/styles.css`, injection detects the loaded stylesheet (`--a2ui-foundation-styles-loaded`) and skips both DOM injection and loading the fallback CSS chunk—ensuring styles load before first paint, stay out of the main JS bundle, and work cleanly under strict `style-src` Content Security Policies. When injection is needed (such as inside a `ShadowRoot`), the fallback CSS module is lazy-loaded via dynamic `import()`, shared as a single Constructable Stylesheet via `adoptedStyleSheets` (prepended ahead of host stylesheets), and falls back to `<style>` only in environments lacking `CSSStyleSheet.prototype.replaceSync`.
+When a Foundation element connects to a `Document` or a `ShadowRoot`, it calls `injectFoundationStyles(this.getRootNode())`. In Light DOM apps that already import `@a2ui/catalog-foundation/styles.css`, injection detects the loaded stylesheet (`--a2ui-foundation-styles-loaded`) and skips both DOM injection and loading the fallback CSS chunk—ensuring styles load before first paint, stay out of the main JS bundle, and work cleanly under strict `style-src` Content Security Policies. When injection is needed (such as inside a `ShadowRoot`), the fallback CSS module is lazy-loaded via dynamic `import()`, shared as a single Constructable Stylesheet via `adoptedStyleSheets` wrapped in `@layer a2ui-foundation` so unlayered host stylesheets always win, and falls back to `<style>` only in environments lacking `CSSStyleSheet.prototype.replaceSync`.
 
 ## Light, dark, and contrast modes
 
