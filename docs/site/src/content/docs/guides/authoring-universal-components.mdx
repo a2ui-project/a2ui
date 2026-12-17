@@ -261,8 +261,7 @@ export const appConfig: ApplicationConfig = {
   selector: 'app-root',
   standalone: true,
   imports: [SurfaceComponent],
-  // SurfaceComponent from @a2ui/angular uses 'a2ui-v09-surface' in both v1.0 and v0.9.1.
-  template: `<a2ui-v09-surface surfaceId="main" />`,
+  template: `<a2ui-surface surfaceId="main" />`,
 })
 export class AppComponent {}
 ```
