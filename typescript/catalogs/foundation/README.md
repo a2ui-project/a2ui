@@ -296,6 +296,14 @@ This package implements the [A2UI Foundation Catalog (`v1`, `1.0.0-alpha.12`) sp
 5. Inputs (10): `Checkbox`, `Chips`, `Datepicker`, `OptionSelector`, `RadioButton`, `Search`, `Slider`, `Switch`, `TextField`, `Timepicker`.
 6. Functions (31): validation (`required`, `regex`, `length`, `numeric`, `email`, `areComponentsValid`), formatting (`formatString`, `formatNumber`, `formatCurrency`, `formatDate`, `pluralize`), boolean and comparison (`and`, `or`, `not`, `equals`, `compare`, `select`), arithmetic and aggregation (`add`, `subtract`, `multiply`, `divide`, `round`, `clamp`, `aggregate`), dates (`dateEquals`, `dateIsBefore`, `dateIsBeforeOrEqual`), and user-activated actions (`openUrl`, `setValue`, `toggleValue`, `adjustValue`).
 
+## Interactive demo
+
+Run the interactive component gallery in [`demo/`](demo/):
+
+```bash
+yarn workspace @a2ui/catalog-foundation-demo dev
+```
+
 ## Development
 
 ```bash
