@@ -34,8 +34,7 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 - [Quickstart](https://a2ui.org/quickstart/) ([Markdown](https://a2ui.org/quickstart.md)): run Travel A2UI, a Python agent server with React and Flutter clients from A2UI Labs, from one prompt to a coding agent
 - [Step-by-Step Walkthrough](https://a2ui.org/quickstart/step-by-step/) ([Markdown](https://a2ui.org/quickstart/step-by-step.md)): the same, by hand, then how A2UI works from what is on screen
 - Quickstart agent guides, for coding agents asked to give someone the quickstart: [web and mobile apps](https://a2ui.org/quickstart/agent.md) (the default), [web app only](https://a2ui.org/quickstart/agent/web.md), [mobile app only](https://a2ui.org/quickstart/agent/mobile.md)
-- [Decision Models Quickstart](https://a2ui.org/quickstart/decision-models/) ([Markdown](https://a2ui.org/quickstart/decision-models.md)): run Card Dealer from A2UI Labs, where a decision model picks the card for a text-only chat agent, with no API key
-- [Typeahead Walkthrough](https://a2ui.org/quickstart/decision-models/typeahead/) ([Markdown](https://a2ui.org/quickstart/decision-models/typeahead.md)): run Typeahead from A2UI Labs, where decision models build a meeting card while the user types, then each decision it delegates
+- [Decision Models Quickstart](https://a2ui.org/quickstart/decision-models/) ([Markdown](https://a2ui.org/quickstart/decision-models.md)): run the A2UI Labs decision model samples with no API key: Card Dealer, where a decision model picks the card for a text-only chat agent, then a full tour of Typeahead, where decision models build a meeting card while the user types
 - Decision models quickstart agent guides, for coding agents asked to give someone that quickstart: [Card Dealer](https://a2ui.org/quickstart/decision-models/agent/card-dealer.md) (the default), [Typeahead](https://a2ui.org/quickstart/decision-models/agent/typeahead.md)
 - [Overview: How A2UI Works](https://a2ui.org/concepts/overview/) ([Markdown](https://a2ui.org/concepts/overview.md))
 - [Messages](https://a2ui.org/concepts/messages/) ([Markdown](https://a2ui.org/concepts/messages.md))
@@ -143,14 +142,14 @@ To try A2UI without cloning anything:
 
 # Decision Models Quickstart
 
-> Run an A2UI Labs sample where a decision model picks the card for a text-only chat agent, from one prompt to your coding agent or in three commands, with no API key.
+> Run the A2UI Labs decision model samples with no API key, from one prompt to your coding agent or by hand. Card Dealer adds cards to a text-only chat agent in minutes; Typeahead is a full tour of every decision behind a screen that forms as the user types.
 
 Canonical URL: https://a2ui.org/quickstart/decision-models/
 
 A [decision model](/guides/decision-models/) answers many small typed
 questions in one pass, each with a probability: does this reply need a card,
-which card, which value goes in each slot. This quickstart runs a sample where
-those answers shape the screen, first with no API key, then on
+which card, which value goes in each slot. This quickstart runs two samples
+where those answers shape the screen, first with no API key, then on
 `gemini-decision-2`.
 
 Pick a sample in the menu, then paste the prompt into your coding agent:
@@ -160,12 +159,15 @@ Pick a sample in the menu, then paste the prompt into your coding agent:
 - **Typeahead** (a full tour) builds a meeting card while the user types, and
   explains each decision the screen depends on.
 
+To run them by hand instead, start with [Card Dealer](#quick-start-card-dealer)
+below, then take the [Typeahead tour](#full-tour-typeahead).
+
 Paste one of these prompts into your coding agent:
 
 - **Card Dealer (quick):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/card-dealer.md to run the A2UI decision models quickstart with the Card Dealer sample and explain it to me.`
 - **Typeahead (full tour):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/typeahead.md to run the A2UI decision models quickstart with the Typeahead sample and explain it to me.`
 
-Or follow the [Typeahead walkthrough](/quickstart/decision-models/typeahead/).
+Or run the samples yourself: [Card Dealer](#quick-start-card-dealer), then the [Typeahead tour](#full-tour-typeahead).
 
 > **Note**
   Card Dealer and Typeahead live in A2UI Labs, at
@@ -173,7 +175,7 @@ Or follow the [Typeahead walkthrough](/quickstart/decision-models/typeahead/).
   [samples/typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead). They use
   the experimental `a2ui-agent-experimental` Python package and are not meant for production use.
 
-## Run Card Dealer yourself
+## Quick start: Card Dealer
 
 You need **Python 3.11+**, [uv](https://docs.astral.sh/uv/) and **Node 22+**.
 No API key is needed: without one, the sample runs on `RuleStandIn`, a
@@ -213,7 +215,7 @@ The recording shows the same flow with a Gemini API key: in **Live Chat**, an
 unmodified Gemini chat agent answers, and cards appear under the replies that
 hold a record.
 
-## Run it on Gemini Decision 2
+### Run Card Dealer on Gemini Decision 2
 
 Stop the server, then start it with a [Gemini API
 key](https://aistudio.google.com/apikey) and the decision model set:
@@ -228,39 +230,16 @@ latencies, and **Live Chat** turns on. The chat agent's system prompt is shown
 on the page, with no UI or JSON instructions in it. Try _"Where is my order
 ORD-8492?"_, then _"How should I debug high CPU on Linux?"_.
 
-## Take the full tour with Typeahead
+## Full tour: Typeahead
 
 Card Dealer delegates two decisions: whether to show a card, and which one.
-The [Typeahead walkthrough](/quickstart/decision-models/typeahead/) runs a sample that delegates the layout
-decisions one by one while the user types: the gate, the template, each slot, the
-optional parts and a check on what the user typed, with an Express fallback
-when no template fits.
+Typeahead delegates the layout decisions one at a time while the user types,
+and shows every question it asks beside a meeting card: the gate, the
+template, each slot, the optional parts and a check on what the user typed,
+with an Express fallback when no template fits. Run it, then read each lesson
+with it open: each one starts from something on screen.
 
-## Next steps
-
-- [How to Use Decision Models with A2UI](/guides/decision-models/) covers
-  each strategy, with setup code for your own agent.
-- [Run the samples](/guides/decision-models/#run-the-samples) describes
-  what each recording shows, step by step.
-- The [decision playground](https://github.com/a2ui-project/labs/tree/main/samples/decision-playground)
-  in A2UI Labs runs every strategy behind an ADK agent.
-
----
-
-# Typeahead Walkthrough
-
-> Run the Typeahead sample from A2UI Labs, where decision models build a meeting card while the user types, then learn each decision it delegates from what is on screen.
-
-Canonical URL: https://a2ui.org/quickstart/decision-models/typeahead/
-
-Typeahead builds a meeting card from what the user types, one decision at a
-time, and shows every question it asks a [decision
-model](/guides/decision-models/) beside the card. Run it first, then
-read the lessons with it open: each one starts from something on screen. The
-sample is [samples/typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead)
-in A2UI Labs.
-
-## Run it
+### Run Typeahead
 
 You need **Python 3.12+**, [uv](https://docs.astral.sh/uv/) and **Node 22+**
 with npm. No API key is needed: without one, the sample runs on
@@ -286,7 +265,7 @@ with npm. No API key is needed: without one, the sample runs on
 Type each input below into the request box, in order. **Play example** runs
 the same inputs for you.
 
-## The gate: does this need a screen?
+### The gate: does this need a screen?
 
 Type `Sched`. The panel shows one batch of 21 questions. `gate:needs_ui`
 answers no and `route:template` answers `none`, so the page says plain text is
@@ -300,7 +279,7 @@ the first two decisions, whether to show a screen and which components to
 use, before any LLM is called. See [Route turns with
 DecisionCascadeRouter](/guides/decision-models/#route-turns-with-decisioncascaderouter).
 
-## Binding: where does each value go?
+### Binding: where does each value go?
 
 Finish the sentence:
 `Schedule a meeting with Priya Tuesday at 3pm for 30 min on video`. The card
@@ -315,7 +294,7 @@ server-side `@macro` called `MeetingCard`, defined in
 and the binder fills its arguments. The LLM does not write the card or its
 values.
 
-## Gated parts: which optional sections show?
+### Gated parts: which optional sections show?
 
 Look at the **Video** row on the card and the **Gated part** row in the panel.
 `gate:video_row` answers yes because you typed _on video_. While you were
@@ -327,7 +306,7 @@ built in `server/surfaces.py`, marks the video row as optional, and one
 question decides it. The rest of the layout is fixed by the template, so it
 cannot drift from your design.
 
-## A check on what the user typed
+### A check on what the user typed
 
 Type `Team offsite ideas` into the card's **Agenda** field. The field says
 Priya is only taking launch topics this week, **Send invite** stays disabled,
@@ -340,7 +319,7 @@ The field's check calls a function on the server, built with
 users cannot see or change the rule. See [Check form input with a decision
 predicate](/guides/decision-models/#check-form-input-with-a-decision-predicate).
 
-## When no screen is needed, or no template fits
+### When no screen is needed, or no template fits
 
 Type `What is the baggage fee?`. The gate answers no and the card is removed:
 a question like this wants a sentence, not a screen.
@@ -351,14 +330,14 @@ catalog. With a Gemini API key, after a short pause, an LLM writes this screen
 in [A2UI Express](/concepts/inference-formats/) using only those 8
 components. Without one, the page says the fallback needs a key.
 
-## Probabilities and thresholds
+### Probabilities and thresholds
 
 Every answer in the panel has a probability, and the **threshold 0.70** chip
 shows the bar it must clear. Below it, the sample takes the safe path: no card,
 a hidden row or the Express fallback. Set `DECISION_THRESHOLD` to change it.
 The header counts LLM calls: it stays at 0 while a template fits.
 
-## Run it on Gemini Decision 2
+### Run Typeahead on Gemini Decision 2
 
 Stop the server, then start it with a [Gemini API
 key](https://aistudio.google.com/apikey) and the decision model set:
@@ -375,11 +354,12 @@ click **Play example**, and watch the card keep pace with the typing.
 
 ## Next steps
 
-- [How to Use Decision Models with A2UI](/guides/decision-models/)
-  shows how to add each strategy to your own agent, and how `DecisionFormat`
-  delegates the layout and every binding after the LLM replies.
-- The [Decision Models Quickstart](../) runs Card Dealer, which adds cards to a
-  chat agent that only answers in text.
+- [How to Use Decision Models with A2UI](/guides/decision-models/) covers
+  each strategy, with setup code for your own agent.
+- [Run the samples](/guides/decision-models/#run-the-samples) describes
+  what each recording shows, step by step.
+- The [decision playground](https://github.com/a2ui-project/labs/tree/main/samples/decision-playground)
+  in A2UI Labs runs every strategy behind an ADK agent.
 
 ---
 

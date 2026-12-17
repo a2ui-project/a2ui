@@ -24,8 +24,8 @@ what the user types, with no LLM call unless no template fits.
 - **Show the real file** when it helps: its path and the few lines that
   matter. Do not paste whole files.
 - **The app is the picture.** Point at what is on their screen. If they are
-  lost, link the matching section of the written walkthrough:
-  https://a2ui.org/pr-preview/pr-4869/quickstart/decision-models/typeahead/.
+  lost, link the matching section of the written quickstart:
+  https://a2ui.org/pr-preview/pr-4869/quickstart/decision-models/#full-tour-typeahead.
 - **Ask before installing** anything that is not already on the machine.
 - **Never print, log or commit an API key**, and do not ask for one in chat.
 - **When something fails, find the cause** and fix it. Do not skip a step.
@@ -164,7 +164,7 @@ its probabilities and the latency of each batch. Have them run the six inputs ag
 
 ## Next
 
-- The written walkthrough, with the same lessons: https://a2ui.org/pr-preview/pr-4869/quickstart/decision-models/typeahead/
-- The quicker Card Dealer quickstart, which adds cards to a text-only chat
-  agent: https://a2ui.org/pr-preview/pr-4869/quickstart/decision-models/
+- The written quickstart, with the same lessons: https://a2ui.org/pr-preview/pr-4869/quickstart/decision-models/#full-tour-typeahead
+- The quicker Card Dealer sample, on the same page, which adds cards to a
+  text-only chat agent: https://a2ui.org/pr-preview/pr-4869/quickstart/decision-models/
 - How to add each strategy to their own agent: https://a2ui.org/pr-preview/pr-4869/guides/decision-models/
