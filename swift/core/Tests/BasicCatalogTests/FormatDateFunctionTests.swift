@@ -204,10 +204,15 @@ struct FormatDateFunctionTests {
     #expect(try format(value, "MMMMM") == .string("February2"))
   }
 
-  @Test func preservesQuotedLiteralsAndShortWeekday() throws {
+  @Test func matchesTokenListAcrossQuotesRepeatedTokensAndPre1000Years() throws {
     let value = JSONValue.string("2026-02-02T15:17:09Z")
-    #expect(try format(value, "MMM d 'at' h:mm a") == .string("Feb 2 at 3:17 PM"))
-    #expect(try format(value, "h 'o''clock'") == .string("3 o'clock"))
-    #expect(try format(value, "EEE, MMM d") == .string("Mon, Feb 2"))
+    #expect(try format(value, "MMM d 'at' h:mm a") == .string("Feb 2 'PMt' 3:17 PM"))
+    #expect(try format(value, "it's yyyy") == .string("it's 2026"))
+    #expect(try format(value, "yyyy'") == .string("2026'"))
+    #expect(try format(value, "EEE, MMM d") == .string("MonMonMon, Feb 2"))
+    #expect(try format(value, "EE, MMM d") == .string("MonMon, Feb 2"))
+    let early = JSONValue.string("0500-02-02T15:17:09Z")
+    #expect(try format(early, "yyyy-MM-dd") == .string("500-02-02"))
+    #expect(try format(early, "yy") == .string("00"))
   }
 }

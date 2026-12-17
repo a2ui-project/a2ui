@@ -61,27 +61,72 @@ public final class FormatDateFunction: FunctionImplementation, Sendable {
     return .string(formatPattern(format, instant: timestamp.instant, timeZone: timeZone))
   }
 
-  /// Expands only the Basic Catalog `formatDate` tokens (plus TR35 quoted literals and
-  /// `EEE`/`EE`), leaving any other letter untouched as literal text to match web_core,
-  /// Python, and Dart.
+  /// Expands only the Basic Catalog `formatDate` tokens greedily, leaving any other letter or
+  /// quote untouched as literal text to match web_core, Python, and Dart.
   nonisolated(unsafe) private static let tokenPattern =
-    /''|'((?:[^']|'')*)'?|yyyy|yy|MMMM|MMM|MM|M|EEEE|EEE|EE|E|dd|d|HH|H|hh|h|mm|ss|a/
+    /yyyy|yy|MMMM|MMM|MM|M|EEEE|E|dd|d|HH|H|hh|h|mm|ss|a/
 
   private func formatPattern(_ pattern: String, instant: Date, timeZone: TimeZone) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = timeZone
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = Locale(identifier: "en_US_POSIX")
+    calendar.timeZone = timeZone
+    let components = calendar.dateComponents(
+      [.year, .month, .day, .weekday, .hour, .minute, .second], from: instant)
+    let year = components.year ?? 0
+    let month = components.month ?? 1
+    let day = components.day ?? 1
+    let weekday = components.weekday ?? 1
+    let hour = components.hour ?? 0
+    let hour12 = hour % 12 == 0 ? 12 : hour % 12
+    let minute = components.minute ?? 0
+    let second = components.second ?? 0
 
     return pattern.replacing(Self.tokenPattern) { match in
-      let token = match.output.0
-      if token == "''" {
-        return "'"
+      switch match.output {
+      case "yyyy":
+        return String(year)
+      case "yy":
+        return String(String(year).suffix(2))
+      case "MMMM":
+        let index = month - 1
+        return calendar.monthSymbols.indices.contains(index) ? calendar.monthSymbols[index] : ""
+      case "MMM":
+        let index = month - 1
+        return calendar.shortMonthSymbols.indices.contains(index)
+          ? calendar.shortMonthSymbols[index] : ""
+      case "MM":
+        return String(format: "%02d", month)
+      case "M":
+        return String(month)
+      case "EEEE":
+        let index = weekday - 1
+        return calendar.weekdaySymbols.indices.contains(index)
+          ? calendar.weekdaySymbols[index] : ""
+      case "E":
+        let index = weekday - 1
+        return calendar.shortWeekdaySymbols.indices.contains(index)
+          ? calendar.shortWeekdaySymbols[index] : ""
+      case "dd":
+        return String(format: "%02d", day)
+      case "d":
+        return String(day)
+      case "HH":
+        return String(format: "%02d", hour)
+      case "H":
+        return String(hour)
+      case "hh":
+        return String(format: "%02d", hour12)
+      case "h":
+        return String(hour12)
+      case "mm":
+        return String(format: "%02d", minute)
+      case "ss":
+        return String(format: "%02d", second)
+      case "a":
+        return hour < 12 ? calendar.amSymbol : calendar.pmSymbol
+      default:
+        return String(match.output)
       }
-      if let quoted = match.output.1 {
-        return quoted.replacingOccurrences(of: "''", with: "'")
-      }
-      formatter.dateFormat = String(token)
-      return formatter.string(from: instant)
     }
   }
 }
