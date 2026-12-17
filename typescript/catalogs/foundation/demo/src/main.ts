@@ -17,7 +17,7 @@
 import '@a2ui/catalog-foundation/styles.css';
 import './styles.css';
 
-import {html, LitElement, nothing, type PropertyValues} from 'lit';
+import {html, LitElement, nothing} from 'lit';
 import {ifDefined} from 'lit/directives/if-defined.js';
 import {live} from 'lit/directives/live.js';
 import {repeat} from 'lit/directives/repeat.js';
@@ -40,9 +40,14 @@ import {type ControlDef, GALLERY_ENTRIES, type GalleryEntry} from './gallery-dat
 let markdownLoadPromise: Promise<void> | undefined;
 
 function ensureMarkdownRenderer(): Promise<void> {
-  markdownLoadPromise ??= import('@a2ui/markdown-it').then(({renderMarkdown}) => {
-    setMarkdownRenderer(renderMarkdown);
-  });
+  markdownLoadPromise ??= import('@a2ui/markdown-it')
+    .then(({renderMarkdown}) => {
+      setMarkdownRenderer(renderMarkdown);
+    })
+    .catch(err => {
+      markdownLoadPromise = undefined;
+      throw err;
+    });
   return markdownLoadPromise;
 }
 
@@ -220,18 +225,24 @@ export class FoundationGalleryApp extends LitElement {
     this.setDarkMode(prefersDark, false);
     this.setContrastMode(prefersHighContrast ? 'high' : 'standard', false);
     this.selectEntry(this.selectedId);
-    void ensureMarkdownRenderer().then(() => {
-      if (!this.isConnected) {
-        return;
-      }
-      for (const textEl of this.querySelectorAll<A2uiWebComponentElement>('a2ui-foundation-text')) {
-        const node = textEl.node;
-        if (node) {
-          textEl.node = undefined;
-          textEl.node = node;
+    void ensureMarkdownRenderer()
+      .then(() => {
+        if (!this.isConnected) {
+          return;
         }
-      }
-    });
+        for (const textEl of this.querySelectorAll<A2uiWebComponentElement>(
+          'a2ui-foundation-text',
+        )) {
+          const node = textEl.node;
+          if (node) {
+            textEl.node = undefined;
+            textEl.node = node;
+          }
+        }
+      })
+      .catch(err => {
+        console.error('Failed to load markdown renderer:', err);
+      });
   }
 
   override disconnectedCallback(): void {
@@ -241,25 +252,6 @@ export class FoundationGalleryApp extends LitElement {
     this.processor?.dispose();
     this.processor = undefined;
     this.surface = undefined;
-  }
-
-  override updated(changedProperties: PropertyValues): void {
-    super.updated(changedProperties);
-    for (const ctrl of this.currentEntry.controls) {
-      if (ctrl.type !== 'select') {
-        continue;
-      }
-      const selectEl = this.querySelector(
-        `.gallery-controls-grid [data-control-key="${ctrl.key}"] select`,
-      ) as HTMLSelectElement | null;
-      if (!selectEl) {
-        continue;
-      }
-      const expected = String(this.controlValues[ctrl.key] ?? ctrl.defaultValue);
-      if (selectEl.value !== expected) {
-        selectEl.value = expected;
-      }
-    }
   }
 
   private get currentEntry(): GalleryEntry {
