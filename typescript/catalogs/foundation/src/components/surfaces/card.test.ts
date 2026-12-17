@@ -327,6 +327,42 @@ describe('A2uiFoundationCardElement', () => {
     assert.equal(dm.get('/accepted'), true);
   });
 
+  it('ignores clicks on interactive elements inside a nested ShadowRoot child', async () => {
+    const {rootEl, actions} = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Card',
+        title: 'Shadow Host Card',
+        action: {event: {name: 'card_clicked'}},
+        children: ['body_txt'],
+      },
+      {id: 'body_txt', component: 'Text', text: 'Body'},
+    ]);
+
+    const bodyEl = rootEl.querySelector('div.a2ui-f-card-body') as HTMLDivElement;
+    const shadowHost = env.dom.window.document.createElement('div');
+    const shadowRoot = shadowHost.attachShadow({mode: 'open'});
+    const shadowSpan = env.dom.window.document.createElement('span');
+    shadowSpan.textContent = 'Non-interactive shadow content';
+    const shadowBtn = env.dom.window.document.createElement('button');
+    shadowBtn.type = 'button';
+    shadowBtn.textContent = 'Shadow Button';
+    shadowRoot.appendChild(shadowSpan);
+    shadowRoot.appendChild(shadowBtn);
+    bodyEl.appendChild(shadowHost);
+
+    // Non-interactive element inside Shadow DOM still bubbles to trigger the card action.
+    shadowSpan.click();
+    await flushTick();
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, 'card_clicked');
+
+    // Interactive <button> inside Shadow DOM must not dispatch the card's click action.
+    shadowBtn.click();
+    await flushTick();
+    assert.equal(actions.length, 1);
+  });
+
   it('applies default and explicit spacing and padding CSS custom properties', () => {
     const {rootEl, updateComponents} = env.mountSurface([
       {

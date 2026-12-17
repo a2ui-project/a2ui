@@ -14,20 +14,20 @@
  * limitations under the License.
  */
 
-import { FOUNDATION_V1_CATALOG_ID, foundationV1Catalog } from '@a2ui/catalog-foundation';
-import type { ActionPayload } from '@a2ui/web_core';
-import { Component, inject } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import {FOUNDATION_V1_CATALOG_ID, foundationV1Catalog} from '@a2ui/catalog-foundation';
+import type {ActionPayload} from '@a2ui/web_core';
+import {Component, inject} from '@angular/core';
+import {ComponentFixture, TestBed} from '@angular/core/testing';
 
-import { A2UI_RENDERER_CONFIG, A2uiRendererService } from './a2ui-renderer.service';
-import { SurfaceComponent } from './surface.component';
+import {A2UI_RENDERER_CONFIG, A2uiRendererService} from './a2ui-renderer.service';
+import {SurfaceComponent} from './surface.component';
 
 function flush(fixture: ComponentFixture<unknown>): void {
   TestBed.tick();
   fixture.detectChanges();
 }
 
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+const settle = () => new Promise<void>(resolve => setTimeout(resolve, 20));
 
 describe('Angular SurfaceComponent + @a2ui/catalog-foundation (v1)', () => {
   it('mounts Foundation native Web Components, supports two-way bindings, and dispatches actions', async () => {
@@ -54,12 +54,12 @@ describe('Angular SurfaceComponent + @a2ui/catalog-foundation (v1)', () => {
       readonly renderer = inject(A2uiRendererService);
     }
 
-    TestBed.configureTestingModule({ imports: [TestFoundationHostComponent] });
+    TestBed.configureTestingModule({imports: [TestFoundationHostComponent]});
 
     const fixture = TestBed.createComponent(TestFoundationHostComponent);
     document.body.appendChild(fixture.nativeElement);
     try {
-      const { renderer } = fixture.componentInstance;
+      const {renderer} = fixture.componentInstance;
       renderer.processMessages([
         {
           version: '1.0',
@@ -94,33 +94,33 @@ describe('Angular SurfaceComponent + @a2ui/catalog-foundation (v1)', () => {
               {
                 id: 'card1',
                 component: 'Card',
-                title: { '@path': '/form/title' },
+                title: {'@path': '/form/title'},
                 children: ['heading', 'name_input', 'agree_box', 'submit_btn'],
               },
               {
                 id: 'heading',
                 component: 'Text',
-                text: { '@path': '/form/title' },
+                text: {'@path': '/form/title'},
                 textStyle: 'sys-typescale-title',
               },
               {
                 id: 'name_input',
                 component: 'TextField',
                 label: 'Name',
-                value: { '@path': '/form/name' },
+                value: {'@path': '/form/name'},
               },
               {
                 id: 'agree_box',
                 component: 'Checkbox',
                 label: 'Accept',
-                checked: { '@path': '/form/accepted' },
+                checked: {'@path': '/form/accepted'},
               },
               {
                 id: 'submit_btn',
                 component: 'Button',
                 labelText: 'Submit',
                 action: {
-                  event: { name: 'submit_form', context: { name: { '@path': '/form/name' } } },
+                  event: {name: 'submit_form', context: {name: {'@path': '/form/name'}}},
                 },
               },
             ],
@@ -153,9 +153,9 @@ describe('Angular SurfaceComponent + @a2ui/catalog-foundation (v1)', () => {
       expect(checkboxEl.checked).toBe(false);
 
       inputEl.value = 'Grace Hopper';
-      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEl.dispatchEvent(new Event('input', {bubbles: true}));
       checkboxEl.checked = true;
-      checkboxEl.dispatchEvent(new Event('change', { bubbles: true }));
+      checkboxEl.dispatchEvent(new Event('change', {bubbles: true}));
       submitBtn.click();
       await settle();
       flush(fixture);
@@ -164,7 +164,7 @@ describe('Angular SurfaceComponent + @a2ui/catalog-foundation (v1)', () => {
       expect(surface.dataModel.get('/form/name')).toBe('Grace Hopper');
       expect(surface.dataModel.get('/form/accepted')).toBe(true);
       expect(actions[0]?.name).toBe('submit_form');
-      expect(actions[0]?.context).toEqual({ name: 'Grace Hopper' });
+      expect(actions[0]?.context).toEqual({name: 'Grace Hopper'});
 
       renderer.processMessages([
         {

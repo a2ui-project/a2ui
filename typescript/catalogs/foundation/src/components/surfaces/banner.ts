@@ -24,23 +24,27 @@ interface BannerActionItem {
   action?: unknown;
 }
 
+interface BannerDom {
+  containerEl: HTMLDivElement;
+  contentEl: HTMLDivElement;
+  titleEl: HTMLDivElement;
+  textEl: HTMLDivElement;
+  actionBarEl: HTMLDivElement;
+  closeBtnEl: HTMLButtonElement;
+}
+
 /** Native Web Component rendering the Foundation `Banner` inline status or alert message. */
 export class A2uiFoundationBannerElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-banner';
   protected readonly api = BannerComponentApi;
+
   private dismissed = false;
   private lastNode?: unknown;
-
-  private containerEl?: HTMLDivElement;
+  private dom?: BannerDom;
   private leadingEl?: Element;
   private leadingKey = '';
-  private contentEl?: HTMLDivElement;
-  private titleEl?: HTMLDivElement;
-  private textEl?: HTMLDivElement;
-  private actionBarEl?: HTMLDivElement;
   private readonly actionBtns: HTMLButtonElement[] = [];
   private readonly actionCallbacks: unknown[] = [];
-  private closeBtnEl?: HTMLButtonElement;
 
   override disconnectedCallback(): void {
     this.dismissed = false;
@@ -54,25 +58,77 @@ export class A2uiFoundationBannerElement extends A2uiFoundationElement {
     }
   }
 
-  private ensureDom(): void {
-    if (this.containerEl) return;
+  protected override renderProps(props: Record<string, unknown>): void {
+    if (this.node !== this.lastNode) {
+      this.lastNode = this.node;
+      this.dismissed = false;
+    }
+    if (this.dismissed) {
+      this.hideDismissed();
+      return;
+    }
 
-    const container = this.ownerDocument.createElement('div');
-    container.className = 'a2ui-f-banner';
+    const dom = this.ensureDom();
+    if (dom.containerEl.parentNode !== this) {
+      this.replaceChildren(dom.containerEl);
+      this.setAccessibilityTarget(dom.containerEl);
+    }
 
-    const content = this.ownerDocument.createElement('div');
-    content.className = 'a2ui-f-banner-content';
+    const actions = Array.isArray(props['actions']) ? (props['actions'] as BannerActionItem[]) : [];
+
+    this.syncContainerStyle(dom.containerEl, props);
+    this.syncLeadingMedia(dom, props);
+    this.syncTextContent(dom, props);
+    this.syncActions(dom, actions);
+    this.syncCloseButton(dom, props['closeButton'] === true);
+  }
+
+  /** Hides the host element and detaches rendered DOM while the banner is dismissed. */
+  private hideDismissed(): void {
+    this.hidden = true;
+    this.setAccessibilityTarget(null);
+    this.replaceChildren();
+  }
+
+  /**
+   * Lazily initializes the persistent Light DOM elements for the banner.
+   *
+   * @return The initialized banner DOM element references.
+   */
+  private ensureDom(): BannerDom {
+    if (this.dom) {
+      return this.dom;
+    }
+
+    const containerEl = this.ownerDocument.createElement('div');
+    containerEl.className = 'a2ui-f-banner';
+
+    const contentEl = this.ownerDocument.createElement('div');
+    contentEl.className = 'a2ui-f-banner-content';
 
     const titleEl = this.ownerDocument.createElement('div');
     titleEl.className = 'a2ui-f-banner-title';
 
     const textEl = this.ownerDocument.createElement('div');
     textEl.className = 'a2ui-f-banner-text';
-    content.appendChild(textEl);
+    contentEl.appendChild(textEl);
 
-    const actionBar = this.ownerDocument.createElement('div');
-    actionBar.className = 'a2ui-f-banner-actions';
+    const actionBarEl = this.ownerDocument.createElement('div');
+    actionBarEl.className = 'a2ui-f-banner-actions';
 
+    const closeBtnEl = this.createCloseButton();
+    containerEl.appendChild(contentEl);
+
+    this.dom = {containerEl, contentEl, titleEl, textEl, actionBarEl, closeBtnEl};
+    return this.dom;
+  }
+
+  /**
+   * Creates the dismiss icon button wired to hide and clear the banner.
+   *
+   * @return The configured dismiss button element.
+   */
+  private createCloseButton(): HTMLButtonElement {
     const closeBtn = this.ownerDocument.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'a2ui-f-btn a2ui-f-icon-btn';
@@ -82,153 +138,142 @@ export class A2uiFoundationBannerElement extends A2uiFoundationElement {
     closeBtn.appendChild(renderIconElement(this.ownerDocument, 'sys-icon-close', 16));
     closeBtn.addEventListener('click', () => {
       this.dismissed = true;
-      this.hidden = true;
-      this.setAccessibilityTarget(null);
-      this.replaceChildren();
+      this.hideDismissed();
     });
-
-    container.appendChild(content);
-
-    this.containerEl = container;
-    this.contentEl = content;
-    this.titleEl = titleEl;
-    this.textEl = textEl;
-    this.actionBarEl = actionBar;
-    this.closeBtnEl = closeBtn;
+    return closeBtn;
   }
 
-  protected override renderProps(props: Record<string, unknown>): void {
-    if (this.node !== this.lastNode) {
-      this.lastNode = this.node;
-      this.dismissed = false;
-    }
-    if (this.dismissed) {
-      this.hidden = true;
-      this.setAccessibilityTarget(null);
-      this.replaceChildren();
-      return;
-    }
+  /**
+   * Creates a pooled banner action button bound to callback slot `idx`.
+   *
+   * @return The configured action button element.
+   */
+  private createActionButton(idx: number): HTMLButtonElement {
+    const btn = this.ownerDocument.createElement('button');
+    btn.type = 'button';
+    btn.className = 'a2ui-f-btn';
+    btn.setAttribute('data-variant', 'text');
+    btn.setAttribute('data-f-size', 'small');
+    btn.addEventListener('click', () => this.dispatchAction(this.actionCallbacks[idx]));
+    return btn;
+  }
 
-    this.ensureDom();
-    const container = this.containerEl!;
-    const content = this.contentEl!;
-    const titleEl = this.titleEl!;
-    const textEl = this.textEl!;
-    const actionBar = this.actionBarEl!;
-    const closeBtn = this.closeBtnEl!;
-
-    if (container.parentNode !== this) {
-      this.replaceChildren(container);
-      this.setAccessibilityTarget(container);
-    }
-
-    const title = typeof props['title'] === 'string' ? props['title'] : undefined;
-    const text = typeof props['text'] === 'string' ? props['text'] : '';
-    const iconName = typeof props['icon'] === 'string' ? props['icon'] : undefined;
-    const rawImage = typeof props['image'] === 'string' ? props['image'].trim() : '';
-    const safeImageUrl = rawImage ? sanitizeImageUrl(rawImage) : undefined;
-    const showClose = props['closeButton'] === true;
-    const actions = Array.isArray(props['actions']) ? (props['actions'] as BannerActionItem[]) : [];
-
-    container.setAttribute(
+  /** Updates container ARIA role, color custom properties, and corner shape variables. */
+  private syncContainerStyle(containerEl: HTMLDivElement, props: Record<string, unknown>): void {
+    containerEl.setAttribute(
       'role',
       props['containerColor'] === 'sys-color-danger' ? 'alert' : 'status',
     );
 
     const {bg, fg} = this.applyColorVars(
-      container,
+      containerEl,
       '--a2ui-banner-bg',
       props['containerColor'],
       '--a2ui-banner-fg',
       props['contentColor'],
     );
     if (bg) {
-      container.setAttribute('data-has-color', 'true');
+      containerEl.setAttribute('data-has-color', 'true');
     } else {
-      container.removeAttribute('data-has-color');
+      containerEl.removeAttribute('data-has-color');
     }
     if (fg) {
-      container.setAttribute('data-has-fg', 'true');
+      containerEl.setAttribute('data-has-fg', 'true');
     } else {
-      container.removeAttribute('data-has-fg');
+      containerEl.removeAttribute('data-has-fg');
     }
-    this.applyShapeVar(container, '--a2ui-banner-radius', props['containerShape']);
+    this.applyShapeVar(containerEl, '--a2ui-banner-radius', props['containerShape']);
+  }
 
+  /** Synchronizes the optional leading image or icon before the banner content. */
+  private syncLeadingMedia(dom: BannerDom, props: Record<string, unknown>): void {
+    const iconName = typeof props['icon'] === 'string' ? props['icon'] : undefined;
+    const rawImage = typeof props['image'] === 'string' ? props['image'].trim() : '';
+    const safeImageUrl = rawImage ? sanitizeImageUrl(rawImage) : undefined;
     const nextLeadingKey = safeImageUrl
       ? `img:${safeImageUrl}`
       : !rawImage && iconName
         ? `icon:${iconName}`
         : '';
-    if (nextLeadingKey !== this.leadingKey) {
-      this.leadingEl?.remove();
-      this.leadingEl = undefined;
-      this.leadingKey = nextLeadingKey;
-      if (safeImageUrl) {
-        const img = this.ownerDocument.createElement('img');
-        img.className = 'a2ui-f-banner-image';
-        img.src = safeImageUrl;
-        img.alt = '';
-        this.leadingEl = img;
-        container.insertBefore(img, content);
-      } else if (!rawImage && iconName) {
-        const icon = renderIconElement(this.ownerDocument, iconName, 20);
-        this.leadingEl = icon;
-        container.insertBefore(icon, content);
-      }
+
+    if (nextLeadingKey === this.leadingKey) {
+      return;
     }
+
+    this.leadingEl?.remove();
+    this.leadingEl = undefined;
+    this.leadingKey = nextLeadingKey;
+
+    if (safeImageUrl) {
+      const img = this.ownerDocument.createElement('img');
+      img.className = 'a2ui-f-banner-image';
+      img.src = safeImageUrl;
+      img.alt = '';
+      this.leadingEl = img;
+      dom.containerEl.insertBefore(img, dom.contentEl);
+    } else if (!rawImage && iconName) {
+      const icon = renderIconElement(this.ownerDocument, iconName, 20);
+      this.leadingEl = icon;
+      dom.containerEl.insertBefore(icon, dom.contentEl);
+    }
+  }
+
+  /** Updates optional title visibility and body text inside the banner content container. */
+  private syncTextContent(dom: BannerDom, props: Record<string, unknown>): void {
+    const title = typeof props['title'] === 'string' ? props['title'] : undefined;
+    const text = typeof props['text'] === 'string' ? props['text'] : '';
 
     if (title) {
-      titleEl.textContent = title;
-      if (titleEl.parentNode !== content) {
-        content.insertBefore(titleEl, textEl);
+      dom.titleEl.textContent = title;
+      if (dom.titleEl.parentNode !== dom.contentEl) {
+        dom.contentEl.insertBefore(dom.titleEl, dom.textEl);
       }
-    } else if (titleEl.parentNode === content) {
-      titleEl.remove();
+    } else if (dom.titleEl.parentNode === dom.contentEl) {
+      dom.titleEl.remove();
     }
 
-    textEl.textContent = text;
+    dom.textEl.textContent = text;
+  }
 
-    if (actions.length > 0) {
-      while (this.actionBtns.length > actions.length) {
-        this.actionBtns.pop()!.remove();
-        this.actionCallbacks.pop();
-      }
-      for (let i = 0; i < actions.length; i++) {
-        const item = actions[i];
-        this.actionCallbacks[i] = item.action;
-        let btn = this.actionBtns[i];
-        if (!btn) {
-          btn = this.ownerDocument.createElement('button');
-          btn.type = 'button';
-          btn.className = 'a2ui-f-btn';
-          btn.setAttribute('data-variant', 'text');
-          btn.setAttribute('data-f-size', 'small');
-          const idx = i;
-          btn.addEventListener('click', () => this.dispatchAction(this.actionCallbacks[idx]));
-          this.actionBtns.push(btn);
-          actionBar.appendChild(btn);
-        }
-        btn.textContent = typeof item.label === 'string' ? item.label : '';
-      }
-      if (actionBar.parentNode !== content) {
-        content.appendChild(actionBar);
-      }
-    } else {
-      while (this.actionBtns.length > 0) {
-        this.actionBtns.pop()!.remove();
-        this.actionCallbacks.pop();
-      }
-      if (actionBar.parentNode === content) {
-        actionBar.remove();
-      }
+  /** Reconciles pooled action buttons and visibility of the banner action bar. */
+  private syncActions(dom: BannerDom, actions: readonly BannerActionItem[]): void {
+    while (this.actionBtns.length > actions.length) {
+      this.actionBtns.pop()!.remove();
+      this.actionCallbacks.pop();
     }
 
+    if (actions.length === 0) {
+      if (dom.actionBarEl.parentNode === dom.contentEl) {
+        dom.actionBarEl.remove();
+      }
+      return;
+    }
+
+    for (let i = 0; i < actions.length; i++) {
+      const item = actions[i];
+      this.actionCallbacks[i] = item.action;
+      let btn = this.actionBtns[i];
+      if (!btn) {
+        btn = this.createActionButton(i);
+        this.actionBtns.push(btn);
+        dom.actionBarEl.appendChild(btn);
+      }
+      btn.textContent = typeof item.label === 'string' ? item.label : '';
+    }
+
+    if (dom.actionBarEl.parentNode !== dom.contentEl) {
+      dom.contentEl.appendChild(dom.actionBarEl);
+    }
+  }
+
+  /** Mounts or detaches the dismiss button on the banner container. */
+  private syncCloseButton(dom: BannerDom, showClose: boolean): void {
     if (showClose) {
-      if (closeBtn.parentNode !== container) {
-        container.appendChild(closeBtn);
+      if (dom.closeBtnEl.parentNode !== dom.containerEl) {
+        dom.containerEl.appendChild(dom.closeBtnEl);
       }
-    } else if (closeBtn.parentNode === container) {
-      closeBtn.remove();
+    } else if (dom.closeBtnEl.parentNode === dom.containerEl) {
+      dom.closeBtnEl.remove();
     }
   }
 }
