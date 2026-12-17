@@ -318,6 +318,14 @@ struct NodeTests {
     #expect(node.accessibilityAttributes?.label == "Hello")
   }
 
+  @Test func accessibilityAttributesInferLabelFromChildNode() {
+    let labelNode = Node(id: "btn_label", type: "Text", properties: ["text": "Submit Form"])
+    let buttonNode = Node(id: "btn", type: "Button", properties: ["child": labelNode])
+
+    #expect(buttonNode.explicitAccessibilityAttributes == nil)
+    #expect(buttonNode.accessibilityAttributes?.label == "Submit Form")
+  }
+
   @Test func explicitAccessibilityAttributesReadResolvedDictionary() {
     let node = Node(
       id: "b",
@@ -359,6 +367,33 @@ struct NodeTests {
     #expect(node.explicitAccessibilityAttributes?.label == "Critical Alert")
     #expect(node.explicitAccessibilityAttributes?.live == "assertive")
     #expect(node.accessibilityAttributes?.label == "Critical Alert")
+  }
+
+  @Test func accessibilityAttributesSkipsHiddenChildAndRespectsExplicitLabel() {
+    let visibleText = Node(id: "t1", type: "Text", properties: ["text": "Visible Label"])
+    let buttonFromChild = Node(id: "b1", type: "Button", properties: ["child": visibleText])
+    #expect(buttonFromChild.accessibilityAttributes?.label == "Visible Label")
+
+    let hiddenText = Node(
+      id: "t2",
+      type: "Text",
+      properties: [
+        "text": "Hidden Label",
+        "accessibility": ResolvedDictionary(["hidden": true]),
+      ]
+    )
+    let buttonWithHiddenChild = Node(id: "b2", type: "Button", properties: ["child": hiddenText])
+    #expect(buttonWithHiddenChild.accessibilityAttributes == nil)
+
+    let buttonWithExplicitAndHiddenChild = Node(
+      id: "b3",
+      type: "Button",
+      properties: [
+        "child": hiddenText,
+        "accessibility": ResolvedDictionary(["label": "Explicit Override"]),
+      ]
+    )
+    #expect(buttonWithExplicitAndHiddenChild.accessibilityAttributes?.label == "Explicit Override")
   }
 }
 

@@ -423,23 +423,109 @@ void main() {
       );
     });
 
-    test('dispatchAction carries the catalogId of the action', () async {
+    test(
+      'dispatchAction ignores explicit catalogId on the action payload',
+      () async {
+        final surface = SurfaceModel<ComponentApi>(
+          's1',
+          defaultCatalog: catalogNamed('a'),
+        );
+        final dispatched = <A2uiRendererAction>[];
+        surface.onAction.subscribe(dispatched.add);
+
+        await surface.dispatchAction({
+          'event': {'name': 'wrapped', 'catalogId': 'b'},
+        }, 'c1');
+        await surface.dispatchAction({
+          'name': 'direct',
+          'catalogId': 'c',
+        }, 'c1');
+        await surface.dispatchAction({
+          'event': {'name': 'plain'},
+        }, 'c1');
+
+        expect(dispatched.map((a) => a.catalogId), [null, null, null]);
+      },
+    );
+
+    test('dispatchAction emits non-default component catalogId', () async {
       final surface = SurfaceModel<ComponentApi>(
         's1',
         defaultCatalog: catalogNamed('a'),
+        availableCatalogs: [catalogNamed('b')],
+      );
+      surface.componentsModel.addComponent(
+        ComponentModel('implicit_btn', 'Button', const {}),
+      );
+      surface.componentsModel.addComponent(
+        ComponentModel('default_btn', 'Button', const {}, catalog: 'a'),
+      );
+      surface.componentsModel.addComponent(
+        ComponentModel('custom_btn', 'Button', const {}, catalog: 'b'),
       );
       final dispatched = <A2uiRendererAction>[];
       surface.onAction.subscribe(dispatched.add);
 
       await surface.dispatchAction({
-        'event': {'name': 'wrapped', 'catalogId': 'b'},
-      }, 'c1');
-      await surface.dispatchAction({'name': 'direct', 'catalogId': 'c'}, 'c1');
+        'event': {'name': 'tap_implicit'},
+      }, 'implicit_btn');
       await surface.dispatchAction({
-        'event': {'name': 'plain'},
-      }, 'c1');
+        'event': {'name': 'tap_default'},
+      }, 'default_btn');
+      await surface.dispatchAction({
+        'event': {'name': 'tap_custom'},
+      }, 'custom_btn');
 
-      expect(dispatched.map((a) => a.catalogId), ['b', 'c', null]);
+      expect(dispatched.map((a) => a.catalogId), [null, null, 'b']);
+    });
+
+    test(
+      'dispatchAction emits component catalogId on a defaultless surface',
+      () async {
+        final surface = SurfaceModel<ComponentApi>(
+          's2',
+          availableCatalogs: [catalogNamed('b')],
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('b_btn', 'Button', const {}, catalog: 'b'),
+        );
+        final dispatched = <A2uiRendererAction>[];
+        surface.onAction.subscribe(dispatched.add);
+
+        await surface.dispatchAction({
+          'event': {'name': 'tap_b'},
+        }, 'b_btn');
+
+        expect(dispatched.map((a) => a.catalogId), ['b']);
+      },
+    );
+
+    test('ComponentContext.dispatchAction preserves firing component catalogId '
+        'if the component is replaced before dispatch completes', () async {
+      final surface = SurfaceModel<ComponentApi>(
+        's3',
+        defaultCatalog: catalogNamed('a'),
+        availableCatalogs: [catalogNamed('b')],
+      );
+      final btn = ComponentModel('btn', 'Button', const {}, catalog: 'b');
+      surface.componentsModel.addComponent(btn);
+      final ctx = ComponentContext(surface, btn);
+      final dispatched = <A2uiRendererAction>[];
+      surface.onAction.subscribe(dispatched.add);
+
+      // Replace `btn` with a default-catalog component before dispatching
+      // (matching what happens while an async agent call in action context
+      // is pending).
+      surface.componentsModel.removeComponent('btn');
+      surface.componentsModel.addComponent(
+        ComponentModel('btn', 'Button', const {}, catalog: 'a'),
+      );
+
+      await ctx.dispatchAction({
+        'event': {'name': 'checkout', 'catalogId': 'ignored-override'},
+      });
+
+      expect(dispatched.map((a) => a.catalogId), ['b']);
     });
 
     test('delivers warnings stamped with the surface id', () async {

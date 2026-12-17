@@ -205,13 +205,21 @@ for (const f of files) {
     'if(t!==void 0&&t!==null){if(typeof t!=="object")throw new TypeError("Object expected");if(l=g(t.get))',
   );
 
-  // 3. Inject /** @nocollapse */ onto static Ivy fields (static ɵcmp, ɵfac, __NG_ELEMENT_ID__, etc.).
+  // 3. Inject /** @nocollapse */ onto static Ivy fields (static ɵcmp, ɵfac, __NG_ELEMENT_ID__, etc.)
+  // and Lit / universal custom element static fields (tagName, styles, elementStyles,
+  // shadowRootOptions, enabledWarnings, directiveName, resultType).
   // Why: Closure Compiler normally "collapses" static properties, flattening Class.prop into global
-  // variables (Class$prop) to compress names. If it collapses Ivy definitions off class constructors,
-  // Angular's runtime dependency injection and component resolvers cannot inspect class definitions.
+  // variables (Class$prop) to compress names. Because Angular CLI / esbuild strips JSDoc comments
+  // (including source-level /** @nocollapse */ annotations), Closure collapses static properties off
+  // class constructors and breaks dynamic lookups like `element.tagName`, `this.constructor.styles`,
+  // `this.constructor.resultType`, and Angular's Ivy reflection.
   let next = c.replace(
     /static\s+(?:\\u0275|ɵ|__NG_)([a-zA-Z0-9_$]+)/g,
     m => '/** @nocollapse */ ' + m,
+  );
+  next = next.replace(
+    /(^|\n)(\s*)([A-Z][a-zA-Z0-9_$]*\.(?:tagName|styles|elementStyles|shadowRootOptions|enabledWarnings|enableWarning|disableWarning|directiveName|resultType)\s*=)/g,
+    '$1$2/** @nocollapse */ $3',
   );
   if (next !== c) {
     c = next;

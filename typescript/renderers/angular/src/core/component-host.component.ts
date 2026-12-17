@@ -36,6 +36,7 @@ import {
   type A2uiMetadata,
   ComponentContext,
   type ComponentNode,
+  type MarkdownRenderer as MarkdownRendererFn,
   ResolvedBinding,
   SurfaceModel,
   Subscription,
@@ -43,6 +44,7 @@ import {
   getValue,
   isComponentNode,
 } from '@a2ui/web_core';
+import {Context} from '@a2ui/web_core/catalogs/basic/v1';
 import {
   A2UI_ELEMENT_CONNECTED_EVENT,
   bindHostAccessibility,
@@ -55,12 +57,14 @@ import {
 import {A2UI_ACCESSIBILITY_TARGETS, provideAccessibilityTargets} from './accessibility';
 import {A2uiRendererService} from './a2ui-renderer.service';
 import {Child, ComponentBinder} from './component-binder.service';
+import {MarkdownRenderer} from './markdown';
 import {SurfaceNodeResolver} from './surface-node-resolver.service';
 import {BoundProperty} from './types';
 
-import type {AngularCatalog, AngularComponentImplementation} from '../catalog/types';
-import {AngularWcHost, registerUniversalHostInjector} from '../catalog/angular_wc_host';
-import {UniversalOnlyComponent} from '../catalog/universal_only.component';
+import {registerUniversalHostInjector} from '../catalog/angular_wc_host';
+import {isAngularComponentImplementation} from '../catalog/is_angular_component_implementation';
+import {isAngularWcHostImplementation} from '../catalog/to_web_component';
+import type {AngularCatalog, AngularCatalogComponent} from '../catalog/types';
 import {CatalogComponentInstance} from './catalog_component_instance';
 
 interface UniversalComponentHostElement extends HTMLElement {
@@ -68,6 +72,16 @@ interface UniversalComponentHostElement extends HTMLElement {
   /** @deprecated Assign `node` instead. */
   context?: ComponentContext;
   injector?: Injector;
+}
+
+/**
+ * Structural shape of `@lit/context`'s `ContextRequestEvent`.
+ * Properties are accessed via dot notation to match `@lit/context`'s own property names under
+ * Closure Compiler renaming.
+ */
+interface LitContextRequestEvent extends Event {
+  readonly context?: unknown;
+  readonly callback?: (value: unknown, unsubscribe?: () => void) => void;
 }
 
 /**
@@ -79,7 +93,7 @@ const handledConnectedEvents = new WeakSet<Event>();
 /** The key of the component to render: an ID string or a {@link Child} reference. */
 export type ComponentKey = string | Child;
 
-type AngularNode = ComponentNode<AngularComponentImplementation>;
+type AngularNode = ComponentNode<AngularCatalogComponent>;
 
 /**
  * Finds the node for `componentId` at `dataPath` in the tree below `value`.
@@ -145,8 +159,8 @@ function findNodeInList(
   host: {
     style: 'display: contents;',
     // Marks a host that renders nothing (its component has not resolved), so a container that
-    // wraps each child in an item element can drop that item too (see ListComponent).
-    '[attr.data-a2ui-empty]': 'componentType() ? null : ""',
+    // wraps each child in an item element can hide that item too.
+    '[attr.data-a2ui-empty]': 'componentType() || hasWebComponent() ? null : ""',
   },
   // The quotes around the input keys passed to *ngComponentOutlet are critical to survive Closure
   // minification. Prettier keeps them (`quoteProps: "preserve"` in the root `.prettierrc`).
@@ -173,9 +187,14 @@ export class ComponentHostComponent {
   private readonly injector = inject(Injector);
   private readonly sharedResolver = inject(SurfaceNodeResolver, {optional: true});
   private readonly accessibilityTargets = inject(A2UI_ACCESSIBILITY_TARGETS, {self: true});
+  private readonly markdownRenderer = inject(MarkdownRenderer, {optional: true});
+  private readonly markdownRendererFn: MarkdownRendererFn | undefined = this.markdownRenderer
+    ? (markdown, options) => this.markdownRenderer!.render(markdown, options)
+    : undefined;
   private ownResolver?: SurfaceNodeResolver;
 
   protected readonly componentType = signal<Type<CatalogComponentInstance> | null>(null);
+  protected readonly hasWebComponent = signal(false);
   protected readonly props = signal<Record<string, BoundProperty>>({});
   protected readonly metadata = signal<A2uiMetadata | undefined>(undefined);
   protected readonly acceptsMetadata = computed(() => {
@@ -202,7 +221,7 @@ export class ComponentHostComponent {
   private readonly surfaceRetry = signal(0);
   private currentBoundProps?: Record<string, BoundProperty>;
   private resolvedNode?: AngularNode;
-  private activeSurface?: SurfaceModel<AngularComponentImplementation>;
+  private activeSurface?: SurfaceModel<AngularCatalogComponent>;
   private mountedWcEl: UniversalComponentHostElement | null = null;
 
   protected resolvedComponentId: string = '';
@@ -219,6 +238,9 @@ export class ComponentHostComponent {
       A2UI_ELEMENT_CONNECTED_EVENT,
       this.onElementConnected,
     );
+    if (this.markdownRendererFn) {
+      this.elementRef.nativeElement.addEventListener('context-request', this.onContextRequest);
+    }
 
     effect(() => {
       const key = this.componentKey();
@@ -243,6 +265,9 @@ export class ComponentHostComponent {
         A2UI_ELEMENT_CONNECTED_EVENT,
         this.onElementConnected,
       );
+      if (this.markdownRendererFn) {
+        this.elementRef.nativeElement.removeEventListener('context-request', this.onContextRequest);
+      }
       this.resetState();
       this.ownResolver?.ngOnDestroy();
       this.ownResolver = undefined;
@@ -266,6 +291,24 @@ export class ComponentHostComponent {
     const catalog = componentModel.catalog as AngularCatalog;
     const entry = catalog?.components?.get(componentModel.type);
     entry?.onElementConnected?.(element, context, this.injector);
+  };
+
+  /**
+   * Answers Lit `context-request` events for `Context.markdown` using this host's Angular DI
+   * `MarkdownRenderer`, scoping markdown rendering to the component tree without mutating
+   * `@a2ui/web_core`'s global singleton.
+   */
+  private readonly onContextRequest = (event: Event): void => {
+    const request = event as LitContextRequestEvent;
+    if (
+      request.context !== Context.markdown ||
+      typeof request.callback !== 'function' ||
+      !this.markdownRendererFn
+    ) {
+      return;
+    }
+    event.stopPropagation();
+    request.callback(this.markdownRendererFn);
   };
 
   private waitForSurface(surfaceId: string): void {
@@ -292,7 +335,7 @@ export class ComponentHostComponent {
     }
   }
 
-  private resolverFor(surface: SurfaceModel<AngularComponentImplementation>) {
+  private resolverFor(surface: SurfaceModel<AngularCatalogComponent>) {
     if (this.sharedResolver) {
       return this.sharedResolver.resolverFor(surface);
     }
@@ -305,7 +348,7 @@ export class ComponentHostComponent {
    * used as is; otherwise the node is looked up from the surface root (tracked).
    */
   private resolveNode(
-    surface: SurfaceModel<AngularComponentImplementation>,
+    surface: SurfaceModel<AngularCatalogComponent>,
     key: ComponentKey,
     id: string,
     basePath: string,
@@ -322,7 +365,7 @@ export class ComponentHostComponent {
   }
 
   private mount(
-    surface: SurfaceModel<AngularComponentImplementation>,
+    surface: SurfaceModel<AngularCatalogComponent>,
     node: AngularNode | undefined,
     id: string,
     basePath: string,
@@ -342,24 +385,23 @@ export class ComponentHostComponent {
     this.resolvedNode = node;
     this.resolvedDataContextPath = node.dataPath;
 
-    // Entries backed by a real Web Component (such as the Lit basic catalog) mount as that
-    // Custom Element when `useUniversalComponents` is enabled; Angular-backed entries whose
-    // `element` is an `AngularWcHost` adapter mount natively via `NgComponentOutlet` here and
-    // only use `AngularWcHost` when rendered inside a universal container.
-    if (
-      this.rendererService.useUniversalComponents &&
-      isWebComponentImplementation(node.impl) &&
-      node.impl.element !== AngularWcHost &&
-      !(node.impl.element.prototype instanceof AngularWcHost)
-    ) {
+    // Entries backed by a universal Web Component (such as the basic catalog) mount as that
+    // Custom Element; Angular-backed entries whose `element` is an `AngularWcHost` adapter mount
+    // natively via `NgComponentOutlet` here and use `AngularWcHost` only when rendered inside a
+    // universal container.
+    if (isWebComponentImplementation(node.impl) && !isAngularWcHostImplementation(node.impl)) {
       this.setupWebComponent(node.impl, node);
-    } else {
+    } else if (isAngularComponentImplementation(node.impl)) {
       this.setupAngularComponent(node.impl.component, node);
+    } else {
+      console.error(
+        `Component "${id}" (type "${node.type}") has neither a universal Web Component nor an Angular component.`,
+      );
     }
   }
 
   private reportUnresolved(
-    surface: SurfaceModel<AngularComponentImplementation>,
+    surface: SurfaceModel<AngularCatalogComponent>,
     node: AngularNode | undefined,
     id: string,
   ): void {
@@ -382,10 +424,8 @@ export class ComponentHostComponent {
   ): void {
     this.componentType.set(componentClass);
     // Set here rather than in a host binding so it changes in step with the mounted element. A
-    // mounted Web Component carries the id itself, and the placeholder renders nothing.
-    if (componentClass !== UniversalOnlyComponent) {
-      this.elementRef.nativeElement.setAttribute('data-a2ui-id', node.componentId);
-    }
+    // mounted Web Component carries the id itself.
+    this.elementRef.nativeElement.setAttribute('data-a2ui-id', node.componentId);
     this.updateProps();
     this.metadata.set(getValue(node.metadata));
     // A Web Component applies its own accessibility attributes; an Angular
@@ -460,6 +500,7 @@ export class ComponentHostComponent {
     el.node = node;
     el.setAttribute('data-a2ui-id', node.componentId);
     this.mountedWcEl = el;
+    this.hasWebComponent.set(true);
     this.elementRef.nativeElement.appendChild(el);
     // Lit elements report themselves on connect; this covers elements of any other base class.
     dispatchA2uiElementConnected(el);
@@ -485,6 +526,7 @@ export class ComponentHostComponent {
     this.elementRef.nativeElement.removeAttribute('data-a2ui-id');
 
     this.componentType.set(null);
+    this.hasWebComponent.set(false);
     if (this.currentBoundProps) {
       this.binder.unbind(this.currentBoundProps);
       this.currentBoundProps = undefined;
