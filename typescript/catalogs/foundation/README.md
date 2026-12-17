@@ -298,7 +298,7 @@ This package implements the [A2UI Foundation Catalog (`v1`, `1.0.0-alpha.12`) sp
 
 ## Interactive demo
 
-Run the interactive component gallery in [`demo/`](demo/):
+Run the interactive component gallery in [`demo/`](demo/) (which also includes a reference Basecoat/Tailwind v4 token adapter in [`demo/src/basecoat.css`](demo/src/basecoat.css)):
 
 ```bash
 yarn workspace @a2ui/catalog-foundation-demo dev

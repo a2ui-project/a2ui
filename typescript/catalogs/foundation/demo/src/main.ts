@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import '@a2ui/catalog-foundation/styles.css';
 import './styles.css';
 
 import {html, LitElement, nothing} from 'lit';

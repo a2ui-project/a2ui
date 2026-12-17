@@ -14,8 +14,13 @@
  * limitations under the License.
  */
 
+/* Import `@a2ui/catalog-foundation/styles.css` after Tailwind so
+   `@layer a2ui-foundation` comes after Tailwind's `@layer base` Preflight
+   while unlayered app styles below still take precedence. */
 @import 'tailwindcss';
 @import 'basecoat-css';
+@import '@a2ui/catalog-foundation/styles.css';
+@import './basecoat.css';
 
 :root {
   color-scheme: light;
