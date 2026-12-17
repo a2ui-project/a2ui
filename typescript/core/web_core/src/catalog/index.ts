@@ -17,8 +17,8 @@
  * Catalog interfaces and component/function registration utilities.
  */
 
+export {createFunctionImplementation} from './function_implementation.js';
 export {
-  createFunctionImplementation,
   type ComponentChildRefs,
   AgentFunction,
   isAgentFunction,
