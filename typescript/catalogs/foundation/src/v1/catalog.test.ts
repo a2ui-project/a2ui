@@ -1,0 +1,195 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import assert from 'node:assert/strict';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {dirname, join, resolve} from 'node:path';
+import {describe, it} from 'node:test';
+import {fileURLToPath} from 'node:url';
+
+import {ICON_TOKENS} from '../icons/icons.js';
+import {
+  COLOR_TOKENS,
+  CONTAINER_PADDING_TOKENS,
+  SHAPE_TOKENS,
+  SPACING_TOKENS,
+  TYPOGRAPHY_TOKENS,
+} from '../styles/tokens.js';
+
+import {FOUNDATION_V1_CATALOG_ID, foundationV1Catalog} from './index.js';
+
+const testDir = dirname(fileURLToPath(import.meta.url));
+const pkgRoot = resolve(testDir, '../..');
+
+function collectAllFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, {withFileTypes: true})) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectAllFiles(full));
+    } else if (entry.isFile()) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
+  it('matches canonical catalogs/foundation/v1/catalog.json ID and $defs token enums', () => {
+    const canonicalPath = resolve(pkgRoot, '../../../catalogs/foundation/v1/catalog.json');
+    const canonical = JSON.parse(readFileSync(canonicalPath, 'utf8')) as {
+      catalogId: string;
+      $defs: Record<string, {enum?: string[]}>;
+    };
+
+    assert.equal(foundationV1Catalog.id, canonical.catalogId);
+    assert.equal(FOUNDATION_V1_CATALOG_ID, canonical.catalogId);
+
+    assert.deepEqual([...COLOR_TOKENS], canonical.$defs['ColorToken']?.enum);
+    assert.deepEqual([...TYPOGRAPHY_TOKENS], canonical.$defs['TypographyToken']?.enum);
+    assert.deepEqual([...SHAPE_TOKENS], canonical.$defs['ShapeToken']?.enum);
+    assert.deepEqual([...SPACING_TOKENS], canonical.$defs['Spacing']?.enum);
+    assert.deepEqual([...CONTAINER_PADDING_TOKENS], canonical.$defs['ContainerPadding']?.enum);
+    assert.deepEqual([...ICON_TOKENS], canonical.$defs['IconToken']?.enum);
+  });
+
+  it('excludes test files from dist/ and has zero runtime dependency or import on lit or zod', () => {
+    const pkgJson = JSON.parse(readFileSync(resolve(pkgRoot, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
+      exports?: Record<string, string | Record<string, string>>;
+    };
+    assert.equal(pkgJson.dependencies?.['lit'], undefined);
+    assert.equal(pkgJson.dependencies?.['basecoat-css'], undefined);
+    assert.equal(pkgJson.dependencies?.['zod'], undefined);
+
+    for (const [subpath, target] of Object.entries(pkgJson.exports ?? {})) {
+      const paths = typeof target === 'string' ? [target] : Object.values(target);
+      for (const rel of paths) {
+        assert.equal(
+          existsSync(resolve(pkgRoot, rel)),
+          true,
+          `Export "${subpath}" target "${rel}" is missing from dist/`,
+        );
+      }
+    }
+
+    const allDistFiles = collectAllFiles(resolve(pkgRoot, 'dist'));
+    assert.ok(allDistFiles.length > 0);
+    const leakedTests = allDistFiles.filter(
+      f => /\.test\.(js|d\.ts|js\.map|d\.ts\.map)$/.test(f) || f.includes('/testing/'),
+    );
+    assert.deepEqual(leakedTests, [], 'dist/ must not ship compiled test or testing helper files');
+
+    const jsFiles = allDistFiles.filter(f => f.endsWith('.js'));
+    for (const filePath of jsFiles) {
+      const contents = readFileSync(filePath, 'utf8');
+      assert.equal(
+        /from\s+['"]lit(\/|['"])/.test(contents),
+        false,
+        `Unexpected lit import in ${filePath}`,
+      );
+      assert.equal(
+        /from\s+['"]zod(\/|['"])/.test(contents),
+        false,
+        `Unexpected zod import in ${filePath}`,
+      );
+      assert.equal(
+        /from\s+['"]@a2ui\/web_core\/(v1_0['"]|v0_9\/universal(\/|['"])|universal(\/index\.js)?['"]|catalogs\/basic)/.test(
+          contents,
+        ),
+        false,
+        `Unexpected Lit-bearing @a2ui/web_core import in ${filePath}`,
+      );
+      assert.equal(
+        /\bGenericBinder\b/.test(contents),
+        false,
+        `Unexpected deprecated GenericBinder reference in ${filePath}`,
+      );
+    }
+
+    // Fallback Shadow DOM CSS must be dynamically imported so Light DOM apps don't bundle it eagerly.
+    const distInjectJs = readFileSync(resolve(pkgRoot, 'dist/styles/inject.js'), 'utf8');
+    assert.equal(
+      /from\s+['"]\.\/foundation_css\.js['"]/.test(distInjectJs),
+      false,
+      'dist/styles/inject.js must not statically import ./foundation_css.js',
+    );
+    assert.match(
+      distInjectJs,
+      /import\(['"]\.\/foundation_css\.js['"]\)/,
+      'dist/styles/inject.js must lazy-load ./foundation_css.js via dynamic import()',
+    );
+
+    // dist/v1/catalog.json ships canonical prose verbatim, while generated_apis.js strips nested prose.
+    const distCatalogJson = readFileSync(resolve(pkgRoot, 'dist/v1/catalog.json'), 'utf8');
+    const canonicalRaw = readFileSync(
+      resolve(pkgRoot, '../../../catalogs/foundation/v1/catalog.json'),
+      'utf8',
+    );
+    assert.deepEqual(JSON.parse(distCatalogJson), JSON.parse(canonicalRaw));
+    const distGeneratedApisJs = readFileSync(resolve(pkgRoot, 'dist/v1/generated_apis.js'), 'utf8');
+    assert.ok(
+      distGeneratedApisJs.length < canonicalRaw.length * 0.6,
+      'dist/v1/generated_apis.js should strip nested schema prose for runtime bundle size',
+    );
+
+    const distCss = readFileSync(resolve(pkgRoot, 'dist/styles.css'), 'utf8');
+    assert.equal(
+      /:where\(:root\)\s*\{\s*color-scheme:/.test(distCss),
+      false,
+      'styles.css must not globally override host :root color-scheme',
+    );
+    assert.ok(
+      distCss.includes('var(--radius,'),
+      'styles.css must derive shape tokens from host --radius when present',
+    );
+    assert.match(
+      distCss,
+      /var\(\s*--a2ui-font-family-body,/,
+      'styles.css must expose --a2ui-font-family-body for body text',
+    );
+    assert.match(
+      distCss,
+      /var\(\s*--a2ui-font-family-title,/,
+      'styles.css must expose --a2ui-font-family-title for titles and headings',
+    );
+    assert.ok(
+      distCss.includes('@media (prefers-contrast: more)'),
+      'styles.css must react to prefers-contrast: more',
+    );
+    assert.ok(
+      distCss.includes('.a2ui-medium-contrast') &&
+        distCss.includes('.a2ui-high-contrast') &&
+        distCss.includes('.a2ui-standard-contrast'),
+      'styles.css must define .a2ui-standard-contrast, .a2ui-medium-contrast, and .a2ui-high-contrast',
+    );
+    assert.equal(
+      /(?:^|[^\w-])\.(?:high-contrast|medium-contrast)\b/.test(distCss),
+      false,
+      'styles.css must not match bare .high-contrast or .medium-contrast classes',
+    );
+    assert.equal(
+      /:where\([^)]*:host/.test(distCss),
+      false,
+      'styles.css must not reset :root tokens on :host inside Shadow DOM',
+    );
+    assert.match(
+      distCss,
+      /:where\(\*,\s*\*::before,\s*\*::after\)\s*\{\s*box-sizing:\s*border-box;/,
+      'styles.css must apply box-sizing: border-box to descendants of foundation elements',
+    );
+  });
+});
