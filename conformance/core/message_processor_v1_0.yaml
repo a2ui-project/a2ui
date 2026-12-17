@@ -521,6 +521,7 @@
     default expanded node limit (10,000) is rejected with RECURSION_LIMIT_EXCEEDED.
   action: process_messages
   protocolVersion: "1.0"
+  strictMode: true
   steps:
     - messages:
         - version: "1.0"
@@ -571,13 +572,90 @@
                 component: "Text"
                 text: "x"
       expectError:
-        category: "IntegrityError"
+        category: "RecursionError"
         surfaceId: "s_dag"
         rendererError:
           version: "1.0"
           error:
             code: "RECURSION_LIMIT_EXCEEDED"
             surfaceId: "s_dag"
+            message: "Expanded component tree limit exceeded"
+
+- name: test_expanded_node_limit_at_limit
+  description: >-
+    Verifies a surface that expands to exactly the default expanded node limit (10,000) is accepted.
+  action: process_messages
+  protocolVersion: "1.0"
+  strictMode: true
+  steps:
+    - messages:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s_at_limit"
+            catalogId: "basic"
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "s_at_limit"
+            components:
+              - id: "root"
+                component: "Column"
+                children: ["C", "C", "C", "C", "C", "C", "C", "C", "C", "B", "B", "B", "B", "B", "B", "B", "B", "B", "A", "A", "A", "A", "A", "A", "A", "A", "A", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf"]
+              - id: "C"
+                component: "Column"
+                children: ["B", "B", "B", "B", "B", "B", "B", "B", "B", "A", "A", "A", "A", "A", "A", "A", "A", "A", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf"]
+              - id: "B"
+                component: "Column"
+                children: ["A", "A", "A", "A", "A", "A", "A", "A", "A", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf"]
+              - id: "A"
+                component: "Column"
+                children: ["leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf"]
+              - id: "leaf"
+                component: "Text"
+                text: "x"
+      expect:
+        surfaces:
+          s_at_limit:
+            exists: true
+
+- name: test_expanded_node_limit_one_past_limit_error
+  description: >-
+    Verifies a surface that expands to one node past the default expanded node limit (10,001) is rejected.
+  action: process_messages
+  protocolVersion: "1.0"
+  strictMode: true
+  steps:
+    - messages:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s_past_limit"
+            catalogId: "basic"
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "s_past_limit"
+            components:
+              - id: "root"
+                component: "Column"
+                children: ["C", "C", "C", "C", "C", "C", "C", "C", "C", "B", "B", "B", "B", "B", "B", "B", "B", "B", "A", "A", "A", "A", "A", "A", "A", "A", "A", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf"]
+              - id: "C"
+                component: "Column"
+                children: ["B", "B", "B", "B", "B", "B", "B", "B", "B", "A", "A", "A", "A", "A", "A", "A", "A", "A", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf"]
+              - id: "B"
+                component: "Column"
+                children: ["A", "A", "A", "A", "A", "A", "A", "A", "A", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf"]
+              - id: "A"
+                component: "Column"
+                children: ["leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf", "leaf"]
+              - id: "leaf"
+                component: "Text"
+                text: "x"
+      expectError:
+        category: "RecursionError"
+        surfaceId: "s_past_limit"
+        rendererError:
+          version: "1.0"
+          error:
+            code: "RECURSION_LIMIT_EXCEEDED"
+            surfaceId: "s_past_limit"
             message: "Expanded component tree limit exceeded"
 
 - name: test_update_components_on_deleted_surface_error
