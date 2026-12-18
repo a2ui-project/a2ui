@@ -1,6 +1,6 @@
 {
   "name": "@a2ui/catalog-foundation",
-  "version": "1.0.0-alpha.12",
+  "version": "0.1.0",
   "description": "A2UI Foundation Catalog — standard Web Components with design-system-agnostic CSS tokens",
   "homepage": "https://a2ui.org/",
   "repository": {
