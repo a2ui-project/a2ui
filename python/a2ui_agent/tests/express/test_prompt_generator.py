@@ -530,6 +530,9 @@ class TestExpressPromptGenerator(unittest.TestCase):
             "    * name - Name of the series\n"
             "    * color - Hex color code\n"
             "    * data - Points along the line\n"
+            "      List of maps keys:\n"
+            "      * date\n"
+            "      * value\n"
             "  - points: List of maps with keys:\n"
             "    * x - X coordinate\n"
             "    * y - Y coordinate\n"
@@ -1221,6 +1224,417 @@ class TestExpressPromptGenerator(unittest.TestCase):
         ).prompt_generator.generate_catalog_instructions(catalog=undoc_cat)
         self.assertNotIn("## Common Component Properties", undoc_instructions)
         self.assertEqual(undoc_instructions.count("  - size: Font size in px."), 2)
+
+    def test_express_signatures_nested_booking_overview_and_sibling_defs_reuse(self):
+        """Expands 3-level BookingOverview nesting and reuses sibling $defs across properties."""
+        cat = Catalog.from_json(
+            protocol_version=ProtocolVersion.V1_0,
+            catalog_id="https://example.com/nested_booking.json",
+            catalog_schema={
+                "catalogId": "https://example.com/nested_booking.json",
+                "protocolVersion": "1.0",
+                "components": {
+                    "BookingOverview": {
+                        "type": "object",
+                        "description": (
+                            "Displays a booking summary with a nested confirmation"
+                            " action."
+                        ),
+                        "properties": {
+                            "component": {"const": "BookingOverview"},
+                            "basketId": {
+                                "type": "string",
+                                "description": (
+                                    "Basket id from the booking tool result."
+                                ),
+                            },
+                            "confirmAction": {
+                                "description": "The command the card's Confirm sends.",
+                                "anyOf": [
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "command": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "name": {"type": "string"},
+                                                    "attributes": {
+                                                        "anyOf": [
+                                                            {
+                                                                "type": "array",
+                                                                "items": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        "name": {
+                                                                            "type": (
+                                                                                "string"
+                                                                            )
+                                                                        },
+                                                                        "value": {
+                                                                            "type": [
+                                                                                "string",
+                                                                                "null",
+                                                                            ]
+                                                                        },
+                                                                    },
+                                                                    "required": [
+                                                                        "name"
+                                                                    ],
+                                                                },
+                                                            },
+                                                            {"type": "null"},
+                                                        ]
+                                                    },
+                                                },
+                                                "required": ["name"],
+                                            }
+                                        },
+                                        "required": ["command"],
+                                    },
+                                    {"type": "null"},
+                                ],
+                            },
+                        },
+                        "required": ["component", "basketId"],
+                    },
+                    "AddressPair": {
+                        "type": "object",
+                        "properties": {
+                            "component": {"const": "AddressPair"},
+                            "billing": {
+                                "description": "Billing address.",
+                                "$ref": "#/$defs/Address",
+                            },
+                            "shipping": {
+                                "description": "Shipping address.",
+                                "$ref": "#/$defs/Address",
+                            },
+                        },
+                        "required": ["component", "billing"],
+                    },
+                },
+                "$defs": {
+                    "Address": {
+                        "type": "object",
+                        "properties": {
+                            "street": {"type": "string"},
+                            "geo": {
+                                "type": "object",
+                                "properties": {
+                                    "lat": {"type": "number"},
+                                    "lng": {"type": "number"},
+                                },
+                            },
+                        },
+                    }
+                },
+            },
+        )
+        instructions = ExpressFormat(
+            [cat]
+        ).prompt_generator.generate_catalog_instructions(catalog=cat)
+        self.assertIn(
+            "• BookingOverview(basketId (static), confirmAction? (static))\n"
+            "  - Description: Displays a booking summary with a nested"
+            " confirmation action.\n"
+            "  - basketId: Basket id from the booking tool result.\n"
+            "  - confirmAction: The command the card's Confirm sends.\n"
+            "    Map keys:\n"
+            "    * command\n"
+            "      Map keys:\n"
+            "      * name\n"
+            "      * attributes\n"
+            "        List of maps keys:\n"
+            "        * name\n"
+            "        * value",
+            instructions,
+        )
+        self.assertIn(
+            "  - billing: Billing address.\n"
+            "    Map keys:\n"
+            "    * street\n"
+            "    * geo\n"
+            "      Map keys:\n"
+            "      * lat\n"
+            "      * lng\n"
+            "  - shipping: Shipping address.\n"
+            "    Map keys:\n"
+            "    * street\n"
+            "    * geo\n"
+            "      Map keys:\n"
+            "      * lat\n"
+            "      * lng",
+            instructions,
+        )
+
+    def test_express_signatures_in_memory_cyclic_and_shared_property_maps(self):
+        """Stops immediately on direct/mutual in-memory cycles while unwinding for shared sibling maps."""
+        cat = Catalog.from_json(
+            protocol_version=ProtocolVersion.V1_0,
+            catalog_id="https://example.com/in_memory_cycles.json",
+            catalog_schema={
+                "catalogId": "https://example.com/in_memory_cycles.json",
+                "protocolVersion": "1.0",
+                "components": {
+                    "GraphWidget": {
+                        "type": "object",
+                        "properties": {
+                            "component": {"const": "GraphWidget"},
+                            "rootNode": {
+                                "description": "Direct self-cyclic tree.",
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "children": {
+                                        "type": "array",
+                                        "items": {"type": "object"},
+                                    },
+                                },
+                            },
+                            "mutual": {
+                                "description": "Mutually cyclic objects.",
+                                "type": "object",
+                                "properties": {
+                                    "alphaName": {"type": "string"},
+                                    "beta": {
+                                        "type": "object",
+                                        "properties": {
+                                            "betaTag": {"type": "string"},
+                                            "backToAlpha": {"type": "object"},
+                                        },
+                                    },
+                                },
+                            },
+                            "sharedSiblings": {
+                                "description": "Siblings sharing one property dict.",
+                                "type": "object",
+                                "properties": {
+                                    "first": {"type": "object"},
+                                    "second": {"type": "object"},
+                                },
+                            },
+                        },
+                        "required": ["component", "rootNode"],
+                    }
+                },
+            },
+        )
+        generator = ExpressFormat([cat]).prompt_generator
+        props = generator.helpers[cat.catalog_id].components["GraphWidget"][
+            "properties"
+        ]
+        # Direct self-cycle: children.items.properties IS rootNode.properties
+        root_props = props["rootNode"]["properties"]
+        root_props["children"]["items"]["properties"] = root_props
+
+        # Mutual cycle: alpha -> beta -> alpha
+        alpha_props = props["mutual"]["properties"]
+        alpha_props["beta"]["properties"]["backToAlpha"]["properties"] = alpha_props
+
+        # Non-cyclic sibling reuse of the exact same dict object identity
+        shared_leaf_props = {
+            "street": {"type": "string"},
+            "city": {"type": "string"},
+        }
+        sibling_props = props["sharedSiblings"]["properties"]
+        sibling_props["first"]["properties"] = shared_leaf_props
+        sibling_props["second"]["properties"] = shared_leaf_props
+
+        instructions = generator.generate_catalog_instructions(catalog=cat)
+        self.assertIn(
+            "  - rootNode: Direct self-cyclic tree.\n"
+            "    Map keys:\n"
+            "    * label\n"
+            "    * children\n"
+            "  - mutual: Mutually cyclic objects.\n"
+            "    Map keys:\n"
+            "    * alphaName\n"
+            "    * beta\n"
+            "      Map keys:\n"
+            "      * betaTag\n"
+            "      * backToAlpha\n"
+            "  - sharedSiblings: Siblings sharing one property dict.\n"
+            "    Map keys:\n"
+            "    * first\n"
+            "      Map keys:\n"
+            "      * street\n"
+            "      * city\n"
+            "    * second\n"
+            "      Map keys:\n"
+            "      * street\n"
+            "      * city",
+            instructions,
+        )
+        self.assertNotIn("      List of maps keys:", instructions)
+        self.assertNotIn("        Map keys:", instructions)
+
+    def test_express_signatures_nested_wire_envelopes_and_enum_precedence(self):
+        """Skips nested protocol wire envelopes and honors enum precedence inside sub-keys."""
+        v1_cat = Catalog.from_json(
+            protocol_version=ProtocolVersion.V1_0,
+            catalog_id="https://example.com/nested_guards_v1.json",
+            catalog_schema={
+                "catalogId": "https://example.com/nested_guards_v1.json",
+                "protocolVersion": "1.0",
+                "components": {
+                    "GuardWidget": {
+                        "type": "object",
+                        "properties": {
+                            "component": {"const": "GuardWidget"},
+                            "config": {
+                                "description": "Widget configuration.",
+                                "type": "object",
+                                "properties": {
+                                    "dynamicTitle": {
+                                        "description": "Bound title",
+                                        "oneOf": [
+                                            {"type": "string"},
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "@path": {"type": "string"}
+                                                },
+                                                "required": ["@path"],
+                                            },
+                                        ],
+                                    },
+                                    "computed": {
+                                        "type": "object",
+                                        "properties": {
+                                            "@call": {"type": "string"},
+                                            "args": {"type": "object"},
+                                        },
+                                        "required": ["@call"],
+                                    },
+                                    "icon": {
+                                        "description": "Icon choice",
+                                        "oneOf": [
+                                            {
+                                                "type": "string",
+                                                "enum": ["home", "search"],
+                                            },
+                                            {
+                                                "type": "object",
+                                                "properties": {
+                                                    "svgPath": {"type": "string"}
+                                                },
+                                            },
+                                        ],
+                                    },
+                                    "nested": {
+                                        "type": "object",
+                                        "properties": {
+                                            "realKey": {
+                                                "type": "string",
+                                                "description": "Kept nested key",
+                                            }
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        "required": ["component"],
+                    }
+                },
+            },
+        )
+        v1_instructions = ExpressFormat(
+            [v1_cat]
+        ).prompt_generator.generate_catalog_instructions(catalog=v1_cat)
+        self.assertIn(
+            "  - config: Widget configuration.\n"
+            "    Map keys:\n"
+            "    * dynamicTitle - Bound title\n"
+            "    * computed\n"
+            "    * icon - Icon choice\n"
+            "    * nested\n"
+            "      Map keys:\n"
+            "      * realKey - Kept nested key",
+            v1_instructions,
+        )
+        self.assertNotIn("@path", v1_instructions)
+        self.assertNotIn("@call", v1_instructions)
+        self.assertNotIn("svgPath", v1_instructions)
+
+        v09_cat = Catalog.from_json(
+            protocol_version=ProtocolVersion.V0_9,
+            catalog_id="https://example.com/nested_guards_v09.json",
+            catalog_schema={
+                "catalogId": "https://example.com/nested_guards_v09.json",
+                "protocolVersion": "0.9",
+                "components": {
+                    "V09Nested": {
+                        "type": "object",
+                        "properties": {
+                            "component": {"const": "V09Nested"},
+                            "config": {
+                                "type": "object",
+                                "properties": {
+                                    "bound": {
+                                        "type": "object",
+                                        "properties": {"path": {"type": "string"}},
+                                        "required": ["path"],
+                                    },
+                                    "fnCall": {
+                                        "type": "object",
+                                        "properties": {
+                                            "call": {"type": "string"},
+                                            "args": {"type": "object"},
+                                        },
+                                        "required": ["call"],
+                                    },
+                                },
+                            },
+                        },
+                        "required": ["component"],
+                    }
+                },
+            },
+        )
+        v09_instructions = ExpressFormat(
+            [v09_cat]
+        ).prompt_generator.generate_catalog_instructions(catalog=v09_cat)
+        self.assertIn(
+            "  - config: Map with keys:\n    * bound\n    * fnCall",
+            v09_instructions,
+        )
+        self.assertNotIn("* path", v09_instructions)
+        self.assertNotIn("* call", v09_instructions)
+
+    def test_express_signatures_depth_cap_truncates_at_20(self):
+        """Expands nested structured keys up to depth 20 and omits depth 21 and beyond."""
+        schema: dict[str, object] = {"type": "string"}
+        for level in range(22, 0, -1):
+            schema = {
+                "type": "object",
+                "properties": {f"level{level}": schema},
+            }
+        cat = Catalog.from_json(
+            protocol_version=ProtocolVersion.V1_0,
+            catalog_id="https://example.com/deep_chain.json",
+            catalog_schema={
+                "catalogId": "https://example.com/deep_chain.json",
+                "protocolVersion": "1.0",
+                "components": {
+                    "DeepChain": {
+                        "type": "object",
+                        "properties": {
+                            "component": {"const": "DeepChain"},
+                            "root": schema,
+                        },
+                        "required": ["component", "root"],
+                    }
+                },
+            },
+        )
+        instructions = ExpressFormat(
+            [cat]
+        ).prompt_generator.generate_catalog_instructions(catalog=cat)
+        self.assertIn("    * level1\n      Map keys:\n      * level2", instructions)
+        self.assertIn(f"{' ' * 42}* level20", instructions)
+        self.assertNotIn("* level21", instructions)
+        self.assertNotIn("* level22", instructions)
+        self.assertNotIn(f"{' ' * 44}Map keys:", instructions)
 
 
 if __name__ == "__main__":

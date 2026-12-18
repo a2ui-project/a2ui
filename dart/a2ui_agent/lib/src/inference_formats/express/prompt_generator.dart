@@ -671,6 +671,8 @@ _StructuredProperty? _resolveStructuredProperty(
   }
 }
 
+const int _maxStructuredPropertyDepth = 20;
+
 /// What the model needs to know about one property beyond its name.
 String? _propertyDetail(
   String property,
@@ -697,19 +699,94 @@ String? _propertyDetail(
       (true, true) => 'List of maps with keys:',
       (true, false) => '\n    List of maps keys:',
     };
-    line.write('$heading\n${_keys(structured.properties)}');
+    final String nestedKeys = _keys(
+      structured.properties,
+      pathKey: pathKey,
+      callKey: callKey,
+    );
+    line.write('$heading\n$nestedKeys');
   }
   return line.toString();
 }
 
-String _keys(Map<Object?, Object?> properties) => [
-  for (final MapEntry<Object?, Object?> entry in properties.entries)
-    switch (entry.value) {
-      {'description': final String description} =>
-        '    * ${entry.key} - $description',
-      _ => '    * ${entry.key}',
-    },
-].join('\n');
+Map<String, Object?> _asStringKeyedMap(Map<Object?, Object?> map) =>
+    map is Map<String, Object?>
+    ? map
+    : <String, Object?>{
+        for (final MapEntry<Object?, Object?> entry in map.entries)
+          if (entry.key is String) entry.key! as String: entry.value,
+      };
+
+_StructuredProperty? _nestedStructuredProperty(
+  Object? rawSubSchema, {
+  required int depth,
+  required String pathKey,
+  required String callKey,
+  required Set<Object> activePropertyMaps,
+}) {
+  if (depth >= _maxStructuredPropertyDepth ||
+      rawSubSchema is! Map<Object?, Object?>) {
+    return null;
+  }
+  if (enumOf(_asStringKeyedMap(rawSubSchema)) != null) return null;
+  final _StructuredProperty? nested = _resolveStructuredProperty(
+    rawSubSchema,
+    pathKey: pathKey,
+    callKey: callKey,
+  );
+  if (nested == null || activePropertyMaps.contains(nested.properties)) {
+    return null;
+  }
+  return nested;
+}
+
+String _keys(
+  Map<Object?, Object?> properties, {
+  required String pathKey,
+  required String callKey,
+  int depth = 1,
+  Set<Object>? activePropertyMaps,
+}) {
+  final Set<Object> active = activePropertyMaps ?? Set<Object>.identity();
+  if (!active.add(properties)) return '';
+  try {
+    final String indent = ' ' * (2 + 2 * depth);
+    final String childIndent = ' ' * (2 + 2 * (depth + 1));
+    final lines = <String>[];
+    for (final MapEntry<Object?, Object?> entry in properties.entries) {
+      final String bullet = switch (entry.value) {
+        {'description': final String description} =>
+          '$indent* ${entry.key} - $description',
+        _ => '$indent* ${entry.key}',
+      };
+      lines.add(bullet);
+      final _StructuredProperty? nested = _nestedStructuredProperty(
+        entry.value,
+        depth: depth,
+        pathKey: pathKey,
+        callKey: callKey,
+        activePropertyMaps: active,
+      );
+      if (nested != null) {
+        final heading = nested.isArray ? 'List of maps keys:' : 'Map keys:';
+        lines
+          ..add('$childIndent$heading')
+          ..add(
+            _keys(
+              nested.properties,
+              pathKey: pathKey,
+              callKey: callKey,
+              depth: depth + 1,
+              activePropertyMaps: active,
+            ),
+          );
+      }
+    }
+    return lines.join('\n');
+  } finally {
+    active.remove(properties);
+  }
+}
 
 String _functionSignatures(CatalogSchemaHelper helper) =>
     _formatFunctionSignatures(

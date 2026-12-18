@@ -454,12 +454,60 @@
       - catalog: "test_data/catalogs/union_express_catalog_v1_0.json"
   expect_contains:
     - "• LineChart(series, points?, config?)"
-    - "    List of maps keys:\n    * name - Name of the series\n    * color - Hex color code\n    * data - Points along the line"
+    - "    List of maps keys:\n    * name - Name of the series\n    * color - Hex color code\n    * data - Points along the line\n      List of maps keys:\n      * date\n      * value"
     - "  - points: List of maps with keys:\n    * x - X coordinate\n    * y - Y coordinate"
     - "    Map keys:\n    * showLegend - Whether to show the legend\n    * yAxisLabel"
   expect_absent:
     - "* @path"
     - "* path"
+
+- name: test_express_snippet_introspects_deeply_nested_properties
+  features: [F-AGT-04, F-AGT-21]
+  description: Express prompt generation expands nested map and list-of-maps keys recursively up to 20 levels below a component property, expands sibling $defs references independently, and stops cleanly on cyclic $defs.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/nested_express_catalog_v1_0.json"
+  expect_contains:
+    - |-
+      • BookingOverview(basketId (static), confirmAction? (static))
+        - Description: Displays a booking summary with a nested confirmation action.
+        - basketId: Basket id from the booking tool result.
+        - confirmAction: The command the card's Confirm sends.
+          Map keys:
+          * command
+            Map keys:
+            * name
+            * attributes
+              List of maps keys:
+              * name
+              * value
+    - |2-
+        - billing: Billing address.
+          Map keys:
+          * street
+          * geo
+            Map keys:
+            * lat
+            * lng
+        - shipping: Shipping address.
+          Map keys:
+          * street
+          * geo
+            Map keys:
+            * lat
+            * lng
+    - |2-
+        - rootNode: Root node of the tree.
+          Map keys:
+          * label
+          * children
+    - "* level1"
+    - "* level20"
+  expect_absent:
+    - "* level21"
+    - "* level22"
 
 - name: test_express_snippet_introspects_all_of_and_local_defs_in_unions
   features: [F-AGT-04, F-AGT-21]

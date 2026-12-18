@@ -315,6 +315,9 @@ function getSchemaEnum(
   return undefined;
 }
 
+/** Maximum nesting depth below a component property when listing structured keys. */
+const MAX_STRUCTURED_PROPERTY_DEPTH = 20;
+
 /** The map keys a property takes: its own, or those of each item of its list. */
 type StructuredProperty = {kind: 'object' | 'array'; properties: Record<string, unknown>};
 
@@ -905,18 +908,64 @@ export class ExpressPromptGenerator extends PromptGenerator {
     return argLabel;
   }
 
+  private formatNestedStructuredSubKeys(
+    subSchema: unknown,
+    helper: CatalogSchemaHelper,
+    cache: SchemaTraversalCache,
+    depth: number,
+    activePropertyMaps: Set<object>,
+  ): string | undefined {
+    if (depth >= MAX_STRUCTURED_PROPERTY_DEPTH || getSchemaEnum(subSchema, helper)) {
+      return undefined;
+    }
+    const nested = this.resolveStructuredProperty(subSchema, helper, cache);
+    if (!nested || activePropertyMaps.has(nested.properties)) {
+      return undefined;
+    }
+    const nextDepth = depth + 1;
+    const headerIndent = ' '.repeat(2 + 2 * nextDepth);
+    const header = nested.kind === 'object' ? 'Map keys:' : 'List of maps keys:';
+    const nestedLines = this.formatSubKeyLines(
+      nested.properties,
+      helper,
+      cache,
+      nextDepth,
+      activePropertyMaps,
+    );
+    return `${headerIndent}${header}\n${nestedLines}`;
+  }
+
   private formatSubKeyLines(
     properties: Record<string, unknown>,
     helper: CatalogSchemaHelper,
+    cache: SchemaTraversalCache,
+    depth = 1,
+    activePropertyMaps: Set<object> = new Set(),
   ): string {
-    return Object.entries(properties)
-      .map(([subK, subV]) => {
+    const indent = ' '.repeat(2 + 2 * depth);
+    activePropertyMaps.add(properties);
+    try {
+      const lines: string[] = [];
+      for (const [subK, subV] of Object.entries(properties)) {
         const resolvedSub = helper.dereferenceLocalSchema(subV);
         const desc =
           resolvedSub && typeof resolvedSub.description === 'string' ? resolvedSub.description : '';
-        return `    * ${subK}${desc ? ` - ${desc}` : ''}`;
-      })
-      .join('\n');
+        lines.push(`${indent}* ${subK}${desc ? ` - ${desc}` : ''}`);
+        const nestedBlock = this.formatNestedStructuredSubKeys(
+          subV,
+          helper,
+          cache,
+          depth,
+          activePropertyMaps,
+        );
+        if (nestedBlock) {
+          lines.push(nestedBlock);
+        }
+      }
+      return lines.join('\n');
+    } finally {
+      activePropertyMaps.delete(properties);
+    }
   }
 
   /**
@@ -1080,12 +1129,12 @@ export class ExpressPromptGenerator extends PromptGenerator {
     if (!enumVals) {
       const structured = this.resolveStructuredProperty(pSchema, helper, cache);
       if (structured?.kind === 'object') {
-        const subKeys = this.formatSubKeyLines(structured.properties, helper);
+        const subKeys = this.formatSubKeyLines(structured.properties, helper, cache);
         detail = detail
           ? `${detail}\n    Map keys:\n${subKeys}`
           : `  - ${propName}: Map with keys:\n${subKeys}`;
       } else if (structured?.kind === 'array') {
-        const subKeys = this.formatSubKeyLines(structured.properties, helper);
+        const subKeys = this.formatSubKeyLines(structured.properties, helper, cache);
         detail = detail
           ? `${detail}\n    List of maps keys:\n${subKeys}`
           : `  - ${propName}: List of maps with keys:\n${subKeys}`;
