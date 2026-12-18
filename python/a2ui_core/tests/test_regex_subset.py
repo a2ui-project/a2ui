@@ -231,6 +231,7 @@ def test_rule_1_pattern_too_long() -> None:
         "^(?:a{1,2}b?){30}$",
         "((?:a{1,2}b){1,4})+",
         "^(?:a{1,2}){11,12}a$",
+        "(?:a{1,4}){6}b",
     ],
 )
 def test_rule_2_nested_quantifier_rejected(pattern: str) -> None:
@@ -262,6 +263,7 @@ def test_rule_2_nested_quantifier_rejected(pattern: str) -> None:
         r"^(\d{1,3}\.){3}\d{1,3}$",
         r"^([0-9a-fA-F]{4}:){7}[0-9a-fA-F]{4}$",
         r"^([a-z0-9]{1,63}\.)+[a-z]{2,63}$",
+        "^(?:a{1,4}){6}b$",
     ],
 )
 def test_rule_2_nested_quantifier_accepted(pattern: str) -> None:
@@ -388,6 +390,8 @@ def test_rule_3_overlapping_alternation_accepted(pattern: str) -> None:
         f"^.*a.*{'a' * 240}$",
         f".*{'a' * 240}$",
         f"^.*a.*{'(?:aaaaaaaaaaaaaaa)' * 12}$",
+        f"^.*!.*{'\\B' * 45}b$",
+        f"^.*!.*(?={'\\B' * 15})b$",
         "^a{1,2000}a{1,2000}a{1,2000}b$",
         "^a{1,100}a{1,100}a{1,100}b$",
     ],
@@ -460,6 +464,9 @@ def test_analysis_helpers() -> None:
     assert (
         check_regex_safety("(?=a(?=a))", nested_lookahead_tree) == "UNSUPPORTED_SYNTAX"
     )
+
+    deep_nested = "^(" * 83 + "^^" + ")" * 83
+    assert analyze_regex(deep_nested).ok is True
 
     merged = normalize_ranges([
         CodePointRange(10, 5),

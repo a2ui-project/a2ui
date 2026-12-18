@@ -27,11 +27,22 @@ from ..exceptions import A2uiExpressionError
 MAX_REGEX_PATTERN_CODE_POINTS = 256
 MAX_REGEX_VALUE_CODE_POINTS = 4096
 _MAX_QUANTIFIER_BOUND = 65535
+# Maximum allowed repetition count on a zero-width body (e.g. `(?:){N}`).
 _MAX_ZERO_WIDTH_REPEAT = 16
+# Literal/anchor run length charged as a single unit before scaling with `prefix_backtrack`.
 _UNIT_LITERAL_RUN_CHUNK = 16
+# Maximum variable span (`max - min`) allowed on a bounded repeat adjacent to an overlapping
+# unbounded repeat.
 _MAX_ADJACENT_BOUNDED_SPAN = 64
+# Maximum cumulative bounded-only backtracking choice factor (catches e.g. `a?` repeated 13+ times).
 _MAX_BOUNDED_CHOICES = MAX_REGEX_VALUE_CODE_POINTS
+# Bounded-choice multiplier charged when a backtracking unbounded quantifier precedes downstream
+# bounded repeats (prevents e.g. `^.*(?:a|aa){12}z$` from taking ~250-350ms on max-length input
+# while still allowing `^.*(?:foo|bar|baz){1,5}$` and `^.*foo.*bar$`).
 _UNBOUNDED_BOUNDED_CHOICE_FACTOR = 16
+# Maximum worst-case backtracking work budget across unanchored start offsets, unbounded
+# quantifiers, bounded repeats, and lookaheads (`4 * N^2`, allowing single-quadratic patterns such
+# as email/URL validators while rejecting cubic and `N^2 * k` blowups).
 _MAX_BACKTRACK_WORK = 4 * MAX_REGEX_VALUE_CODE_POINTS * MAX_REGEX_VALUE_CODE_POINTS
 
 AnchorKind = Literal["start", "end", "wordBoundary", "notWordBoundary"]
@@ -712,30 +723,6 @@ def first(node: RegexNode) -> tuple[CodePointRange, ...]:
     return ()
 
 
-def _last_concat(items: Sequence[RegexNode]) -> tuple[CodePointRange, ...]:
-    acc: list[CodePointRange] = []
-    for item in reversed(items):
-        acc.extend(_last(item))
-        if not nullable(item):
-            break
-    return normalize_ranges(acc)
-
-
-def _last(node: RegexNode) -> tuple[CodePointRange, ...]:
-    """Returns the normalized set of code points that can end a non-empty match of `node`."""
-    if isinstance(node, CharSetNode):
-        return node.ranges
-    if isinstance(node, GroupNode):
-        return _last(node.child)
-    if isinstance(node, RepeatNode):
-        return () if node.max == 0 else _last(node.child)
-    if isinstance(node, AltNode):
-        return normalize_ranges([r for b in node.branches for r in _last(b)])
-    if isinstance(node, ConcatNode):
-        return _last_concat(node.items)
-    return ()
-
-
 def _consumed_children(node: RegexNode) -> tuple[RegexNode, ...]:
     if isinstance(node, GroupNode):
         return (node.child,)
@@ -804,30 +791,6 @@ def _has_nested_lookahead(node: RegexNode, inside_lookahead: bool) -> bool:
     return any(
         _has_nested_lookahead(child, inside_lookahead) for child in _children_of(node)
     )
-
-
-def _concat_has_leading_lookahead(items: Sequence[RegexNode]) -> bool:
-    for item in items:
-        if _has_leading_lookahead(item):
-            return True
-        if not nullable(item):
-            break
-    return False
-
-
-def _has_leading_lookahead(node: RegexNode) -> bool:
-    """Returns True if `node` can execute a lookahead before consuming any non-nullable char."""
-    if isinstance(node, LookaheadNode):
-        return True
-    if isinstance(node, GroupNode):
-        return _has_leading_lookahead(node.child)
-    if isinstance(node, RepeatNode):
-        return node.max != 0 and _has_leading_lookahead(node.child)
-    if isinstance(node, AltNode):
-        return any(_has_leading_lookahead(b) for b in node.branches)
-    if isinstance(node, ConcatNode):
-        return _concat_has_leading_lookahead(node.items)
-    return False
 
 
 def _concat_has_start_anchor(items: Sequence[RegexNode]) -> bool:
@@ -925,11 +888,20 @@ _SingleQuantifierRejection = Literal["OVERLAPPING_ALTERNATION", "NESTED_QUANTIFI
 
 @dataclasses.dataclass(frozen=True)
 class _WorkEstimate:
+    # Worst-case steps spent evaluating `node` once from a given starting position.
     work: int
+    # Distinct ending positions / backtracking retries `node` can feed into what follows it.
     backtrack: int
+    # Bounded-only backtracking choice factor, saturated at `_MAX_BOUNDED_CHOICES + 1`.
     bounded_choices: int
+    # True if a repeating quantifier (`max is None` or `max > 1`) amplifies backtracking choices
+    # inside its body beyond the safe budget (e.g. `(a{1,2})+` or `(a{1,2}){30}`).
     ambiguous_repeat: bool
+    # Rejection reason when a single repeating quantifier's own choice/span budget overflows
+    # (e.g. `^(?:a|ab){11,12}a$`), preserving accurate single-quantifier rejection tokens.
     single_quantifier_overflow: _SingleQuantifierRejection | None
+    # Exact step count for deterministic unit subexpressions (literals, anchors, empties, and
+    # deterministic groups/concats/disjoint alternations of them), or `None` otherwise.
     unit_steps: int | None
 
 
@@ -942,6 +914,17 @@ _UNIT_ESTIMATE = _WorkEstimate(
     unit_steps=1,
 )
 
+# Word-boundary assertions translate to a 4-lookaround alternation in Python `re`,
+# so treat them as non-unit steps rather than coalescing them into literal runs.
+_WORD_BOUNDARY_ESTIMATE = _WorkEstimate(
+    work=1,
+    backtrack=1,
+    bounded_choices=1,
+    ambiguous_repeat=False,
+    single_quantifier_overflow=None,
+    unit_steps=None,
+)
+
 _ZERO_REPEAT_ESTIMATE = _WorkEstimate(
     work=1,
     backtrack=1,
@@ -950,6 +933,217 @@ _ZERO_REPEAT_ESTIMATE = _WorkEstimate(
     single_quantifier_overflow=None,
     unit_steps=0,
 )
+
+_EdgeDirection = Literal["leading", "trailing"]
+_RepeatExtractor = Callable[
+    [int, int | None, RegexNode, "_AnalysisCache"],
+    tuple[CodePointRange, ...] | None,
+]
+
+
+class _AnalysisCache:
+    """Per-invocation memoization keyed by AST node identity (`id(node)`)."""
+
+    def __init__(self) -> None:
+        self._nullable: dict[int, bool] = {}
+        self._first: dict[int, tuple[CodePointRange, ...]] = {}
+        self._last: dict[int, tuple[CodePointRange, ...]] = {}
+        self._chars: dict[int, tuple[CodePointRange, ...]] = {}
+        self._leading_lookahead: dict[int, bool] = {}
+        self._edge_chars: dict[
+            tuple[int, _EdgeDirection, _RepeatExtractor],
+            tuple[CodePointRange, ...],
+        ] = {}
+
+    def is_nullable(self, node: RegexNode) -> bool:
+        key = id(node)
+        cached = self._nullable.get(key)
+        if cached is not None:
+            return cached
+        res = self._compute_nullable(node)
+        self._nullable[key] = res
+        return res
+
+    def _compute_nullable(self, node: RegexNode) -> bool:
+        if isinstance(node, (EmptyNode, AnchorNode, LookaheadNode)):
+            return True
+        if isinstance(node, CharSetNode):
+            return False
+        if isinstance(node, RepeatNode) and node.min == 0:
+            return True
+        if isinstance(node, AltNode):
+            return any(self.is_nullable(b) for b in node.branches)
+        return all(self.is_nullable(child) for child in _children_of(node))
+
+    def first_set(self, node: RegexNode) -> tuple[CodePointRange, ...]:
+        key = id(node)
+        cached = self._first.get(key)
+        if cached is not None:
+            return cached
+        res = self._compute_first(node)
+        self._first[key] = res
+        return res
+
+    def _compute_first(self, node: RegexNode) -> tuple[CodePointRange, ...]:
+        if isinstance(node, CharSetNode):
+            return node.ranges
+        if isinstance(node, GroupNode):
+            return self.first_set(node.child)
+        if isinstance(node, RepeatNode):
+            return () if node.max == 0 else self.first_set(node.child)
+        if isinstance(node, AltNode):
+            return normalize_ranges(
+                [r for b in node.branches for r in self.first_set(b)]
+            )
+        if isinstance(node, ConcatNode):
+            return self._compute_first_concat(node.items)
+        return ()
+
+    def _compute_first_concat(
+        self, items: Sequence[RegexNode]
+    ) -> tuple[CodePointRange, ...]:
+        acc: list[CodePointRange] = []
+        for item in items:
+            acc.extend(self.first_set(item))
+            if not self.is_nullable(item):
+                break
+        return normalize_ranges(acc)
+
+    def last_set(self, node: RegexNode) -> tuple[CodePointRange, ...]:
+        key = id(node)
+        cached = self._last.get(key)
+        if cached is not None:
+            return cached
+        res = self._compute_last(node)
+        self._last[key] = res
+        return res
+
+    def _compute_last(self, node: RegexNode) -> tuple[CodePointRange, ...]:
+        if isinstance(node, CharSetNode):
+            return node.ranges
+        if isinstance(node, GroupNode):
+            return self.last_set(node.child)
+        if isinstance(node, RepeatNode):
+            return () if node.max == 0 else self.last_set(node.child)
+        if isinstance(node, AltNode):
+            return normalize_ranges(
+                [r for b in node.branches for r in self.last_set(b)]
+            )
+        if isinstance(node, ConcatNode):
+            return self._compute_last_concat(node.items)
+        return ()
+
+    def _compute_last_concat(
+        self, items: Sequence[RegexNode]
+    ) -> tuple[CodePointRange, ...]:
+        acc: list[CodePointRange] = []
+        for item in reversed(items):
+            acc.extend(self.last_set(item))
+            if not self.is_nullable(item):
+                break
+        return normalize_ranges(acc)
+
+    def chars_set(self, node: RegexNode) -> tuple[CodePointRange, ...]:
+        key = id(node)
+        cached = self._chars.get(key)
+        if cached is not None:
+            return cached
+        if isinstance(node, CharSetNode):
+            res = node.ranges
+        else:
+            children = _consumed_children(node)
+            res = (
+                normalize_ranges([r for c in children for r in self.chars_set(c)])
+                if children
+                else ()
+            )
+        self._chars[key] = res
+        return res
+
+    def has_leading_lookahead(self, node: RegexNode) -> bool:
+        key = id(node)
+        cached = self._leading_lookahead.get(key)
+        if cached is not None:
+            return cached
+        res = self._compute_leading_lookahead(node)
+        self._leading_lookahead[key] = res
+        return res
+
+    def _compute_leading_lookahead(self, node: RegexNode) -> bool:
+        if isinstance(node, LookaheadNode):
+            return True
+        if isinstance(node, GroupNode):
+            return self.has_leading_lookahead(node.child)
+        if isinstance(node, RepeatNode):
+            return node.max != 0 and self.has_leading_lookahead(node.child)
+        if isinstance(node, AltNode):
+            return any(self.has_leading_lookahead(b) for b in node.branches)
+        if isinstance(node, ConcatNode):
+            return self._compute_concat_leading_lookahead(node.items)
+        return False
+
+    def _compute_concat_leading_lookahead(self, items: Sequence[RegexNode]) -> bool:
+        for item in items:
+            if self.has_leading_lookahead(item):
+                return True
+            if not self.is_nullable(item):
+                break
+        return False
+
+    def edge_quantified_chars(
+        self,
+        node: RegexNode,
+        direction: _EdgeDirection,
+        extract_repeat: _RepeatExtractor,
+    ) -> tuple[CodePointRange, ...]:
+        key = (id(node), direction, extract_repeat)
+        cached = self._edge_chars.get(key)
+        if cached is not None:
+            return cached
+        res = self._compute_edge_quantified_chars(node, direction, extract_repeat)
+        self._edge_chars[key] = res
+        return res
+
+    def _compute_edge_quantified_chars(
+        self,
+        node: RegexNode,
+        direction: _EdgeDirection,
+        extract_repeat: _RepeatExtractor,
+    ) -> tuple[CodePointRange, ...]:
+        if isinstance(node, GroupNode):
+            return self.edge_quantified_chars(node.child, direction, extract_repeat)
+        if isinstance(node, RepeatNode):
+            if node.max == 0:
+                return ()
+            extracted = extract_repeat(node.min, node.max, node.child, self)
+            if extracted is not None:
+                return extracted
+            return self.edge_quantified_chars(node.child, direction, extract_repeat)
+        if isinstance(node, AltNode):
+            return normalize_ranges([
+                r
+                for branch in node.branches
+                for r in self.edge_quantified_chars(branch, direction, extract_repeat)
+            ])
+        if isinstance(node, ConcatNode):
+            return self._compute_concat_edge_chars(
+                node.items, direction, extract_repeat
+            )
+        return ()
+
+    def _compute_concat_edge_chars(
+        self,
+        items: Sequence[RegexNode],
+        direction: _EdgeDirection,
+        extract_repeat: _RepeatExtractor,
+    ) -> tuple[CodePointRange, ...]:
+        ordered = items if direction == "leading" else tuple(reversed(items))
+        acc: list[CodePointRange] = []
+        for item in ordered:
+            acc.extend(self.edge_quantified_chars(item, direction, extract_repeat))
+            if not self.is_nullable(item):
+                break
+        return normalize_ranges(acc)
 
 
 def _first_overflow(
@@ -1012,9 +1206,12 @@ def _analyze_alt_work(
     node: AltNode,
     follow: Sequence[CodePointRange],
     follow_has_lookahead: bool,
+    cache: _AnalysisCache,
 ) -> _WorkEstimate:
-    estimates = [_analyze_work(b, follow, follow_has_lookahead) for b in node.branches]
-    nullable_count = sum(1 for b in node.branches if nullable(b))
+    estimates = [
+        _analyze_work(b, follow, follow_has_lookahead, cache) for b in node.branches
+    ]
+    nullable_count = sum(1 for b in node.branches if cache.is_nullable(b))
     ambiguous_repeat = any(e.ambiguous_repeat for e in estimates)
     single_overflow = _first_overflow(estimates)
     ambiguous = (
@@ -1022,7 +1219,7 @@ def _analyze_alt_work(
         or nullable_count > 1
         or (
             nullable_count > 0
-            and (ranges_overlap(first(node), follow) or follow_has_lookahead)
+            and (ranges_overlap(cache.first_set(node), follow) or follow_has_lookahead)
         )
     )
     if ambiguous:
@@ -1034,6 +1231,7 @@ def _compute_concat_follows(
     items: Sequence[RegexNode],
     follow: Sequence[CodePointRange],
     follow_has_lookahead: bool,
+    cache: _AnalysisCache,
 ) -> tuple[list[tuple[CodePointRange, ...]], list[bool]]:
     length = len(items)
     item_follows: list[tuple[CodePointRange, ...]] = [()] * length
@@ -1051,12 +1249,12 @@ def _compute_concat_follows(
         item_lookaheads[i] = suffix_has_lookahead or (
             suffix_nullable and follow_has_lookahead
         )
-        item_look = _has_leading_lookahead(item)
-        if nullable(item):
-            suffix_first = normalize_ranges([*first(item), *suffix_first])
+        item_look = cache.has_leading_lookahead(item)
+        if cache.is_nullable(item):
+            suffix_first = normalize_ranges([*cache.first_set(item), *suffix_first])
             suffix_has_lookahead = item_look or suffix_has_lookahead
         else:
-            suffix_first = first(item)
+            suffix_first = cache.first_set(item)
             suffix_nullable = False
             suffix_has_lookahead = item_look
     return item_follows, item_lookaheads
@@ -1073,9 +1271,10 @@ def _analyze_concat_work(
     node: ConcatNode,
     follow: Sequence[CodePointRange],
     follow_has_lookahead: bool,
+    cache: _AnalysisCache,
 ) -> _WorkEstimate:
     item_follows, item_lookaheads = _compute_concat_follows(
-        node.items, follow, follow_has_lookahead
+        node.items, follow, follow_has_lookahead, cache
     )
     total_work = 0
     prefix_backtrack = 1
@@ -1088,7 +1287,7 @@ def _analyze_concat_work(
     for item, item_follow, item_lookahead in zip(
         node.items, item_follows, item_lookaheads
     ):
-        est = _analyze_work(item, item_follow, item_lookahead)
+        est = _analyze_work(item, item_follow, item_lookahead, cache)
         if est.unit_steps is not None:
             unit_run_len += est.unit_steps
             total_unit_steps += est.unit_steps
@@ -1206,21 +1405,24 @@ def _analyze_repeat_work(
     node: RepeatNode,
     follow: Sequence[CodePointRange],
     follow_has_lookahead: bool,
+    cache: _AnalysisCache,
 ) -> _WorkEstimate:
     if node.max == 0:
         return _ZERO_REPEAT_ESTIMATE
     repeats_multiple = node.max is None or node.max > 1
     child_follow = (
-        normalize_ranges([*first(node.child), *follow])
+        normalize_ranges([*cache.first_set(node.child), *follow])
         if repeats_multiple
         else tuple(follow)
     )
     child_follow_has_lookahead = (
-        repeats_multiple and _has_leading_lookahead(node.child)
+        repeats_multiple and cache.has_leading_lookahead(node.child)
     ) or follow_has_lookahead
-    child_est = _analyze_work(node.child, child_follow, child_follow_has_lookahead)
+    child_est = _analyze_work(
+        node.child, child_follow, child_follow_has_lookahead, cache
+    )
     can_backtrack_to_suffix = (
-        ranges_overlap(chars(node.child), follow) or follow_has_lookahead
+        ranges_overlap(cache.chars_set(node.child), follow) or follow_has_lookahead
     )
     if node.max is None:
         return _analyze_unbounded_repeat_work(child_est, can_backtrack_to_suffix)
@@ -1233,15 +1435,21 @@ def _analyze_work(
     node: RegexNode,
     follow: Sequence[CodePointRange],
     follow_has_lookahead: bool,
+    cache: _AnalysisCache,
 ) -> _WorkEstimate:
+    if isinstance(node, AnchorNode) and node.anchor in (
+        "wordBoundary",
+        "notWordBoundary",
+    ):
+        return _WORD_BOUNDARY_ESTIMATE
     if isinstance(node, (EmptyNode, AnchorNode, CharSetNode)):
         return _UNIT_ESTIMATE
     if isinstance(node, GroupNode):
-        return _analyze_work(node.child, follow, follow_has_lookahead)
+        return _analyze_work(node.child, follow, follow_has_lookahead, cache)
     if isinstance(node, LookaheadNode):
-        inner = _analyze_work(node.child, (), False)
+        inner = _analyze_work(node.child, (), False, cache)
         return _WorkEstimate(
-            work=inner.work,
+            work=max(inner.work, inner.unit_steps or 1),
             backtrack=1,
             bounded_choices=(
                 _MAX_BOUNDED_CHOICES + 1
@@ -1253,89 +1461,64 @@ def _analyze_work(
             unit_steps=None,
         )
     if isinstance(node, AltNode):
-        return _analyze_alt_work(node, follow, follow_has_lookahead)
+        return _analyze_alt_work(node, follow, follow_has_lookahead, cache)
     if isinstance(node, ConcatNode):
-        return _analyze_concat_work(node, follow, follow_has_lookahead)
-    return _analyze_repeat_work(node, follow, follow_has_lookahead)
-
-
-_EdgeDirection = Literal["leading", "trailing"]
-_RepeatExtractor = Callable[
-    [int, int | None, RegexNode], tuple[CodePointRange, ...] | None
-]
-
-
-def _concat_edge_quantified_chars(
-    items: Sequence[RegexNode],
-    direction: _EdgeDirection,
-    extract_repeat: _RepeatExtractor,
-) -> tuple[CodePointRange, ...]:
-    ordered = items if direction == "leading" else tuple(reversed(items))
-    acc: list[CodePointRange] = []
-    for item in ordered:
-        acc.extend(_edge_quantified_chars(item, direction, extract_repeat))
-        if not nullable(item):
-            break
-    return normalize_ranges(acc)
-
-
-def _edge_quantified_chars(
-    node: RegexNode,
-    direction: _EdgeDirection,
-    extract_repeat: _RepeatExtractor,
-) -> tuple[CodePointRange, ...]:
-    if isinstance(node, GroupNode):
-        return _edge_quantified_chars(node.child, direction, extract_repeat)
-    if isinstance(node, RepeatNode):
-        if node.max == 0:
-            return ()
-        extracted = extract_repeat(node.min, node.max, node.child)
-        if extracted is not None:
-            return extracted
-        return _edge_quantified_chars(node.child, direction, extract_repeat)
-    if isinstance(node, AltNode):
-        return normalize_ranges([
-            r
-            for branch in node.branches
-            for r in _edge_quantified_chars(branch, direction, extract_repeat)
-        ])
-    if isinstance(node, ConcatNode):
-        return _concat_edge_quantified_chars(node.items, direction, extract_repeat)
-    return ()
+        return _analyze_concat_work(node, follow, follow_has_lookahead, cache)
+    return _analyze_repeat_work(node, follow, follow_has_lookahead, cache)
 
 
 def _extract_unbounded_chars(
-    _min_count: int, max_count: int | None, child: RegexNode
+    _min_count: int,
+    max_count: int | None,
+    child: RegexNode,
+    cache: _AnalysisCache,
 ) -> tuple[CodePointRange, ...] | None:
-    return chars(child) if max_count is None else None
+    return cache.chars_set(child) if max_count is None else None
 
 
 def _extract_leading_large_bounded_chars(
-    min_count: int, max_count: int | None, child: RegexNode
+    min_count: int,
+    max_count: int | None,
+    child: RegexNode,
+    cache: _AnalysisCache,
 ) -> tuple[CodePointRange, ...] | None:
     if max_count is None:
         return ()
-    return first(child) if max_count - min_count > _MAX_ADJACENT_BOUNDED_SPAN else None
+    return (
+        cache.first_set(child)
+        if max_count - min_count > _MAX_ADJACENT_BOUNDED_SPAN
+        else None
+    )
 
 
 def _extract_trailing_large_bounded_chars(
-    min_count: int, max_count: int | None, child: RegexNode
+    min_count: int,
+    max_count: int | None,
+    child: RegexNode,
+    cache: _AnalysisCache,
 ) -> tuple[CodePointRange, ...] | None:
     if max_count is None:
         return ()
-    return _last(child) if max_count - min_count > _MAX_ADJACENT_BOUNDED_SPAN else None
+    return (
+        cache.last_set(child)
+        if max_count - min_count > _MAX_ADJACENT_BOUNDED_SPAN
+        else None
+    )
 
 
 def _item_overlaps_trailing(
     x_trail_unbounded: tuple[CodePointRange, ...],
     x_trail_large_bounded: tuple[CodePointRange, ...],
     item: RegexNode,
+    cache: _AnalysisCache,
 ) -> bool:
-    y_lead_unbounded = _edge_quantified_chars(item, "leading", _extract_unbounded_chars)
+    y_lead_unbounded = cache.edge_quantified_chars(
+        item, "leading", _extract_unbounded_chars
+    )
     if x_trail_unbounded:
         if y_lead_unbounded and ranges_overlap(x_trail_unbounded, y_lead_unbounded):
             return True
-        y_lead_large_bounded = _edge_quantified_chars(
+        y_lead_large_bounded = cache.edge_quantified_chars(
             item, "leading", _extract_leading_large_bounded_chars
         )
         if y_lead_large_bounded and ranges_overlap(
@@ -1353,36 +1536,41 @@ def _tail_has_adjacent_overlap(
     x_trail_unbounded: tuple[CodePointRange, ...],
     x_trail_large_bounded: tuple[CodePointRange, ...],
     tail: Sequence[RegexNode],
+    cache: _AnalysisCache,
 ) -> bool:
     for item in tail:
-        if _item_overlaps_trailing(x_trail_unbounded, x_trail_large_bounded, item):
+        if _item_overlaps_trailing(
+            x_trail_unbounded, x_trail_large_bounded, item, cache
+        ):
             return True
-        if not nullable(item):
+        if not cache.is_nullable(item):
             break
     return False
 
 
-def _concat_has_adjacent_overlap(items: Sequence[RegexNode]) -> bool:
+def _concat_has_adjacent_overlap(
+    items: Sequence[RegexNode], cache: _AnalysisCache
+) -> bool:
     for i, item in enumerate(items):
-        x_trail_unbounded = _edge_quantified_chars(
+        x_trail_unbounded = cache.edge_quantified_chars(
             item, "trailing", _extract_unbounded_chars
         )
-        x_trail_large_bounded = _edge_quantified_chars(
+        x_trail_large_bounded = cache.edge_quantified_chars(
             item, "trailing", _extract_trailing_large_bounded_chars
         )
         if not x_trail_unbounded and not x_trail_large_bounded:
             continue
         if _tail_has_adjacent_overlap(
-            x_trail_unbounded, x_trail_large_bounded, items[i + 1 :]
+            x_trail_unbounded, x_trail_large_bounded, items[i + 1 :], cache
         ):
             return True
     return False
 
 
-def _has_adjacent_overlap(node: RegexNode) -> bool:
-    if isinstance(node, ConcatNode) and _concat_has_adjacent_overlap(node.items):
+def _has_adjacent_overlap(node: RegexNode, cache: _AnalysisCache) -> bool:
+    if isinstance(node, ConcatNode) and _concat_has_adjacent_overlap(node.items, cache):
         return True
-    return any(_has_adjacent_overlap(child) for child in _children_of(node))
+    return any(_has_adjacent_overlap(child, cache) for child in _children_of(node))
 
 
 def _has_any_quantifier(node: RegexNode) -> bool:
@@ -1462,12 +1650,13 @@ def check_regex_safety(pattern: str, tree: RegexNode) -> RegexRejection | None:
         return "NESTED_QUANTIFIER"
     if _has_overlapping_alternation(tree, 1):
         return "OVERLAPPING_ALTERNATION"
-    root_est = _analyze_work(tree, (), False)
+    cache = _AnalysisCache()
+    root_est = _analyze_work(tree, (), False, cache)
     if root_est.ambiguous_repeat:
         return "NESTED_QUANTIFIER"
     if root_est.single_quantifier_overflow is not None:
         return root_est.single_quantifier_overflow
-    if _has_adjacent_overlap(tree):
+    if _has_adjacent_overlap(tree, cache):
         return "ADJACENT_OVERLAP"
     start_factor = 1 if _has_start_anchor(tree) else MAX_REGEX_VALUE_CODE_POINTS
     total_work = _sat_mul(start_factor, root_est.work, _MAX_BACKTRACK_WORK)
