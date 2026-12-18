@@ -14,6 +14,7 @@
 
 import 'package:a2ui_agent/a2ui_agent.dart'
     show AnswerErrorPart, AnswerPart, AnswerSurfacePart, AnswerTextPart;
+import 'package:a2ui_core/a2ui_core.dart' show A2uiError, SurfaceModel;
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -124,22 +125,25 @@ class _ChatPageState extends State<ChatPage> {
       for (final (int i, AnswerPart<ComponentImplementation> part)
           in parts.indexed)
         switch (part) {
-          AnswerTextPart(:final text) => MessageBubble(
+          AnswerTextPart(:final String text) => MessageBubble(
             text: text,
             isUser: false,
             interruption: i == parts.length - 1
                 ? interruption
                 : Interruption.none,
           ),
-          AnswerSurfacePart(:final surface) => Padding(
-            key: ObjectKey(surface),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: A2uiMarkdown(
-              builder: _markdown,
-              child: A2uiSurface(surface: surface),
+          AnswerSurfacePart(
+            :final SurfaceModel<ComponentImplementation> surface,
+          ) =>
+            Padding(
+              key: ObjectKey(surface),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: A2uiMarkdown(
+                builder: _markdown,
+                child: A2uiSurface(surface: surface),
+              ),
             ),
-          ),
-          AnswerErrorPart(:final error) => Padding(
+          AnswerErrorPart(:final A2uiError error) => Padding(
             padding: const EdgeInsets.all(8),
             child: Text(
               'Could not show a part of this answer: $error',
