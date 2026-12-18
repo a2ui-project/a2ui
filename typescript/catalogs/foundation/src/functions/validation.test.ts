@@ -214,6 +214,24 @@ describe('Foundation Catalog (v1) validation functions', () => {
     resultSig.unsubscribe?.();
   });
 
+  it('ignores pre-1.0 bare checks properties in areComponentsValid', () => {
+    const {ctx, surface} = createFunctionTestContext({name: ''}, [
+      {id: 'root', component: 'Column', children: ['plain_field']},
+      {id: 'plain_field', component: 'TextField'},
+    ]);
+    const comp = surface.componentsModel.get('plain_field')!;
+    comp.properties['checks'] = [
+      {condition: {'@call': 'required', args: {value: {'@path': '/name'}}}},
+    ];
+
+    const sig = ctx.resolveSignal({
+      '@call': 'areComponentsValid',
+      args: {componentIds: ['plain_field']},
+    });
+    assert.equal(getValue(sig), true);
+    sig.unsubscribe?.();
+  });
+
   it('provides zero-allocation regex length cap and safe regex compiler helpers', () => {
     assert.equal(exceedsMaxRegexValueLength('a'.repeat(MAX_REGEX_VALUE_CODE_POINTS)), false);
     assert.equal(exceedsMaxRegexValueLength('a'.repeat(MAX_REGEX_VALUE_CODE_POINTS + 1)), true);

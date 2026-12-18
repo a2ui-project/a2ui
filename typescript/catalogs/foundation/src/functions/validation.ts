@@ -283,7 +283,7 @@ export const EmailImplementation: FunctionImplementation = withStringValue(
 const activeValidations = new Set<string>();
 
 /**
- * Evaluates `@checks`/`checks` rules across `componentIds` on the current surface, returning
+ * Evaluates `@checks` rules across `componentIds` on the current surface, returning
  * `false` on the first failing error check or cycle.
  */
 export const AreComponentsValidImplementation: FunctionImplementation =
@@ -315,7 +315,7 @@ export const AreComponentsValidImplementation: FunctionImplementation =
         if (!comp) {
           continue;
         }
-        const rules = comp.properties['@checks'] ?? comp.properties['checks'];
+        const rules = comp.properties['@checks'];
         if (!Array.isArray(rules)) {
           continue;
         }
