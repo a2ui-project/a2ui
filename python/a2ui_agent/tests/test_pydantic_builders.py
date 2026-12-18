@@ -39,6 +39,7 @@ from a2ui.builder.v0_9 import (
     DynamicNumber,
     DynamicString,
     FunctionCall,
+    IdAllocator,
     flatten_component_tree,
 )
 from a2ui.core.schema.v0_9 import (
@@ -452,8 +453,8 @@ def test_check_condition_accepts_any_dynamic_boolean():
     }
 
 
-def test_reused_core_models_stay_identical_to_core():
-    """Verifies shared builder models are re-exports of core's models and do not emit unset defaults."""
+def test_shared_builder_models_extend_core_models():
+    """Verifies shared builder models are core models (or typed subclasses of them) and do not emit unset defaults."""
     from a2ui.core.schema.v0_9 import (
         AccessibilityAttributes as CoreAccessibilityAttributes,
         ActionEvent as CoreActionEvent,
@@ -462,9 +463,9 @@ def test_reused_core_models_stay_identical_to_core():
         FunctionCall as CoreFunctionCall,
     )
 
-    assert AccessibilityAttributes is CoreAccessibilityAttributes
-    assert ActionEvent is CoreActionEvent
-    assert CheckRule is CoreCheckRule
+    assert issubclass(AccessibilityAttributes, CoreAccessibilityAttributes)
+    assert issubclass(ActionEvent, CoreActionEvent)
+    assert issubclass(CheckRule, CoreCheckRule)
     assert DataBinding is CoreDataBinding
     assert FunctionCall is CoreFunctionCall
 
@@ -556,8 +557,81 @@ def test_bare_model_dump_keeps_children_nested():
         "component": "Text",
         "id": "t",
         "text": "Hi",
-        "variant": "body",
     }
+
+
+def test_v09_generated_builders_omit_unauthored_defaults_and_preserve_schema_metadata():
+    """v0.9 builders omit unauthored defaults (including falsy/aliased ones), emit explicit values, and retain JSON Schema defaults."""
+    from a2ui.builder.v0_9 import (
+        ChoicePicker,
+        ChoicePickerOption,
+        DateTimeInput,
+        Slider,
+    )
+
+    assert Text(text="Hi").variant is None
+    assert "variant" not in flatten_component_tree(Text(id="t", text="Hi"))[0]
+    assert Text.model_json_schema()["properties"]["variant"]["default"] == "body"
+    # Explicit value equal to schema default is preserved on the wire.
+    assert flatten_component_tree(Text(id="t", text="Hi", variant="body")) == [
+        {"component": "Text", "id": "t", "text": "Hi", "variant": "body"}
+    ]
+    # Explicit falsy empty string is preserved on the wire.
+    assert flatten_component_tree(Text(id="empty", text=""))[0]["text"] == ""
+
+    # Falsy defaults stay None when unauthored, serialize when explicit, and persist in JSON schema.
+    slider = Slider(id="s", max=10, value=5)
+    assert slider.min is None
+    assert "min" not in flatten_component_tree(slider)[0]
+    assert flatten_component_tree(Slider(id="s", max=10, value=5, min=0))[0]["min"] == 0
+    assert Slider.model_json_schema()["properties"]["min"]["default"] == 0
+
+    picker = ChoicePicker(
+        id="p", options=[ChoicePickerOption(label="A", value="a")], value=["a"]
+    )
+    assert picker.filterable is None
+    assert picker.display_style is None
+    picker_flat = flatten_component_tree(picker)[0]
+    assert "filterable" not in picker_flat
+    assert "displayStyle" not in picker_flat
+    explicit_picker_flat = flatten_component_tree(
+        ChoicePicker(
+            id="p",
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=[],
+            filterable=False,
+            display_style="checkbox",
+        )
+    )[0]
+    assert explicit_picker_flat["value"] == []
+    assert explicit_picker_flat["filterable"] is False
+    assert explicit_picker_flat["displayStyle"] == "checkbox"
+    picker_props = ChoicePicker.model_json_schema()["properties"]
+    assert picker_props["filterable"]["default"] is False
+    assert picker_props["displayStyle"]["default"] == "checkbox"
+
+    dt = DateTimeInput(id="dt", value="2026-01-01")
+    assert dt.enable_date is None and dt.enable_time is None
+    dt_unset_flat = flatten_component_tree(dt)[0]
+    assert "enableDate" not in dt_unset_flat
+    assert "enableTime" not in dt_unset_flat
+    dt_explicit_flat = flatten_component_tree(
+        DateTimeInput(id="dt", value="2026-01-01", enable_date=False, enable_time=False)
+    )[0]
+    assert dt_explicit_flat["enableDate"] is False
+    assert dt_explicit_flat["enableTime"] is False
+    dt_props = DateTimeInput.model_json_schema()["properties"]
+    assert dt_props["enableDate"]["default"] is False
+    assert dt_props["enableTime"]["default"] is False
+
+    # Core envelope fields with documented defaults omit unset values and emit explicit False.
+    cs_unset = CreateSurface(surface_id="s1", catalog_id="c1")
+    assert cs_unset.send_data_model is None
+    assert "sendDataModel" not in cs_unset.model_dump(by_alias=True, exclude_none=True)
+    cs_false = CreateSurface(surface_id="s1", catalog_id="c1", send_data_model=False)
+    assert cs_false.model_dump(by_alias=True, exclude_none=True)["sendDataModel"] is (
+        False
+    )
 
 
 # =============================================================================
@@ -721,10 +795,14 @@ def test_static_typechecker_compiler_rejections():
     except ImportError:
         pytest.skip("mypy is not installed in the environment")
 
-    preamble = (
-        "from a2ui.builder.v0_9 import Button, Text\n"
-        "from a2ui.builder.v0_9 import event\n"
+    preamble = "from a2ui.builder.v0_9 import Action, ActionEvent, Button, Text\n"
+
+    valid_code = (
+        'b = Button(child=Text(text="Hi"),'
+        ' action=Action(event=ActionEvent(name="click")))'
     )
+    ok_report, _, ok_status = mypy.api.run(["-c", preamble + valid_code])
+    assert ok_status == 0, f"{valid_code}\n{ok_report}"
 
     cases = [
         (
@@ -766,7 +844,7 @@ def test_accessibility_attributes_match_the_v0_9_1_schema():
         AccessibilityAttributes as CoreAccessibilityAttributes,
     )
 
-    assert AccessibilityAttributes is CoreAccessibilityAttributes
+    assert issubclass(AccessibilityAttributes, CoreAccessibilityAttributes)
 
     repo_root = next(
         p
@@ -800,3 +878,422 @@ def test_accessibility_attributes_match_the_v0_9_1_schema():
         "call": "localizedLabel",
         "args": {"key": "save"},
     }
+
+
+def test_multi_root_flattening_and_collision_avoidance():
+    """Multi-root sequences with root_id=None get distinct scopes and avoid reserved, explicit, and ComponentRef IDs."""
+    from a2ui.core import A2uiValidationError
+
+    # 1. Anonymous roots get distinct root_0/root_1 scopes and deduplicate shared DAG children.
+    shared = Text(text="Shared")
+    multi = flatten_component_tree([Card(child=shared), Card(child=shared)])
+    ids = [c["id"] for c in multi]
+    assert len(ids) == len(set(ids)) == 3
+    assert "root_0" in ids and "root_1" in ids
+
+    # 2. Synthesized anonymous root IDs skip reserved_ids, explicit sibling IDs, and ComponentRef IDs.
+    with_reserved = flatten_component_tree(
+        [Text(text="A"), Text(text="B")],
+        reserved_ids={"root_0"},
+    )
+    assert [c["id"] for c in with_reserved] == ["root_1", "root_2"]
+
+    with_explicit_clash = flatten_component_tree(
+        [Text(id="root_1", text="A"), Text(text="B")]
+    )
+    assert [c["id"] for c in with_explicit_clash] == ["root_1", "root_2"]
+
+    with_ref_clash = flatten_component_tree([
+        Card(child=ComponentRef(id="root_1")),
+        Card(child=Text(text="B")),
+    ])
+    ref_ids = [c["id"] for c in with_ref_clash]
+    assert "root_1" not in ref_ids
+    assert len(ref_ids) == len(set(ref_ids)) == 3
+
+    # 2b. A nested ComponentRef (or child explicit ID) that matches a tentative
+    # root_<n> scope shifts that root before Pass 1, so auto-allocated and
+    # explicit siblings never collide under a stale scope.
+    shifted = flatten_component_tree([
+        Card(child=ComponentRef(id="root_1")),
+        Column(children=[Text(text="auto"), Text(id="text_1", text="explicit")]),
+    ])
+    shifted_ids = [c["id"] for c in shifted]
+    assert len(shifted_ids) == len(set(shifted_ids))
+    assert "root_1" not in shifted_ids
+    assert "root_2__text_1" in shifted_ids
+    assert "root_2__text_2" in shifted_ids
+
+    child_id_matches_scope = flatten_component_tree([
+        Card(child=Text(id="root_1", text="A")),
+        Column(children=[Text(text="auto"), Text(id="text_1", text="explicit")]),
+    ])
+    child_ids = [c["id"] for c in child_id_matches_scope]
+    assert child_ids == [
+        "root_0__root_1",
+        "root_0",
+        "root_1__text_2",
+        "root_1__text_1",
+        "root_1",
+    ]
+
+    # Reserved IDs are checked against the final (shifted) scope, not a stale one.
+    final_scope = flatten_component_tree(
+        [Card(child=ComponentRef(id="root_1")), Card(child=Text(id="x", text="B"))],
+        reserved_ids={"root_1__x"},
+    )
+    assert "root_2__x" in [c["id"] for c in final_scope]
+
+    # 3. Duplicate explicit IDs and collisions with reserved_ids/ComponentRef raise A2uiValidationError.
+    with pytest.raises(A2uiValidationError, match="Duplicate explicit component id"):
+        flatten_component_tree(
+            Column(children=[Text(id="dup", text="A"), Text(id="dup", text="B")])
+        )
+    with pytest.raises(A2uiValidationError, match="Duplicate explicit component id"):
+        flatten_component_tree([Text(id="dup", text="A"), Text(id="dup", text="B")])
+    with pytest.raises(A2uiValidationError, match="collides with a reserved"):
+        flatten_component_tree(Text(id="taken", text="A"), reserved_ids={"taken"})
+    with pytest.raises(A2uiValidationError, match="collides with a reserved"):
+        flatten_component_tree(
+            Column(
+                id="box",
+                children=[ComponentRef(id="box__x"), Text(id="x", text="A")],
+            )
+        )
+    with pytest.raises(A2uiValidationError, match="Duplicate explicit component id"):
+        flatten_component_tree(
+            Card(id="same", child=Text(id="same", text="A")),
+            preserve_ids=True,
+        )
+
+    # 3b. IdAllocator distinguishes external collisions from duplicate explicit IDs.
+    allocator = IdAllocator("s", external_ids={"s__ext"})
+    with pytest.raises(A2uiValidationError, match="collides with a reserved"):
+        allocator.allocate("Text", preferred_id="ext")
+    assert allocator.allocate("Text", preferred_id="mine") == "s__mine"
+    with pytest.raises(A2uiValidationError, match="Duplicate explicit component id"):
+        allocator.allocate("Text", preferred_id="mine")
+
+    # 4. ComponentRef and reserved_ids reserve IDs in Pass 1 so auto-allocated children avoid them.
+    comps_with_ref = flatten_component_tree(
+        Column(
+            id="box",
+            children=[ComponentRef(id="box__text_1"), Text(text="Fresh")],
+        )
+    )
+    emitted_ids = [c["id"] for c in comps_with_ref]
+    assert "box__text_1" not in emitted_ids
+    assert "box__text_2" in emitted_ids
+
+    comps_reserved = flatten_component_tree(
+        Card(id="m1", child=Text(text="Inner")),
+        reserved_ids={"m1__text_1"},
+    )
+    assert [c["id"] for c in comps_reserved] == ["m1__text_2", "m1"]
+
+    # 5. Root with explicit id matching auto-allocated stem does not spuriously burn _1.
+    no_burn = flatten_component_tree(
+        Card(id="text_1", child=Text(text="auto")), root_id="m1"
+    )
+    assert [c["id"] for c in no_burn] == ["m1__text_1", "m1"]
+
+
+def test_component_tree_roundtrip_and_dag_order_independence():
+    """ComponentTree preserves explicit IDs verbatim, handles empty trees, and deduplicates shared nodes in any order."""
+    from a2ui.builder.v0_9 import basic as v0_9_basic
+
+    shared_leaf = Text(id="leaf_shared", text="Shared")
+    tree = ComponentTree(
+        root=Card(id="root", child=Column(id="root__col", children=[shared_leaf])),
+        dangling_components=[
+            Card(id="orphan_card", child=shared_leaf),
+            Text(text="Anon orphan"),
+        ],
+        surface_id="s1",
+        catalog_id=v0_9_basic.CATALOG_ID,
+    )
+    assert tree.catalog_id == v0_9_basic.CATALOG_ID
+    tree_flat = tree.flatten()
+    tree_ids = [c["id"] for c in tree_flat]
+    assert "root__col" in tree_ids
+    assert "root__root__col" not in tree_ids
+    assert tree_ids.count("leaf_shared") == 1
+    assert "orphan_card" in tree_ids
+    assert len(tree_ids) == len(set(tree_ids)) == 5
+
+    # Shared DAG node appearing as both a child and a later root entry deduplicates cleanly in either order.
+    leaf = Text(id="leaf", text="Hi")
+    card_first = ComponentTree(
+        root=Card(id="r", child=leaf), dangling_components=[leaf]
+    ).flatten()
+    leaf_first = flatten_component_tree(
+        [leaf, Card(id="r", child=leaf)], preserve_ids=True
+    )
+    assert [c["id"] for c in card_first] == ["leaf", "r"]
+    assert [c["id"] for c in leaf_first] == ["leaf", "r"]
+
+    # Empty ComponentTree and dangling-only ComponentTree.
+    assert ComponentTree(root=None).flatten() == []
+    dangling_only = ComponentTree(
+        root=None,
+        dangling_components=[Text(id="a", text="A"), Text(id="b", text="B")],
+    )
+    assert [c["id"] for c in dangling_only.flatten()] == ["a", "b"]
+
+
+def test_required_nullable_serialization_and_v09_basic_catalog_parity():
+    """Required nullable None serializes as JSON null while respecting exclude/include/exclude_unset, and basic catalog matches schema."""
+    from typing import Literal, Optional
+
+    from pydantic import Field
+
+    import a2ui.builder.v0_9 as builder_v0_9
+    from a2ui.builder.v0_9 import (
+        CheckBox,
+        ComponentBuilderNode,
+        FormatString,
+        Icon,
+        Slider,
+        Tabs,
+        basic as v0_9_basic,
+    )
+    from a2ui.builder.v1_0 import Text as TextV1_0
+
+    class NullableWidget(ComponentBuilderNode):
+        component: Literal["NullableWidget"] = "NullableWidget"
+        note: Optional[str]
+        secret: Optional[str] = Field(exclude=True)
+        optional_hint: Optional[str] = None
+
+    widget = NullableWidget(id="nw1", note=None, secret=None)
+    flat_nullable = flatten_component_tree(widget)
+    assert flat_nullable == [{"component": "NullableWidget", "id": "nw1", "note": None}]
+    assert "note" not in widget.model_dump(exclude_none=True, exclude={"note"})
+    assert widget.model_dump(exclude_none=True, include={"component"}) == {
+        "component": "NullableWidget"
+    }
+    unset_widget = NullableWidget.model_construct(
+        _fields_set={"component"}, component="NullableWidget", note=None
+    )
+    assert "note" not in unset_widget.model_dump(exclude_none=True, exclude_unset=True)
+    assert "note" in NullableWidget.model_json_schema(mode="serialization").get(
+        "properties", {}
+    )
+    assert "text" in TextV1_0.model_json_schema(mode="serialization").get(
+        "properties", {}
+    )
+
+    with pytest.raises(ValidationError):
+        Text(text=123)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Slider(max=10, value=True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CheckBox(label="ok", value=1)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Tabs(tabs=[])
+    with pytest.raises(ValidationError):
+        Icon(name=FormatString(value="star"))  # type: ignore[arg-type]
+
+    assert v0_9_basic.CATALOG_ID.endswith("catalog.json")
+    assert v0_9_basic.CATALOG_COMPONENTS["Text"] is Text
+    assert "DynamicString" in builder_v0_9.__all__
+    assert "OPEN_ENUM_CONTEXT" in v0_9_basic.__all__
+
+
+def test_v09_return_typed_function_calls_runtime_and_mypy():
+    """Verifies return-typed FunctionCall enforcement at runtime and under mypy --strict for v0.9."""
+    import a2ui.builder.v0_9 as builder_v0_9
+    from a2ui.builder.v0_9 import (
+        AccessibilityAttributes,
+        ActionEvent,
+        And,
+        AnyFunctionCall,
+        ArrayFunctionCall,
+        BooleanFunctionCall,
+        CheckBox,
+        ChoicePicker,
+        ChoicePickerOption,
+        FormatDate,
+        FormatString,
+        NumberFunctionCall,
+        ObjectFunctionCall,
+        OpenUrl,
+        Required,
+        Slider,
+        StringFunctionCall,
+        VoidFunctionCall,
+    )
+    from a2ui.core.schema import v0_9 as schema_v0_9
+
+    assert issubclass(FormatString, StringFunctionCall)
+    assert issubclass(FormatString, FunctionCall)
+    assert issubclass(OpenUrl, VoidFunctionCall)
+    assert issubclass(OpenUrl, FunctionCall)
+    assert issubclass(Required, BooleanFunctionCall)
+    assert issubclass(And, BooleanFunctionCall)
+    assert not hasattr(builder_v0_9, "ValidationResultFunctionCall")
+
+    # Valid placements (including AccessibilityAttributes, ActionEvent, ObjectFunctionCall, core coercion)
+    fmt_text = Text(text=FormatString(value="Hi"))
+    assert fmt_text.text == FormatString(value="Hi")
+    flat = flatten_component_tree(fmt_text)
+    assert flat[0]["text"] == {"call": "formatString", "args": {"value": "Hi"}}
+    assert "_declared_return_type" not in flat[0]["text"]
+    assert "returnType" not in flat[0]["text"]
+
+    inferred_text = Text(text=FunctionCall(call="customStr"))
+    assert isinstance(inferred_text.text, FunctionCall)
+    assert inferred_text.text.return_type == "string"
+    assert flatten_component_tree(inferred_text)[0]["text"] == {"call": "customStr"}
+    assert Text(text=AnyFunctionCall(call="dyn")).text is not None
+    assert Action(function_call=OpenUrl(url="https://example.com")) is not None
+    assert CheckRule(condition=Required(value="x"), message="req") is not None
+    assert (
+        CheckRule(condition=And(values=[Required(value="x")]), message="req")
+        is not None
+    )
+    assert Slider(max=10, value=NumberFunctionCall(call="score")) is not None
+    assert (
+        ChoicePicker(
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=ArrayFunctionCall(call="selected"),
+        )
+        is not None
+    )
+    assert AccessibilityAttributes(label=FormatString(value="Submit")) is not None
+    assert (
+        ActionEvent(
+            name="submit",
+            context={
+                "s": FormatString(value="ok"),
+                "o": ObjectFunctionCall(call="meta"),
+                "a": AnyFunctionCall(call="dyn"),
+            },
+        )
+        is not None
+    )
+    assert FormatDate(value=FormatString(value="2026-01-01"), format="yyyy") is not None
+    # Core schema instances coerce cleanly into builder models
+    assert (
+        Text(
+            text="hi", accessibility=schema_v0_9.AccessibilityAttributes(label="Title")
+        )
+        is not None
+    )
+    assert (
+        TextField(
+            label="Email",
+            checks=[schema_v0_9.CheckRule(condition=True, message="ok")],
+        )
+        is not None
+    )
+
+    # Invalid return-type placements rejected at runtime (components, CheckRule, A11y, ActionEvent, nested fn args)
+    with pytest.raises(ValidationError):
+        Text(text=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Slider(max=10, value=FormatString(value="5"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Slider(max=10, value=And(values=[True]))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CheckBox(label="ok", value=FormatString(value="true"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ChoicePicker(
+            options=[ChoicePickerOption(label="A", value="a")],
+            value=FormatString(value="a"),  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValidationError):
+        CheckRule(condition=OpenUrl(url="https://example.com"), message="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CheckRule(condition=FormatString(value="bad"), message="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        AccessibilityAttributes(label=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        ActionEvent(
+            name="submit",
+            context={"bad": OpenUrl(url="https://example.com")},  # type: ignore[dict-item]
+        )
+    with pytest.raises(ValidationError):
+        ActionEvent(
+            name="x",
+            context={"k": FunctionCall(call="f", returnType="void")},
+        )
+    with pytest.raises(ValidationError):
+        TextField(
+            label="Email",
+            checks=[
+                schema_v0_9.CheckRule(
+                    condition=OpenUrl(url="https://example.com"), message="m"
+                )
+            ],
+        )
+    with pytest.raises(ValidationError):
+        FormatDate(value=OpenUrl(url="https://example.com"), format="yyyy")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        FormatString(value=OpenUrl(url="https://example.com"))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        And(values=[FormatString(value="hi")])  # type: ignore[list-item]
+    with pytest.raises(ValidationError):
+        Text(text=FunctionCall(call="itemCount", returnType="number"))
+    # Explicit returnType="any" violates v0.9 DynamicString JSON Schema const:"string"
+    with pytest.raises(ValidationError):
+        Text(text=FunctionCall(call="dyn", returnType="any"))
+    with pytest.raises(ValidationError):
+        Text(text=AnyFunctionCall(call="dyn", returnType="any"))
+    with pytest.raises(ValidationError):
+        Text.model_validate({
+            "component": "Text",
+            "text": {"call": "itemCount", "returnType": "number"},
+        })
+
+    # Static type-checker verification under --strict
+    try:
+        import mypy.api
+    except ImportError:
+        pytest.skip("mypy is not installed in the environment")
+
+    preamble = (
+        "from a2ui.builder.v0_9 import (\n"
+        "    AccessibilityAttributes, Action, ActionEvent, And, AnyFunctionCall,\n"
+        "    BooleanFunctionCall, CheckBox, CheckRule, ChoicePicker,\n"
+        "    ChoicePickerOption, FormatDate, FormatString, FunctionCall,\n"
+        "    ObjectFunctionCall, OpenUrl, Required, Slider, Text,\n"
+        ")\n"
+    )
+    valid_snippet = (
+        'fc = FunctionCall(call="custom")\n'
+        "def accept_any(fn: FunctionCall) -> None: ...\n"
+        "accept_any(fc)\n"
+        'Text(text=FormatString(value="Hi"))\n'
+        "Text(text=fc)\n"
+        'Text(text=AnyFunctionCall(call="dyn"))\n'
+        'Action(function_call=OpenUrl(url="https://example.com"))\n'
+        'CheckRule(condition=Required(value="x"), message="m")\n'
+        'CheckRule(condition=And(values=[Required(value="x")]), message="m")\n'
+        'AccessibilityAttributes(label=FormatString(value="Submit"))\n'
+        'ActionEvent(name="x", context={"o": ObjectFunctionCall(call="m")})\n'
+        'FormatDate(value=FormatString(value="2026-01-01"), format="yyyy")\n'
+    )
+    ok_report, _, ok_status = mypy.api.run(["--strict", "-c", preamble + valid_snippet])
+    assert ok_status == 0, ok_report
+
+    invalid_cases = [
+        'Text(text=OpenUrl(url="https://example.com"))',
+        'Slider(max=10, value=FormatString(value="5"))',
+        "Slider(max=10, value=And(values=[True]))",
+        'CheckBox(label="ok", value=FormatString(value="true"))',
+        (
+            'ChoicePicker(options=[ChoicePickerOption(label="A", value="a")],'
+            ' value=FormatString(value="a"))'
+        ),
+        'CheckRule(condition=OpenUrl(url="https://example.com"), message="m")',
+        'CheckRule(condition=FormatString(value="hi"), message="m")',
+        'AccessibilityAttributes(label=OpenUrl(url="https://example.com"))',
+        'ActionEvent(name="x", context={"k": OpenUrl(url="https://example.com")})',
+        'FormatDate(value=OpenUrl(url="https://example.com"), format="yyyy")',
+    ]
+    for code in invalid_cases:
+        report, _, status = mypy.api.run(["--strict", "-c", preamble + code])
+        assert status != 0 and (
+            "[arg-type]" in report or "[dict-item]" in report
+        ), f"Expected mypy [arg-type]/[dict-item] rejection for: {code}\n{report}"

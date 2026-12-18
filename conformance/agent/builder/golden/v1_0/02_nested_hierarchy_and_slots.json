@@ -7,28 +7,31 @@
         {
           "component": "Text",
           "id": "main_card__title",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Dashboard",
           "variant": "caption"
         },
         {
           "component": "Divider",
           "id": "main_card__div_1",
-          "axis": "horizontal"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
         },
         {
           "component": "Icon",
           "id": "main_card__save_icon",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "name": "check"
         },
         {
           "component": "Text",
           "id": "main_card__btn_save_text",
-          "text": "Save Changes",
-          "variant": "body"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": "Save Changes"
         },
         {
           "component": "Button",
           "id": "main_card__btn_save",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "main_card__btn_save_text",
           "variant": "primary",
           "action": {
@@ -40,20 +43,19 @@
         {
           "component": "Row",
           "id": "main_card__action_row",
-          "children": ["main_card__save_icon", "main_card__btn_save"],
-          "justify": "start",
-          "align": "stretch"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": ["main_card__save_icon", "main_card__btn_save"]
         },
         {
           "component": "Column",
           "id": "main_card__main_col",
-          "children": ["main_card__title", "main_card__div_1", "main_card__action_row"],
-          "justify": "start",
-          "align": "stretch"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": ["main_card__title", "main_card__div_1", "main_card__action_row"]
         },
         {
           "component": "Card",
           "id": "main_card",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "main_card__main_col"
         }
       ]

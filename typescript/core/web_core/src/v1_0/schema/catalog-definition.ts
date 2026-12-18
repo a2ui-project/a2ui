@@ -65,6 +65,13 @@ export const FunctionDefinitionSchema = z
               'Specifies whether this function requires a user activation context to execute.',
             )
             .default(false),
+          'deprecated': z.boolean().describe('Marks this function as deprecated.').optional(),
+          'x-deprecated-reason': z
+            .string()
+            .describe(
+              'Optional human-readable explanation and migration guidance for a deprecated function.',
+            )
+            .optional(),
         }),
         z.any(),
       ),

@@ -14,15 +14,19 @@
 
 import copy
 import re
+import sys
 from typing import Any, Callable, Final
 from ..common.events import Subscription, batch
 from ..exceptions import A2uiDataError
 
 # Regex to check if path segment is numeric (representing array index)
-NUMERIC_PATTERN = re.compile(r"^(?:0|[1-9][0-9]*)$")
+NUMERIC_PATTERN = re.compile(r"^(?:0|[1-9][0-9]*)\Z")
 
 # Maximum supported array index during path traversal and setting to prevent OOM/DoS.
 MAX_ARRAY_INDEX: Final[int] = 10_000
+
+# Upper bound on decimal digits for any valid in-memory Python list index.
+_MAX_LIST_INDEX_DIGITS: Final[int] = len(str(sys.maxsize))
 
 # Keys forbidden in path resolution to prevent prototype pollution vulnerabilities.
 FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
@@ -30,13 +34,25 @@ FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 
+def _try_parse_list_index(token: str, list_len: int) -> int | None:
+    """Parses a numeric array index within ``[0, list_len)``, or returns None."""
+    if len(token) > _MAX_LIST_INDEX_DIGITS or not NUMERIC_PATTERN.fullmatch(token):
+        return None
+    idx = int(token)
+    return idx if idx < list_len else None
+
+
 def _parse_array_index(token: str, path: str) -> int:
-    if not NUMERIC_PATTERN.match(token):
+    if not NUMERIC_PATTERN.fullmatch(token):
         raise A2uiDataError(
             f"Cannot use non-numeric segment '{token}' on an array in path '{path}'.",
             path=path,
         )
-    index = int(token)
+    # A canonical index (no leading zeros) with more digits than MAX_ARRAY_INDEX
+    # is out of range. Skipping int() avoids CPython's int_max_str_digits ValueError.
+    index = (
+        MAX_ARRAY_INDEX + 1 if len(token) > len(str(MAX_ARRAY_INDEX)) else int(token)
+    )
     if index > MAX_ARRAY_INDEX:
         raise A2uiDataError(
             f"Cannot set path '{path}': array index '{token}' exceeds"
@@ -66,7 +82,7 @@ def _validate_set_path(root: Any, tokens: list[str], path: str) -> None:
             return
 
         if next_value is None:
-            current = [] if NUMERIC_PATTERN.match(tokens[i + 1]) else {}
+            current = [] if NUMERIC_PATTERN.fullmatch(tokens[i + 1]) else {}
         elif isinstance(next_value, (dict, list)):
             current = next_value
         else:
@@ -148,9 +164,9 @@ class DataModel:
         for token in tokens:
             if isinstance(current, dict) and token in current:
                 current = current[token]
-            elif isinstance(current, list) and NUMERIC_PATTERN.match(token):
-                idx = int(token)
-                if 0 <= idx < len(current):
+            elif isinstance(current, list):
+                idx = _try_parse_list_index(token, len(current))
+                if idx is not None:
                     current = current[idx]
                 else:
                     return None
@@ -178,9 +194,9 @@ class DataModel:
         for token in tokens:
             if isinstance(current, dict) and token in current:
                 current = current[token]
-            elif isinstance(current, list) and NUMERIC_PATTERN.match(token):
-                idx = int(token)
-                if 0 <= idx < len(current):
+            elif isinstance(current, list):
+                idx = _try_parse_list_index(token, len(current))
+                if idx is not None:
                     current = current[idx]
                 else:
                     return False
@@ -228,7 +244,7 @@ class DataModel:
         current = self._data
         for i, token in enumerate(tokens[:-1]):
             next_token = tokens[i + 1]
-            is_next_numeric = bool(NUMERIC_PATTERN.match(next_token))
+            is_next_numeric = bool(NUMERIC_PATTERN.fullmatch(next_token))
 
             if isinstance(current, dict):
                 if current.get(token) is None:
