@@ -9963,7 +9963,7 @@ The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/ty
 | Jev (`jev-1.14.0`)  | 117 ms |          211 ms |
 | `gemini-decision-2` | 289 ms |          461 ms |
 
-Jev is faster on this benchmark. `gemini-decision-2` accepts up to 262k tokens per request, against 64k for Jev, and also takes images, audio, video and PDFs, so it is the recommended decision model for larger catalogs and for requests that include media.
+Jev is faster on this benchmark. `gemini-decision-2` accepts up to 262k tokens per request, compared to 64k for Jev, and also supports images, audio, video and PDFs, making it the recommended decision model for larger catalogs and for requests that include media.
 
 These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network. To reproduce the Gemini row, run the sample's `scripts/benchmark.py` with `DECISION_BACKEND=gemini` and `GEMINI_DECISION_MODEL=gemini-decision-2`.
 
