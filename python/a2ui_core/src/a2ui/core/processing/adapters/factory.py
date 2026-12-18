@@ -131,7 +131,15 @@ class VersionAdapterFactory:
             supported = ", ".join(sorted(supported_list))
             raise A2uiValidationError(
                 f"[VersionAdapterFactory] Unsupported protocol version '{version}'."
-                f" Supported versions: {supported}."
+                f" Supported versions: {supported}.",
+                details=[
+                    A2uiErrorDetail(
+                        path="messages.0.version",
+                        code="invalid_value",
+                        message=f"Unsupported protocol version '{version}'",
+                    )
+                ],
+                path="/version",
             )
         return adapter
 
@@ -169,6 +177,7 @@ class VersionAdapterFactory:
                         ),
                     )
                 ],
+                path="/version",
             )
 
         # 2. Extract first item from list or unwrap {'messages': [...]}
@@ -186,6 +195,7 @@ class VersionAdapterFactory:
                             message="Message list is empty",
                         )
                     ],
+                    path="/version",
                 )
             item = raw[0]
         elif "messages" in raw and isinstance(raw["messages"], list):
@@ -208,6 +218,7 @@ class VersionAdapterFactory:
                         message="Message item is not an object",
                     )
                 ],
+                path="/version",
             )
 
         # 4. Check explicit version property
@@ -228,6 +239,7 @@ class VersionAdapterFactory:
                             ),
                         )
                     ],
+                    path="/version",
                 )
             return cls.get_adapter(ver)
 
@@ -254,6 +266,7 @@ class VersionAdapterFactory:
                     message="Missing required version field",
                 )
             ],
+            path="/version",
         )
 
     @classmethod
