@@ -154,6 +154,59 @@ function unwrapNodeProps(props: Record<string, unknown>): Record<string, unknown
   return out;
 }
 
+/**
+ * Creates a `ComponentNode`-typed view over `boundNode` with overridden `props`
+ * so Closure Compiler `--disambiguate_properties` renames `props` consistently
+ * with `ComponentNode.props` when passed to `bindHostAccessibility`.
+ */
+function createA11yNode(boundNode: ComponentNode, props: ComponentNode['props']): ComponentNode {
+  return {
+    get instanceId() {
+      return boundNode.instanceId;
+    },
+    get id() {
+      return boundNode.id;
+    },
+    get componentId() {
+      return boundNode.componentId;
+    },
+    get type() {
+      return boundNode.type;
+    },
+    get dataPath() {
+      return boundNode.dataPath;
+    },
+    get impl() {
+      return boundNode.impl;
+    },
+    get context() {
+      return boundNode.context;
+    },
+    get state() {
+      return boundNode.state;
+    },
+    props,
+    get metadata() {
+      return boundNode.metadata;
+    },
+    get onDestroyed() {
+      return boundNode.onDestroyed;
+    },
+    get disposed() {
+      return boundNode.disposed;
+    },
+    get isPlaceholder() {
+      return boundNode.isPlaceholder;
+    },
+    addCleanup(cleanup: () => void) {
+      boundNode.addCleanup(cleanup);
+    },
+    toJSON() {
+      return boundNode.toJSON();
+    },
+  };
+}
+
 const BaseHtmlElement: typeof HTMLElement =
   typeof globalThis.HTMLElement === 'function'
     ? globalThis.HTMLElement
@@ -362,9 +415,7 @@ export abstract class A2uiFoundationElement<
           'validationErrors': errorsList,
         };
       });
-      const a11yNode = Object.assign(Object.create(boundNode) as ComponentNode, {
-        props: a11yProps,
-      });
+      const a11yNode = createA11yNode(boundNode, a11yProps);
       this._stopHostA11y = bindHostAccessibility(this, a11yNode, accessibilityTargets);
       this._stopNodeEffect = effect(() => {
         const rawProps = getValue(boundNode.props);
