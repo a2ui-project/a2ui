@@ -18,8 +18,10 @@
 # 4n. Its `max_ratio` is the largest value allowed for the time at 4n divided by
 # the time at n. `agent/direct_json/scaling.yaml` explains the measure and the
 # limit of 8, how a harness times a case, and why the cases run apart from the
-# other tests. The Express parser does not stream, so there is nothing else to
-# time.
+# other tests. `compile` gets the block whole, so these cases do not time an
+# Express stream: one that reads the open block again for each chunk would still
+# pass. A streaming case for Express is a follow-up; the `parse_chunk` timing in
+# `agent/direct_json/scaling.yaml` is written for Direct JSON only.
 
 - name: test_scaling_compile_express_v10
   features: [F-AGT-48]

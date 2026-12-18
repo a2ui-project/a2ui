@@ -25,7 +25,7 @@ import {A2uiRendererService, A2UI_RENDERER_CONFIG, BasicCatalog} from '@a2ui/ang
 
 For backward compatibility with prior protocol versions, version-specific subpaths are available:
 
-- `@a2ui/angular/v0_9`: v0.9 protocol and native catalog
+- `@a2ui/angular/v0_9`: v0.9 protocol and basic catalog
 - `@a2ui/angular/v0_8`: v0.8 protocol and native catalog
 
 ## Basic Setup

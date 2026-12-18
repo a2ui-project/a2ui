@@ -30,71 +30,11 @@ Instead of requiring every MCP client (such as Claude Desktop, the MCP Inspector
 
 <span id="quick-start-run-the-sample"></span>
 
-## Quick start: run the community sample
+## Reference sample
 
-The [`samples/community/mcp/a2ui-in-mcpapps/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-in-mcpapps/README.md) directory contains a runnable end-to-end sample with a Python MCP server (`server/server.py`), two single-file Angular micro-apps (`ui://editor/app` for a generative document editor and `ui://basic/app` for a counter), and a sample Angular MCP Apps host (`client/`) that runs a double-iframe sandbox on `http://localhost:4200`.
+The `a2ui-in-mcpapps` sample, removed from the A2UI repository, implemented this pattern end to end, and you can still read [its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/). It had a Python MCP server (`server/server.py`), two single-file Angular micro-apps (`ui://editor/app` for a generative document editor and `ui://basic/app` for a counter), and an Angular MCP Apps host (`client/`) that ran a double-iframe sandbox.
 
-<Aside type="note" title="Sample protocol version">
-  The community sample currently emits A2UI `v0.8` messages (`surfaceUpdate`, `dataModelUpdate`, and
-  `beginRendering`) rendered by `@a2ui/angular` `0.10.x` inside the micro-apps. The implementation
-  walkthrough below updates this pattern to `v1.0` and `v0.9.1` wire payloads with `@a2ui/lit` and
-  `@a2ui/web_core`.
-</Aside>
-
-### Prerequisites
-
-Install these tools before building and running the sample from a clone of the A2UI repository:
-
-1. Python 3.10 or later and [`uv`](https://docs.astral.sh/uv/) for the Python MCP server (`server/.python-version` targets Python 3.13 when managed by `uv`).
-2. Node.js 22.12 or later with Corepack enabled (`corepack enable`) so `yarn` resolves the standalone Yarn workspace under `samples/community/`.
-3. A `GOOGLE_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey) so `server/smart_editor_agent.py` can initialize its Gemini client at startup and generate contextual editor controls (if a Gemini call fails at runtime, the editor falls back to preset slider controls).
-
-### Build the sandbox relay and micro-apps
-
-The server serves single-file HTML bundles from `server/apps/public/`, which are git-ignored in a fresh checkout. Install the `samples/community` workspace dependencies, build the host's outer sandbox relay, and build both micro-apps from the repository root:
-
-```bash
-cd samples/community
-yarn install
-
-# Build the host's outer sandbox relay (client/public/sandbox_iframe/)
-yarn workspace a2ui-in-mcpapps-client run build:sandbox
-
-# Build and inline the Editor micro-app (server/apps/public/editor.html)
-yarn workspace basic-mcp-app-angular-editor run build:all
-
-# Build and inline the Basic Counter micro-app (server/apps/public/app.html)
-yarn workspace basic-mcp-app-angular run build:all
-```
-
-When iterating on a single micro-app, you can run `yarn build:all` directly inside `samples/community/mcp/a2ui-in-mcpapps/server/apps/editor` or `samples/community/mcp/a2ui-in-mcpapps/server/apps/src`.
-
-### Start the MCP server and host client
-
-Open two terminals starting from the repository root.
-
-1. In the first terminal, start the Python MCP server over Server-Sent Events (SSE) on `http://127.0.0.1:8000/sse` (pass `--transport stdio` instead when connecting a desktop MCP host over standard input/output):
-
-   ```bash
-   cd samples/community/mcp/a2ui-in-mcpapps/server
-   export GOOGLE_API_KEY="your-api-key"  # Required at startup by smart_editor_agent.py
-   uv sync
-   uv run python server.py --transport sse --port 8000
-   ```
-
-2. In the second terminal, start the sample Angular MCP Apps host on `http://localhost:4200`:
-
-   ```bash
-   cd samples/community/mcp/a2ui-in-mcpapps/client
-   yarn start
-   ```
-
-### Try both views in the browser
-
-Open `http://localhost:4200` to test how the sandboxed micro-apps render A2UI payloads returned by the MCP server:
-
-1. Keep **Generative Editor App** selected and click **Load Selected App**. The host calls `get_editor_app` and loads `ui://editor/app` (`editor.html`). Select more than 10 characters of text inside any Editor.js paragraph; the app calls `smart_editor_get_controls`, renders generated A2UI controls (`Slider`, `CheckBox`, or `MultipleChoice`) in the right-hand panel, and calls `smart_editor_apply` when you click **Generate Revision** to rewrite the passage and swap in **Accept** and **Reject** A2UI buttons.
-2. Switch the selector to **Basic Counter App** and click **Load Selected App**. The host calls `get_basic_app`, mounts `ui://basic/app` (`app.html`), and delivers the initial A2UI counter surface via `ui/notifications/tool-result`. Clicking **Increase counter** inside the rendered A2UI card calls `increase_counter` on the MCP server and updates `/counter` in place.
+The sample emitted A2UI `v0.8` messages (`surfaceUpdate`, `dataModelUpdate`, and `beginRendering`), rendered by `@a2ui/angular` `0.10.x` inside the micro-apps. The implementation walkthrough below updates this pattern to `v1.0` and `v0.9.1` wire payloads with `@a2ui/lit` and `@a2ui/web_core`.
 
 ---
 
@@ -106,7 +46,7 @@ In a native A2UI client integration, the outer host application owns `MessagePro
 2. The **MCP host application** connects to the MCP server, inspects `_meta.ui.resourceUri` on the invoked tool, fetches the `ui://` HTML via `resources/read`, and mounts an outer sandbox proxy iframe (`sandbox.html`) that injects the HTML into an inner `srcdoc` iframe with `sandbox="allow-scripts"`.
 3. The **embedded MCP App** runs inside that opaque-origin `srcdoc` frame. It bundles its own A2UI web renderer (`MessageProcessor`, component catalogs, and `<a2ui-surface>`), renders `application/a2ui+json` payloads alongside any custom web views (such as the Editor.js canvas in `ui://editor/app`), and translates A2UI action events into JSON-RPC 2.0 `tools/call` requests relayed through the host.
 
-MCP Apps tool descriptors also scope which actor can invoke each tool via `_meta.ui.visibility` (as shown in [`server/server.py`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-in-mcpapps/server/server.py)):
+MCP Apps tool descriptors also scope which actor can invoke each tool via `_meta.ui.visibility` (as the reference sample does in [`server/server.py`](https://github.com/a2ui-project/a2ui/blob/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/server/server.py)):
 
 1. Entry tools such as `get_editor_app` and `get_basic_app` declare `_meta.ui.resourceUri` and `visibility: ["model"]`, exposing a single launcher tool to the language model.
 2. Fine-grained UI interaction tools such as `increase_counter`, `smart_editor_get_controls`, and `smart_editor_apply` declare `visibility: ["app"]`, allowing the sandboxed view to call them via `tools/call` without adding UI callback noise to the model's tool list.
@@ -737,7 +677,7 @@ await app.connect();
   </TabItem>
 </Tabs>
 
-If you need to include full form state from the surface `DataModel` alongside explicit `action.context` entries (as the Editor sample does when submitting slider and checkbox adjustments to `smart_editor_apply`), read `processor.getSurface(action.surfaceId)?.dataModel.get('/')` inside the action callback and merge it into `arguments`. You can also speak the underlying JSON-RPC 2.0 `window.parent.postMessage` protocol directly without `@modelcontextprotocol/ext-apps`; see [`server/apps/src/src/main.ts`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-in-mcpapps/server/apps/src/src/main.ts) for a zero-wrapper reference.
+If you need to include full form state from the surface `DataModel` alongside explicit `action.context` entries (as the editor micro-app of the reference sample does when submitting slider and checkbox adjustments to `smart_editor_apply`), read `processor.getSurface(action.surfaceId)?.dataModel.get('/')` inside the action callback and merge it into `arguments`. You can also speak the underlying JSON-RPC 2.0 `window.parent.postMessage` protocol directly without `@modelcontextprotocol/ext-apps`; see [`server/apps/src/src/main.ts`](https://github.com/a2ui-project/a2ui/blob/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/server/apps/src/src/main.ts) in the reference sample for a zero-wrapper reference.
 
 ### Step 3: Bundle into a single self-contained HTML file
 
@@ -764,7 +704,7 @@ export default defineConfig({
   </TabItem>
   <TabItem label="Angular CLI + esbuild">
 
-Angular production builds emit split ES module chunks and `<link rel="modulepreload">` tags by default. Follow [`samples/community/mcp/a2ui-in-mcpapps/server/apps/inline.js`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-in-mcpapps/server/apps/inline.js): run `ng build`, bundle `main.js` into one ESM file with `esbuild --bundle --format=esm`, inline `<script type="module">` and `<style>` blocks into `index.html`, and strip `<link rel="modulepreload">` tags so the iframe does not issue blocked relative requests.
+Angular production builds emit split ES module chunks and `<link rel="modulepreload">` tags by default. Follow [`server/apps/inline.js`](https://github.com/a2ui-project/a2ui/blob/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/server/apps/inline.js) in the reference sample: run `ng build`, bundle `main.js` into one ESM file with `esbuild --bundle --format=esm`, inline `<script type="module">` and `<style>` blocks into `index.html`, and strip `<link rel="modulepreload">` tags so the iframe does not issue blocked relative requests.
 
   </TabItem>
 </Tabs>

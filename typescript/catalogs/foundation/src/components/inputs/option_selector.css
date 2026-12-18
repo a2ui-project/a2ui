@@ -1,0 +1,171 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+a2ui-foundation-option-selector {
+  display: block;
+}
+
+a2ui-foundation-option-selector[data-invalid] .a2ui-f-input-wrap,
+a2ui-foundation-option-selector[data-invalid] .a2ui-f-select-trigger {
+  border-color: var(--a2ui-sys-color-danger);
+}
+
+.a2ui-f-select-wrap {
+  position: relative;
+  padding: 0;
+  gap: 0;
+}
+
+.a2ui-f-select-wrap:where(:hover:not([data-disabled='true']):not(:focus-within)) {
+  border-color: var(--a2ui-sys-color-foreground-muted);
+}
+
+.a2ui-f-select-wrap[data-disabled='true'] {
+  opacity: 0.5;
+}
+
+.a2ui-f-select-control {
+  width: 100%;
+  min-height: 2.375rem;
+  padding-block: 0.375rem;
+  padding-inline: 0.625rem 2.25rem;
+  appearance: none;
+  cursor: pointer;
+}
+
+.a2ui-f-select-control:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.a2ui-f-select-control option {
+  background: var(--a2ui-sys-color-surface);
+  color: var(--a2ui-sys-color-foreground);
+}
+
+.a2ui-f-select-wrap > .a2ui-f-select-chevron {
+  position: absolute;
+  inset-inline-end: 0.625rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--a2ui-sys-color-foreground-muted);
+}
+
+.a2ui-f-select-multi {
+  position: relative;
+}
+
+.a2ui-f-btn[data-variant='outlined'].a2ui-f-select-trigger {
+  width: 100%;
+  min-height: 2.375rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: var(--a2ui-field-radius, var(--a2ui-sys-shape-medium));
+  font-size: 0.875rem;
+  font-weight: 400;
+  background: var(--a2ui-field-bg, var(--a2ui-sys-color-surface));
+  justify-content: space-between;
+}
+
+.a2ui-f-select-trigger > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.a2ui-f-select-chevron {
+  flex-shrink: 0;
+}
+
+.a2ui-f-select-trigger .a2ui-f-select-chevron {
+  color: var(--a2ui-sys-color-foreground-muted);
+  transition: transform 140ms ease;
+}
+
+.a2ui-f-select-trigger[aria-expanded='true'] .a2ui-f-select-chevron {
+  transform: rotate(180deg);
+}
+
+.a2ui-f-select-menu {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  z-index: 40;
+  padding: 0.25rem;
+  border: 1px solid var(--a2ui-sys-color-outline);
+  border-radius: var(--a2ui-sys-shape-medium);
+  background: var(--a2ui-sys-color-surface);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.a2ui-f-select-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: var(--a2ui-sys-shape-small);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.a2ui-f-select-option:hover {
+  background: var(--a2ui-sys-color-surface-muted);
+}
+
+.a2ui-f-select-option:focus-visible {
+  outline: 2px solid var(--a2ui-focus-color, var(--a2ui-sys-color-primary));
+  outline-offset: -2px;
+}
+
+.a2ui-f-option-check {
+  width: 1rem;
+  height: 1rem;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1.5px solid var(--a2ui-sys-color-outline);
+  border-radius: 0.25rem;
+  background: var(--a2ui-sys-color-surface);
+  color: var(--a2ui-selection-fg, var(--a2ui-sys-color-primary-foreground));
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.a2ui-f-select-option[data-selected='true'] .a2ui-f-option-check {
+  background: var(--a2ui-selection-color, var(--a2ui-sys-color-primary));
+  border-color: var(--a2ui-selection-color, var(--a2ui-sys-color-primary));
+}
+
+@media (forced-colors: active) {
+  .a2ui-f-select-option[data-selected='true'] .a2ui-f-option-check {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+}

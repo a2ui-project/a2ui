@@ -19,7 +19,6 @@ import {Component, InjectionToken, Injector, OnDestroy, inject} from '@angular/c
 import {TestBed} from '@angular/core/testing';
 import {z} from 'zod';
 import {
-  Catalog,
   ComponentApi,
   ComponentContext,
   ComponentModel,
@@ -34,7 +33,8 @@ import {
   WebComponentImplementation,
 } from '@a2ui/web_core/universal';
 import {DynamicStringSchema} from '@a2ui/web_core/v0_9';
-import {toWebComponent} from './to_web_component';
+import {A2uiText} from '@a2ui/web_core/v0_9/basic_catalog';
+import {isAngularWcHostImplementation, toWebComponent} from './to_web_component';
 import {
   AngularWcHost,
   clearDefaultUniversalInjector,
@@ -46,6 +46,7 @@ import {ComponentBinder} from '../core/component-binder.service';
 import {CatalogComponent} from '../core/catalog_component';
 import {
   AngularCatalog,
+  type AngularCatalogComponent,
   AngularComponentImplementation,
   createComponentImplementation,
 } from './types';
@@ -148,6 +149,55 @@ describe('toWebComponent', () => {
     expect(impl.name).toBe('SimpleTest');
     expect(impl.tagName).toBe('a2ui-ng-simpletest');
     expect(typeof impl.element).toBe('function');
+  });
+
+  it('identifies AngularWcHost-backed Web Component implementations', () => {
+    class ForeignElement extends HTMLElement {}
+    // Own component classes: `toWebComponent` caches its element per class.
+    @Component({selector: 'test-wc-host-check', template: '', standalone: true})
+    class WcHostCheckComponent extends CatalogComponent<ComponentApi> {}
+    @Component({selector: 'test-wc-host-created', template: '', standalone: true})
+    class WcHostCreatedComponent extends CatalogComponent<ComponentApi> {}
+
+    const wrapped = toWebComponent({
+      name: 'WcHostCheck',
+      schema: z.object({}),
+      component: WcHostCheckComponent,
+    });
+    const created = createComponentImplementation(
+      {name: 'WcHostCreated', schema: z.object({})},
+      WcHostCreatedComponent,
+    );
+
+    expect(isAngularWcHostImplementation(wrapped)).toBeTrue();
+    expect(isAngularWcHostImplementation(created)).toBeTrue();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'DirectHost',
+        schema: z.object({}),
+        tagName: 'a2ui-direct-host',
+        element: AngularWcHost,
+      }),
+    ).toBeTrue();
+
+    expect(isAngularWcHostImplementation(A2uiText)).toBeFalse();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'Foreign',
+        schema: z.object({}),
+        tagName: 'foreign-element',
+        element: ForeignElement,
+      }),
+    ).toBeFalse();
+    expect(
+      isAngularWcHostImplementation({
+        name: 'PlainAngular',
+        schema: z.object({}),
+        component: WcHostCheckComponent,
+      }),
+    ).toBeFalse();
+    expect(isAngularWcHostImplementation(null)).toBeFalse();
+    expect(isAngularWcHostImplementation(undefined)).toBeFalse();
   });
 
   it('keeps allowedParents and allowedChildren', () => {
@@ -553,17 +603,13 @@ describe('toWebComponent', () => {
       schema: z.object({}),
       component: TestNoInputsComponent,
     });
-    // `AngularCatalog` would give this entry a placeholder component; use the base class to keep
-    // exercising the runtime guard.
     const wcOnlyEntry: WebComponentImplementation = {
       name: 'OwningEntryTest',
       schema: z.object({}),
       tagName: impl.tagName,
       element: impl.element,
     };
-    const catalog = new Catalog<AngularComponentImplementation>('test-catalog', '0.9', [
-      wcOnlyEntry as unknown as AngularComponentImplementation,
-    ]);
+    const catalog = new AngularCatalog('test-catalog', '0.9', [wcOnlyEntry]);
     const surface = new SurfaceModel('surface-1', catalog);
     surface.componentsModel.addComponent(
       new ComponentModel('comp-6', 'OwningEntryTest', {}, catalog),
@@ -682,8 +728,8 @@ describe('toWebComponent', () => {
       TestScopedInjectorComponent,
     );
     const catalog = new AngularCatalog('test-catalog', '0.9', [impl]);
-    const groupA = new SurfaceGroupModel<AngularComponentImplementation>();
-    const groupB = new SurfaceGroupModel<AngularComponentImplementation>();
+    const groupA = new SurfaceGroupModel<AngularCatalogComponent>();
+    const groupB = new SurfaceGroupModel<AngularCatalogComponent>();
     const surfaceA = new SurfaceModel('surf-a', catalog);
     const surfaceB = new SurfaceModel('surf-b', catalog);
     surfaceA.componentsModel.addComponent(
