@@ -111,6 +111,8 @@ struct RegexSubsetTests {
       "\\u{110000}",
       "\\u{}",
       "(?=a(?=b))",
+      "(?=a(?!b))",
+      "(?!a(?=b))",
       "^.*(?=a.*(?=a.*(?=a.*b)))$",
     ]
     for pattern in invalidPatterns {
@@ -160,12 +162,16 @@ struct RegexSubsetTests {
       "((?:a?){1}){2}",
       "(a?){1000,}a{1000}",
       "(a?){500,}a{500}",
+      "(a|b?){300,}a{300}",
       "(a?){19,}b",
       "(a?a?)+c",
       "(a{0,2})+b",
       "(a?)+",
       "(a?)*",
-      // Excessive or unbounded zero-width repeats.
+      "(a?)*a{1000}",
+      // Excessive or unbounded zero-width repeats (boundary at 16).
+      "(?:){17}",
+      "((?=a)){17}",
       "(?:){65535}",
       "(?:)+",
       // Variable-length bodies that overlap across iterations (exponential backtracking).
@@ -203,48 +209,12 @@ struct RegexSubsetTests {
       "(?:^^){2}",
       "(|){2}",
       "(a{0}){2}",
+      "(?:){16}",
+      "((?=a)){16}",
+      "[^\\s\\S]+",
       "^(\\d{1,3}\\.){3}\\d{1,3}$",
       "^([0-9a-fA-F]{4}:){7}[0-9a-fA-F]{4}$",
       "^([a-z0-9]{1,63}\\.)+[a-z]{2,63}$",
-    ]
-    for pattern in safe {
-      #expect(RegexSubset.analyze(pattern).ok, "Expected safe: \(pattern)")
-    }
-  }
-
-  @Test func rule2RejectsRepetitionOfAmbiguousNullableGroup() {
-    // A repeat that runs its child more than once multiplies every way the child can match. The
-    // ICU engine behind `NSRegularExpression` runs for seconds on each of these patterns with a
-    // value only a few characters long, with or without an upper bound on the repeat.
-    let evil = [
-      "(a?){1000}a{1000}",
-      "(a?){500}a{500}",
-      "(?:a?){1000}a{1000}",
-      "((a?)){1000}a{1000}",
-      "(a?b?){100}a{1000}",
-      "(a|b?){1000}a{1000}",
-      "(a|){1000}a{1000}",
-      "(a{0,2}){2}",
-      "((?:a?){1}){2}",
-      "(a?){1000,}a{1000}",
-      "(a|b?){300,}a{300}",
-      "(a{0,2})+b",
-      "(a?)*a{1000}",
-    ]
-    for pattern in evil {
-      let result = RegexSubset.analyze(pattern)
-      #expect(!result.ok, "Expected nested quantifier rejection: \(pattern)")
-      #expect(result.reason == .nestedQuantifier, "Unexpected reason for \(pattern)")
-    }
-
-    let safe = [
-      "(?:ab?){3}c",
-      "(?:ab?){0,2}",
-      "(a|b){2,4}",
-      "(?:\\d{2,4}){2}",
-      "(a?){1}",
-      "(a?){0,1}",
-      "(?:ab?)+c",
     ]
     for pattern in safe {
       #expect(RegexSubset.analyze(pattern).ok, "Expected safe: \(pattern)")

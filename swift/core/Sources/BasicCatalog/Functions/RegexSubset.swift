@@ -423,16 +423,13 @@ public enum RegexSubset {
         }
         return .group(capturing: false, child: body)
       }
-      if lookaheadDepth > 0 {
+      guard lookaheadDepth == 0 else {
         throw RegexSyntaxError("Nested lookahead is not supported", offset: startOffset)
       }
       _ = try next()
       lookaheadDepth += 1
-      let body: RegexNode
-      do {
-        defer { lookaheadDepth -= 1 }
-        body = try parseDisjunction()
-      }
+      defer { lookaheadDepth -= 1 }
+      let body = try parseDisjunction()
       guard eat(0x29) else {
         throw RegexSyntaxError("Unclosed group '('", offset: startOffset)
       }
@@ -736,50 +733,50 @@ public enum RegexSubset {
   }
 
   private static func concatLastSet(_ items: [RegexNode]) -> [CodePointRange] {
-    var acc: [CodePointRange] = []
+    var ranges: [CodePointRange] = []
     for item in items.reversed() {
-      acc.append(contentsOf: lastSet(item))
+      ranges.append(contentsOf: lastSet(item))
       if !isNullable(item) {
         break
       }
     }
-    return normalizeRanges(acc)
+    return normalizeRanges(ranges)
   }
 
-  private static func satAdd(_ a: Int, _ b: Int, limit: Int) -> Int {
-    if a > limit || b > limit || a > limit - b {
+  private static func saturatingAdd(_ lhs: Int, _ rhs: Int, limit: Int) -> Int {
+    if lhs > limit || rhs > limit || lhs > limit - rhs {
       return limit + 1
     }
-    return a + b
+    return lhs + rhs
   }
 
-  private static func satMul(_ a: Int, _ b: Int, limit: Int) -> Int {
-    if a == 0 || b == 0 {
+  private static func saturatingMultiply(_ lhs: Int, _ rhs: Int, limit: Int) -> Int {
+    if lhs == 0 || rhs == 0 {
       return 0
     }
-    if a > limit || b > limit || a > limit / b {
+    if lhs > limit || rhs > limit || lhs > limit / rhs {
       return limit + 1
     }
-    return a * b
+    return lhs * rhs
   }
 
-  private static func satPow(_ base: Int, _ exp: Int, limit: Int) -> Int {
-    if base <= 1 || exp <= 0 {
+  private static func saturatingPower(_ base: Int, _ exponent: Int, limit: Int) -> Int {
+    if base <= 1 || exponent <= 0 {
       return 1
     }
     var result = 1
     var factor = base
-    var power = exp
+    var power = exponent
     while power > 0 {
       if (power & 1) != 0 {
-        result = satMul(result, factor, limit: limit)
+        result = saturatingMultiply(result, factor, limit: limit)
         if result > limit {
           return result
         }
       }
       power >>= 1
       if power > 0 {
-        factor = satMul(factor, factor, limit: limit)
+        factor = saturatingMultiply(factor, factor, limit: limit)
       }
     }
     return result
@@ -911,7 +908,8 @@ public enum RegexSubset {
       return true
     }
     return repeatMultiplier > 1
-      && satPow(branchCount, repeatMultiplier, limit: maxBoundedChoices) > maxBoundedChoices
+      && saturatingPower(branchCount, repeatMultiplier, limit: maxBoundedChoices)
+        > maxBoundedChoices
   }
 
   private static func hasOverlappingAlternation(
@@ -924,12 +922,12 @@ public enum RegexSubset {
     case .group(_, let child), .lookahead(_, let child):
       return hasOverlappingAlternation(child, repeatMultiplier: repeatMultiplier)
     case .repeatNode(let child, _, let max, _):
-      if max == 0 {
+      guard max != 0 else {
         return false
       }
       let nextMultiplier: Int?
       if let max, let repeatMultiplier {
-        nextMultiplier = satMul(repeatMultiplier, max, limit: maxBoundedChoices)
+        nextMultiplier = saturatingMultiply(repeatMultiplier, max, limit: maxBoundedChoices)
       } else {
         nextMultiplier = nil
       }
@@ -937,8 +935,8 @@ public enum RegexSubset {
     case .concat(let items):
       return items.contains { hasOverlappingAlternation($0, repeatMultiplier: repeatMultiplier) }
     case .alt(let branches):
-      if branchesOverlap(branches)
-        && altExceedsBranchBudget(branchCount: branches.count, repeatMultiplier: repeatMultiplier)
+      if branchesOverlap(branches),
+        altExceedsBranchBudget(branchCount: branches.count, repeatMultiplier: repeatMultiplier)
       {
         return true
       }
@@ -988,15 +986,6 @@ public enum RegexSubset {
     unitSteps: 0
   )
 
-  private static func firstOverflow(_ estimates: [WorkEstimate]) -> RegexRejection? {
-    for est in estimates {
-      if let overflow = est.singleQuantifierOverflow {
-        return overflow
-      }
-    }
-    return nil
-  }
-
   private static func analyzeAltAmbiguous(
     _ estimates: [WorkEstimate],
     ambiguousRepeat: Bool,
@@ -1005,10 +994,14 @@ public enum RegexSubset {
     var work = 0
     var backtrack = 0
     var boundedChoices = 0
-    for est in estimates {
-      work = satAdd(work, est.work, limit: maxBacktrackWork)
-      backtrack = satAdd(backtrack, est.backtrack, limit: maxBacktrackWork)
-      boundedChoices = satAdd(boundedChoices, est.boundedChoices, limit: maxBoundedChoices)
+    for estimate in estimates {
+      work = saturatingAdd(work, estimate.work, limit: maxBacktrackWork)
+      backtrack = saturatingAdd(backtrack, estimate.backtrack, limit: maxBacktrackWork)
+      boundedChoices = saturatingAdd(
+        boundedChoices,
+        estimate.boundedChoices,
+        limit: maxBoundedChoices
+      )
     }
     return WorkEstimate(
       work: work,
@@ -1030,11 +1023,11 @@ public enum RegexSubset {
     var boundedChoices = 1
     var allUnit = true
     var totalUnitSteps = 0
-    for est in estimates {
-      if est.work > work { work = est.work }
-      if est.backtrack > backtrack { backtrack = est.backtrack }
-      if est.boundedChoices > boundedChoices { boundedChoices = est.boundedChoices }
-      if let steps = est.unitSteps {
+    for estimate in estimates {
+      work = Swift.max(work, estimate.work)
+      backtrack = Swift.max(backtrack, estimate.backtrack)
+      boundedChoices = Swift.max(boundedChoices, estimate.boundedChoices)
+      if let steps = estimate.unitSteps {
         totalUnitSteps += steps
       } else {
         allUnit = false
@@ -1064,7 +1057,7 @@ public enum RegexSubset {
       nullableCount += 1
     }
     let ambiguousRepeat = estimates.contains { $0.ambiguousRepeat }
-    let singleOverflow = firstOverflow(estimates)
+    let singleOverflow = estimates.lazy.compactMap(\.singleQuantifierOverflow).first
     let ambiguous =
       branchesOverlap(branches) || nullableCount > 1
       || (nullableCount > 0 && (rangesOverlap(firstSet(node), follow) || followHasLookahead))
@@ -1102,29 +1095,29 @@ public enum RegexSubset {
     var suffixFirst: [CodePointRange] = []
     var suffixNullable = true
     var suffixHasLookahead = false
-    for i in stride(from: count - 1, through: 0, by: -1) {
-      let item = items[i]
-      itemFollows[i] = suffixNullable ? mergeRanges(suffixFirst, follow) : suffixFirst
-      itemLookaheads[i] = suffixHasLookahead || (suffixNullable && followHasLookahead)
-      let itemLook = hasLeadingLookahead(item)
+    for index in items.indices.reversed() {
+      let item = items[index]
+      itemFollows[index] = suffixNullable ? mergeRanges(suffixFirst, follow) : suffixFirst
+      itemLookaheads[index] = suffixHasLookahead || (suffixNullable && followHasLookahead)
+      let itemHasLookahead = hasLeadingLookahead(item)
       if isNullable(item) {
         suffixFirst = mergeRanges(firstSet(item), suffixFirst)
-        suffixHasLookahead = itemLook || suffixHasLookahead
+        suffixHasLookahead = itemHasLookahead || suffixHasLookahead
       } else {
         suffixFirst = firstSet(item)
         suffixNullable = false
-        suffixHasLookahead = itemLook
+        suffixHasLookahead = itemHasLookahead
       }
     }
     return (itemFollows, itemLookaheads)
   }
 
-  private static func unitRunWork(_ unitRunLen: Int, prefixBacktrack: Int) -> Int {
-    if unitRunLen == 0 {
+  private static func unitRunWork(_ unitRunLength: Int, prefixBacktrack: Int) -> Int {
+    if unitRunLength == 0 {
       return 0
     }
-    let chunks = unitRunLen / unitLiteralRunChunk
-    return chunks > 0 ? satMul(prefixBacktrack, chunks, limit: maxBacktrackWork) : 1
+    let chunks = unitRunLength / unitLiteralRunChunk
+    return chunks > 0 ? saturatingMultiply(prefixBacktrack, chunks, limit: maxBacktrackWork) : 1
   }
 
   private static func analyzeConcatWork(
@@ -1142,40 +1135,48 @@ public enum RegexSubset {
     var boundedChoices = 1
     var ambiguousRepeat = false
     var singleOverflow: RegexRejection?
-    var unitRunLen = 0
+    var unitRunLength = 0
     var allUnit = true
     var totalUnitSteps = 0
-    for i in 0..<items.count {
-      let est = analyzeWork(
-        items[i],
-        follow: itemFollows[i],
-        followHasLookahead: itemLookaheads[i]
+    for index in items.indices {
+      let estimate = analyzeWork(
+        items[index],
+        follow: itemFollows[index],
+        followHasLookahead: itemLookaheads[index]
       )
-      if let steps = est.unitSteps {
-        unitRunLen += steps
+      if let steps = estimate.unitSteps {
+        unitRunLength += steps
         totalUnitSteps += steps
         continue
       }
       allUnit = false
-      totalWork = satAdd(
+      totalWork = saturatingAdd(
         totalWork,
-        unitRunWork(unitRunLen, prefixBacktrack: prefixBacktrack),
+        unitRunWork(unitRunLength, prefixBacktrack: prefixBacktrack),
         limit: maxBacktrackWork
       )
-      unitRunLen = 0
-      totalWork = satAdd(
+      unitRunLength = 0
+      totalWork = saturatingAdd(
         totalWork,
-        satMul(prefixBacktrack, est.work, limit: maxBacktrackWork),
+        saturatingMultiply(prefixBacktrack, estimate.work, limit: maxBacktrackWork),
         limit: maxBacktrackWork
       )
-      prefixBacktrack = satMul(prefixBacktrack, est.backtrack, limit: maxBacktrackWork)
-      boundedChoices = satMul(boundedChoices, est.boundedChoices, limit: maxBoundedChoices)
-      if est.ambiguousRepeat { ambiguousRepeat = true }
-      if singleOverflow == nil { singleOverflow = est.singleQuantifierOverflow }
+      prefixBacktrack = saturatingMultiply(
+        prefixBacktrack,
+        estimate.backtrack,
+        limit: maxBacktrackWork
+      )
+      boundedChoices = saturatingMultiply(
+        boundedChoices,
+        estimate.boundedChoices,
+        limit: maxBoundedChoices
+      )
+      if estimate.ambiguousRepeat { ambiguousRepeat = true }
+      if singleOverflow == nil { singleOverflow = estimate.singleQuantifierOverflow }
     }
-    totalWork = satAdd(
+    totalWork = saturatingAdd(
       totalWork,
-      unitRunWork(unitRunLen, prefixBacktrack: prefixBacktrack),
+      unitRunWork(unitRunLength, prefixBacktrack: prefixBacktrack),
       limit: maxBacktrackWork
     )
     return WorkEstimate(
@@ -1189,26 +1190,25 @@ public enum RegexSubset {
   }
 
   private static func analyzeUnboundedRepeatWork(
-    childEst: WorkEstimate,
+    childEstimate: WorkEstimate,
     canBacktrackToSuffix: Bool
   ) -> WorkEstimate {
-    let n = maxValueCodePoints
-    if childEst.backtrack > 1 || childEst.boundedChoices > 1 {
+    if childEstimate.backtrack > 1 || childEstimate.boundedChoices > 1 {
       return WorkEstimate(
         work: maxBacktrackWork + 1,
         backtrack: maxBacktrackWork + 1,
         boundedChoices: maxBoundedChoices + 1,
         ambiguousRepeat: true,
-        singleQuantifierOverflow: childEst.singleQuantifierOverflow,
+        singleQuantifierOverflow: childEstimate.singleQuantifierOverflow,
         unitSteps: nil
       )
     }
     return WorkEstimate(
-      work: satMul(n, childEst.work, limit: maxBacktrackWork),
-      backtrack: canBacktrackToSuffix ? n : 1,
+      work: saturatingMultiply(maxValueCodePoints, childEstimate.work, limit: maxBacktrackWork),
+      backtrack: canBacktrackToSuffix ? maxValueCodePoints : 1,
       boundedChoices: canBacktrackToSuffix ? unboundedBoundedChoiceFactor : 1,
-      ambiguousRepeat: childEst.ambiguousRepeat,
-      singleQuantifierOverflow: childEst.singleQuantifierOverflow,
+      ambiguousRepeat: childEstimate.ambiguousRepeat,
+      singleQuantifierOverflow: childEstimate.singleQuantifierOverflow,
       unitSteps: nil
     )
   }
@@ -1223,30 +1223,50 @@ public enum RegexSubset {
     child: RegexNode,
     min: Int,
     maxCount: Int,
-    childEst: WorkEstimate,
+    childEstimate: WorkEstimate,
     canBacktrackToSuffix: Bool
   ) -> WorkEstimate {
-    let n = maxValueCodePoints
     let repeatsMultiple = maxCount > 1
-    let bodyBacktrack = satPow(childEst.backtrack, maxCount, limit: maxBacktrackWork)
-    let bodyBounded = satPow(childEst.boundedChoices, maxCount, limit: maxBoundedChoices)
+    let bodyBacktrack = saturatingPower(
+      childEstimate.backtrack,
+      maxCount,
+      limit: maxBacktrackWork
+    )
+    let bodyBounded = saturatingPower(
+      childEstimate.boundedChoices,
+      maxCount,
+      limit: maxBoundedChoices
+    )
     let bodyWork =
-      childEst.backtrack > 1
-      ? satMul(bodyBacktrack, childEst.work, limit: maxBacktrackWork)
-      : satMul(Swift.min(maxCount, n), childEst.work, limit: maxBacktrackWork)
-    let span = boundedRepeatSpan(min: min, maxCount: maxCount, limit: n)
-    let quantBacktrack = canBacktrackToSuffix ? span : 1
-    let backtrack = satMul(bodyBacktrack, quantBacktrack, limit: maxBacktrackWork)
-    let boundedChoices = satMul(bodyBounded, quantBacktrack, limit: maxBoundedChoices)
+      childEstimate.backtrack > 1
+      ? saturatingMultiply(bodyBacktrack, childEstimate.work, limit: maxBacktrackWork)
+      : saturatingMultiply(
+        Swift.min(maxCount, maxValueCodePoints),
+        childEstimate.work,
+        limit: maxBacktrackWork
+      )
+    let span = boundedRepeatSpan(min: min, maxCount: maxCount, limit: maxValueCodePoints)
+    let quantifierBacktrack = canBacktrackToSuffix ? span : 1
+    let backtrack = saturatingMultiply(
+      bodyBacktrack,
+      quantifierBacktrack,
+      limit: maxBacktrackWork
+    )
+    let boundedChoices = saturatingMultiply(
+      bodyBounded,
+      quantifierBacktrack,
+      limit: maxBoundedChoices
+    )
     let selfWork = Swift.max(bodyWork, backtrack)
     let selfAmbiguous =
       repeatsMultiple
       && (bodyBounded > maxBoundedChoices || bodyBacktrack > maxBacktrackWork)
-    var singleOverflow = childEst.singleQuantifierOverflow
-    if singleOverflow == nil && repeatsMultiple
-      && childEst.boundedChoices <= maxBoundedChoices
-      && childEst.work <= maxBacktrackWork
-      && (boundedChoices > maxBoundedChoices || selfWork > maxBacktrackWork)
+    var singleOverflow = childEstimate.singleQuantifierOverflow
+    if singleOverflow == nil,
+      repeatsMultiple,
+      childEstimate.boundedChoices <= maxBoundedChoices,
+      childEstimate.work <= maxBacktrackWork,
+      boundedChoices > maxBoundedChoices || selfWork > maxBacktrackWork
     {
       singleOverflow =
         containsOverlappingAlt(child) ? .overlappingAlternation : .nestedQuantifier
@@ -1255,9 +1275,9 @@ public enum RegexSubset {
       work: selfWork,
       backtrack: backtrack,
       boundedChoices: boundedChoices,
-      ambiguousRepeat: childEst.ambiguousRepeat || selfAmbiguous,
+      ambiguousRepeat: childEstimate.ambiguousRepeat || selfAmbiguous,
       singleQuantifierOverflow: singleOverflow,
-      unitSteps: (min == 1 && maxCount == 1) ? childEst.unitSteps : nil
+      unitSteps: (min == 1 && maxCount == 1) ? childEstimate.unitSteps : nil
     )
   }
 
@@ -1268,14 +1288,14 @@ public enum RegexSubset {
     follow: [CodePointRange],
     followHasLookahead: Bool
   ) -> WorkEstimate {
-    if maxCount == 0 {
+    guard maxCount != 0 else {
       return zeroRepeatEstimate
     }
     let repeatsMultiple = maxCount.map { $0 > 1 } ?? true
-    let childFollow = repeatsMultiple ? normalizeRanges(firstSet(child) + follow) : follow
+    let childFollow = repeatsMultiple ? mergeRanges(firstSet(child), follow) : follow
     let childFollowHasLookahead =
       (repeatsMultiple && hasLeadingLookahead(child)) || followHasLookahead
-    let childEst = analyzeWork(
+    let childEstimate = analyzeWork(
       child,
       follow: childFollow,
       followHasLookahead: childFollowHasLookahead
@@ -1283,7 +1303,7 @@ public enum RegexSubset {
     let canBacktrackToSuffix = rangesOverlap(charsSet(child), follow) || followHasLookahead
     guard let maxCount else {
       return analyzeUnboundedRepeatWork(
-        childEst: childEst,
+        childEstimate: childEstimate,
         canBacktrackToSuffix: canBacktrackToSuffix
       )
     }
@@ -1291,7 +1311,7 @@ public enum RegexSubset {
       child: child,
       min: min,
       maxCount: maxCount,
-      childEst: childEst,
+      childEstimate: childEstimate,
       canBacktrackToSuffix: canBacktrackToSuffix
     )
   }
@@ -1346,23 +1366,19 @@ public enum RegexSubset {
     direction: EdgeDirection,
     extractRepeat: (Int, Int?, RegexNode) -> [CodePointRange]?
   ) -> [CodePointRange] {
-    var acc: [CodePointRange] = []
-    if direction == .leading {
-      for item in items {
-        acc.append(
-          contentsOf: edgeQuantifiedChars(item, direction: direction, extractRepeat: extractRepeat)
-        )
-        if !isNullable(item) { break }
-      }
-    } else {
-      for item in items.reversed() {
-        acc.append(
-          contentsOf: edgeQuantifiedChars(item, direction: direction, extractRepeat: extractRepeat)
-        )
-        if !isNullable(item) { break }
-      }
+    var ranges: [CodePointRange] = []
+    let indices =
+      direction == .leading
+      ? stride(from: 0, to: items.count, by: 1)
+      : stride(from: items.count - 1, to: -1, by: -1)
+    for index in indices {
+      let item = items[index]
+      ranges.append(
+        contentsOf: edgeQuantifiedChars(item, direction: direction, extractRepeat: extractRepeat)
+      )
+      if !isNullable(item) { break }
     }
-    return normalizeRanges(acc)
+    return normalizeRanges(ranges)
   }
 
   private static func edgeQuantifiedChars(
@@ -1421,47 +1437,49 @@ public enum RegexSubset {
   }
 
   private static func itemOverlapsTrailing(
-    xTrailUnbounded: [CodePointRange],
-    xTrailLargeBounded: [CodePointRange],
+    trailingUnbounded: [CodePointRange],
+    trailingLargeBounded: [CodePointRange],
     item: RegexNode
   ) -> Bool {
-    let yLeadUnbounded = edgeQuantifiedChars(
+    let leadingUnbounded = edgeQuantifiedChars(
       item,
       direction: .leading,
       extractRepeat: extractUnboundedChars
     )
-    if !xTrailUnbounded.isEmpty {
-      if !yLeadUnbounded.isEmpty && rangesOverlap(xTrailUnbounded, yLeadUnbounded) {
+    if !trailingUnbounded.isEmpty {
+      if !leadingUnbounded.isEmpty, rangesOverlap(trailingUnbounded, leadingUnbounded) {
         return true
       }
-      let yLeadLargeBounded = edgeQuantifiedChars(
+      let leadingLargeBounded = edgeQuantifiedChars(
         item,
         direction: .leading,
         extractRepeat: extractLeadingLargeBoundedChars
       )
-      if !yLeadLargeBounded.isEmpty && rangesOverlap(xTrailUnbounded, yLeadLargeBounded) {
+      if !leadingLargeBounded.isEmpty,
+        rangesOverlap(trailingUnbounded, leadingLargeBounded)
+      {
         return true
       }
     }
-    return !xTrailLargeBounded.isEmpty && !yLeadUnbounded.isEmpty
-      && rangesOverlap(xTrailLargeBounded, yLeadUnbounded)
+    return !trailingLargeBounded.isEmpty && !leadingUnbounded.isEmpty
+      && rangesOverlap(trailingLargeBounded, leadingUnbounded)
   }
 
   private static func tailHasAdjacentOverlap(
-    xTrailUnbounded: [CodePointRange],
-    xTrailLargeBounded: [CodePointRange],
+    trailingUnbounded: [CodePointRange],
+    trailingLargeBounded: [CodePointRange],
     items: [RegexNode],
     startIndex: Int
   ) -> Bool {
-    for j in startIndex..<items.count {
+    for index in startIndex..<items.count {
       if itemOverlapsTrailing(
-        xTrailUnbounded: xTrailUnbounded,
-        xTrailLargeBounded: xTrailLargeBounded,
-        item: items[j]
+        trailingUnbounded: trailingUnbounded,
+        trailingLargeBounded: trailingLargeBounded,
+        item: items[index]
       ) {
         return true
       }
-      if !isNullable(items[j]) {
+      if !isNullable(items[index]) {
         break
       }
     }
@@ -1469,25 +1487,25 @@ public enum RegexSubset {
   }
 
   private static func concatHasAdjacentOverlap(_ items: [RegexNode]) -> Bool {
-    for i in 0..<items.count {
-      let xTrailUnbounded = edgeQuantifiedChars(
-        items[i],
+    for index in items.indices {
+      let trailingUnbounded = edgeQuantifiedChars(
+        items[index],
         direction: .trailing,
         extractRepeat: extractUnboundedChars
       )
-      let xTrailLargeBounded = edgeQuantifiedChars(
-        items[i],
+      let trailingLargeBounded = edgeQuantifiedChars(
+        items[index],
         direction: .trailing,
         extractRepeat: extractTrailingLargeBoundedChars
       )
-      if xTrailUnbounded.isEmpty && xTrailLargeBounded.isEmpty {
+      if trailingUnbounded.isEmpty, trailingLargeBounded.isEmpty {
         continue
       }
       if tailHasAdjacentOverlap(
-        xTrailUnbounded: xTrailUnbounded,
-        xTrailLargeBounded: xTrailLargeBounded,
+        trailingUnbounded: trailingUnbounded,
+        trailingLargeBounded: trailingLargeBounded,
         items: items,
-        startIndex: i + 1
+        startIndex: index + 1
       ) {
         return true
       }
@@ -1518,7 +1536,7 @@ public enum RegexSubset {
       if max == 0 {
         return false
       }
-      if min == 1 && max == 1 {
+      if min == 1, max == 1 {
         return hasAnyQuantifier(child)
       }
       return true
@@ -1533,12 +1551,12 @@ public enum RegexSubset {
     var total = 0
     var found: RegexNode?
     for item in items {
-      let sub = countTopLevelRepeats(item)
-      total += sub.count
+      let childRepeats = countTopLevelRepeats(item)
+      total += childRepeats.count
       if total > 1 {
         return (2, nil)
       }
-      if let child = sub.child {
+      if let child = childRepeats.child {
         found = child
       }
     }
@@ -1549,10 +1567,10 @@ public enum RegexSubset {
     var maxCount = 0
     var candidate: RegexNode?
     for branch in branches {
-      let sub = countTopLevelRepeats(branch)
-      if sub.count > maxCount {
-        maxCount = sub.count
-        candidate = sub.child
+      let branchRepeats = countTopLevelRepeats(branch)
+      if branchRepeats.count > maxCount {
+        maxCount = branchRepeats.count
+        candidate = branchRepeats.child
       }
     }
     return (Swift.min(maxCount, 2), maxCount == 1 ? candidate : nil)
@@ -1568,7 +1586,7 @@ public enum RegexSubset {
       if max == 0 {
         return (0, nil)
       }
-      if min == 1 && max == 1 {
+      if min == 1, max == 1 {
         return countTopLevelRepeats(child)
       }
       return (1, child)
@@ -1607,19 +1625,19 @@ public enum RegexSubset {
     if hasOverlappingAlternation(tree, repeatMultiplier: 1) {
       return .overlappingAlternation
     }
-    let rootEst = analyzeWork(tree, follow: [], followHasLookahead: false)
-    if rootEst.ambiguousRepeat {
+    let rootEstimate = analyzeWork(tree, follow: [], followHasLookahead: false)
+    if rootEstimate.ambiguousRepeat {
       return .nestedQuantifier
     }
-    if let overflow = rootEst.singleQuantifierOverflow {
+    if let overflow = rootEstimate.singleQuantifierOverflow {
       return overflow
     }
     if hasAdjacentOverlap(tree) {
       return .adjacentOverlap
     }
     let startFactor = hasStartAnchor(tree) ? 1 : maxValueCodePoints
-    let totalWork = satMul(startFactor, rootEst.work, limit: maxBacktrackWork)
-    if rootEst.boundedChoices > maxBoundedChoices || totalWork > maxBacktrackWork {
+    let totalWork = saturatingMultiply(startFactor, rootEstimate.work, limit: maxBacktrackWork)
+    if rootEstimate.boundedChoices > maxBoundedChoices || totalWork > maxBacktrackWork {
       return singleQuantifierBudgetReason(tree) ?? .adjacentOverlap
     }
     return nil
