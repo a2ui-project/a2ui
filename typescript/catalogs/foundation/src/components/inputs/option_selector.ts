@@ -16,15 +16,11 @@
 
 import type {CheckableResolvedProps} from '@a2ui/web_core/universal/host';
 
+import {reconcileKeyedChildren} from '../../base/dom.js';
 import {A2uiFoundationElement, disambiguateKey} from '../../base/foundation-element.js';
 import {renderIconElement} from '../../icons/icons.js';
 import {OptionSelectorComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
-
-interface RawOptionInput {
-  label?: unknown;
-  value?: unknown;
-}
 
 interface NormalizedOption {
   label: string;
@@ -35,6 +31,7 @@ interface MultiOptionEntry {
   btn: HTMLButtonElement;
   check: HTMLSpanElement;
   label: HTMLSpanElement;
+  value: string;
 }
 
 interface SingleSelectDom {
@@ -74,9 +71,9 @@ function normalizeOptions(raw: unknown): NormalizedOption[] {
     if (typeof item === 'string') {
       out.push({label: item, value: item});
     } else if (item && typeof item === 'object' && !Array.isArray(item)) {
-      const rec = item as RawOptionInput;
-      const val = typeof rec.value === 'string' ? rec.value : String(rec.label ?? '');
-      const label = typeof rec.label === 'string' ? rec.label : val;
+      const rec = item as Record<string, unknown>;
+      const val = typeof rec['value'] === 'string' ? rec['value'] : String(rec['label'] ?? '');
+      const label = typeof rec['label'] === 'string' ? rec['label'] : val;
       out.push({label, value: val});
     }
   }
@@ -120,7 +117,6 @@ function resolveNextListboxIndex(key: string, curIdx: number, count: number): nu
 /** Native `<a2ui-foundation-option-selector>` custom element rendering the Foundation `OptionSelector` as a single-select dropdown or multi-select listbox. */
 export class A2uiFoundationOptionSelectorElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-option-selector';
-  protected readonly api = OptionSelectorComponentApi;
 
   private menuOpen = false;
   private placeholderValue = '';
@@ -150,9 +146,8 @@ export class A2uiFoundationOptionSelectorElement extends A2uiFoundationElement {
     }
   }
 
-  override disconnectedCallback(): void {
-    this.setMenuOpen(false);
-    super.disconnectedCallback();
+  protected override onTeardown(): void {
+    this.closeMenu(false);
   }
 
   protected override renderProps(props: Record<string, unknown>): void {
@@ -180,7 +175,13 @@ export class A2uiFoundationOptionSelectorElement extends A2uiFoundationElement {
     const hasLabel = labelText !== '';
     dom.labelEl.textContent = labelText;
     dom.labelEl.hidden = !hasLabel;
+    const explicitLabel = this.resolveAccessibility(props)?.label;
     this.applyAriaLabelledBy(dom.listboxEl, `${this.domId}-label`, hasLabel, props);
+    if (explicitLabel) {
+      dom.listboxEl.setAttribute('aria-label', explicitLabel);
+    } else {
+      dom.listboxEl.removeAttribute('aria-label');
+    }
 
     if (!multiSelect) {
       this.renderSingleSelect(dom, state);
@@ -422,7 +423,7 @@ export class A2uiFoundationOptionSelectorElement extends A2uiFoundationElement {
 
   /** Updates single-select native `<select>` visibility, label association, and option nodes. */
   private renderSingleSelect(dom: OptionSelectorDom, state: OptionSelectorRenderState): void {
-    this.setMenuOpen(false);
+    this.closeMenu(false);
     dom.selectWrap.hidden = false;
     dom.multiWrap.hidden = true;
     dom.selectEl.id = `${this.domId}-select`;
@@ -468,17 +469,21 @@ export class A2uiFoundationOptionSelectorElement extends A2uiFoundationElement {
     const label = this.ownerDocument.createElement('span');
     btn.appendChild(check);
     btn.appendChild(label);
-    btn.addEventListener('click', () => this.toggleMultiOption(val));
-    return {btn, check, label};
+    const entry: MultiOptionEntry = {btn, check, label, value: val};
+    btn.addEventListener('click', () => this.toggleMultiOption(entry.value));
+    return entry;
   }
 
   /** Updates selection attributes, text, disabled state, and check icon for a listbox option. */
   private updateMultiOptionEntry(
     entry: MultiOptionEntry,
+    value: string,
     label: string,
     checked: boolean,
     disabled: boolean,
   ): void {
+    entry.value = value;
+    entry.btn.setAttribute('data-value', value);
     entry.btn.disabled = disabled;
     entry.btn.setAttribute('aria-selected', String(checked));
     entry.btn.setAttribute('data-selected', String(checked));
@@ -489,27 +494,6 @@ export class A2uiFoundationOptionSelectorElement extends A2uiFoundationElement {
       }
     } else {
       entry.check.replaceChildren();
-    }
-  }
-
-  /** Removes dropped option buttons and reorders surviving buttons inside `listboxEl` in place. */
-  private syncListboxDomOrder(
-    listboxEl: HTMLDivElement,
-    activeKeys: ReadonlySet<string>,
-    desiredButtons: readonly HTMLButtonElement[],
-  ): void {
-    for (const [key, entry] of this.optBtnByValue) {
-      if (!activeKeys.has(key)) {
-        entry.btn.remove();
-        this.optBtnByValue.delete(key);
-      }
-    }
-
-    for (let i = 0; i < desiredButtons.length; i++) {
-      const btn = desiredButtons[i];
-      if (listboxEl.children[i] !== btn) {
-        listboxEl.insertBefore(btn, listboxEl.children[i] ?? null);
-      }
     }
   }
 
@@ -535,11 +519,17 @@ export class A2uiFoundationOptionSelectorElement extends A2uiFoundationElement {
         this.optBtnByValue.set(key, entry);
       }
 
-      this.updateMultiOptionEntry(entry, opt.label, selectedSet.has(val), disabled);
+      this.updateMultiOptionEntry(entry, val, opt.label, selectedSet.has(val), disabled);
       desiredButtons.push(entry.btn);
     }
 
-    this.syncListboxDomOrder(listboxEl, activeKeys, desiredButtons);
+    reconcileKeyedChildren(
+      listboxEl,
+      this.optBtnByValue,
+      activeKeys,
+      desiredButtons,
+      entry => entry.btn,
+    );
   }
 
   /** Updates multi-select trigger summary, menu visibility, and reconciled listbox options. */

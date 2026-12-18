@@ -16,19 +16,17 @@
 
 import type {CheckableResolvedProps} from '@a2ui/web_core/universal/host';
 
+import {reconcileKeyedChildren} from '../../base/dom.js';
 import {A2uiFoundationElement, disambiguateKey} from '../../base/foundation-element.js';
 import {RadioButtonComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
-
-interface RadioOption {
-  label?: unknown;
-  value?: unknown;
-}
+import {syncSelectionColor} from './selection_helpers.js';
 
 interface RadioRowEntry {
   row: HTMLLabelElement;
   input: HTMLInputElement;
   span: HTMLSpanElement;
+  value: string;
 }
 
 interface RadioDom {
@@ -41,7 +39,6 @@ interface RadioDom {
 /** Native `<a2ui-foundation-radio-button>` custom element rendering the Foundation `RadioButton` single-choice radio group. */
 export class A2uiFoundationRadioButtonElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-radio-button';
-  protected readonly api = RadioButtonComponentApi;
 
   private dom?: RadioDom;
   private readonly rowByValue = new Map<string, RadioRowEntry>();
@@ -94,36 +91,38 @@ export class A2uiFoundationRadioButtonElement extends A2uiFoundationElement {
 
   /** Reconciles option rows in place and updates selection, disabled, and accent state. */
   private reconcileOptions(groupEl: HTMLDivElement, props: Record<string, unknown>): void {
-    const options = Array.isArray(props['options']) ? (props['options'] as RadioOption[]) : [];
-    const currentValue = typeof props['value'] === 'string' ? props['value'] : '';
+    const rawOptions = Array.isArray(props['options']) ? props['options'] : [];
+    const currentValue = typeof props['value'] === 'string' ? props['value'] : undefined;
     const disabled = props['disabled'] === true;
     const radioName = `${this.domId}-radio`;
     const keyCounts = new Map<string, number>();
     const activeKeys = new Set<string>();
     const desiredRows: HTMLLabelElement[] = [];
 
-    for (const opt of options) {
-      const val = typeof opt.value === 'string' ? opt.value : '';
-      const optLabel = typeof opt.label === 'string' ? opt.label : val;
+    syncSelectionColor(groupEl, props['selectionColor'], groupEl, false);
+
+    for (const rawOpt of rawOptions) {
+      if (!rawOpt || typeof rawOpt !== 'object' || Array.isArray(rawOpt)) {
+        continue;
+      }
+      const opt = rawOpt as Record<string, unknown>;
+      const val = typeof opt['value'] === 'string' ? opt['value'] : '';
+      const optLabel = typeof opt['label'] === 'string' ? opt['label'] : val;
       const key = disambiguateKey(val, keyCounts);
       activeKeys.add(key);
 
       const entry = this.getOrCreateRow(key, val, radioName);
+      entry.value = val;
       entry.row.setAttribute('data-disabled', String(disabled));
       entry.input.name = radioName;
+      entry.input.value = val;
       entry.input.checked = currentValue === val;
       entry.input.disabled = disabled;
-      const {bg: accent} = this.applyColorVars(
-        entry.input,
-        '--a2ui-selection-color',
-        props['selectionColor'],
-      );
-      entry.input.style.accentColor = accent ?? '';
       entry.span.textContent = optLabel;
       desiredRows.push(entry.row);
     }
 
-    this.syncRowDomOrder(groupEl, activeKeys, desiredRows);
+    reconcileKeyedChildren(groupEl, this.rowByValue, activeKeys, desiredRows, entry => entry.row);
   }
 
   /**
@@ -144,41 +143,21 @@ export class A2uiFoundationRadioButtonElement extends A2uiFoundationElement {
     input.type = 'radio';
     input.name = radioName;
     input.value = val;
-    input.addEventListener('change', () => {
-      if (input.checked) {
-        this.setProp('value', val);
-        this.dispatchAction(this.currentProps['action']);
-      }
-    });
 
     const span = this.ownerDocument.createElement('span');
     row.appendChild(input);
     row.appendChild(span);
 
-    const entry: RadioRowEntry = {row, input, span};
+    const entry: RadioRowEntry = {row, input, span, value: val};
+    input.addEventListener('change', () => {
+      if (input.checked) {
+        this.setProp('value', entry.value);
+        this.dispatchAction(this.currentProps['action']);
+      }
+    });
+
     this.rowByValue.set(key, entry);
     return entry;
-  }
-
-  /** Removes dropped option rows and reorders surviving rows inside `groupEl` in place. */
-  private syncRowDomOrder(
-    groupEl: HTMLDivElement,
-    activeKeys: Set<string>,
-    desiredRows: HTMLLabelElement[],
-  ): void {
-    for (const [key, entry] of this.rowByValue) {
-      if (!activeKeys.has(key)) {
-        entry.row.remove();
-        this.rowByValue.delete(key);
-      }
-    }
-
-    for (let i = 0; i < desiredRows.length; i++) {
-      const row = desiredRows[i];
-      if (groupEl.children[i] !== row) {
-        groupEl.insertBefore(row, groupEl.children[i] ?? null);
-      }
-    }
   }
 }
 

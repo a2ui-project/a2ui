@@ -17,6 +17,7 @@
 import assert from 'node:assert/strict';
 import {after, afterEach, before, describe, it} from 'node:test';
 
+import type {A2uiFoundationOptionSelectorElement} from './option_selector.js';
 import {flushTick, type FoundationTestEnv, setupFoundationTestEnv} from '../testing/harness.js';
 
 describe('A2uiFoundationOptionSelectorElement', () => {
@@ -285,6 +286,8 @@ describe('A2uiFoundationOptionSelectorElement', () => {
       'var(--a2ui-sys-color-primary-foreground)',
     );
     assert.equal(trigger.getAttribute('aria-label'), 'Region selector');
+    assert.equal(listbox.getAttribute('aria-label'), 'Region selector');
+    assert.equal(listbox.hasAttribute('aria-labelledby'), false);
     assert.equal(trigger.getAttribute('aria-invalid'), 'true');
     assert.equal(errorEl.hidden, false);
     assert.equal(errorEl.textContent, 'Select at least one region.');
@@ -317,6 +320,7 @@ describe('A2uiFoundationOptionSelectorElement', () => {
 
     assert.equal(trigger.disabled, true);
     assert.equal(listbox.hidden, true);
+    assert.equal(listbox.hasAttribute('aria-label'), false);
     assert.equal(fieldEl.style.getPropertyValue('--a2ui-selection-color'), '');
 
     // Satisfying validation clears errors
@@ -324,6 +328,43 @@ describe('A2uiFoundationOptionSelectorElement', () => {
     assert.equal(trigger.hasAttribute('aria-invalid'), false);
     assert.equal(errorEl.hidden, true);
     assert.equal(errorEl.textContent, '');
+
+    // Single-select disabled true/false toggles selectEl.disabled and selectWrap data-disabled
+    const selectWrap = rootEl.querySelector('.a2ui-f-select-wrap') as HTMLDivElement;
+    const selectEl = rootEl.querySelector('select') as HTMLSelectElement;
+    updateComponents([
+      {
+        id: 'root',
+        component: 'OptionSelector',
+        label: 'Region',
+        multiSelect: false,
+        disabled: true,
+        options: [
+          {label: 'US', value: 'us'},
+          {label: 'EU', value: 'eu'},
+        ],
+        selectedValues: {'@path': '/regions'},
+      },
+    ]);
+    assert.equal(selectEl.disabled, true);
+    assert.equal(selectWrap.getAttribute('data-disabled'), 'true');
+
+    updateComponents([
+      {
+        id: 'root',
+        component: 'OptionSelector',
+        label: 'Region',
+        multiSelect: false,
+        disabled: false,
+        options: [
+          {label: 'US', value: 'us'},
+          {label: 'EU', value: 'eu'},
+        ],
+        selectedValues: {'@path': '/regions'},
+      },
+    ]);
+    assert.equal(selectEl.disabled, false);
+    assert.equal(selectWrap.getAttribute('data-disabled'), 'false');
   });
 
   it('supports Shadow DOM clicks, ArrowUp/Tab keyboard behavior, visibility cleanup, listbox aria-labelledby, duplicate values, and empty-string options', () => {
@@ -449,5 +490,137 @@ describe('A2uiFoundationOptionSelectorElement', () => {
     assert.deepEqual(dm.get('/single'), ['']);
 
     shadowHost.remove();
+  });
+
+  it('refreshes toggled value when a disambiguated multiSelect option key is reused', () => {
+    const {rootEl, processor, surfaceId, updateComponents} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'OptionSelector',
+          label: 'Tags',
+          multiSelect: true,
+          options: [
+            {label: 'First A', value: 'a'},
+            {label: 'Second A', value: 'a'},
+          ],
+          selectedValues: {'@path': '/tags'},
+        },
+      ],
+      {tags: []},
+    );
+
+    const dm = processor.model.getSurface(surfaceId)!.dataModel;
+    const listbox = rootEl.querySelector('[role="listbox"]') as HTMLDivElement;
+    const secondBtnBefore = listbox.querySelectorAll(
+      'button[role="option"]',
+    )[1] as HTMLButtonElement;
+
+    updateComponents([
+      {
+        id: 'root',
+        component: 'OptionSelector',
+        label: 'Tags',
+        multiSelect: true,
+        options: [
+          {label: 'First A', value: 'a'},
+          {label: 'Explicit Hash', value: 'a#1'},
+        ],
+        selectedValues: {'@path': '/tags'},
+      },
+    ]);
+
+    const secondBtnAfter = listbox.querySelectorAll(
+      'button[role="option"]',
+    )[1] as HTMLButtonElement;
+    assert.equal(secondBtnAfter, secondBtnBefore);
+    assert.equal(secondBtnAfter.getAttribute('data-value'), 'a#1');
+
+    secondBtnAfter.click();
+    assert.deepEqual(dm.get('/tags'), ['a#1']);
+  });
+
+  it('closes open menu and unregisters document listeners on node = undefined and single-select switch', () => {
+    const {rootEl, updateComponents} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'OptionSelector',
+          label: 'Tags',
+          multiSelect: true,
+          options: [
+            {label: 'Alpha', value: 'a'},
+            {label: 'Beta', value: 'b'},
+          ],
+          selectedValues: {'@path': '/tags'},
+        },
+      ],
+      {tags: []},
+    );
+
+    const trigger = rootEl.querySelector('button.a2ui-f-select-trigger') as HTMLButtonElement;
+    const listbox = rootEl.querySelector('[role="listbox"]') as HTMLDivElement;
+
+    // Switching to single-select closes the open menu and resets aria-expanded
+    trigger.click();
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(listbox.hidden, false);
+
+    updateComponents([
+      {
+        id: 'root',
+        component: 'OptionSelector',
+        label: 'Tags',
+        multiSelect: false,
+        options: [
+          {label: 'Alpha', value: 'a'},
+          {label: 'Beta', value: 'b'},
+        ],
+        selectedValues: {'@path': '/tags'},
+      },
+    ]);
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(listbox.hidden, true);
+
+    // Re-enable multiSelect, open menu, then clear el.node = undefined while connected
+    updateComponents([
+      {
+        id: 'root',
+        component: 'OptionSelector',
+        label: 'Tags',
+        multiSelect: true,
+        options: [
+          {label: 'Alpha', value: 'a'},
+          {label: 'Beta', value: 'b'},
+        ],
+        selectedValues: {'@path': '/tags'},
+      },
+    ]);
+    trigger.click();
+    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(listbox.hidden, false);
+
+    const doc = env.dom.window.document;
+    const removedTypes: string[] = [];
+    const origRemove = doc.removeEventListener.bind(doc);
+    doc.removeEventListener = ((
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | EventListenerOptions,
+    ) => {
+      removedTypes.push(type);
+      origRemove(type, listener, options);
+    }) as typeof doc.removeEventListener;
+
+    try {
+      (rootEl as A2uiFoundationOptionSelectorElement).node = undefined;
+    } finally {
+      doc.removeEventListener = origRemove;
+    }
+
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(listbox.hidden, true);
+    assert.ok(removedTypes.includes('click'));
+    assert.ok(removedTypes.includes('keydown'));
   });
 });

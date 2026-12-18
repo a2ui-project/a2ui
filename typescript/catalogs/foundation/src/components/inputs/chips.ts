@@ -17,20 +17,11 @@
 import {peekValue} from '@a2ui/web_core/reactivity';
 import {isWritable, ResolvedBinding} from '@a2ui/web_core/resolution';
 
+import {reconcileKeyedChildren} from '../../base/dom.js';
 import {A2uiFoundationElement, disambiguateKey} from '../../base/foundation-element.js';
 import {renderIconElement} from '../../icons/icons.js';
 import {ChipsComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
-
-interface ResolvedChipOption {
-  label?: unknown;
-  value?: unknown;
-  icon?: unknown;
-  trailingIcon?: unknown;
-  selected?: unknown;
-  disabled?: unknown;
-  action?: unknown;
-}
 
 interface ChipItemState {
   idx: number;
@@ -38,6 +29,11 @@ interface ChipItemState {
   isSelected: boolean;
   disabled: boolean;
   action: unknown;
+}
+
+interface ChipEntry {
+  btn: HTMLButtonElement;
+  state: ChipItemState;
 }
 
 interface ChipRenderSpec {
@@ -63,7 +59,7 @@ interface ChipSelectionContext {
  * @return True when the chip should render in its selected state.
  */
 function isChipSelected(
-  opt: ResolvedChipOption,
+  opt: Record<string, unknown>,
   optValue: string,
   ctx: ChipSelectionContext,
 ): boolean {
@@ -73,24 +69,20 @@ function isChipSelected(
   if (ctx.variant === 'filter-single' && ctx.hasValueProp) {
     return ctx.currentValue === optValue;
   }
-  return opt.selected === true;
+  return opt['selected'] === true;
 }
 
 /** Native `<a2ui-foundation-chips>` custom element rendering the Foundation `Chips` group across filter, assist, suggestion, and input variants. */
 export class A2uiFoundationChipsElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-chips';
-  protected readonly api = ChipsComponentApi;
 
   private containerEl?: HTMLDivElement;
-  private readonly chipByKey = new Map<string, HTMLButtonElement>();
-  private readonly chipState = new Map<string, ChipItemState>();
+  private readonly chipByKey = new Map<string, ChipEntry>();
 
   protected override renderProps(props: Record<string, unknown>): void {
     const variant = typeof props['variant'] === 'string' ? props['variant'] : 'filter-single';
     const currentValue = typeof props['value'] === 'string' ? props['value'] : undefined;
-    const options = Array.isArray(props['options'])
-      ? (props['options'] as ResolvedChipOption[])
-      : [];
+    const options = Array.isArray(props['options']) ? props['options'] : [];
 
     const container = this.ensureContainer();
     this.applyColorVars(
@@ -122,7 +114,7 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
   /** Reconciles chip option buttons, state entries, and DOM order inside `container`. */
   private syncChipOptions(
     container: HTMLDivElement,
-    options: readonly ResolvedChipOption[],
+    options: readonly unknown[],
     variant: string,
     currentValue: string | undefined,
   ): void {
@@ -136,47 +128,59 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
     const activeKeys = new Set<string>();
     const desiredChips: HTMLButtonElement[] = [];
 
-    options.forEach((opt, idx) => {
-      const label = typeof opt.label === 'string' ? opt.label : '';
-      const optValue = typeof opt.value === 'string' ? opt.value : label;
+    options.forEach((rawOpt, idx) => {
+      if (!rawOpt || typeof rawOpt !== 'object' || Array.isArray(rawOpt)) {
+        return;
+      }
+      const opt = rawOpt as Record<string, unknown>;
+      const label = typeof opt['label'] === 'string' ? opt['label'] : '';
+      const optValue = typeof opt['value'] === 'string' ? opt['value'] : label;
       const key = disambiguateKey(optValue, keyCounts);
       activeKeys.add(key);
 
-      const disabled = opt.disabled === true;
+      const disabled = opt['disabled'] === true;
       const isSelected = isChipSelected(opt, optValue, selectionCtx);
 
-      this.chipState.set(key, {idx, optValue, isSelected, disabled, action: opt.action});
-      const chip = this.getOrCreateChip(key);
-      this.updateChipContent(chip, {
+      const state: ChipItemState = {
+        idx,
+        optValue,
+        isSelected,
+        disabled,
+        action: opt['action'],
+      };
+      const entry = this.getOrCreateChip(key, state);
+      entry.state = state;
+      this.updateChipContent(entry.btn, {
         label,
         variant,
         isFilterVariant: selectionCtx.isFilterVariant,
         isSelected,
         disabled,
-        icon: opt.icon,
-        trailingIcon: opt.trailingIcon,
+        icon: opt['icon'],
+        trailingIcon: opt['trailingIcon'],
       });
-      desiredChips.push(chip);
+      desiredChips.push(entry.btn);
     });
 
-    this.reconcileChips(container, activeKeys, desiredChips);
+    reconcileKeyedChildren(container, this.chipByKey, activeKeys, desiredChips, entry => entry.btn);
   }
 
   /**
-   * Returns the cached chip button for `key`, or creates and binds a new button element.
+   * Returns the cached chip entry for `key`, or creates and binds a new button element.
    *
-   * @return The cached or newly created chip button.
+   * @return The cached or newly created chip entry.
    */
-  private getOrCreateChip(key: string): HTMLButtonElement {
-    let chip = this.chipByKey.get(key);
-    if (!chip) {
-      chip = this.ownerDocument.createElement('button');
-      chip.type = 'button';
-      chip.className = 'a2ui-f-chip';
-      chip.addEventListener('click', () => this.handleChipClick(key));
-      this.chipByKey.set(key, chip);
+  private getOrCreateChip(key: string, initialState: ChipItemState): ChipEntry {
+    let entry = this.chipByKey.get(key);
+    if (!entry) {
+      const btn = this.ownerDocument.createElement('button');
+      btn.type = 'button';
+      btn.className = 'a2ui-f-chip';
+      btn.addEventListener('click', () => this.handleChipClick(key));
+      entry = {btn, state: initialState};
+      this.chipByKey.set(key, entry);
     }
-    return chip;
+    return entry;
   }
 
   /** Updates button attributes, leading/trailing icons, and label content for a chip. */
@@ -212,31 +216,9 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
     chip.replaceChildren(...parts);
   }
 
-  /** Removes dropped chip buttons and reorders surviving buttons inside `container` in place. */
-  private reconcileChips(
-    container: HTMLDivElement,
-    activeKeys: ReadonlySet<string>,
-    desiredChips: readonly HTMLButtonElement[],
-  ): void {
-    for (const [key, chip] of this.chipByKey) {
-      if (!activeKeys.has(key)) {
-        chip.remove();
-        this.chipByKey.delete(key);
-        this.chipState.delete(key);
-      }
-    }
-
-    for (let i = 0; i < desiredChips.length; i++) {
-      const chip = desiredChips[i];
-      if (container.children[i] !== chip) {
-        container.insertBefore(chip, container.children[i] ?? null);
-      }
-    }
-  }
-
   /** Handles click selection updates across filter, assist, suggestion, and input variants. */
   private handleChipClick(key: string): void {
-    const state = this.chipState.get(key);
+    const state = this.chipByKey.get(key)?.state;
     if (!state || state.disabled) return;
     const curVariant =
       typeof this.currentProps['variant'] === 'string'
@@ -247,7 +229,7 @@ export class A2uiFoundationChipsElement extends A2uiFoundationElement {
         this.setProp('value', state.isSelected ? '' : state.optValue);
       } else {
         const curOpts = Array.isArray(this.currentProps['options'])
-          ? (this.currentProps['options'] as ResolvedChipOption[])
+          ? (this.currentProps['options'] as unknown[])
           : [];
         curOpts.forEach((_, optIdx) => {
           this.updateOptionSelected(optIdx, optIdx === state.idx ? !state.isSelected : false);

@@ -69,14 +69,25 @@ a2ui-foundation-option-selector[data-invalid] .a2ui-f-select-trigger {
   position: relative;
 }
 
-.a2ui-f-select-trigger {
+.a2ui-f-btn[data-variant='outlined'].a2ui-f-select-trigger {
   width: 100%;
   min-height: 2.375rem;
   padding: 0.375rem 0.625rem;
+  border-radius: var(--a2ui-field-radius, var(--a2ui-sys-shape-medium));
   font-size: 0.875rem;
   font-weight: 400;
   background: var(--a2ui-field-bg, var(--a2ui-sys-color-surface));
   justify-content: space-between;
+}
+
+.a2ui-f-select-trigger > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.a2ui-f-select-chevron {
+  flex-shrink: 0;
 }
 
 .a2ui-f-select-trigger .a2ui-f-select-chevron {
@@ -148,4 +159,13 @@ a2ui-foundation-option-selector[data-invalid] .a2ui-f-select-trigger {
 .a2ui-f-select-option[data-selected='true'] .a2ui-f-option-check {
   background: var(--a2ui-selection-color, var(--a2ui-sys-color-primary));
   border-color: var(--a2ui-selection-color, var(--a2ui-sys-color-primary));
+}
+
+@media (forced-colors: active) {
+  .a2ui-f-select-option[data-selected='true'] .a2ui-f-option-check {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
 }

@@ -17,6 +17,9 @@
 import assert from 'node:assert/strict';
 import {after, afterEach, before, describe, it} from 'node:test';
 
+import {peekValue, signal} from '@a2ui/web_core/reactivity';
+import type {ComponentNode} from '@a2ui/web_core/resolution';
+
 import {flushTick, type FoundationTestEnv, setupFoundationTestEnv} from '../testing/harness.js';
 
 describe('A2uiFoundationChipsElement', () => {
@@ -334,5 +337,38 @@ describe('A2uiFoundationChipsElement', () => {
     ]);
     assert.equal(assistContainer.style.getPropertyValue('--a2ui-selection-color'), '');
     assert.equal(assistContainer.style.getPropertyValue('--a2ui-chip-radius'), '');
+  });
+
+  it('skips null and array entries in options without shifting option indices', () => {
+    const {rootEl, processor, surfaceId} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'Chips',
+          variant: 'filter-multiple',
+          options: [{label: 'Valid', value: 'valid', selected: {'@path': '/validSelected'}}],
+        },
+      ],
+      {validSelected: false},
+    );
+
+    const baseNode = rootEl.node!;
+    const baseProps = peekValue(baseNode.props);
+    const validRawOpt = (baseProps['options'] as unknown[])[0];
+    rootEl.node = Object.assign(Object.create(baseNode) as ComponentNode, {
+      props: signal({
+        ...baseProps,
+        options: [null, ['invalid'], validRawOpt],
+      }),
+    });
+
+    const dm = processor.model.getSurface(surfaceId)!.dataModel;
+    const btns = rootEl.querySelectorAll('button.a2ui-f-chip') as NodeListOf<HTMLButtonElement>;
+    assert.equal(btns.length, 1);
+    assert.equal(btns[0].textContent, 'Valid');
+    assert.equal(btns[0].getAttribute('aria-pressed'), 'false');
+
+    btns[0].click();
+    assert.equal(dm.get('/validSelected'), true);
   });
 });

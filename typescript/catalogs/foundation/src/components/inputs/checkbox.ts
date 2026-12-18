@@ -20,6 +20,7 @@ import {A2uiFoundationElement} from '../../base/foundation-element.js';
 import {renderIconElement} from '../../icons/icons.js';
 import {CheckboxComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
+import {syncSelectionColor} from './selection_helpers.js';
 
 interface CheckboxDom {
   wrapperEl: HTMLDivElement;
@@ -34,7 +35,6 @@ interface CheckboxDom {
 /** Native `<a2ui-foundation-checkbox>` custom element rendering the Foundation `Checkbox` input with checked and indeterminate states. */
 export class A2uiFoundationCheckboxElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-checkbox';
-  protected readonly api = CheckboxComponentApi;
 
   private dom?: CheckboxDom;
   private renderedMarkIcon?: string;
@@ -54,7 +54,7 @@ export class A2uiFoundationCheckboxElement extends A2uiFoundationElement {
     dom.labelSpan.hidden = labelText === '';
 
     this.syncMarkIcon(dom.markEl, indeterminate);
-    this.syncSelectionColor(dom.controlEl, dom.inputEl, props['selectionColor']);
+    syncSelectionColor(dom.controlEl, props['selectionColor'], dom.inputEl);
     this.syncValidationErrors(dom.errorEl, props as CheckableResolvedProps);
   }
 
@@ -110,6 +110,9 @@ export class A2uiFoundationCheckboxElement extends A2uiFoundationElement {
     inputEl.type = 'checkbox';
     inputEl.id = `${this.domId}-checkbox`;
     inputEl.addEventListener('change', () => {
+      if (this.dom) {
+        this.syncMarkIcon(this.dom.markEl, inputEl.indeterminate);
+      }
       this.setProp('checked', inputEl.checked);
       if (this.currentProps['indeterminate'] === true) {
         this.setProp('indeterminate', false);
@@ -126,21 +129,6 @@ export class A2uiFoundationCheckboxElement extends A2uiFoundationElement {
       this.renderedMarkIcon = markIcon;
       markEl.replaceChildren(renderIconElement(this.ownerDocument, markIcon, 12));
     }
-  }
-
-  /** Applies selection color custom properties and native `accentColor` styling. */
-  private syncSelectionColor(
-    controlEl: HTMLSpanElement,
-    inputEl: HTMLInputElement,
-    selectionColor: unknown,
-  ): void {
-    const {bg: accent} = this.applyColorVars(
-      controlEl,
-      '--a2ui-selection-color',
-      selectionColor,
-      '--a2ui-selection-fg',
-    );
-    inputEl.style.accentColor = accent ?? '';
   }
 }
 

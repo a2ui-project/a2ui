@@ -20,6 +20,7 @@ import {A2uiFoundationElement} from '../../base/foundation-element.js';
 import {renderIconElement} from '../../icons/icons.js';
 import {SwitchComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
+import {syncSelectionColor} from './selection_helpers.js';
 
 interface SwitchDom {
   wrapperEl: HTMLDivElement;
@@ -34,7 +35,6 @@ interface SwitchDom {
 /** Native `<a2ui-foundation-switch>` custom element rendering the Foundation `Switch` toggle input with an optional thumb icon. */
 export class A2uiFoundationSwitchElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-switch';
-  protected readonly api = SwitchComponentApi;
 
   private dom?: SwitchDom;
   private renderedIconName?: string;
@@ -51,7 +51,7 @@ export class A2uiFoundationSwitchElement extends A2uiFoundationElement {
     dom.inputEl.setAttribute('aria-checked', String(checked));
     dom.labelWrap.setAttribute('data-disabled', String(disabled));
 
-    this.syncSelectionColor(dom.controlEl, dom.inputEl, props['selectionColor']);
+    syncSelectionColor(dom.controlEl, props['selectionColor'], dom.inputEl);
     this.syncThumbIcon(dom.thumbEl, iconName);
 
     dom.labelSpan.textContent = labelText;
@@ -119,21 +119,6 @@ export class A2uiFoundationSwitchElement extends A2uiFoundationElement {
       this.dispatchAction(this.currentProps['action']);
     });
     return inputEl;
-  }
-
-  /** Applies selection color custom properties and native `accentColor` styling. */
-  private syncSelectionColor(
-    controlEl: HTMLSpanElement,
-    inputEl: HTMLInputElement,
-    selectionColor: unknown,
-  ): void {
-    const {bg: accent} = this.applyColorVars(
-      controlEl,
-      '--a2ui-selection-color',
-      selectionColor,
-      '--a2ui-selection-fg',
-    );
-    inputEl.style.accentColor = accent ?? '';
   }
 
   /** Renders or clears the thumb icon only when `iconName` changes. */

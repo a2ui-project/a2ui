@@ -159,6 +159,7 @@ describe('A2uiFoundationRadioButtonElement', () => {
       },
     ]);
 
+    const groupEl = rootEl.querySelector('[role="radiogroup"]') as HTMLDivElement;
     const rows = rootEl.querySelectorAll('label.a2ui-f-check-row');
     const inputs = rootEl.querySelectorAll('input[type="radio"]') as NodeListOf<HTMLInputElement>;
     for (const row of rows) {
@@ -166,12 +167,12 @@ describe('A2uiFoundationRadioButtonElement', () => {
     }
     for (const input of inputs) {
       assert.equal(input.disabled, true);
-      assert.equal(input.style.accentColor, 'var(--a2ui-sys-color-primary)');
-      assert.equal(
-        input.style.getPropertyValue('--a2ui-selection-color'),
-        'var(--a2ui-sys-color-primary)',
-      );
     }
+    assert.equal(groupEl.style.accentColor, 'var(--a2ui-sys-color-primary)');
+    assert.equal(
+      groupEl.style.getPropertyValue('--a2ui-selection-color'),
+      'var(--a2ui-sys-color-primary)',
+    );
 
     updateComponents([
       {
@@ -190,8 +191,8 @@ describe('A2uiFoundationRadioButtonElement', () => {
 
     assert.equal(rows[0].getAttribute('data-disabled'), 'false');
     assert.equal(inputs[0].disabled, false);
-    assert.equal(inputs[0].style.accentColor, 'rgb(170, 34, 68)');
-    assert.equal(inputs[0].style.getPropertyValue('--a2ui-selection-color'), '#aa2244');
+    assert.equal(groupEl.style.accentColor, 'rgb(170, 34, 68)');
+    assert.equal(groupEl.style.getPropertyValue('--a2ui-selection-color'), '#aa2244');
 
     updateComponents([
       {
@@ -205,8 +206,8 @@ describe('A2uiFoundationRadioButtonElement', () => {
         ],
       },
     ]);
-    assert.equal(inputs[0].style.accentColor, '');
-    assert.equal(inputs[0].style.getPropertyValue('--a2ui-selection-color'), '');
+    assert.equal(groupEl.style.accentColor, '');
+    assert.equal(groupEl.style.getPropertyValue('--a2ui-selection-color'), '');
   });
 
   it('displays @checks validation errors on radiogroup and clears them when valid', () => {
@@ -267,5 +268,98 @@ describe('A2uiFoundationRadioButtonElement', () => {
     assert.equal(inputs.length, 2);
     assert.equal(spans[0].textContent, 'First');
     assert.equal(spans[1].textContent, 'Second');
+  });
+
+  it('skips null and array entries in bound options', () => {
+    const {rootEl} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'RadioButton',
+          label: 'Choice',
+          value: 'ok',
+          options: {'@path': '/opts'},
+        },
+      ],
+      {
+        opts: [null, ['bad'], {label: 'Valid', value: 'ok'}, undefined, 42],
+      },
+    );
+
+    const inputs = rootEl.querySelectorAll('input[type="radio"]') as NodeListOf<HTMLInputElement>;
+    const spans = rootEl.querySelectorAll('label.a2ui-f-check-row span');
+    assert.equal(inputs.length, 1);
+    assert.equal(inputs[0].value, 'ok');
+    assert.equal(inputs[0].checked, true);
+    assert.equal(spans[0].textContent, 'Valid');
+  });
+
+  it('leaves an explicit empty-string option unchecked when value binding is unset', () => {
+    const {rootEl, updateData} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'RadioButton',
+          label: 'Filter',
+          value: {'@path': '/filter'},
+          options: [
+            {label: 'None', value: ''},
+            {label: 'Active', value: 'active'},
+          ],
+        },
+      ],
+      {},
+    );
+
+    const inputs = rootEl.querySelectorAll('input[type="radio"]') as NodeListOf<HTMLInputElement>;
+    assert.equal(inputs[0].checked, false);
+    assert.equal(inputs[1].checked, false);
+
+    updateData('/filter', '');
+    assert.equal(inputs[0].checked, true);
+    assert.equal(inputs[1].checked, false);
+  });
+
+  it('refreshes submitted value when a disambiguated row key is reused for a new option value', () => {
+    const {rootEl, processor, surfaceId, updateComponents} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'RadioButton',
+          label: 'Items',
+          value: {'@path': '/selected'},
+          options: [
+            {label: 'First A', value: 'a'},
+            {label: 'Second A', value: 'a'},
+          ],
+        },
+      ],
+      {selected: ''},
+    );
+
+    const dm = processor.model.getSurface(surfaceId)!.dataModel;
+    const secondInputBefore = rootEl.querySelectorAll('input[type="radio"]')[1] as HTMLInputElement;
+
+    // Key 'a#1' was previously created for the duplicate value 'a'; now 'a#1' is an explicit value.
+    updateComponents([
+      {
+        id: 'root',
+        component: 'RadioButton',
+        label: 'Items',
+        value: {'@path': '/selected'},
+        options: [
+          {label: 'First A', value: 'a'},
+          {label: 'Explicit Hash', value: 'a#1'},
+        ],
+      },
+    ]);
+
+    const secondInputAfter = rootEl.querySelectorAll('input[type="radio"]')[1] as HTMLInputElement;
+    assert.equal(secondInputAfter, secondInputBefore);
+    assert.equal(secondInputAfter.value, 'a#1');
+
+    secondInputAfter.checked = true;
+    secondInputAfter.dispatchEvent(new env.dom.window.Event('change'));
+    assert.equal(dm.get('/selected'), 'a#1');
   });
 });

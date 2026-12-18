@@ -176,6 +176,27 @@ describe('A2uiFoundationCheckboxElement', () => {
     assert.equal(input.indeterminate, false);
   });
 
+  it('updates SVG overlay from minus to check when clicking an unbound indeterminate checkbox', () => {
+    const {rootEl} = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Checkbox',
+        label: 'Select all',
+        indeterminate: true,
+      },
+    ]);
+
+    const input = rootEl.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const mark = rootEl.querySelector('.a2ui-f-checkbox-mark') as HTMLSpanElement;
+    assert.equal(input.indeterminate, true);
+    assert.ok(mark.querySelector('svg[data-icon-name="sys-icon-minus"]'));
+
+    input.click();
+    assert.equal(input.indeterminate, false);
+    assert.equal(input.checked, true);
+    assert.ok(mark.querySelector('svg[data-icon-name="sys-icon-check"]'));
+  });
+
   it('applies and clears selectionColor for tokens and CustomColor', () => {
     const {rootEl, updateComponents} = env.mountSurface([
       {

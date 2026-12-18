@@ -66,4 +66,28 @@ describe('reconcileKeyedChildren', () => {
 
     container.remove();
   });
+
+  it('supports wrapper-object cache entries via getElement', () => {
+    const container = doc.createElement('div');
+    doc.body.appendChild(container);
+
+    const a = {el: doc.createElement('span'), id: 'a'};
+    const b = {el: doc.createElement('span'), id: 'b'};
+    const c = {el: doc.createElement('span'), id: 'c'};
+    const cache = new Map([
+      ['a', a],
+      ['b', b],
+    ]);
+
+    reconcileKeyedChildren(container, cache, new Set(['a', 'b']), [a.el, b.el], entry => entry.el);
+    assert.deepEqual(Array.from(container.children), [a.el, b.el]);
+
+    cache.set('c', c);
+    reconcileKeyedChildren(container, cache, new Set(['b', 'c']), [c.el, b.el], entry => entry.el);
+    assert.equal(cache.has('a'), false);
+    assert.equal(a.el.isConnected, false);
+    assert.deepEqual(Array.from(container.children), [c.el, b.el]);
+
+    container.remove();
+  });
 });
