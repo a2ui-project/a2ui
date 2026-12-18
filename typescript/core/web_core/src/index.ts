@@ -22,6 +22,8 @@
  */
 
 export {
+  copyLoadedDefinition,
+  withStringValue,
   JsonComponentApi,
   JsonFunctionApi,
   spec,
@@ -138,6 +140,8 @@ export {
   resolveContextIndex,
   MAX_DYNAMIC_VALUE_DEPTH,
   DataContext,
+  activeCallCatalogId,
+  withoutAgentRouting,
   scrapeComponentBehavior,
   scrapeSchemaBehavior,
   getSafeChildList,
