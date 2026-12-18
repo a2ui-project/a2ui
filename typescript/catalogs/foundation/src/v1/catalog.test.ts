@@ -29,11 +29,33 @@ import {
   TYPOGRAPHY_TOKENS,
 } from '../styles/tokens.js';
 
-import {FOUNDATION_V1_CATALOG_ID, foundationV1Catalog} from './index.js';
+import {FOUNDATION_FUNCTIONS, FOUNDATION_V1_CATALOG_ID, foundationV1Catalog} from './index.js';
 import {FOUNDATION_V1_SCHEMA_CATALOG} from './schema.js';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(testDir, '../..');
+
+interface ZodDefLike {
+  innerType?: ZodLike;
+  shape?: () => Record<string, ZodLike>;
+  schema?: ZodLike;
+}
+
+interface ZodLike {
+  _def?: ZodDefLike;
+  isOptional?: () => boolean;
+}
+
+function unwrapZodShape(schema: unknown): Record<string, ZodLike> {
+  let cur = schema as ZodLike | undefined;
+  for (let i = 0; i < 10 && cur?._def; i++) {
+    if (typeof cur._def.shape === 'function') {
+      return cur._def.shape();
+    }
+    cur = cur._def.schema ?? cur._def.innerType;
+  }
+  return {};
+}
 
 function collectAllFiles(dir: string): string[] {
   const results: string[] = [];
@@ -49,11 +71,23 @@ function collectAllFiles(dir: string): string[] {
 }
 
 describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
-  it('matches canonical catalogs/foundation/v1/catalog.json ID and $defs token enums', () => {
+  it('matches canonical catalogs/foundation/v1/catalog.json ID, $defs token enums, and functions', () => {
     const canonicalPath = resolve(pkgRoot, '../../../catalogs/foundation/v1/catalog.json');
     const canonical = JSON.parse(readFileSync(canonicalPath, 'utf8')) as {
       catalogId: string;
       $defs: Record<string, {enum?: string[]}>;
+      functions: Record<
+        string,
+        {
+          returnType?: string;
+          properties?: {
+            args?: {
+              properties?: Record<string, unknown>;
+              required?: string[];
+            };
+          };
+        }
+      >;
     };
 
     assert.equal(foundationV1Catalog.id, canonical.catalogId);
@@ -65,6 +99,37 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     assert.deepEqual([...SPACING_TOKENS], canonical.$defs['Spacing']?.enum);
     assert.deepEqual([...CONTAINER_PADDING_TOKENS], canonical.$defs['ContainerPadding']?.enum);
     assert.deepEqual([...ICON_TOKENS], canonical.$defs['IconToken']?.enum);
+
+    const expectedFunctions = Object.keys(canonical.functions).sort();
+    const actualFunctions = Array.from(foundationV1Catalog.functions.keys()).sort();
+    assert.deepEqual(actualFunctions, expectedFunctions);
+    assert.equal(FOUNDATION_FUNCTIONS.length, 31);
+
+    for (const [fnName, canonicalFn] of Object.entries(canonical.functions)) {
+      const impl = foundationV1Catalog.functions.get(fnName);
+      assert.ok(impl, `Missing implementation for function ${fnName}`);
+      assert.equal(
+        impl.returnType,
+        canonicalFn.returnType,
+        `returnType mismatch for function "${fnName}"`,
+      );
+
+      const expectedArgKeys = Object.keys(canonicalFn.properties?.args?.properties ?? {}).sort();
+      const argShape = unwrapZodShape(impl.schema);
+      const actualArgKeys = Object.keys(argShape).sort();
+      assert.deepEqual(actualArgKeys, expectedArgKeys, `Arg key mismatch for function "${fnName}"`);
+
+      const expectedRequiredArgs = [...(canonicalFn.properties?.args?.required ?? [])].sort();
+      const actualRequiredArgs = Object.entries(argShape)
+        .filter(([, field]) => !field.isOptional?.())
+        .map(([k]) => k)
+        .sort();
+      assert.deepEqual(
+        actualRequiredArgs,
+        expectedRequiredArgs,
+        `Required arg mismatch for function "${fnName}"`,
+      );
+    }
   });
 
   it('excludes test files from dist/ and has zero runtime dependency or import on lit or zod', () => {
@@ -149,6 +214,10 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     const canonicalParsed = JSON.parse(canonicalRaw) as Record<string, unknown>;
     assert.deepEqual(JSON.parse(distCatalogJson), canonicalParsed);
     assert.deepEqual(FOUNDATION_V1_SCHEMA_CATALOG.toJson(), canonicalParsed);
+    assert.deepEqual(
+      FOUNDATION_V1_SCHEMA_CATALOG.withEntries([], [...FOUNDATION_FUNCTIONS]).toJson()['functions'],
+      canonicalParsed['functions'],
+    );
 
     // Built-in Lucide icon shapes must preserve ISC attribution in dist/ and THIRD_PARTY_LICENSES.
     const distGeneratedIconsJs = readFileSync(

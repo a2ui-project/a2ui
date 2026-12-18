@@ -14,10 +14,14 @@
  * limitations under the License.
  */
 
-import type {FunctionApi, FunctionImplementation} from '@a2ui/web_core/catalog';
+import type {FunctionImplementation} from '@a2ui/web_core/catalog';
 
-/** Registered Foundation Catalog (v1) function API declarations. */
-export const FOUNDATION_FUNCTION_APIS: FunctionApi[] = [];
+import * as actions from './actions.js';
+import * as arithmetic from './arithmetic.js';
+import * as dates from './dates.js';
+import * as formatting from './formatting.js';
+import * as logic from './logic.js';
+import * as validation from './validation.js';
 
 /** Configuration options for {@link createFoundationCatalogFunctions}. */
 export interface FoundationCatalogFunctionOptions {
@@ -30,13 +34,48 @@ export interface FoundationCatalogFunctionOptions {
 }
 
 /**
- * Creates Foundation Catalog (v1) function implementations configured with optional locale settings.
+ * Creates all 31 Foundation Catalog (v1) function implementations.
  */
 export function createFoundationCatalogFunctions(
-  _options?: FoundationCatalogFunctionOptions,
+  options?: FoundationCatalogFunctionOptions,
 ): FunctionImplementation[] {
-  return [];
+  const locale = options?.locale;
+  return [
+    validation.AreComponentsValidImplementation,
+    dates.DateIsBeforeOrEqualImplementation,
+    dates.DateIsBeforeImplementation,
+    dates.DateEqualsImplementation,
+    validation.RequiredImplementation,
+    validation.RegexImplementation,
+    validation.LengthImplementation,
+    validation.NumericImplementation,
+    validation.EmailImplementation,
+    formatting.FormatStringImplementation,
+    formatting.createFormatNumberImplementation(locale),
+    formatting.createFormatCurrencyImplementation(locale),
+    formatting.createFormatDateImplementation(locale),
+    formatting.createPluralizeImplementation(locale),
+    actions.OpenUrlImplementation,
+    logic.AndImplementation,
+    logic.OrImplementation,
+    logic.NotImplementation,
+    actions.SetValueImplementation,
+    actions.ToggleValueImplementation,
+    actions.AdjustValueImplementation,
+    arithmetic.AddImplementation,
+    arithmetic.SubtractImplementation,
+    arithmetic.MultiplyImplementation,
+    arithmetic.DivideImplementation,
+    arithmetic.RoundImplementation,
+    arithmetic.ClampImplementation,
+    arithmetic.AggregateImplementation,
+    logic.EqualsImplementation,
+    logic.CompareImplementation,
+    logic.SelectImplementation,
+  ];
 }
 
-/** Default Foundation Catalog (v1) function implementations. */
+/**
+ * Default Foundation Catalog (v1) function implementations (en-US locale).
+ */
 export const FOUNDATION_FUNCTIONS: FunctionImplementation[] = createFoundationCatalogFunctions();
