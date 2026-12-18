@@ -48,18 +48,19 @@ class _IdentifierReference(SingleReference):
     """A `SingleReference` restricted to Unicode identifiers (UAX #31)."""
 
     @classmethod
+    def _validate(cls, value: str) -> Self:
+        if not is_identifier_key(value):
+            raise ValueError(f"ComponentId must be a Unicode identifier: {value!r}")
+        return cls(value)
+
+    @classmethod
     def __get_pydantic_core_schema__(
         cls, source_type: Any, handler: GetCoreSchemaHandler
     ) -> CoreSchema:
         from pydantic_core import core_schema
 
-        def _validate(value: str) -> _IdentifierReference:
-            if not is_identifier_key(value):
-                raise ValueError(f"ComponentId must be a Unicode identifier: {value!r}")
-            return cls(value)
-
         return core_schema.no_info_after_validator_function(
-            _validate,
+            cls._validate,
             core_schema.str_schema(
                 ref="ComponentId",
                 metadata={
