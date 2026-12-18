@@ -4139,7 +4139,7 @@ struct NodeResolverTests {
 
     // Delete B's definition while root still references it -> B becomes .pending,
     // clearing truncatedParentKeys even while activeNodeCount remains == maxNodes (4).
-    componentsModel.removeComponent(id: "B")
+    componentsModel.removeComponent("B")
     let afterDelete = try #require(resolver.resolveTree())
     #expect(afterDelete.children(for: "children").last?.state == .pending)
     #expect(resolver.activeNodeCount == 4)
