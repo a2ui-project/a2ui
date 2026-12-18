@@ -69,10 +69,13 @@ import {SurfaceComponent} from '@a2ui/angular/v0_9';
   selector: 'app-root',
   standalone: true,
   imports: [SurfaceComponent],
-  template: ` <a2ui-v09-surface surfaceId="main-surface" /> `,
+  template: ` <a2ui-surface surfaceId="main-surface" /> `,
 })
 export class AppComponent {}
 ```
+
+The deprecated `<a2ui-v09-surface>` selector alias remains supported for
+backwards compatibility.
 
 ### Dynamic Component Hosting
 
