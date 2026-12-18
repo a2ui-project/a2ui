@@ -1077,4 +1077,220 @@ describe('PayloadValidator with AgentFunction', () => {
       assert.throws(() => validateWith(schema, {o: {a: 'y', extra: 1}}), isValidationError);
     }
   });
+
+  // Rows 3 to 5 of https://github.com/a2ui-project/a2ui/issues/3998: a
+  // `oneOf`, `anyOf` or `not` on the arguments object itself.
+  describe('arguments-level oneOf, anyOf and not', () => {
+    const closedA = {
+      properties: {a: {type: 'string'}},
+      required: ['a'],
+      additionalProperties: false,
+    };
+    const closedB = {
+      properties: {b: {type: 'number'}},
+      required: ['b'],
+      additionalProperties: false,
+    };
+
+    it('rejects arguments that match no branch of a oneOf of closed branches', () => {
+      for (const schema of [
+        {oneOf: [closedA, closedB]},
+        {type: 'object', oneOf: [closedA, closedB]},
+      ]) {
+        assert.throws(() => validateWith(schema, {a: 'x', b: 1}), isValidationError);
+        assert.throws(() => validateWith(schema, {}), isValidationError);
+        assert.throws(() => validateWith(schema, {a: 1}), isValidationError);
+        assert.deepStrictEqual(validateWith(schema, {a: 'x'}), {a: 'x'});
+        assert.deepStrictEqual(validateWith(schema, {b: 1}), {b: 1});
+      }
+    });
+
+    it('rejects arguments that match more than one oneOf branch', () => {
+      const schema = {
+        oneOf: [{properties: {a: {type: 'string'}}}, {properties: {b: {type: 'number'}}}],
+      };
+      // Both open branches accept these.
+      assert.throws(() => validateWith(schema, {}), isValidationError);
+      assert.throws(() => validateWith(schema, {a: 'x', b: 1}), isValidationError);
+      // Only the first branch accepts a string `b`.
+      assert.deepStrictEqual(validateWith(schema, {a: 'x', b: 'y'}), {a: 'x', b: 'y'});
+    });
+
+    it('rejects arguments that match no anyOf branch', () => {
+      const schema = {
+        anyOf: [
+          {properties: {a: {type: 'string'}}, required: ['a']},
+          {properties: {b: {type: 'number'}}, required: ['b']},
+        ],
+      };
+      assert.throws(() => validateWith(schema, {}), isValidationError);
+      assert.throws(() => validateWith(schema, {a: 1}), isValidationError);
+      assert.deepStrictEqual(validateWith(schema, {a: 'x'}), {a: 'x'});
+      assert.deepStrictEqual(validateWith(schema, {a: 'x', b: 1}), {a: 'x', b: 1});
+    });
+
+    it('keeps rejecting unknown arguments when the schema closes itself', () => {
+      const schema = {
+        type: 'object',
+        anyOf: [{properties: {a: {type: 'string'}}, required: ['a']}],
+        additionalProperties: false,
+      };
+      assert.throws(() => validateWith(schema, {a: 'x', zzz: 1}), isValidationError);
+
+      const declared = {
+        type: 'object',
+        properties: {a: {type: 'string'}, b: {type: 'string'}},
+        oneOf: [{required: ['a']}, {required: ['b']}],
+        additionalProperties: false,
+      };
+      assert.deepStrictEqual(validateWith(declared, {a: 'x'}), {a: 'x'});
+      assert.throws(() => validateWith(declared, {a: 'x', zzz: 1}), isValidationError);
+      assert.throws(() => validateWith(declared, {a: 'x', b: 'y'}), isValidationError);
+      assert.throws(() => validateWith(declared, {}), isValidationError);
+    });
+
+    it('rejects arguments that match an arguments-level not', () => {
+      const schema = {
+        type: 'object',
+        properties: {a: {type: 'string'}, b: {type: 'string'}},
+        not: {required: ['a']},
+      };
+      assert.throws(() => validateWith(schema, {a: 'x'}), isValidationError);
+      assert.deepStrictEqual(validateWith(schema, {b: 'y'}), {b: 'y'});
+      assert.deepStrictEqual(validateWith(schema, {}), {});
+    });
+
+    it('checks the branches before defaults are applied', () => {
+      const schema = {
+        type: 'object',
+        properties: {a: {type: 'string', default: 'd'}, b: {type: 'string'}},
+        oneOf: [{required: ['a']}, {required: ['b']}],
+      };
+      assert.deepStrictEqual(validateWith(schema, {b: 'y'}), {a: 'd', b: 'y'});
+      assert.deepStrictEqual(validateWith(schema, {a: 'x'}), {a: 'x'});
+      assert.throws(() => validateWith(schema, {}), isValidationError);
+    });
+
+    it('applies the combinators of allOf pieces and $ref targets', () => {
+      const schema = {
+        $defs: {NotBoth: {not: {required: ['a', 'b']}}},
+        type: 'object',
+        properties: {a: {type: 'string'}, b: {type: 'string'}},
+        allOf: [{$ref: '#/$defs/NotBoth'}, {anyOf: [{required: ['a']}, {required: ['b']}]}],
+      };
+      assert.deepStrictEqual(validateWith(schema, {a: 'x'}), {a: 'x'});
+      assert.throws(() => validateWith(schema, {a: 'x', b: 'y'}), isValidationError);
+      assert.throws(() => validateWith(schema, {}), isValidationError);
+    });
+
+    it('keeps the required names of a typed branch that declares no properties', () => {
+      const schema = {
+        oneOf: [
+          {type: 'object', required: ['a']},
+          {type: 'object', required: ['b']},
+        ],
+      };
+      assert.deepStrictEqual(validateWith(schema, {b: 1}), {b: 1});
+      assert.throws(() => validateWith(schema, {}), isValidationError);
+      assert.throws(() => validateWith(schema, {a: 1, b: 1}), isValidationError);
+    });
+
+    it('checks the oneOf, anyOf and not inside a branch', () => {
+      const schema = {
+        oneOf: [{anyOf: [{required: ['a']}, {required: ['b']}]}, {required: ['c']}],
+      };
+      assert.deepStrictEqual(validateWith(schema, {c: 1}), {c: 1});
+      assert.deepStrictEqual(validateWith(schema, {a: 1}), {a: 1});
+      assert.throws(() => validateWith(schema, {a: 1, c: 1}), isValidationError);
+      assert.throws(() => validateWith(schema, {}), isValidationError);
+    });
+
+    it('rejects names no matching branch evaluates under unevaluatedProperties: false', () => {
+      const schema = {
+        type: 'object',
+        properties: {c: {type: 'string'}},
+        patternProperties: {'^x_': {type: 'number'}},
+        anyOf: [
+          {properties: {a: {type: 'string'}}, required: ['a']},
+          {properties: {b: {type: 'number'}}, required: ['b']},
+        ],
+        unevaluatedProperties: false,
+      };
+      assert.deepStrictEqual(validateWith(schema, {a: 'x', c: 'y', x_1: 2}), {
+        a: 'x',
+        c: 'y',
+        x_1: 2,
+      });
+      assert.throws(() => validateWith(schema, {a: 'x', zzz: 1}), isValidationError);
+      // `b` is only evaluated by the second branch, which `b: 'y'` doesn't match.
+      assert.throws(() => validateWith(schema, {a: 'x', b: 'y'}), isValidationError);
+    });
+
+    it('rejects calls, rather than overflowing the stack, when a branch loops back through a $ref', () => {
+      const cyclic = [
+        // A branch that refers to the definition it is part of.
+        {
+          $defs: {A: {anyOf: [{$ref: '#/$defs/A'}, {required: ['x']}]}},
+          allOf: [{$ref: '#/$defs/A'}],
+        },
+        // Two definitions that refer to each other.
+        {
+          $defs: {
+            A: {oneOf: [{$ref: '#/$defs/B'}, {required: ['x']}]},
+            B: {oneOf: [{$ref: '#/$defs/A'}, {required: ['y']}]},
+          },
+          allOf: [{$ref: '#/$defs/A'}],
+        },
+        {$defs: {A: {not: {$ref: '#/$defs/A'}}}, allOf: [{$ref: '#/$defs/A'}]},
+        // Through an `allOf` inside a branch.
+        {
+          $defs: {A: {oneOf: [{allOf: [{$ref: '#/$defs/A'}]}, {required: ['x']}]}},
+          allOf: [{$ref: '#/$defs/A'}],
+        },
+        // Under a `not`, a failing branch must not turn into an accepted call.
+        {$defs: {A: {anyOf: [{$ref: '#/$defs/A'}]}}, not: {$ref: '#/$defs/A'}},
+      ];
+      for (const schema of cyclic) {
+        assert.throws(
+          () => validateWith(schema, {x: 1}),
+          (err: unknown) =>
+            isValidationError(err) && /Circular schema reference '#\/\$defs\/A'/.test(String(err)),
+          JSON.stringify(schema),
+        );
+      }
+    });
+
+    it('still follows a $ref that recurses through a property, or that is reused', () => {
+      const tree = {
+        $defs: {
+          Node: {
+            type: 'object',
+            properties: {v: {type: 'number'}, child: {$ref: '#/$defs/Node'}},
+          },
+        },
+        oneOf: [{$ref: '#/$defs/Node'}, {required: ['leaf']}],
+      };
+      const deep = {v: 1, child: {v: 2, child: {v: 3}}};
+      assert.deepStrictEqual(validateWith(tree, deep), deep);
+      assert.throws(() => validateWith(tree, {v: 1, child: {v: 'bad'}}), isValidationError);
+
+      const reused = {
+        $defs: {Base: {type: 'object', properties: {a: {type: 'string'}}}},
+        allOf: [{$ref: '#/$defs/Base'}],
+        oneOf: [{$ref: '#/$defs/Base'}, {required: ['zzz']}],
+      };
+      assert.deepStrictEqual(validateWith(reused, {a: 'x'}), {a: 'x'});
+    });
+
+    it('still checks an anyOf of required groups', () => {
+      const schema = {
+        type: 'object',
+        properties: {min: {type: 'number'}, max: {type: 'number'}},
+        anyOf: [{required: ['min']}, {required: ['max']}],
+      };
+      assert.deepStrictEqual(validateWith(schema, {min: 1}), {min: 1});
+      assert.deepStrictEqual(validateWith(schema, {min: 1, max: 2}), {min: 1, max: 2});
+      assert.throws(() => validateWith(schema, {}), isValidationError);
+    });
+  });
 });

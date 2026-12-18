@@ -611,6 +611,165 @@
     error:
       code: INVALID_FUNCTION_CALL
 
+- name: test_handle_agent_function_with_arguments_matching_no_oneOf_branch
+  description: "A `oneOf` on the arguments object is checked: arguments that no branch accepts get INVALID_FUNCTION_CALL."
+  action: handle_agent_function
+  args:
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+        agent_functions:
+          fetchFxRate:
+            returnType: number
+            args:
+              oneOf:
+                - properties:
+                    base: {type: string}
+                  required: [base]
+                  additionalProperties: false
+                - properties:
+                    code: {type: number}
+                  required: [code]
+                  additionalProperties: false
+            behavior: {returns: 1.08}
+    message:
+      version: "1.0"
+      callAgentFunction:
+        surfaceId: s1
+        functionCallId: fx-of-1
+        callFunction:
+          "@call": fetchFxRate
+          catalogId: conformance/simplified
+          args: {base: EUR, code: 1}
+  expect:
+    functionCallId: fx-of-1
+    error:
+      code: INVALID_FUNCTION_CALL
+
+- name: test_handle_agent_function_with_arguments_matching_one_oneOf_branch
+  description: "Arguments that exactly one branch of an arguments-level `oneOf` accepts are passed to the handler."
+  action: handle_agent_function
+  args:
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+        agent_functions:
+          fetchFxRate:
+            returnType: object
+            args:
+              oneOf:
+                - properties:
+                    base: {type: string}
+                  required: [base]
+                  additionalProperties: false
+                - properties:
+                    code: {type: number}
+                  required: [code]
+                  additionalProperties: false
+            behavior: {returns_args: true}
+    message:
+      version: "1.0"
+      callAgentFunction:
+        surfaceId: s1
+        functionCallId: fx-of-2
+        callFunction:
+          "@call": fetchFxRate
+          catalogId: conformance/simplified
+          args: {base: EUR}
+  expect:
+    functionCallId: fx-of-2
+    value: {base: EUR}
+
+- name: test_handle_agent_function_with_an_undeclared_argument_beside_an_anyOf
+  description: "An arguments-level `anyOf` does not open a schema that sets `additionalProperties` to false."
+  action: handle_agent_function
+  args:
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+        agent_functions:
+          fetchFxRate:
+            returnType: number
+            args:
+              type: object
+              anyOf:
+                - properties:
+                    base: {type: string}
+                  required: [base]
+              additionalProperties: false
+            behavior: {returns: 1.08}
+    message:
+      version: "1.0"
+      callAgentFunction:
+        surfaceId: s1
+        functionCallId: fx-of-3
+        callFunction:
+          "@call": fetchFxRate
+          catalogId: conformance/simplified
+          args: {base: EUR, zzz: 1}
+  expect:
+    functionCallId: fx-of-3
+    error:
+      code: INVALID_FUNCTION_CALL
+
+- name: test_handle_agent_function_with_arguments_matching_a_not
+  description: "A `not` on the arguments object is checked: arguments its subschema accepts get INVALID_FUNCTION_CALL."
+  action: handle_agent_function
+  args:
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+        agent_functions:
+          fetchFxRate:
+            returnType: number
+            args:
+              type: object
+              properties:
+                base: {type: string}
+              not:
+                required: [base]
+            behavior: {returns: 1.08}
+    message:
+      version: "1.0"
+      callAgentFunction:
+        surfaceId: s1
+        functionCallId: fx-of-4
+        callFunction:
+          "@call": fetchFxRate
+          catalogId: conformance/simplified
+          args: {base: EUR}
+  expect:
+    functionCallId: fx-of-4
+    error:
+      code: INVALID_FUNCTION_CALL
+
+- name: test_handle_agent_function_with_an_unevaluated_argument_beside_an_anyOf
+  description: "With `unevaluatedProperties: false`, an argument that neither the schema nor a matching `anyOf` branch declares gets INVALID_FUNCTION_CALL."
+  action: handle_agent_function
+  args:
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+        agent_functions:
+          fetchFxRate:
+            returnType: number
+            args:
+              type: object
+              anyOf:
+                - properties:
+                    base: {type: string}
+                  required: [base]
+              unevaluatedProperties: false
+            behavior: {returns: 1.08}
+    message:
+      version: "1.0"
+      callAgentFunction:
+        surfaceId: s1
+        functionCallId: fx-of-5
+        callFunction:
+          "@call": fetchFxRate
+          catalogId: conformance/simplified
+          args: {base: EUR, zzz: 1}
+  expect:
+    functionCallId: fx-of-5
+    error:
+      code: INVALID_FUNCTION_CALL
+
 - name: test_handle_agent_function_resolves_catalog_and_local_defs_and_applies_defaults
   description: >-
     An agent function whose args schema combines local $defs with the catalog's $defs validates against both and passes both sets of defaults to the handler.
