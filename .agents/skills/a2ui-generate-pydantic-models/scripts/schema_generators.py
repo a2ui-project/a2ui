@@ -447,6 +447,8 @@ def generate_common_types(
         )
         for name in imports_from_common
     ]
+    if has_patterned_component_id:
+        import_lines.append("    _IdentifierReference,")
     import_list_str = "\n".join(import_lines)
 
     codegen.schema_defaults = True
@@ -1019,16 +1021,7 @@ def generate_common_types(
 
         if name == "ComponentId" and has_patterned_component_id:
             _check_def_keywords(name, spec, {"type", "pattern", "description"})
-            imports.helpers |= {"SchemaKeywords", "is_identifier_key"}
-            common_blocks.append(
-                "def _validate_component_id(value: SingleReference) ->"
-                " SingleReference:\n    if not is_identifier_key(value):\n       "
-                ' raise ValueError(\n            f"ComponentId must be a Unicode'
-                ' identifier: {value!r}"\n        )\n    return'
-                " value\n\n\nComponentId = Annotated[\n    SingleReference,\n   "
-                " AfterValidator(_validate_component_id),\n   "
-                f" SchemaKeywords({{'pattern': {_IDENTIFIER_KEY_PATTERN!r}}}),\n]"
-            )
+            common_blocks.append("ComponentId = _IdentifierReference")
             processed.add(name)
             return
 
