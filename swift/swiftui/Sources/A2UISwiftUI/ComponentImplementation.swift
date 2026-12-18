@@ -33,6 +33,8 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
   /// The JSON Schema validating the component's properties.
   public let schema: Schema
 
+  package private(set) var validatesStaticStringChildren = false
+
   /// Allowed parent component names. If nil, any parent is allowed.
   public let allowedParents: [String]?
 
@@ -91,6 +93,8 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
       metadata: api.metadata,
       builder: builder
     )
+    self.validatesStaticStringChildren =
+      (api as? any StaticStringChildrenValidation)?.validatesStaticStringChildren ?? false
   }
 
   /// Creates a new component implementation from an existing API definition and erased view builder.
@@ -107,6 +111,10 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
     self.allowedParents = api.allowedParents
     self.allowedChildren = api.allowedChildren
     self.metadata = api.metadata
+    self.validatesStaticStringChildren =
+      (api as? any StaticStringChildrenValidation)?.validatesStaticStringChildren ?? false
     self.builder = builder
   }
 }
+
+extension ComponentImplementation: StaticStringChildrenValidation {}
