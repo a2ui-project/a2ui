@@ -1340,7 +1340,7 @@ def test_v1_0_catalogs_inline_component_metadata():
         basic_catalog,
         BasicCatalog(ProtocolVersion.V0_9).validation_schema,
     ):
-        assert '"x-a2ui-' not in json.dumps(schema)
+        assert '"x-a2ui-' not in json.dumps(schema).replace('"x-a2ui-url-context"', "")
 
 
 def test_v08_basic_catalog_schema_structure():

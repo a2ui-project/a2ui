@@ -337,7 +337,8 @@ const String commonTypesV1_0Json = r'''
   "$defs": {
     "ComponentId": {
       "type": "string",
-      "description": "The unique identifier for a component, used for both definitions and references within the same surface."
+      "description": "The unique identifier for a component, used for both definitions and references within the same surface.",
+      "pattern": "^[\\p{XID_Start}_][\\p{XID_Continue}]*$"
     },
     "CallId": {
       "type": "string",

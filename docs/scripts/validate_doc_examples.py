@@ -45,8 +45,97 @@ import sys
 from typing import Any, Iterator, cast
 
 import jsonschema
+import jsonschema.exceptions
+import jsonschema.validators
 import referencing
 import referencing.jsonschema
+
+_UAX31_IDENTIFIER_PATTERN = r"^[\p{XID_Start}_][\p{XID_Continue}]*$"
+
+
+def _matches_pattern(pattern: str, value: str) -> bool:
+    if pattern == _UAX31_IDENTIFIER_PATTERN:
+        return value.isidentifier()
+    return re.search(pattern, value) is not None
+
+
+def _validate_pattern(
+    validator: Any, patrn: str, instance: Any, schema: Any
+) -> Iterator[jsonschema.exceptions.ValidationError]:
+    if validator.is_type(instance, "string") and not _matches_pattern(patrn, instance):
+        yield jsonschema.exceptions.ValidationError(
+            f"{instance!r} does not match {patrn!r}"
+        )
+
+
+def _validate_pattern_properties(
+    validator: Any,
+    pattern_properties: dict[str, Any],
+    instance: Any,
+    schema: Any,
+) -> Iterator[jsonschema.exceptions.ValidationError]:
+    if not validator.is_type(instance, "object"):
+        return
+    for patrn, subschema in pattern_properties.items():
+        for k, v in instance.items():
+            if _matches_pattern(patrn, k):
+                yield from validator.descend(v, subschema, path=k, schema_path=patrn)
+
+
+def _validate_additional_properties(
+    validator: Any,
+    additional_properties: Any,
+    instance: Any,
+    schema: Any,
+) -> Iterator[jsonschema.exceptions.ValidationError]:
+    if not validator.is_type(instance, "object"):
+        return
+    properties = schema.get("properties", {})
+    patterns = tuple(schema.get("patternProperties", ()))
+    extras = [
+        prop
+        for prop in instance
+        if prop not in properties
+        and not any(_matches_pattern(patrn, prop) for patrn in patterns)
+    ]
+    if validator.is_type(additional_properties, "object"):
+        for extra in extras:
+            yield from validator.descend(
+                instance[extra], additional_properties, path=extra
+            )
+    elif not additional_properties and extras:
+        yield jsonschema.exceptions.ValidationError(
+            "Additional properties are not allowed"
+            f" ({', '.join(repr(e) for e in extras)} unexpected)"
+        )
+
+
+_DOC_VALIDATOR = jsonschema.validators.extend(
+    jsonschema.Draft202012Validator,
+    validators={
+        "pattern": _validate_pattern,
+        "patternProperties": _validate_pattern_properties,
+        "additionalProperties": _validate_additional_properties,
+    },
+)
+
+_orig_doc_evolve = _DOC_VALIDATOR.evolve
+
+
+def _evolve_doc_validator(self: Any, **changes: Any) -> Any:
+    evolved: Any = _orig_doc_evolve(self, **changes)
+    if type(evolved) is jsonschema.Draft202012Validator:
+        return self.__class__(
+            schema=getattr(evolved, "schema"),
+            resolver=getattr(evolved, "_ref_resolver"),
+            format_checker=getattr(evolved, "format_checker"),
+            registry=getattr(evolved, "_registry"),
+            _resolver=getattr(evolved, "_resolver"),
+        )
+    return evolved
+
+
+_DOC_VALIDATOR.evolve = _evolve_doc_validator
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -339,7 +428,7 @@ class SchemaSet:
         self._component = self._validator({"$ref": component_ref})
 
     def _validator(self, schema: dict[str, Any]) -> jsonschema.Draft202012Validator:
-        return jsonschema.Draft202012Validator(schema, registry=self.registry)
+        return _DOC_VALIDATOR(schema, registry=self.registry)
 
     def validator_for(self, payload: Any) -> jsonschema.Draft202012Validator | None:
         """Picks the schema that matches the payload's shape, if any."""

@@ -328,7 +328,25 @@ The alternative, a reflective walk over `node.__dict__` outside Pydantic, has to
 
 When writing UI code in Python, misspelled properties or unsupported attributes raise an immediate `ValidationError` during construction. This prevents bad payloads from reaching the network or failing silently on the client renderer.
 
-For wire deserialization, dedicated deserialization constructors and an `UnknownComponent` fallback will be used in Phase 2 (#2571) to preserve unrecognized fields during round-tripping.
+For inbound wire inspection and mutation, each versioned package exposes `deserialize(...)` (returning a `ComponentTree`) and `UnknownComponent`:
+
+```python
+from a2ui.builder.v1_0 import Card, Column, Text, UnknownComponent, basic, deserialize
+
+tree = deserialize(wire_messages, catalogs=basic)  # accepts JSON str, component list, or message envelopes
+if isinstance(tree.root, Card) and isinstance(tree.root.child, Column):
+    tree.root.child.children.append(Text(text="Added on server"))
+
+# Re-flattening preserves all existing wire IDs verbatim while allocating
+# collision-free IDs for newly inserted nodes.
+updated_components = tree.flatten()
+```
+
+Key deserialization behaviors:
+
+- **Explicit & multi-catalog resolution**: Pass `catalogs` explicitly (`catalogs=basic` or `catalogs=[basic, my_catalog]` — modules exposing `CATALOG_COMPONENTS`, mappings, or custom `ComponentBuilderNode` classes). In v1.0, components resolve by `(effective_catalog_id, component_name)`.
+- **Forward-compatible lenient mode (default, `strict=False`)**: Unknown enum values are accepted via `OPEN_ENUM_CONTEXT`, unrecognized components become `UnknownComponent` (preserving all properties in `model_extra`), and unrecognized extra properties on known components survive field mutations and round-trip losslessly. Pass `strict=True` to reject all three with `A2uiValidationError`.
+- **Graph integrity**: Shared child IDs preserve Python object identity (diamond DAGs deduplicate back to one wire component on `flatten()`), references absent from the payload become `ComponentRef(id=...)`, disconnected subtrees are collected in `tree.dangling_components`, and cycles raise `A2uiValidationError`.
 
 ### Enums: strict when authoring, open when parsing
 
