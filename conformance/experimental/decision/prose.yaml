@@ -1,0 +1,159 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Model-free conformance suite for `a2ui.experimental.decision.prose`:
+# `ProseSurfaceUpgrader`, fail-closed `StructuredOutputExtractor`
+# (`DeterministicMockExtractor`), value-to-span grounding, and `RouteReason`.
+
+- name: test_prose_upgrades_grounded_record_into_validated_surface
+  description: When the decision gate passes and DeterministicMockExtractor returns grounded typed fields, ProseSurfaceUpgrader emits a validated v1.0 surface with extracted dataModel.
+  operation: upgrade_prose
+  prose: "Your order ORD-42 costs $19.50 and ships on 2026-07-01."
+  user_query: "Check my order status"
+  surface_id: "order_upgrade"
+  catalog:
+    catalogId: "https://example.com/cat/basic"
+    protocolVersion: "1.0"
+    components:
+      Column:
+        type: object
+        properties:
+          children:
+            $ref: "common_types.json#/$defs/ChildList"
+        required: ["children"]
+      Text:
+        type: object
+        properties:
+          text:
+            $ref: "common_types.json#/$defs/DynamicString"
+        required: ["text"]
+  template:
+    id: "order_card"
+    description: "Order confirmation summary"
+    catalog_id: "https://example.com/cat/basic"
+    dsl: |
+      root = Column([order_text, total_text])
+      order_text = Text($/orderId)
+      total_text = Text($/total)
+    fields:
+      - path: "/orderId"
+        field_type: "text"
+        description: "Order identifier"
+        required: true
+      - path: "/total"
+        field_type: "number"
+        description: "Order total amount"
+        required: true
+      - path: "/shipDate"
+        field_type: "date"
+        description: "Shipping date"
+        required: true
+  scripted:
+    "gate:has_structured_content": 0.95
+    "select:template": "order_card"
+  extracted_fields:
+    "/orderId":
+      value: "ORD-42"
+      confidence: 0.99
+      source_span: "order ORD-42"
+    "/total":
+      value: 19.5
+      confidence: 0.98
+      source_span: "costs $19.50"
+    "/shipDate":
+      value: "2026-07-01"
+      confidence: 0.97
+      source_span: "ships on 2026-07-01"
+  expect:
+    abstained: false
+    template_id: "order_card"
+    data_model:
+      orderId: "ORD-42"
+      total: 19.5
+      shipDate: "2026-07-01"
+
+- name: test_prose_abstains_fail_closed_on_ungrounded_value
+  description: When an extracted field value does not match the prose (hallucinated value), ProseSurfaceUpgrader fails closed and abstains with a grounding reason.
+  operation: upgrade_prose
+  prose: "Your order ORD-42 is confirmed."
+  user_query: "Check my order status"
+  surface_id: "order_upgrade"
+  catalog:
+    catalogId: "https://example.com/cat/basic"
+    protocolVersion: "1.0"
+    components:
+      Text:
+        type: object
+        properties:
+          text:
+            $ref: "common_types.json#/$defs/DynamicString"
+        required: ["text"]
+  template:
+    id: "order_card"
+    description: "Order confirmation summary"
+    catalog_id: "https://example.com/cat/basic"
+    dsl: |
+      root = Text($/orderId)
+    fields:
+      - path: "/orderId"
+        field_type: "text"
+        description: "Order identifier"
+        required: true
+  scripted:
+    "gate:has_structured_content": 0.95
+    "select:template": "order_card"
+  extracted_fields:
+    "/orderId":
+      value: "ORD-99999"
+      confidence: 0.99
+      source_span: "ORD-42"
+  expect:
+    abstained: true
+    reason_contains: "ground"
+
+- name: test_prose_abstains_when_gate_rejects_conversational_prose
+  description: When gate:has_structured_content is below gate_threshold, ProseSurfaceUpgrader abstains without calling the extractor.
+  operation: upgrade_prose
+  prose: "Sure, I can help you with general advice on packing for a trip."
+  user_query: "Any packing tips?"
+  surface_id: "order_upgrade"
+  catalog:
+    catalogId: "https://example.com/cat/basic"
+    protocolVersion: "1.0"
+    components:
+      Text:
+        type: object
+        properties:
+          text:
+            $ref: "common_types.json#/$defs/DynamicString"
+        required: ["text"]
+  template:
+    id: "order_card"
+    description: "Order confirmation summary"
+    catalog_id: "https://example.com/cat/basic"
+    dsl: |
+      root = Text($/orderId)
+    fields:
+      - path: "/orderId"
+        field_type: "text"
+        description: "Order identifier"
+        required: true
+  scripted:
+    "gate:has_structured_content": 0.1
+    "select:template": "none"
+  extracted_fields: {}
+  expect:
+    abstained: true
+    reason_contains: "gate"
+    extractor_calls: 0
