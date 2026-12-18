@@ -29,14 +29,22 @@ import {
   TYPOGRAPHY_TOKENS,
 } from '../styles/tokens.js';
 
-import {FOUNDATION_FUNCTIONS, FOUNDATION_V1_CATALOG_ID, foundationV1Catalog} from './index.js';
+import {
+  FOUNDATION_COMPONENTS,
+  FOUNDATION_FUNCTIONS,
+  FOUNDATION_V1_CATALOG_ID,
+  foundationV1Catalog,
+} from './index.js';
 import {FOUNDATION_V1_SCHEMA_CATALOG} from './schema.js';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(testDir, '../..');
 
 interface ZodDefLike {
+  typeName?: string;
+  values?: string[];
   innerType?: ZodLike;
+  options?: ZodLike[];
   shape?: () => Record<string, ZodLike>;
   schema?: ZodLike;
 }
@@ -57,6 +65,27 @@ function unwrapZodShape(schema: unknown): Record<string, ZodLike> {
   return {};
 }
 
+function unwrapZodEnum(schema: ZodLike | undefined): string[] | null {
+  let cur = schema;
+  while (cur?._def) {
+    if (cur._def.typeName === 'ZodEnum' && Array.isArray(cur._def.values)) {
+      return [...cur._def.values].sort();
+    }
+    if (cur._def.typeName === 'ZodOptional' || cur._def.typeName === 'ZodDefault') {
+      cur = cur._def.innerType;
+    } else if (cur._def.typeName === 'ZodUnion' && Array.isArray(cur._def.options)) {
+      const enumOpt = cur._def.options.find(opt => opt._def?.typeName === 'ZodEnum');
+      if (enumOpt?._def?.values) {
+        return [...enumOpt._def.values].sort();
+      }
+      return null;
+    } else {
+      return null;
+    }
+  }
+  return null;
+}
+
 function collectAllFiles(dir: string): string[] {
   const results: string[] = [];
   for (const entry of readdirSync(dir, {withFileTypes: true})) {
@@ -71,11 +100,23 @@ function collectAllFiles(dir: string): string[] {
 }
 
 describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
-  it('matches canonical catalogs/foundation/v1/catalog.json ID, $defs token enums, and functions', () => {
+  it('matches canonical catalogs/foundation/v1/catalog.json ID, $defs, components, properties, required fields, enums, and functions', () => {
     const canonicalPath = resolve(pkgRoot, '../../../catalogs/foundation/v1/catalog.json');
     const canonical = JSON.parse(readFileSync(canonicalPath, 'utf8')) as {
       catalogId: string;
       $defs: Record<string, {enum?: string[]}>;
+      components: Record<
+        string,
+        {
+          properties?: Record<string, {enum?: string[]}>;
+          allOf?: Array<{
+            $ref?: string;
+            properties?: Record<string, {enum?: string[]}>;
+            required?: string[];
+          }>;
+          required?: string[];
+        }
+      >;
       functions: Record<
         string,
         {
@@ -93,6 +134,7 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     assert.equal(foundationV1Catalog.id, canonical.catalogId);
     assert.equal(FOUNDATION_V1_CATALOG_ID, canonical.catalogId);
 
+    // Verify shared $defs token enums match tokens.ts and icons.ts constants.
     assert.deepEqual([...COLOR_TOKENS], canonical.$defs['ColorToken']?.enum);
     assert.deepEqual([...TYPOGRAPHY_TOKENS], canonical.$defs['TypographyToken']?.enum);
     assert.deepEqual([...SHAPE_TOKENS], canonical.$defs['ShapeToken']?.enum);
@@ -100,6 +142,64 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     assert.deepEqual([...CONTAINER_PADDING_TOKENS], canonical.$defs['ContainerPadding']?.enum);
     assert.deepEqual([...ICON_TOKENS], canonical.$defs['IconToken']?.enum);
 
+    const expectedComponents = Object.keys(canonical.components).sort();
+    const actualComponents = Array.from(foundationV1Catalog.components.keys()).sort();
+    assert.deepEqual(actualComponents, expectedComponents);
+    assert.equal(FOUNDATION_COMPONENTS.length, 26);
+
+    // Verify component property keys, required fields, Checkable mixin, and inline enums.
+    for (const [name, canonicalComp] of Object.entries(canonical.components)) {
+      const impl = foundationV1Catalog.components.get(name);
+      assert.ok(impl, `Missing implementation for component ${name}`);
+      const branch = canonicalComp.properties
+        ? canonicalComp
+        : canonicalComp.allOf?.find(b => b.properties);
+      const canonicalPropsObj = branch?.properties ?? {};
+      const canonicalProps = Object.keys(canonicalPropsObj)
+        .filter(k => k !== 'component')
+        .sort();
+      const shape = unwrapZodShape(impl.schema);
+      const actualProps = Object.keys(shape)
+        .filter(k => k !== '@checks' && k !== 'checks')
+        .sort();
+      assert.deepEqual(
+        actualProps,
+        canonicalProps,
+        `Property mismatch for Foundation component "${name}"`,
+      );
+
+      const expectedRequired = (branch?.required ?? []).filter(k => k !== 'component').sort();
+      const actualRequired = Object.entries(shape)
+        .filter(([k, field]) => k !== '@checks' && k !== 'checks' && !field.isOptional?.())
+        .map(([k]) => k)
+        .sort();
+      assert.deepEqual(
+        actualRequired,
+        expectedRequired,
+        `Required property mismatch for Foundation component "${name}"`,
+      );
+
+      const expectedCheckable = Boolean(
+        canonicalComp.allOf?.some(b => b.$ref?.includes('Checkable')),
+      );
+      assert.equal(
+        '@checks' in shape,
+        expectedCheckable,
+        `Checkable (@checks) mismatch for Foundation component "${name}"`,
+      );
+
+      for (const [propName, propDef] of Object.entries(canonicalPropsObj)) {
+        if (Array.isArray(propDef.enum)) {
+          assert.deepEqual(
+            unwrapZodEnum(shape[propName]),
+            [...propDef.enum].sort(),
+            `Enum values mismatch for ${name}.${propName}`,
+          );
+        }
+      }
+    }
+
+    // Verify function names, argument keys, required args, and return types.
     const expectedFunctions = Object.keys(canonical.functions).sort();
     const actualFunctions = Array.from(foundationV1Catalog.functions.keys()).sort();
     assert.deepEqual(actualFunctions, expectedFunctions);
@@ -132,6 +232,16 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     }
   });
 
+  it('registers distinct custom element tagNames for every component', () => {
+    const tags = new Set<string>();
+    for (const comp of FOUNDATION_COMPONENTS) {
+      assert.ok(comp.tagName.startsWith('a2ui-foundation-'), `Unexpected tag ${comp.tagName}`);
+      assert.equal(tags.has(comp.tagName), false, `Duplicate tag ${comp.tagName}`);
+      tags.add(comp.tagName);
+    }
+    assert.equal(tags.size, 26);
+  });
+
   it('excludes test files from dist/ and has zero runtime dependency or import on lit or zod', () => {
     const pkgJson = JSON.parse(readFileSync(resolve(pkgRoot, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
@@ -142,6 +252,7 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     assert.equal(pkgJson.dependencies?.['lucide'], undefined);
     assert.equal(pkgJson.dependencies?.['zod'], undefined);
 
+    // Every exported artifact in package.json must exist in dist/.
     for (const [subpath, target] of Object.entries(pkgJson.exports ?? {})) {
       const paths = typeof target === 'string' ? [target] : Object.values(target);
       for (const rel of paths) {
@@ -205,7 +316,8 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       'dist/styles/inject.js must lazy-load ./foundation_css.js via dynamic import()',
     );
 
-    // dist/v1/catalog.json and FOUNDATION_V1_SCHEMA_CATALOG.toJson() preserve canonical prose verbatim.
+    // dist/v1/catalog.json, FOUNDATION_V1_SCHEMA_CATALOG.toJson(), and foundationV1Catalog.toJson()
+    // preserve canonical catalog definitions and prose verbatim.
     const distCatalogJson = readFileSync(resolve(pkgRoot, 'dist/v1/catalog.json'), 'utf8');
     const canonicalRaw = readFileSync(
       resolve(pkgRoot, '../../../catalogs/foundation/v1/catalog.json'),
@@ -218,6 +330,22 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       FOUNDATION_V1_SCHEMA_CATALOG.withEntries([], [...FOUNDATION_FUNCTIONS]).toJson()['functions'],
       canonicalParsed['functions'],
     );
+
+    const runtimeDoc = foundationV1Catalog.toJson();
+    assert.deepEqual(runtimeDoc['components'], canonicalParsed['components']);
+    assert.deepEqual(runtimeDoc['functions'], canonicalParsed['functions']);
+    const runtimeDefs = runtimeDoc['$defs'] as Record<string, Record<string, unknown>>;
+    const canonicalDefs = canonicalParsed['$defs'] as Record<string, Record<string, unknown>>;
+    for (const [defName, defSchema] of Object.entries(canonicalDefs)) {
+      if (defName === 'anyComponent' || defName === 'anyFunction') {
+        const sortRefs = (list: unknown) =>
+          (list as Array<{$ref: string}>).map(item => item.$ref).sort();
+        assert.deepEqual(sortRefs(runtimeDefs[defName]?.['oneOf']), sortRefs(defSchema['oneOf']));
+        assert.deepEqual(runtimeDefs[defName]?.['discriminator'], defSchema['discriminator']);
+      } else {
+        assert.deepEqual(runtimeDefs[defName], defSchema);
+      }
+    }
 
     // Built-in Lucide icon shapes must preserve ISC attribution in dist/ and THIRD_PARTY_LICENSES.
     const distGeneratedIconsJs = readFileSync(
@@ -344,5 +472,30 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
       /\.a2ui-f-select-control\s*\{[^}]*padding-inline:\s*0\.625rem\s+2\.25rem;/,
       'styles.css must use logical padding-inline on .a2ui-f-select-control for RTL support',
     );
+    const listThreeLineIdx = distCss.search(/\.a2ui-f-list\[data-size=['"]?three-line['"]?\]/);
+    const listButtonResetIdx = distCss.indexOf(
+      '.a2ui-f-list[data-size] .a2ui-f-list-item:has(> .a2ui-f-list-item-btn)',
+    );
+    assert.ok(
+      listThreeLineIdx !== -1 && listButtonResetIdx > listThreeLineIdx,
+      'styles.css must zero padding on button-wrapped list items after data-size rules so hover fills the full row',
+    );
+
+    // Component DOM must only use scoped a2ui-* classes (never bare colliding framework classes).
+    const bareNames =
+      '(?:btn|button-group|badge|progress|alert|card|dialog|field|input|select|textarea)';
+    const bareClassNamePattern = new RegExp(
+      `\\.className\\s*=\\s*['"](?:[^'"]*\\s)?${bareNames}(?:\\s[^'"]*)?['"]`,
+    );
+    const bareClassListPattern = new RegExp(`\\.classList\\.add\\([^)]*['"]${bareNames}['"]`);
+    const componentJsFiles = jsFiles.filter(f => f.includes('/dist/components/'));
+    for (const filePath of componentJsFiles) {
+      const contents = readFileSync(filePath, 'utf8');
+      assert.equal(
+        bareClassNamePattern.test(contents) || bareClassListPattern.test(contents),
+        false,
+        `Unexpected bare framework class in ${filePath}`,
+      );
+    }
   });
 });

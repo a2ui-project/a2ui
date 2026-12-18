@@ -51,6 +51,12 @@
 @import '../components/inputs/datepicker.css';
 @import '../components/inputs/timepicker.css';
 
+/* Surfaces */
+@import '../components/surfaces/banner.css';
+@import '../components/surfaces/card.css';
+@import '../components/surfaces/dialog.css';
+@import '../components/surfaces/list.css';
+
 :where(.dark, .a2ui-dark) {
   color-scheme: dark;
 }

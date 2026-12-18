@@ -38,9 +38,13 @@ import {A2uiFoundationTimepicker} from './inputs/timepicker.js';
 import {A2uiFoundationColumn} from './layout/column.js';
 import {A2uiFoundationDivider} from './layout/divider.js';
 import {A2uiFoundationRow} from './layout/row.js';
+import {A2uiFoundationBanner} from './surfaces/banner.js';
+import {A2uiFoundationCard} from './surfaces/card.js';
+import {A2uiFoundationDialog} from './surfaces/dialog.js';
+import {A2uiFoundationList} from './surfaces/list.js';
 
 /**
- * Registered Foundation Catalog (v1) Web Component implementations.
+ * All 26 Foundation Catalog (v1) Web Component implementations.
  */
 export const FOUNDATION_COMPONENTS: WebComponentImplementation[] = [
   A2uiFoundationRow,
@@ -49,13 +53,17 @@ export const FOUNDATION_COMPONENTS: WebComponentImplementation[] = [
   A2uiFoundationImage,
   A2uiFoundationIcon,
   A2uiFoundationBadge,
+  A2uiFoundationBanner,
   A2uiFoundationButton,
   A2uiFoundationButtonGroup,
+  A2uiFoundationCard,
   A2uiFoundationCheckbox,
   A2uiFoundationChips,
   A2uiFoundationDatepicker,
+  A2uiFoundationDialog,
   A2uiFoundationDivider,
   A2uiFoundationIconButton,
+  A2uiFoundationList,
   A2uiFoundationProgressIndicator,
   A2uiFoundationRadioButton,
   A2uiFoundationSegmentedButton,

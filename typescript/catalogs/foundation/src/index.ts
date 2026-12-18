@@ -19,8 +19,8 @@
  * the A2UI Foundation Catalog (`v1`, `1.0.0-alpha.12`) with Light DOM custom
  * elements and semantic CSS tokens.
  *
- * For versioned component/function APIs, element classes, and design token
- * constants, import from `@a2ui/catalog-foundation/v1`.
+ * For versioned component/function collections and design token constants,
+ * import from `@a2ui/catalog-foundation/v1`.
  */
 
 export {setIconRenderer, type IconRenderer} from './icons/icons.js';

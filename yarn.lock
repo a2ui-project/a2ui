@@ -136,6 +136,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@a2ui/angular@workspace:typescript/renderers/angular"
   dependencies:
+    "@a2ui/catalog-foundation": "workspace:*"
     "@a2ui/markdown-it": "workspace:*"
     "@a2ui/web_core": "workspace:*"
     "@angular/build": "npm:^22.2.3"
@@ -182,7 +183,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui/catalog-foundation@workspace:typescript/catalogs/foundation":
+"@a2ui/catalog-foundation@workspace:*, @a2ui/catalog-foundation@workspace:typescript/catalogs/foundation":
   version: 0.0.0-use.local
   resolution: "@a2ui/catalog-foundation@workspace:typescript/catalogs/foundation"
   dependencies:
@@ -414,6 +415,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@a2ui/react@workspace:typescript/renderers/react"
   dependencies:
+    "@a2ui/catalog-foundation": "workspace:*"
     "@a2ui/markdown-it": "workspace:*"
     "@a2ui/web_core": "workspace:*"
     "@eslint/js": "npm:^10.0.1"

@@ -102,6 +102,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@a2ui/catalog-foundation": "workspace:*",
     "@eslint/js": "^10.0.1",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
@@ -156,7 +157,8 @@
       "dependencies": [
         "build",
         "../../core/web_core:build",
-        "../markdown-it:build"
+        "../markdown-it:build",
+        "../../catalogs/foundation:build"
       ],
       "files": [
         "src/**/*",
@@ -180,7 +182,8 @@
     "test:unit": {
       "command": "vitest run",
       "dependencies": [
-        "build"
+        "build",
+        "../../catalogs/foundation:build"
       ],
       "files": [
         "src/**/*",
