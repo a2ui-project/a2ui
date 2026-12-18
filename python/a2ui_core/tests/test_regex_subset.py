@@ -125,6 +125,9 @@ def test_grammar_acceptance(pattern: str) -> None:
         "\ud800",
         "\udc00",
         r"(?=a(?=b))",
+        r"(?=a(?!b))",
+        r"(?!a(?=b))",
+        r"(?!a(?!b))",
         r"^.*(?=a.*(?=a.*(?=a.*b)))$",
     ],
 )
@@ -217,6 +220,7 @@ def test_rule_1_pattern_too_long() -> None:
         "(a?)+",
         "(a?)*",
         # Excessive or unbounded zero-width repeats.
+        "(?:){17}",
         "(?:){65535}",
         "(?:)+",
         # Variable-length bodies that overlap across iterations (exponential backtracking).
@@ -259,6 +263,8 @@ def test_rule_2_nested_quantifier_rejected(pattern: str) -> None:
         "((?=a?)){2}",
         "(?:^^){2}",
         "(|){2}",
+        "(?:){16}",
+        r"[^\s\S]+",
         "(a{0}){2}",
         r"^(\d{1,3}\.){3}\d{1,3}$",
         r"^([0-9a-fA-F]{4}:){7}[0-9a-fA-F]{4}$",
@@ -392,6 +398,7 @@ def test_rule_3_overlapping_alternation_accepted(pattern: str) -> None:
         f"^.*a.*{'(?:aaaaaaaaaaaaaaa)' * 12}$",
         f"^.*!.*{'\\B' * 45}b$",
         f"^.*!.*(?={'\\B' * 15})b$",
+        f"^.*a.*(?=(?:{'|'.join(chr(0x00C0 + i) for i in range(66))}))$",
         "^a{1,2000}a{1,2000}a{1,2000}b$",
         "^a{1,100}a{1,100}a{1,100}b$",
     ],
@@ -429,6 +436,8 @@ def test_rule_4_adjacent_overlap_rejected(pattern: str) -> None:
         r".*abcd",
         r"foo.*bar",
         r"^.*foo.*bar$",
+        r"^.*foo.*(?=bar!)$",
+        r"^.*foo.*(?=a|b|c|d)$",
         r"^.*foo.*(?:a)(?:b)(?:c)(?:d)$",
         r"^.*@.*\.com$",
         r"^https?:\/\/.*\/.*\.pdf$",
@@ -499,6 +508,8 @@ def test_translate_to_python_semantics() -> None:
     assert regex_test(r"\b", "") is False
     assert regex_test(r"\B", "") is True
     assert regex_test(r"\bcat\b", "écat") is True
+    assert regex_test(r"\bcat\b", "😀cat") is True
+    assert regex_test("^" + r"\B" * 30 + r"\b$", "") is False
     assert regex_test(r"^.$", "😀") is True
     assert regex_test(r"^\u{1F600}+$", "😀😀") is True
 

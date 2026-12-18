@@ -815,26 +815,27 @@ def _has_start_anchor(node: RegexNode) -> bool:
     return False
 
 
-def _is_unsafe_repeat(node: RepeatNode) -> bool:
+def _is_unsafe_repeat(node: RepeatNode, cache: "_AnalysisCache") -> bool:
     if node.max is not None and node.max <= 1:
         return False
     if has_unbounded(node.child):
         return True
     inner = unwrap(node.child)
-    inner_first = first(inner)
-    if nullable(inner) and inner_first:
+    if not cache.is_nullable(inner):
+        return False
+    if cache.first_set(inner):
         return True
-    return not inner_first and (node.max is None or node.max > _MAX_ZERO_WIDTH_REPEAT)
+    return node.max is None or node.max > _MAX_ZERO_WIDTH_REPEAT
 
 
-def _has_nested_quantifier(node: RegexNode) -> bool:
-    if isinstance(node, RepeatNode) and _is_unsafe_repeat(node):
+def _has_nested_quantifier(node: RegexNode, cache: "_AnalysisCache") -> bool:
+    if isinstance(node, RepeatNode) and _is_unsafe_repeat(node, cache):
         return True
-    return any(_has_nested_quantifier(child) for child in _children_of(node))
+    return any(_has_nested_quantifier(child, cache) for child in _children_of(node))
 
 
-def _branches_overlap(branches: Sequence[RegexNode]) -> bool:
-    first_sets = [first(unwrap(b)) for b in branches]
+def _branches_overlap(branches: Sequence[RegexNode], cache: "_AnalysisCache") -> bool:
+    first_sets = [cache.first_set(unwrap(b)) for b in branches]
     for i, left in enumerate(first_sets):
         for right in first_sets[i + 1 :]:
             if ranges_overlap(left, right):
@@ -855,7 +856,9 @@ def _alt_exceeds_branch_budget(
 
 
 def _has_overlapping_alternation(
-    node: RegexNode, repeat_multiplier: int | None
+    node: RegexNode,
+    repeat_multiplier: int | None,
+    cache: "_AnalysisCache",
 ) -> bool:
     if isinstance(node, RepeatNode):
         if node.max == 0:
@@ -865,22 +868,22 @@ def _has_overlapping_alternation(
             if (node.max is None or repeat_multiplier is None)
             else _sat_mul(repeat_multiplier, node.max, _MAX_BOUNDED_CHOICES)
         )
-        return _has_overlapping_alternation(node.child, next_mult)
+        return _has_overlapping_alternation(node.child, next_mult, cache)
     if isinstance(node, AltNode):
-        if _branches_overlap(node.branches) and _alt_exceeds_branch_budget(
+        if _branches_overlap(node.branches, cache) and _alt_exceeds_branch_budget(
             len(node.branches), repeat_multiplier
         ):
             return True
     return any(
-        _has_overlapping_alternation(child, repeat_multiplier)
+        _has_overlapping_alternation(child, repeat_multiplier, cache)
         for child in _children_of(node)
     )
 
 
-def _contains_overlapping_alt(node: RegexNode) -> bool:
-    if isinstance(node, AltNode) and _branches_overlap(node.branches):
+def _contains_overlapping_alt(node: RegexNode, cache: "_AnalysisCache") -> bool:
+    if isinstance(node, AltNode) and _branches_overlap(node.branches, cache):
         return True
-    return any(_contains_overlapping_alt(child) for child in _children_of(node))
+    return any(_contains_overlapping_alt(child, cache) for child in _children_of(node))
 
 
 _SingleQuantifierRejection = Literal["OVERLAPPING_ALTERNATION", "NESTED_QUANTIFIER"]
@@ -914,8 +917,8 @@ _UNIT_ESTIMATE = _WorkEstimate(
     unit_steps=1,
 )
 
-# Word-boundary assertions translate to a 4-lookaround alternation in Python `re`,
-# so treat them as non-unit steps rather than coalescing them into literal runs.
+# Word-boundary assertions expand to scoped-flag or lookaround checks in Python `re`,
+# which are much slower than literal runs after a backtracking prefix.
 _WORD_BOUNDARY_ESTIMATE = _WorkEstimate(
     work=1,
     backtrack=1,
@@ -1187,18 +1190,18 @@ def _analyze_alt_disjoint(
     work = max((est.work for est in estimates), default=1)
     backtrack = max((est.backtrack for est in estimates), default=1)
     bounded_choices = max((est.bounded_choices for est in estimates), default=1)
-    unit_steps: int | None = (
-        sum(est.unit_steps for est in estimates if est.unit_steps is not None)
-        if all(est.unit_steps is not None for est in estimates)
-        else None
+    total_unit_steps = sum(
+        est.unit_steps for est in estimates if est.unit_steps is not None
     )
+    all_unit = all(est.unit_steps is not None for est in estimates)
+    unit_work = _unit_run_work(total_unit_steps, 1)
     return _WorkEstimate(
-        work=max(1, work),
+        work=max(1, work, unit_work),
         backtrack=max(1, backtrack),
         bounded_choices=max(1, bounded_choices),
         ambiguous_repeat=ambiguous_repeat,
         single_quantifier_overflow=single_overflow,
-        unit_steps=unit_steps,
+        unit_steps=total_unit_steps if all_unit else None,
     )
 
 
@@ -1215,7 +1218,7 @@ def _analyze_alt_work(
     ambiguous_repeat = any(e.ambiguous_repeat for e in estimates)
     single_overflow = _first_overflow(estimates)
     ambiguous = (
-        _branches_overlap(node.branches)
+        _branches_overlap(node.branches, cache)
         or nullable_count > 1
         or (
             nullable_count > 0
@@ -1358,6 +1361,7 @@ def _analyze_bounded_repeat_work(
     max_count: int,
     child_est: _WorkEstimate,
     can_backtrack_to_suffix: bool,
+    cache: _AnalysisCache,
 ) -> _WorkEstimate:
     n = MAX_REGEX_VALUE_CODE_POINTS
     repeats_multiple = max_count > 1
@@ -1386,7 +1390,7 @@ def _analyze_bounded_repeat_work(
     ):
         single_overflow = (
             "OVERLAPPING_ALTERNATION"
-            if _contains_overlapping_alt(node.child)
+            if _contains_overlapping_alt(node.child, cache)
             else "NESTED_QUANTIFIER"
         )
     return _WorkEstimate(
@@ -1427,7 +1431,7 @@ def _analyze_repeat_work(
     if node.max is None:
         return _analyze_unbounded_repeat_work(child_est, can_backtrack_to_suffix)
     return _analyze_bounded_repeat_work(
-        node, node.max, child_est, can_backtrack_to_suffix
+        node, node.max, child_est, can_backtrack_to_suffix, cache
     )
 
 
@@ -1449,7 +1453,7 @@ def _analyze_work(
     if isinstance(node, LookaheadNode):
         inner = _analyze_work(node.child, (), False, cache)
         return _WorkEstimate(
-            work=max(inner.work, inner.unit_steps or 1),
+            work=inner.work,
             backtrack=1,
             bounded_choices=(
                 _MAX_BOUNDED_CHOICES + 1
@@ -1629,11 +1633,12 @@ def _count_top_level_repeats(node: RegexNode) -> tuple[int, RepeatNode | None]:
 
 def _single_quantifier_budget_reason(
     node: RegexNode,
+    cache: _AnalysisCache,
 ) -> _SingleQuantifierRejection | None:
     count, single_repeat = _count_top_level_repeats(node)
     if count != 1 or single_repeat is None:
         return None
-    if _contains_overlapping_alt(single_repeat.child):
+    if _contains_overlapping_alt(single_repeat.child, cache):
         return "OVERLAPPING_ALTERNATION"
     if _has_any_quantifier(single_repeat.child):
         return "NESTED_QUANTIFIER"
@@ -1646,11 +1651,11 @@ def check_regex_safety(pattern: str, tree: RegexNode) -> RegexRejection | None:
         return "PATTERN_TOO_LONG"
     if _has_nested_lookahead(tree, False):
         return "UNSUPPORTED_SYNTAX"
-    if _has_nested_quantifier(tree):
-        return "NESTED_QUANTIFIER"
-    if _has_overlapping_alternation(tree, 1):
-        return "OVERLAPPING_ALTERNATION"
     cache = _AnalysisCache()
+    if _has_nested_quantifier(tree, cache):
+        return "NESTED_QUANTIFIER"
+    if _has_overlapping_alternation(tree, 1, cache):
+        return "OVERLAPPING_ALTERNATION"
     root_est = _analyze_work(tree, (), False, cache)
     if root_est.ambiguous_repeat:
         return "NESTED_QUANTIFIER"
@@ -1664,7 +1669,7 @@ def check_regex_safety(pattern: str, tree: RegexNode) -> RegexRejection | None:
         root_est.bounded_choices > _MAX_BOUNDED_CHOICES
         or total_work > _MAX_BACKTRACK_WORK
     ):
-        return _single_quantifier_budget_reason(tree) or "ADJACENT_OVERLAP"
+        return _single_quantifier_budget_reason(tree, cache) or "ADJACENT_OVERLAP"
     return None
 
 
@@ -1701,8 +1706,8 @@ _ANCHOR_TRANSLATIONS: dict[AnchorKind, str] = {
     "start": r"\A",
     "end": r"\Z",
     "wordBoundary": r"(?a:\b)",
-    # Python <= 3.13 treats `\B` as non-matching on `""`, whereas ECMAScript `/\B/u.test("")` is True.
-    "notWordBoundary": r"(?:(?a:\B)|\A\Z)",
+    # Negated ASCII `\b` matches ECMAScript `/\B/u` on all Python versions (including `""`) without alternation backtracking.
+    "notWordBoundary": r"(?!(?a:\b))",
 }
 
 
