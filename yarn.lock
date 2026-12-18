@@ -200,7 +200,7 @@ __metadata:
     prettier: "npm:^3.8.4"
     tailwindcss: "npm:^4.3.0"
     typescript: "npm:6.0.3"
-    vite: "npm:^8.0.16"
+    vite: "npm:^8.1.7"
     vitest: "npm:^4.1.8"
     wireit: "npm:^0.15.0-pre.2"
   languageName: unknown
