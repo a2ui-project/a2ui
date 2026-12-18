@@ -406,14 +406,16 @@ struct ComponentGraphBatchCheckTests {
     }
   }
 
-  @Test func maxExpandedNodesHandlesDeepLeafFirstChainIteratively() throws {
+  @Test func maxExpandedNodesHandlesDeepLeafFirstChainBoundary() throws {
+    // Validates the 5,000-node leaf-first boundary (the companion cycle test below
+    // exercises deep explicit-stack traversal above a cycle in sorted ID order).
     let catalog = try plainCatalog()
     let depth = 5_000
     var components: [[String: JSONValue]] = [text("n0000")]
     components.reserveCapacity(depth)
-    for i in 1..<depth {
-      let id = String(format: "n%04d", i)
-      let childID = String(format: "n%04d", i - 1)
+    for index in 1..<depth {
+      let id = String(format: "n%04d", index)
+      let childID = String(format: "n%04d", index - 1)
       components.append(column(id, children: [childID]))
     }
 
@@ -460,9 +462,9 @@ struct ComponentGraphBatchCheckTests {
       column("n0000", children: ["a"]),
     ]
     components.reserveCapacity(chainLength + 2)
-    for i in 1..<chainLength {
-      let id = String(format: "n%04d", i)
-      let childID = String(format: "n%04d", i - 1)
+    for index in 1..<chainLength {
+      let id = String(format: "n%04d", index)
+      let childID = String(format: "n%04d", index - 1)
       components.append(column(id, children: [childID]))
     }
 

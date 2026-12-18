@@ -192,8 +192,9 @@ public final class NodeResolver: Sendable {
   private var inFlightNewNodeCount = 0
   private var currentNodeReusableChildKeys: Set<NodeKey>?
   private var currentNodeReusableCyclicKeys: Set<CyclicNodeKey>?
+  private var currentNodeReusableCountByProperty: [String: Int]?
   private var currentNodeHasUncheckedReusableChildren = false
-  private var currentNodeMatchedReusableCount = 0
+  private var currentNodeMatchedReusableCountByProperty: [String: Int] = [:]
   private var modelCancellables = Set<AnyCancellable>()
 
   /// The surface that sends calls to functions the renderer does not implement to the agent, and
@@ -465,8 +466,9 @@ public final class NodeResolver: Sendable {
     inFlightNewNodeCount = 0
     currentNodeReusableChildKeys = nil
     currentNodeReusableCyclicKeys = nil
+    currentNodeReusableCountByProperty = nil
     currentNodeHasUncheckedReusableChildren = false
-    currentNodeMatchedReusableCount = 0
+    currentNodeMatchedReusableCountByProperty = [:]
   }
 
   private func resolveIncrementalChanges(
@@ -1285,8 +1287,9 @@ public final class NodeResolver: Sendable {
     let previousCyclicTargetCycleKeys = currentNodeCyclicTargetCycleKeys
     let previousReusableChildKeys = currentNodeReusableChildKeys
     let previousReusableCyclicKeys = currentNodeReusableCyclicKeys
+    let previousReusableCountByProperty = currentNodeReusableCountByProperty
     let previousHasUncheckedReusableChildren = currentNodeHasUncheckedReusableChildren
-    let previousMatchedReusableCount = currentNodeMatchedReusableCount
+    let previousMatchedReusableCountByProperty = currentNodeMatchedReusableCountByProperty
     currentComponentKey = nodeKey
     currentNodeCycleKey = cycleKey
     currentNodeDepth = depth
@@ -1300,8 +1303,9 @@ public final class NodeResolver: Sendable {
     currentNodeCyclicTargetCycleKeys = []
     currentNodeReusableChildKeys = nil
     currentNodeReusableCyclicKeys = nil
+    currentNodeReusableCountByProperty = nil
     currentNodeHasUncheckedReusableChildren = false
-    currentNodeMatchedReusableCount = 0
+    currentNodeMatchedReusableCountByProperty = [:]
     defer {
       if reservedSlot {
         inFlightNewNodeCount -= 1
@@ -1325,8 +1329,9 @@ public final class NodeResolver: Sendable {
       currentNodeCyclicTargetCycleKeys = previousCyclicTargetCycleKeys
       currentNodeReusableChildKeys = previousReusableChildKeys
       currentNodeReusableCyclicKeys = previousReusableCyclicKeys
+      currentNodeReusableCountByProperty = previousReusableCountByProperty
       currentNodeHasUncheckedReusableChildren = previousHasUncheckedReusableChildren
-      currentNodeMatchedReusableCount = previousMatchedReusableCount
+      currentNodeMatchedReusableCountByProperty = previousMatchedReusableCountByProperty
     }
 
     let type = component.type
@@ -1659,11 +1664,11 @@ public final class NodeResolver: Sendable {
       occurrence: occurrence
     )
     if let existing = activeCyclicNodes[cyclicKey] {
-      if currentNodeReusableCyclicKeys?.contains(cyclicKey) == true
-        || (currentNodeHasUncheckedReusableChildren
-          && nodeRecords[cyclicKey.parentNodeKey]?.cyclicKeys.contains(cyclicKey) == true)
+      if currentNodeHasUncheckedReusableChildren
+        || currentNodeReusableCyclicKeys?.contains(cyclicKey) == true
       {
-        currentNodeMatchedReusableCount += 1
+        let rootProp = Self.rootPropertyName(of: propertyPath)
+        currentNodeMatchedReusableCountByProperty[rootProp, default: 0] += 1
       }
       currentNodeCyclicKeys?.append(cyclicKey)
       currentNodeCyclicTargetCycleKeys?.insert(targetCycleKey)
@@ -1734,7 +1739,8 @@ public final class NodeResolver: Sendable {
         || (currentNodeHasUncheckedReusableChildren
           && nodeRecords[parentNodeKey]?.childSlots[existingKey] != nil)
       {
-        currentNodeMatchedReusableCount += 1
+        let rootProp = Self.rootPropertyName(of: propertyPath)
+        currentNodeMatchedReusableCountByProperty[rootProp, default: 0] += 1
       }
       childNodeKey = existingKey
     } else {
@@ -2155,7 +2161,7 @@ public final class NodeResolver: Sendable {
         resolvedArray.append(resolved)
       } else if item == .null {
         resolvedArray.append(item)
-      } else if itemType == .componentID, canBreakOnCap() {
+      } else if itemType == .componentID, canBreakOnCap(forProperty: propertyKey) {
         break
       }
     }
@@ -3187,7 +3193,7 @@ public final class NodeResolver: Sendable {
         recurseIntoChildren: recurseIntoChildren
       ) {
         resolvedNodes.append(childNode)
-      } else if canBreakOnCap() {
+      } else if canBreakOnCap(forProperty: currentPropertyPath ?? "") {
         break
       }
     }
@@ -3244,7 +3250,7 @@ public final class NodeResolver: Sendable {
         recurseIntoChildren: recurseIntoChildren
       ) {
         expandedNodes.append(itemNode)
-      } else if canBreakOnCap()
+      } else if canBreakOnCap(forProperty: currentPropertyPath ?? "")
         || (reservedNodeCount >= maxNodes
           && itemIndex >= min(previousTemplateCount, maxNodes))
       {
@@ -3260,18 +3266,36 @@ public final class NodeResolver: Sendable {
     activeNodes.count + activeCyclicNodes.count + inFlightNewNodeCount
   }
 
-  private func canBreakOnCap() -> Bool {
+  private static func rootPropertyName(of propertyPath: String) -> String {
+    guard let slashIndex = propertyPath.firstIndex(of: "/") else { return propertyPath }
+    return String(propertyPath[..<slashIndex])
+  }
+
+  private func canBreakOnCap(forProperty propertyPath: String) -> Bool {
     guard reservedNodeCount >= maxNodes else { return false }
+    let rootProp = Self.rootPropertyName(of: propertyPath)
+    let matched = currentNodeMatchedReusableCountByProperty[rootProp, default: 0]
     if currentNodeHasUncheckedReusableChildren {
       guard let parentKey = currentComponentKey, let oldRecord = nodeRecords[parentKey] else {
         return true
       }
-      let totalExisting = oldRecord.childSlots.count + oldRecord.cyclicKeys.count
-      return currentNodeMatchedReusableCount >= totalExisting
+      var totalExisting = 0
+      for childKey in oldRecord.childSlots.keys {
+        if let spec = childNodeKeySpecs[childKey],
+          Self.rootPropertyName(of: spec.propertyPath) == rootProp
+        {
+          totalExisting += 1
+        }
+      }
+      for cyclicKey in oldRecord.cyclicKeys {
+        if Self.rootPropertyName(of: cyclicKey.propertyPath) == rootProp {
+          totalExisting += 1
+        }
+      }
+      return matched >= totalExisting
     }
-    let totalReusable =
-      (currentNodeReusableChildKeys?.count ?? 0) + (currentNodeReusableCyclicKeys?.count ?? 0)
-    return currentNodeMatchedReusableCount >= totalReusable
+    let totalReusable = currentNodeReusableCountByProperty?[rootProp, default: 0] ?? 0
+    return matched >= totalReusable
   }
 
   private func recordTruncatedParent(_ parentKey: NodeKey?) {
@@ -3293,12 +3317,12 @@ public final class NodeResolver: Sendable {
       isRecoveringTruncated = false
     }
 
-    while !truncatedParentKeys.isEmpty && activeNodeCount < maxNodes {
+    while !truncatedParentKeys.isEmpty, activeNodeCount < maxNodes, !isDisposed {
       let previousCount = activeNodeCount
       let previousTruncated = Set(truncatedParentKeys)
       let snapshot = Array(truncatedParentKeys)
       for parentKey in snapshot {
-        guard activeNodeCount < maxNodes else { break }
+        guard !isDisposed, activeNodeCount < maxNodes else { break }
         guard truncatedParentKeys.contains(parentKey) else { continue }
         guard activeNodes[parentKey] != nil, let record = nodeRecords[parentKey] else {
           truncatedParentKeys.remove(parentKey)
@@ -3318,7 +3342,9 @@ public final class NodeResolver: Sendable {
           recurseIntoChildren: false
         )
       }
-      if activeNodeCount == previousCount && Set(truncatedParentKeys) == previousTruncated {
+      if activeNodeCount == previousCount,
+        Set(truncatedParentKeys) == previousTruncated
+      {
         break
       }
     }
@@ -3342,6 +3368,9 @@ public final class NodeResolver: Sendable {
 
   private func finalizeNodeLimit() {
     guard !isResolvingTree, !isRecoveringTruncated, !isDisposed else { return }
+    truncatedParentKeys.removeAll {
+      activeNodes[$0] == nil || nodeRecords[$0] == nil
+    }
     if !truncatedParentKeys.isEmpty {
       reportNodeLimitExceeded()
     } else if nodeLimitReported {
@@ -3562,7 +3591,17 @@ public final class NodeResolver: Sendable {
     let reusableCyclicKeys = Set(oldRecord.cyclicKeys).subtracting(staleCyclicKeys)
     currentNodeReusableChildKeys = reusableChildKeys.isEmpty ? nil : reusableChildKeys
     currentNodeReusableCyclicKeys = reusableCyclicKeys.isEmpty ? nil : reusableCyclicKeys
-    currentNodeMatchedReusableCount = 0
+    var reusableByProperty: [String: Int] = [:]
+    for childKey in reusableChildKeys {
+      let rootProp = Self.rootPropertyName(of: childNodeKeySpecs[childKey]?.propertyPath ?? "")
+      reusableByProperty[rootProp, default: 0] += 1
+    }
+    for cyclicKey in reusableCyclicKeys {
+      let rootProp = Self.rootPropertyName(of: cyclicKey.propertyPath)
+      reusableByProperty[rootProp, default: 0] += 1
+    }
+    currentNodeReusableCountByProperty = reusableByProperty.isEmpty ? nil : reusableByProperty
+    currentNodeMatchedReusableCountByProperty = [:]
   }
 }
 

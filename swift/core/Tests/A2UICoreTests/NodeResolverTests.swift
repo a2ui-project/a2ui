@@ -4097,6 +4097,120 @@ struct NodeResolverTests {
     #expect(cappedRoot.child(for: "z_footer")?.id == "footer")
     #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
   }
+
+  @Test func truncatedParentTransitioningToPendingResetsNodeLimitEpisode() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("A"), .string("B")])]
+      ),
+      "A": ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("a1")])]
+      ),
+      "B": ComponentModel(
+        id: "B",
+        type: "Container",
+        properties: ["children": .array([.string("b1")])]
+      ),
+      "a1": ComponentModel(id: "a1", type: "Text", properties: ["text": .string("a1")]),
+      "b1": ComponentModel(id: "b1", type: "Text", properties: ["text": .string("b1")]),
+      "a2": ComponentModel(id: "a2", type: "Text", properties: ["text": .string("a2")]),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-pending-reset",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 4
+    )
+
+    // Initial resolve: root, A, a1, B (4 nodes) -> B's child b1 is truncated.
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 4)
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+
+    // Delete B's definition while root still references it -> B becomes .pending,
+    // clearing truncatedParentKeys even while activeNodeCount remains == maxNodes (4).
+    componentsModel.removeComponent(id: "B")
+    let afterDelete = try #require(resolver.resolveTree())
+    #expect(afterDelete.children(for: "children").last?.state == .pending)
+    #expect(resolver.activeNodeCount == 4)
+
+    // A subsequent overflow must report a fresh MAX_NODES_EXCEEDED for the new episode.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("a1"), .string("a2")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED", "MAX_NODES_EXCEEDED"])
+  }
+
+  @Test func partialCapacityRecoveryFollowsInsertionOrderAcrossTruncatedParents() throws {
+    let catalog = try makeCatalog()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("A"), .string("B"), .string("C")])]
+      ),
+      "A": ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("a1")])]
+      ),
+      "B": ComponentModel(
+        id: "B",
+        type: "Container",
+        properties: ["children": .array([.string("b1")])]
+      ),
+      "C": ComponentModel(
+        id: "C",
+        type: "Container",
+        properties: ["children": .array([.string("c1")])]
+      ),
+      "a1": ComponentModel(id: "a1", type: "Text", properties: ["text": .string("a1")]),
+      "b1": ComponentModel(id: "b1", type: "Text", properties: ["text": .string("b1")]),
+      "c1": ComponentModel(id: "c1", type: "Text", properties: ["text": .string("c1")]),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-multi-parent-order",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      maxNodes: 5
+    )
+
+    // Initial resolve: root, A, a1, B, C (5 nodes) -> both B (first) and C (second) are truncated.
+    let initialRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 5)
+    let initialChildren = initialRoot.children(for: "children")
+    #expect(initialChildren[1].children(for: "children").isEmpty)
+    #expect(initialChildren[2].children(for: "children").isEmpty)
+
+    // Free exactly 1 slot by clearing A's children -> B must recover its child before C.
+    componentsModel.addComponent(
+      ComponentModel(id: "A", type: "Container", properties: ["children": .array([])])
+    )
+    let recoveredRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 5)
+    let recoveredChildren = recoveredRoot.children(for: "children")
+    #expect(recoveredChildren[0].children(for: "children").isEmpty)
+    #expect(recoveredChildren[1].children(for: "children").map(\.id) == ["b1"])
+    #expect(recoveredChildren[2].children(for: "children").isEmpty)
+  }
 }
 
 @MainActor

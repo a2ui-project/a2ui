@@ -447,7 +447,7 @@ public enum GraphTopologyValidator {
     var visitingDepth: [String: Int] = [:]
 
     func countFrom(_ startID: String) throws {
-      if memo[startID] != nil { return }
+      guard memo[startID] == nil else { return }
 
       var stack: [ExpandedCountFrame] = [
         ExpandedCountFrame(
@@ -471,10 +471,16 @@ public enum GraphTopologyValidator {
             childCount = cached
           } else if let ancestorDepth = visitingDepth[childID] {
             childCount = 1
-            if ancestorDepth < stack[frameIndex].minBackEdgeDepth {
-              stack[frameIndex].minBackEdgeDepth = ancestorDepth
-            }
+            stack[frameIndex].minBackEdgeDepth = min(
+              stack[frameIndex].minBackEdgeDepth,
+              ancestorDepth
+            )
           } else {
+            guard stack.count < limit else {
+              throw A2UIRecursionError(
+                "Expanded component tree limit exceeded: node count > \(limit)"
+              )
+            }
             let childDepth = stack[frameIndex].depth + 1
             visitingDepth[childID] = childDepth
             stack.append(
