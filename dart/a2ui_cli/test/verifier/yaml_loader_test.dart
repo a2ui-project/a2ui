@@ -36,7 +36,7 @@ void main() {
           .where((c) => c.isSkipped)
           .toList();
 
-      expect(cases.length, equals(28));
+      expect(cases.length, equals(30));
       expect(e2e.length, equals(4));
       expect(e2e.where((c) => c.isSkipped), isEmpty);
       expect(e2e.where((c) => c.mode == VerifierMode.auto).map((c) => c.name), [
@@ -46,8 +46,8 @@ void main() {
         e2e.where((c) => c.mode == VerifierMode.interactive).length,
         equals(3),
       );
-      expect(probes.length, equals(24));
-      expect(runnableProbes.length, equals(18));
+      expect(probes.length, equals(26));
+      expect(runnableProbes.length, equals(20));
       expect(skippedProbes.length, equals(6));
       for (final skipped in skippedProbes) {
         expect(skipped.skipReason?.trim(), isNotEmpty, reason: skipped.name);
