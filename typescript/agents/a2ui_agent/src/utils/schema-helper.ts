@@ -21,9 +21,9 @@
  * order to support positional parameter mapping.
  */
 
-import {A2uiCatalogError} from '../../errors.js';
-import {CatalogApi, V09_STANDARD_DEFS, V10_STANDARD_DEFS} from '../../internal/web-core.js';
-import {toWireProtocolVersion} from '../../utils/protocol-version.js';
+import {A2uiCatalogError} from '../errors.js';
+import {CatalogApi, V09_STANDARD_DEFS, V10_STANDARD_DEFS} from '../internal/web-core.js';
+import {toWireProtocolVersion} from './protocol-version.js';
 
 const COMMON_DEF_REGEX = /(?:^|\/)common_types\.json#\/(?:\$defs|definitions)\/(\w+)$/;
 const LOCAL_DEF_REGEX = /^#\/(?:\$defs|definitions)\/(\w+)$/;
