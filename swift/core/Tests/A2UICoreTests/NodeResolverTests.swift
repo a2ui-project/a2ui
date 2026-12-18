@@ -3738,6 +3738,579 @@ struct NodeResolverTests {
     #expect(recoveredA.children(for: "children").isEmpty)
     #expect(resolver.activeNodeCount == 2)
   }
+
+  @Test func maxNodesRecoversTruncatedSiblingWhenListShrinks() throws {
+    let catalog = try makeCatalog()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "row": ComponentModel(
+        id: "row",
+        type: "Text",
+        properties: ["text": .object(["path": .string("v")])]
+      ),
+      "footer": ComponentModel(
+        id: "footer",
+        type: "Text",
+        properties: ["text": .string("footer")]
+      ),
+      "rows": ComponentModel(
+        id: "rows",
+        type: "Container",
+        properties: [
+          "children": .object([
+            "componentId": .string("row"),
+            "path": .string("/rows"),
+          ])
+        ]
+      ),
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("rows"), .string("footer")])]
+      ),
+    ])
+    let dataModel = DataModel()
+    dataModel.set(
+      "/rows",
+      value: .array((0..<20).map { .object(["v": .string("r\($0)")]) })
+    )
+
+    let resolver = NodeResolver(
+      surfaceID: "s-rows-footer",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel,
+      maxNodes: 8
+    )
+
+    let initialRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 8)
+    #expect(initialRoot.children(for: "children").map(\.id) == ["rows"])
+
+    // Shrink /rows so footer fits again; root must recover parity with a fresh resolver.
+    dataModel.set(
+      "/rows",
+      value: .array((0..<3).map { .object(["v": .string("r\($0)")]) })
+    )
+    let recoveredRoot = try #require(resolver.resolveTree())
+    let fresh = NodeResolver(
+      surfaceID: "s-rows-footer-fresh",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel,
+      maxNodes: 8
+    )
+    let freshRoot = try #require(fresh.resolveTree())
+    #expect(resolver.activeNodeCount == fresh.activeNodeCount)
+    #expect(resolver.activeNodeCount == 6)
+    #expect(recoveredRoot.children(for: "children").map(\.id) == ["rows", "footer"])
+    #expect(
+      recoveredRoot.children(for: "children").map(\.id)
+        == freshRoot.children(for: "children").map(\.id)
+    )
+  }
+
+  @Test func maxNodesRecoversMovedChildBetweenParentsAtCapAndResetsEpisode() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "c1": ComponentModel(id: "c1", type: "Text", properties: ["text": .string("moved")]),
+      "A": ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("c1")])]
+      ),
+      "B": ComponentModel(
+        id: "B",
+        type: "Container",
+        properties: ["children": .array([])]
+      ),
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("A"), .string("B")])]
+      ),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-move-at-cap",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 4
+    )
+
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 4)
+    #expect(genericErrors(handler).isEmpty)
+
+    // Move c1 from A to B with B updated first while at cap=4.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "B",
+        type: "Container",
+        properties: ["children": .array([.string("c1")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([])]
+      )
+    )
+    let recoveredRoot = try #require(resolver.resolveTree())
+
+    let fresh = NodeResolver(
+      surfaceID: "s-move-at-cap-fresh",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      maxNodes: 4
+    )
+    let freshRoot = try #require(fresh.resolveTree())
+    #expect(resolver.activeNodeCount == fresh.activeNodeCount)
+    #expect(resolver.activeNodeCount == 4)
+    let rootChildren = recoveredRoot.children(for: "children")
+    let freshChildren = freshRoot.children(for: "children")
+    #expect(rootChildren.count == 2)
+    #expect(rootChildren[0].children(for: "children").map(\.id) == [])
+    #expect(rootChildren[1].children(for: "children").map(\.id) == ["c1"])
+    #expect(
+      rootChildren[1].children(for: "children").map(\.id)
+        == freshChildren[1].children(for: "children").map(\.id)
+    )
+
+    // Recovery to exact cap (nothing truncated) resets the episode flag so a new overflow reports.
+    let errorsBefore = genericErrors(handler).filter { $0.code == "MAX_NODES_EXCEEDED" }.count
+    componentsModel.addComponent(
+      ComponentModel(id: "c2", type: "Text", properties: ["text": .string("extra")])
+    )
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("c2")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    let errorsAfter = genericErrors(handler).filter { $0.code == "MAX_NODES_EXCEEDED" }.count
+    #expect(errorsAfter == errorsBefore + 1)
+  }
+
+  @Test func maxNodesReplacesStaleChildrenWithContainerBelowCapWithoutSpuriousError() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "old_a": ComponentModel(id: "old_a", type: "Text", properties: ["text": .string("old a")]),
+      "old_b": ComponentModel(id: "old_b", type: "Text", properties: ["text": .string("old b")]),
+      "x1": ComponentModel(id: "x1", type: "Text", properties: ["text": .string("x1")]),
+      "x2": ComponentModel(id: "x2", type: "Text", properties: ["text": .string("x2")]),
+      "x": ComponentModel(
+        id: "x",
+        type: "Container",
+        properties: ["children": .array([.string("x1"), .string("x2")])]
+      ),
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("old_a"), .string("old_b")])]
+      ),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-container-swap",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 4
+    )
+
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 3)
+    #expect(genericErrors(handler).isEmpty)
+
+    // Replace [old_a, old_b] with [x] where x -> [x1, x2] (final active count == 4 == maxNodes).
+    // Deferred MAX_NODES_EXCEEDED dispatch + post-recovery must avoid any spurious error.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("x")])]
+      )
+    )
+    let updatedRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 4)
+    let rootChildren = updatedRoot.children(for: "children")
+    #expect(rootChildren.map(\.id) == ["x"])
+    #expect(rootChildren[0].children(for: "children").map(\.id) == ["x1", "x2"])
+    #expect(genericErrors(handler).filter { $0.code == "MAX_NODES_EXCEEDED" }.isEmpty)
+  }
+
+  @Test func maxNodesResetsEpisodeAtExactCapWithoutOmissions() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "row": ComponentModel(
+        id: "row",
+        type: "Text",
+        properties: ["text": .object(["path": .string("v")])]
+      ),
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: [
+          "children": .object([
+            "componentId": .string("row"),
+            "path": .string("/rows"),
+          ])
+        ]
+      ),
+    ])
+    let dataModel = DataModel()
+
+    let resolver = NodeResolver(
+      surfaceID: "s-exact-cap-reset",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel,
+      actionHandler: handler,
+      maxNodes: 6
+    )
+
+    for count in [8, 9, 7, 10] {
+      dataModel.set(
+        "/rows",
+        value: .array((0..<count).map { .object(["v": .string("r-\($0)")]) })
+      )
+      _ = try #require(resolver.resolveTree())
+    }
+    #expect(resolver.activeNodeCount == 6)
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+
+    // Recover to exact cap (root + 5 rows = 6) with nothing omitted -> episode resets.
+    dataModel.set(
+      "/rows",
+      value: .array((0..<5).map { .object(["v": .string("r-\($0)")]) })
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 6)
+
+    // Exceeding cap again emits a fresh MAX_NODES_EXCEEDED for the new episode.
+    dataModel.set(
+      "/rows",
+      value: .array((0..<8).map { .object(["v": .string("r-\($0)")]) })
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED", "MAX_NODES_EXCEEDED"])
+  }
+
+  @Test func largeTemplateBeforeAnotherActiveChildPropertyBreaksEarlyAtCap() throws {
+    let layoutSchema = try Schema(
+      instance: """
+        {
+          "allOf": [
+            { "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentCommon" },
+            {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "component": { "type": "string" },
+                "a_rows": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ChildList"
+                },
+                "z_footer": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentId"
+                }
+              }
+            }
+          ]
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let baseCatalog = try makeCatalog()
+    let catalog = Catalog(
+      id: "template-before-footer",
+      components: Array(baseCatalog.components.values) + [
+        AnyComponentAPI(name: "Layout", schema: layoutSchema)
+      ]
+    )
+    let handler = ExpressionErrorCaptureHandler()
+    let dataModel = DataModel(initial: [
+      "rows": .array((0..<5).map { .object(["v": .string("r-\($0)")]) })
+    ])
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Layout",
+        properties: [
+          "a_rows": .object(["path": .string("/rows"), "componentId": .string("row")]),
+          "z_footer": .string("footer"),
+        ]
+      ),
+      "row": ComponentModel(
+        id: "row",
+        type: "Text",
+        properties: ["text": .object(["path": .string("v")])]
+      ),
+      "footer": ComponentModel(
+        id: "footer",
+        type: "Text",
+        properties: ["text": .string("Footer")]
+      ),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-template-before-footer",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel,
+      actionHandler: handler,
+      maxNodes: 8
+    )
+
+    let initialRoot = try #require(resolver.resolveTree())
+    #expect(initialRoot.children(for: "a_rows").count == 5)
+    #expect(initialRoot.child(for: "z_footer")?.id == "footer")
+    #expect(resolver.activeNodeCount == 7)
+
+    // Expand a_rows well past maxNodes while z_footer remains active after it.
+    dataModel.set(
+      "/rows",
+      value: .array((0..<1000).map { .object(["v": .string("r-\($0)")]) })
+    )
+    let cappedRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 8)
+    #expect(cappedRoot.children(for: "a_rows").count == 6)
+    #expect(cappedRoot.child(for: "z_footer")?.id == "footer")
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+  }
+
+  @Test func truncatedParentTransitioningToPendingResetsNodeLimitEpisode() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("A"), .string("B")])]
+      ),
+      "A": ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("a1")])]
+      ),
+      "B": ComponentModel(
+        id: "B",
+        type: "Container",
+        properties: ["children": .array([.string("b1")])]
+      ),
+      "a1": ComponentModel(id: "a1", type: "Text", properties: ["text": .string("a1")]),
+      "b1": ComponentModel(id: "b1", type: "Text", properties: ["text": .string("b1")]),
+      "a2": ComponentModel(id: "a2", type: "Text", properties: ["text": .string("a2")]),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-pending-reset",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 4
+    )
+
+    // Initial resolve: root, A, a1, B (4 nodes) -> B's child b1 is truncated.
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 4)
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+
+    // Delete B's definition while root still references it -> B becomes .pending,
+    // clearing truncatedParentKeys even while activeNodeCount remains == maxNodes (4).
+    componentsModel.removeComponent("B")
+    let afterDelete = try #require(resolver.resolveTree())
+    #expect(afterDelete.children(for: "children").last?.state == .pending)
+    #expect(resolver.activeNodeCount == 4)
+
+    // A subsequent overflow must report a fresh MAX_NODES_EXCEEDED for the new episode.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("a1"), .string("a2")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED", "MAX_NODES_EXCEEDED"])
+  }
+
+  @Test func partialCapacityRecoveryFollowsInsertionOrderAcrossTruncatedParents() throws {
+    let catalog = try makeCatalog()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("A"), .string("B"), .string("C")])]
+      ),
+      "A": ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("a1")])]
+      ),
+      "B": ComponentModel(
+        id: "B",
+        type: "Container",
+        properties: ["children": .array([])]
+      ),
+      "C": ComponentModel(
+        id: "C",
+        type: "Container",
+        properties: ["children": .array([])]
+      ),
+      "a1": ComponentModel(id: "a1", type: "Text", properties: ["text": .string("a1")]),
+      "b1": ComponentModel(id: "b1", type: "Text", properties: ["text": .string("b1")]),
+      "c1": ComponentModel(id: "c1", type: "Text", properties: ["text": .string("c1")]),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-multi-parent-order",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      maxNodes: 5
+    )
+
+    // Initial resolve fills exact cap: root, A, a1, B, C (5 nodes).
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 5)
+
+    // Truncate B first, then C second, so truncatedParentKeys records [B, C].
+    componentsModel.addComponent(
+      ComponentModel(id: "B", type: "Container", properties: ["children": .array([.string("b1")])])
+    )
+    _ = try #require(resolver.resolveTree())
+    componentsModel.addComponent(
+      ComponentModel(id: "C", type: "Container", properties: ["children": .array([.string("c1")])])
+    )
+    let truncatedRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 5)
+    let truncatedChildren = truncatedRoot.children(for: "children")
+    #expect(truncatedChildren.count == 3)
+    #expect(truncatedChildren[1].children(for: "children").isEmpty)
+    #expect(truncatedChildren[2].children(for: "children").isEmpty)
+
+    // Free exactly 1 slot by clearing A's children -> B must recover its child before C.
+    componentsModel.addComponent(
+      ComponentModel(id: "A", type: "Container", properties: ["children": .array([])])
+    )
+    let recoveredRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 5)
+    let recoveredChildren = recoveredRoot.children(for: "children")
+    #expect(recoveredChildren[0].children(for: "children").isEmpty)
+    #expect(recoveredChildren[1].children(for: "children").map(\.id) == ["b1"])
+    #expect(recoveredChildren[2].children(for: "children").isEmpty)
+  }
+
+  @Test func largeStaticChildListBeforeAnotherActiveChildPropertyBreaksEarlyAtCap() throws {
+    let layoutSchema = try Schema(
+      instance: """
+        {
+          "allOf": [
+            { "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentCommon" },
+            {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "component": { "type": "string" },
+                "a_children": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ChildList"
+                },
+                "z_footer": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentId"
+                }
+              }
+            }
+          ]
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let baseCatalog = try makeCatalog()
+    let catalog = Catalog(
+      id: "static-before-footer",
+      components: Array(baseCatalog.components.values) + [
+        AnyComponentAPI(name: "Layout", schema: layoutSchema)
+      ]
+    )
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Layout",
+        properties: [
+          "a_children": .array([.string("item0"), .string("item1")]),
+          "z_footer": .string("footer"),
+        ]
+      ),
+      "item0": ComponentModel(id: "item0", type: "Text", properties: ["text": .string("0")]),
+      "item1": ComponentModel(id: "item1", type: "Text", properties: ["text": .string("1")]),
+      "item2": ComponentModel(id: "item2", type: "Text", properties: ["text": .string("2")]),
+      "footer": ComponentModel(
+        id: "footer",
+        type: "Text",
+        properties: ["text": .string("Footer")]
+      ),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-static-before-footer",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 6
+    )
+
+    let initialRoot = try #require(resolver.resolveTree())
+    #expect(initialRoot.children(for: "a_children").count == 2)
+    #expect(initialRoot.child(for: "z_footer")?.id == "footer")
+    #expect(resolver.activeNodeCount == 4)
+
+    // Update a_children to a large static list while z_footer remains active after it.
+    let largeList: [JSONValue] =
+      [.string("item0"), .string("item1")]
+      + Array(repeating: JSONValue.string("item2"), count: 1_000)
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Layout",
+        properties: [
+          "a_children": .array(largeList),
+          "z_footer": .string("footer"),
+        ]
+      )
+    )
+
+    let cappedRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 6)
+    #expect(cappedRoot.children(for: "a_children").count == 4)
+    #expect(cappedRoot.child(for: "z_footer")?.id == "footer")
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+  }
 }
 
 @MainActor
