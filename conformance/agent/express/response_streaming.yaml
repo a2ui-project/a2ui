@@ -1110,7 +1110,7 @@
                     text: "Content"
 
 - name: test_express_stream_update_surface_heals_reassigned_custom_id_without_dropping_baseline
-  description: Healing a progressive string on an update=true block for a variable name that already existed on the surface restores the baseline component in RendererState when a custom id kwarg arrives.
+  description: Healing a progressive string on an update=true block for a variable name that already existed on the surface restores the baseline component in both RendererState and the emitted updateComponents message when a custom id kwarg arrives.
   action: parse_chunk
   args:
     format: express
@@ -1157,6 +1157,9 @@
                   - id: "body"
                     component: "Text"
                     text: "Updated"
+                  - id: "hdr"
+                    component: "Text"
+                    text: "Header"
 
 - name: test_express_stream_duplicate_component_id_across_variables_raises_validation_error
   description: A variable that resolves to a custom component ID colliding with another variable's component ID after progressive healing raises ValidationError.

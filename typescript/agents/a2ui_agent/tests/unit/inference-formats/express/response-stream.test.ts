@@ -31,7 +31,12 @@ import {
   healProgressiveFragment,
   splitCompleteStatements,
 } from '../../../../src/inference-formats/express/response-stream.js';
-import {AgentToRendererMessage} from '../../../../src/internal/web-core.js';
+import {
+  AgentToRendererMessage,
+  Catalog,
+  MessageProcessor,
+  SurfaceModel,
+} from '../../../../src/internal/web-core.js';
 import {ResponsePart} from '../../../../src/parser/response-part.js';
 import {RendererState} from '../../../../src/utils/renderer-state.js';
 import {loadBasicCatalog} from '../../../helpers/basic-catalogs.js';
@@ -556,5 +561,185 @@ describe('ExpressResponseStream unit tests', () => {
       },
     ]);
     expect(unwrapped.close()).toEqual([]);
+  });
+
+  function snapshotComponents(surface: SurfaceModel | undefined): Array<Record<string, unknown>> {
+    if (!surface) return [];
+    const components = surface.componentsModel;
+    return [...components.keys].map(id => {
+      const comp = components.get(id)!;
+      return {
+        id: comp.id,
+        type: comp.type,
+        catalogId: comp.catalog?.id,
+        properties: comp.properties,
+        metadata: comp.metadata,
+      };
+    });
+  }
+
+  it('re-emits restored baseline components and keeps RendererState in sync with a client renderer across blocks and responses', () => {
+    const parser = new ExpressParser([v10Catalog], 's1');
+    const createBlock =
+      '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\nhdr = Text("Header")\nbody = Text("Initial")\n</a2ui>';
+    const updateChunks = [
+      '<a2ui>\nsurface("s1", update=true)\nhdr = Text("Upd',
+      'ated", id="body")\n</a2ui>',
+    ];
+
+    for (const responses of [[[createBlock, ...updateChunks]], [[createBlock], updateChunks]]) {
+      const state = new RendererState([v10Catalog]);
+      const client = new MessageProcessor([v10Catalog as never]);
+      const allSent: AgentToRendererMessage[] = [];
+      for (const chunks of responses) {
+        const stream = parser.openStream({state});
+        for (const chunk of chunks) {
+          for (const part of stream.feed(chunk)) {
+            if (part.type === 'a2ui') {
+              client.processMessages(part.a2ui as never);
+              allSent.push(...part.a2ui);
+            }
+          }
+          expect(snapshotComponents(state.getSurface('s1'))).toEqual(
+            snapshotComponents(client.model.getSurface('s1')),
+          );
+        }
+        for (const part of stream.close()) {
+          if (part.type === 'a2ui') {
+            client.processMessages(part.a2ui as never);
+            allSent.push(...part.a2ui);
+          }
+        }
+      }
+      expect(allSent[allSent.length - 1]).toEqual({
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 's1',
+          components: [
+            {id: 'body', component: 'Text', text: 'Updated'},
+            {id: 'hdr', component: 'Text', text: 'Header'},
+          ],
+        },
+      });
+      expect(state.getSurface('s1')?.componentsModel.get('hdr')?.properties.text).toBe('Header');
+      expect(client.model.getSurface('s1')?.componentsModel.get('hdr')?.properties.text).toBe(
+        'Header',
+      );
+      expect(state.getSurface('s1')?.componentsModel.get('body')?.properties.text).toBe('Updated');
+      expect(client.model.getSurface('s1')?.componentsModel.get('body')?.properties.text).toBe(
+        'Updated',
+      );
+    }
+  });
+
+  it('keeps newly introduced provisional components in RendererState to mirror the client when superseded by a custom id', () => {
+    const parser = new ExpressParser([v09Catalog], 'demo');
+    const state = new RendererState([v09Catalog]);
+    const client = new MessageProcessor([v09Catalog as never]);
+
+    const feedAndSync = (chunks: string[]) => {
+      const stream = parser.openStream({state});
+      for (const chunk of chunks) {
+        for (const part of stream.feed(chunk)) {
+          if (part.type === 'a2ui') {
+            client.processMessages(part.a2ui as never);
+          }
+        }
+        expect(snapshotComponents(state.getSurface('demo'))).toEqual(
+          snapshotComponents(client.model.getSurface('demo')),
+        );
+      }
+      expect(stream.close()).toEqual([]);
+    };
+
+    feedAndSync([
+      '<a2ui>\nsurface("demo")\nroot = Column([title_heading])\ntitle_heading = Text("Hello", id="title-heading")\n</a2ui>',
+    ]);
+    feedAndSync([
+      '<a2ui>\nsurface("demo", update=true)\ntitle_heading = Text("Welcome ab',
+      'oard", id="title-heading")\n</a2ui>',
+    ]);
+
+    expect(state.getSurface('demo')?.componentsModel.get('title-heading')?.properties.text).toBe(
+      'Welcome aboard',
+    );
+    expect(state.getSurface('demo')?.componentsModel.get('title_heading')?.properties.text).toBe(
+      'Welcome ab',
+    );
+    expect(snapshotComponents(state.getSurface('demo'))).toEqual(
+      snapshotComponents(client.model.getSurface('demo')),
+    );
+  });
+
+  it('preserves @catalogId and @metadata when restoring a superseded v1.0 baseline component', () => {
+    const secondary = Catalog.fromSchema({
+      catalogId: 'https://example.com/custom-v1.json',
+      protocolVersion: '1.0',
+      components: {
+        Badge: {
+          type: 'object',
+          properties: {
+            component: {const: 'Badge'},
+            label: {type: 'string'},
+          },
+          required: ['component', 'label'],
+        },
+      },
+    });
+    const catalogs = [v10Catalog, secondary];
+    const parser = new ExpressParser(catalogs, 's1');
+    const state = new RendererState(catalogs);
+    const client = new MessageProcessor(catalogs as never);
+
+    const stream1 = parser.openStream({state});
+    for (const part of stream1.feed(
+      '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\nhdr = Badge(label="Orig", extensions={tag: "v1"})\nbody = Text("Initial")\n</a2ui>',
+    )) {
+      if (part.type === 'a2ui') client.processMessages(part.a2ui as never);
+    }
+    expect(stream1.close()).toEqual([]);
+
+    const stream2 = parser.openStream({state});
+    for (const chunk of [
+      '<a2ui>\nsurface("s1", update=true)\nhdr = Text("Upd',
+      'ated", id="body")\n</a2ui>',
+    ]) {
+      for (const part of stream2.feed(chunk)) {
+        if (part.type === 'a2ui') client.processMessages(part.a2ui as never);
+      }
+      expect(snapshotComponents(state.getSurface('s1'))).toEqual(
+        snapshotComponents(client.model.getSurface('s1')),
+      );
+    }
+    expect(stream2.close()).toEqual([]);
+
+    const restoredHdr = client.model.getSurface('s1')?.componentsModel.get('hdr');
+    expect(restoredHdr?.type).toBe('Badge');
+    expect(restoredHdr?.catalog?.id).toBe(secondary.id);
+    expect(restoredHdr?.properties).toEqual({label: 'Orig'});
+    expect(restoredHdr?.metadata).toEqual({extensions: {tag: 'v1'}});
+  });
+
+  it('restores a superseded baseline component before deleteSurface in the same chunk', () => {
+    const parser = new ExpressParser([v10Catalog], 's1');
+    const state = new RendererState([v10Catalog]);
+    const client = new MessageProcessor([v10Catalog as never]);
+
+    const stream = parser.openStream({state});
+    for (const chunk of [
+      '<a2ui>\nsurface("s1")\nroot = Column([hdr, body])\nhdr = Text("Header")\nbody = Text("Initial")\n</a2ui>',
+      '<a2ui>\nsurface("s1", update=true)\nhdr = Text("Upd',
+      'ated", id="body")\ndeleteSurface("s1")\n</a2ui>',
+    ]) {
+      for (const part of stream.feed(chunk)) {
+        if (part.type === 'a2ui') client.processMessages(part.a2ui as never);
+      }
+      expect(snapshotComponents(state.getSurface('s1'))).toEqual(
+        snapshotComponents(client.model.getSurface('s1')),
+      );
+    }
+    expect(stream.close()).toEqual([]);
+    expect(state.getSurface('s1')).toBeUndefined();
+    expect(client.model.getSurface('s1')).toBeUndefined();
   });
 });

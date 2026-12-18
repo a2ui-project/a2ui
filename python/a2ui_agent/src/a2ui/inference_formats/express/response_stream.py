@@ -36,6 +36,7 @@ from a2ui.parser import (
     TextRun,
 )
 from a2ui.utils import RendererState
+from a2ui.utils.renderer_state import get_provisional_baseline_component
 
 from .compiler import ExpressCompiler, ExpressScopeSession
 from .errors import ExpressParseError, ExpressValidationError
@@ -813,8 +814,8 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
                     prefix_messages = self._compile_step(
                         complete_prefix, is_final=False, cache_prefix=True
                     )
-                    if prefix_messages:
-                        self._apply(prefix_messages)
+                    if prefix_messages or self._session.superseded_components:
+                        prefix_messages = self._apply(prefix_messages)
                 self._last_compiled_prefix = complete_prefix
             except BaseException:
                 self._session.restore(snap)
@@ -846,8 +847,8 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
         try:
             with self._state.transaction():
                 msgs = self._compile_step(combined, is_final=False, cache_prefix=False)
-                if msgs:
-                    self._apply(msgs)
+                if msgs or self._session.superseded_components:
+                    return self._apply(msgs)
                 return msgs
         except A2uiError:
             self._session.restore(snap)
@@ -864,12 +865,12 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
                     raise
                 except Exception as e:
                     raise _wrap_compilation_error(e, payload) from e
-                self._apply(raw_models)
-                models = to_message_models(raw_models)
+                applied = self._apply(raw_models)
+                models = to_message_models(applied)
             else:
                 messages = self._compile_step(payload, is_final=True, cache_prefix=True)
-                if messages:
-                    self._apply(messages)
+                if messages or self._session.superseded_components:
+                    messages = self._apply(messages)
                 models = to_message_models(messages)
             self._state.check_topology(self._touched)
         if models:
@@ -890,9 +891,121 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
 
     def _apply(
         self, messages: Iterable[AgentToRendererMessage | Mapping[str, Any]]
-    ) -> None:
-        for surface_id, comp_id in self._session.superseded_components:
-            self._state.drop_provisional_component(surface_id, comp_id)
+    ) -> list[dict[str, Any]]:
+        superseded = list(self._session.superseded_components)
         self._session.superseded_components = []
-        touched = self._state.apply(messages)
-        self._touched.update(dict.fromkeys(touched))
+
+        raw_messages: list[dict[str, Any]] = [
+            (
+                msg.model_dump(by_alias=True, exclude_none=True)
+                if not isinstance(msg, Mapping)
+                else dict(msg)
+            )
+            for msg in messages
+        ]
+        emitted_by_surface = _collect_emitted_component_ids(raw_messages)
+        restored_by_surface: dict[str, list[dict[str, Any]]] = {}
+        to_unmark: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+
+        for surface_id, comp_id in superseded:
+            key = (surface_id, comp_id)
+            if key in seen or comp_id in emitted_by_surface.get(surface_id, ()):
+                continue
+            seen.add(key)
+            to_unmark.append(key)
+            baseline = get_provisional_baseline_component(
+                self._state, surface_id, comp_id
+            )
+            if baseline is not None:
+                restored_by_surface.setdefault(surface_id, []).append(baseline)
+
+        final_messages = _merge_restored_components(
+            raw_messages, restored_by_surface, self._session.version
+        )
+        if final_messages:
+            touched = self._state.apply(final_messages)
+            self._touched.update(dict.fromkeys(touched))
+        for surface_id, comp_id in to_unmark:
+            self._state.drop_provisional_component(surface_id, comp_id)
+        return final_messages
+
+
+def _collect_emitted_component_ids(
+    messages: list[dict[str, Any]],
+) -> dict[str, set[str]]:
+    result: dict[str, set[str]] = {}
+    deleted: set[str] = set()
+    for msg in messages:
+        del_body = msg.get("deleteSurface")
+        if isinstance(del_body, Mapping) and isinstance(del_body.get("surfaceId"), str):
+            deleted.add(del_body["surfaceId"])
+            continue
+        for key in ("updateComponents", "createSurface"):
+            body = msg.get(key)
+            if not isinstance(body, Mapping):
+                continue
+            sid = body.get("surfaceId")
+            comps = body.get("components")
+            if (
+                not isinstance(sid, str)
+                or sid in deleted
+                or not isinstance(comps, list)
+            ):
+                continue
+            ids = result.setdefault(sid, set())
+            for comp in comps:
+                if isinstance(comp, Mapping) and isinstance(comp.get("id"), str):
+                    ids.add(comp["id"])
+    return result
+
+
+def _merge_restored_components(
+    messages: list[dict[str, Any]],
+    restored_by_surface: dict[str, list[dict[str, Any]]],
+    version: str,
+) -> list[dict[str, Any]]:
+    output = list(messages)
+    if not restored_by_surface:
+        return output
+    for surface_id, restored in restored_by_surface.items():
+        target_idx = -1
+        delete_idx = -1
+        for idx, msg in enumerate(output):
+            del_body = msg.get("deleteSurface")
+            if (
+                isinstance(del_body, Mapping)
+                and del_body.get("surfaceId") == surface_id
+            ):
+                delete_idx = idx
+                break
+            upd_body = msg.get("updateComponents")
+            if (
+                isinstance(upd_body, Mapping)
+                and upd_body.get("surfaceId") == surface_id
+                and isinstance(upd_body.get("components"), list)
+            ):
+                target_idx = idx
+        if target_idx >= 0:
+            orig = output[target_idx]
+            upd = orig["updateComponents"]
+            output[target_idx] = {
+                **orig,
+                "updateComponents": {
+                    **upd,
+                    "components": [*upd["components"], *restored],
+                },
+            }
+        else:
+            msg = {
+                "version": version,
+                "updateComponents": {
+                    "surfaceId": surface_id,
+                    "components": restored,
+                },
+            }
+            if delete_idx >= 0:
+                output.insert(delete_idx, msg)
+            else:
+                output.append(msg)
+    return output

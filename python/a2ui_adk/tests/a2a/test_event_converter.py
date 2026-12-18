@@ -331,8 +331,11 @@ def test_event_converter_streams_partial_events_with_default_express_format():
 
     surface = state.get_surface("s1")
     assert surface is not None
+    assert surface.components_model.get("root").properties["child"] == "custom_hdr"
     assert surface.components_model.get("custom_hdr") is not None
-    assert surface.components_model.get("hdr") is None
+    assert surface.components_model.get("custom_hdr").properties["text"] == "Header"
+    # Provisional `hdr` was already emitted in parts1 and stays in state to mirror the client.
+    assert surface.components_model.get("hdr") is not None
 
 
 def test_event_converter_drops_the_rest_of_a_response_after_a_failed_chunk():
