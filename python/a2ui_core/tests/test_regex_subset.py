@@ -496,6 +496,9 @@ def test_translate_to_python_semantics() -> None:
     assert regex_test(r"^\w+$", "café") is False
     assert regex_test(r"\b", "é") is False
     assert regex_test(r"\B", "é") is True
+    assert regex_test(r"\b", "") is False
+    assert regex_test(r"\B", "") is True
+    assert regex_test(r"\bcat\b", "écat") is True
     assert regex_test(r"^.$", "😀") is True
     assert regex_test(r"^\u{1F600}+$", "😀😀") is True
 

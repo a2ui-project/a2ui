@@ -1700,12 +1700,9 @@ def analyze_regex(pattern: str) -> RegexAnalysisResult:
 _ANCHOR_TRANSLATIONS: dict[AnchorKind, str] = {
     "start": r"\A",
     "end": r"\Z",
-    "wordBoundary": (
-        r"(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])" r"|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))"
-    ),
-    "notWordBoundary": (
-        r"(?:(?<=[A-Za-z0-9_])(?=[A-Za-z0-9_])" r"|(?<![A-Za-z0-9_])(?![A-Za-z0-9_]))"
-    ),
+    "wordBoundary": r"(?a:\b)",
+    # Python <= 3.13 treats `\B` as non-matching on `""`, whereas ECMAScript `/\B/u.test("")` is True.
+    "notWordBoundary": r"(?:(?a:\B)|\A\Z)",
 }
 
 
