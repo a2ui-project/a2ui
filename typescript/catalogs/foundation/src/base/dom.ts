@@ -24,9 +24,24 @@ export function reconcileKeyedChildren<T extends Element>(
   cache: Map<string, T>,
   activeKeys: ReadonlySet<string>,
   orderedElements: readonly T[],
+): void;
+export function reconcileKeyedChildren<T>(
+  container: Element,
+  cache: Map<string, T>,
+  activeKeys: ReadonlySet<string>,
+  orderedElements: readonly Element[],
+  getElement: (entry: T) => Element,
+): void;
+export function reconcileKeyedChildren<T>(
+  container: Element,
+  cache: Map<string, T>,
+  activeKeys: ReadonlySet<string>,
+  orderedElements: readonly Element[],
+  getElement?: (entry: T) => Element,
 ): void {
-  for (const [key, el] of cache) {
+  for (const [key, entry] of cache) {
     if (!activeKeys.has(key)) {
+      const el = getElement ? getElement(entry) : (entry as unknown as Element);
       el.remove();
       cache.delete(key);
     }

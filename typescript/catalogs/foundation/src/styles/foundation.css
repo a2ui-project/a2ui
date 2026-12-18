@@ -38,6 +38,14 @@
 @import '../components/actions/button_group.css';
 @import '../components/actions/segmented_button.css';
 
+/* Inputs (field.css must precede individual input stylesheets) */
+@import '../components/inputs/field.css';
+@import '../components/inputs/chips.css';
+@import '../components/inputs/checkbox.css';
+@import '../components/inputs/radio_button.css';
+@import '../components/inputs/switch.css';
+@import '../components/inputs/option_selector.css';
+
 :where(.dark, .a2ui-dark) {
   color-scheme: dark;
 }
