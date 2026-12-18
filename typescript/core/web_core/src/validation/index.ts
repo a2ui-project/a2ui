@@ -23,6 +23,7 @@
 export {
   getComponentReferences,
   validateRecursionAndPaths,
+  MAX_EXPANDED_NODES,
   MAX_GLOBAL_DEPTH,
   RELAXED_PATH_PATTERN,
   type ChildRefAnalysis,
