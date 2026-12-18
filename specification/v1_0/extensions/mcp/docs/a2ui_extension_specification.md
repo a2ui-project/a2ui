@@ -863,9 +863,39 @@ renderer) in MCP-Apps-only hosts, and degrade to plain text elsewhere.
 ### Three-tier negotiation and precedence
 
 1. **Dual declaration (`tools/list`):** A dual-capable tool MAY declare
-   `Tool._meta.ui.resourceUri` (`ui://...`, per MCP Apps) alongside
-   `Tool._meta["org.a2ui/ui"]`. Servers MUST NOT place `a2ui://` URIs inside
+   `Tool._meta.ui.resourceUri` (`ui://...`, per MCP Apps) upfront in
+   `tools/list` alongside `Tool._meta["org.a2ui/ui"]` (and on MCP `2026-07-28`,
+   clients also send `supportedCatalogIds` on `tools/list` as well as
+   `tools/call`). Declaring `resourceUri` upfront avoids turning a tool into an
+   unexpected MCP App on `tools/call`: MCP-Apps-only hosts see `resourceUri`
+   immediately and ignore `_meta["org.a2ui/ui"]`, dual-capable hosts already
+   know the Tier 2 `ui://` fallback exists before invoking the tool, and plain
+   hosts ignore both `_meta` keys. Servers MUST NOT place `a2ui://` URIs inside
    `_meta.ui.resourceUri`.
+
+```json
+{
+  "resultType": "complete",
+  "tools": [
+    {
+      "name": "list_offers",
+      "description": "Returns prequalified loan offers.",
+      "inputSchema": {"type": "object"},
+      "_meta": {
+        "ui": {
+          "resourceUri": "ui://loans/offers-app"
+        },
+        "org.a2ui/ui": {
+          "requiredCatalogIds": {
+            "1.0": ["https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"]
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
 2. **Tier 1 (Native A2UI):** When the request negotiates `org.a2ui/ui` with a
    compatible catalog, the server returns `TextContent` plus an inline
    `application/a2ui+json` `EmbeddedResource`. A dual-capable host receiving an
