@@ -69,6 +69,34 @@
       expectError:
         category: ValidationError
 
+- name: test_v10_component_id_is_unicode_identifier
+  features: [F-CORE-07]
+  description: ComponentId accepts Unicode identifiers (UAX 31) and rejects kebab-case, leading digits, spaces, trailing newlines, and empty strings.
+  action: validate_common_type
+  protocolVersion: "1.0"
+  definition: ComponentId
+  steps:
+    - value: "root"
+    - value: "user_card"
+    - value: "userCard"
+    - value: "_private"
+    - value: "ünïcode"
+    - value: "user-card"
+      expectError:
+        category: ValidationError
+    - value: "1st_item"
+      expectError:
+        category: ValidationError
+    - value: "has space"
+      expectError:
+        category: ValidationError
+    - value: "root\n"
+      expectError:
+        category: ValidationError
+    - value: ""
+      expectError:
+        category: ValidationError
+
 - name: test_v10_component_metadata_only_holds_extensions
   description: ComponentCommon `@metadata` accepts an extensions object and rejects any other key.
   action: validate_common_type

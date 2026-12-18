@@ -66,7 +66,15 @@ function generateCommonTypes() {
 
     if (name === 'ComponentId') {
       const parts = code.split('\nexport type ');
-      const schemaExp = parts[0].replace(`export const ComponentIdSchema = `, '').trim();
+      let schemaExp = parts[0].replace(`export const ComponentIdSchema = `, '').trim();
+      if (rawDef.pattern === '^[\\p{XID_Start}_][\\p{XID_Continue}]*$') {
+        schemaExp = schemaExp.replace(
+          'z.string()',
+          `z.string().refine(isValidUax31Identifier, val => ({
+      message: \`Component id '\${val}' must be a valid Unicode identifier (UAX #31).\`,
+    }))`,
+        );
+      }
       const typePart = parts[1] || 'ComponentId = z.infer<typeof ComponentIdSchema>';
       code = `export const ComponentIdSchema = markChildRef(\n  ${schemaExp},\n  'component-id',\n);\nexport type ${typePart}`;
     } else if (name === 'ChildList') {

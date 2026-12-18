@@ -564,6 +564,8 @@ To ensure complete cross-language compatibility across renderer SDKs, parsers, a
 ^[\p{XID_Start}_][\p{XID_Continue}]*$
 ```
 
+Because `common_types.json` embeds this ECMA-262 Unicode property-escape pattern on `ComponentId` and `Extensions`, JSON Schema validators evaluating the published schemas must support `\p{XID_Start}` and `\p{XID_Continue}` (for example Ajv, or Python's `regex` package rather than the standard-library `re` module used by stock `jsonschema.Draft202012Validator`).
+
 ##### Examples
 
 - **Valid**: `UserProfileCard`, `submit_form`, `item_id_1`, `_internal_state`

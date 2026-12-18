@@ -1865,3 +1865,64 @@ def test_wrap_and_stabilize_props_fallback_drops_bare_checks_only_below_v10(
         expected["checks"] = ["keep"]
     assert wrapped == expected
     resolver.dispose()
+
+
+def test_message_processor_rejects_depth_12_dag_bomb_before_node_resolver_allocates() -> (
+    None
+):
+    from a2ui.core import (
+        A2uiRecursionError,
+        MessageProcessor,
+        MessageProcessorOptions,
+        NodeResolver,
+        ValidationConfig,
+    )
+    from a2ui.core.basic_catalog import BasicCatalog
+
+    cat = BasicCatalog("1.0")
+    proc = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(max_depth=12)
+        ),
+    )
+    resolver_holder: list[NodeResolver] = []
+    proc.model.on_surface_created.subscribe(
+        lambda surface: resolver_holder.append(NodeResolver(surface, cat))
+    )
+
+    proc.process_messages([{
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s", "catalogId": cat.catalog_id},
+    }])
+    assert len(resolver_holder) == 1
+    resolver = resolver_holder[0]
+
+    components: list[dict[str, Any]] = [
+        {"id": "root", "component": "Column", "children": ["L11", "L11", "L11", "L11"]}
+    ]
+    for i in range(11, 1, -1):
+        nxt = f"L{i - 1:02d}"
+        components.append({
+            "id": f"L{i:02d}",
+            "component": "Column",
+            "children": [nxt, nxt, nxt, nxt],
+        })
+    components.append({
+        "id": "L01",
+        "component": "Column",
+        "children": ["leaf", "leaf", "leaf", "leaf"],
+    })
+    components.append({"id": "leaf", "component": "Text", "text": "x"})
+
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        proc.process_messages([{
+            "version": "1.0",
+            "updateComponents": {"surfaceId": "s", "components": components},
+        }])
+    assert resolver.active_node_count == 0
+
+    resolver.dispose()
+    proc.dispose()

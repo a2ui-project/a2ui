@@ -23,6 +23,9 @@ import {markChildRef} from '../../types/child-ref-helpers.js';
 export const ComponentIdSchema = markChildRef(
   z
     .string()
+    .refine(isValidUax31Identifier, val => ({
+      message: `Component id '${val}' must be a valid Unicode identifier (UAX #31).`,
+    }))
     .describe(
       'REF:#/$defs/ComponentId|The unique identifier for a component, used for both definitions and references within the same surface.',
     ),

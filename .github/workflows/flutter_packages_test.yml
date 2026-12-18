@@ -25,8 +25,11 @@ on:
   schedule:
     - cron: "0 2 * * *" # daily at 02:00 UTC
 
+# A scheduled run has a group of its own. A group keeps one waiting run, so in
+# a group shared with pushes, the next push would cancel a scheduled run that
+# waits for a push run to finish.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref_name || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -282,3 +285,23 @@ jobs:
             --corpus ${{ matrix.package.corpus }} \
             --allowed-skips conformance/allowed_skips.yaml \
             --only '${{ matrix.package.suites }}'
+
+  # Files an issue when the nightly run fails, or adds the run to the open
+  # issue. A manual run does not file one, and neither does a run in a fork.
+  report-failure:
+    needs: [cycle-check, analyze_and_test, analyze_e2e, performance]
+    if: (failure() || contains(needs.*.result, 'cancelled')) && !cancelled() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
+    runs-on: ubuntu-latest
+    permissions:
+      # Lets create_issue.sh find the last passing run.
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create Issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/create_issue.sh "Flutter CI" "ci_failure"
