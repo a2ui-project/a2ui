@@ -766,4 +766,21 @@ describe('MessageProcessor Dependency Injection', () => {
       },
     );
   });
+
+  it('sets path /version on unsupported, non-string, and missing version errors', () => {
+    for (const payload of [
+      {version: '9.9', deleteSurface: {surfaceId: 'main'}},
+      {version: 123, deleteSurface: {surfaceId: 'main'}},
+      {},
+    ]) {
+      assert.throws(
+        () => VersionAdapterFactory.resolveFromPayload(payload),
+        (err: unknown) => {
+          assert.ok(err instanceof A2uiValidationError);
+          assert.strictEqual(err.path, '/version');
+          return true;
+        },
+      );
+    }
+  });
 });
