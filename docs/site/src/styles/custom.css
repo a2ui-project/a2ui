@@ -35,15 +35,20 @@
   --sl-color-hairline-shade: var(--a2-border);
   --sl-color-hairline-light: var(--a2-border);
   --sl-color-hairline: var(--a2-border);
+  --sl-nav-height: 64px;
+  --sl-nav-pad-x: 24px;
+  --sl-nav-pad-y: 0px;
+}
+
+/* Starlight's light-theme grays sit in a cascade layer, which any unlayered
+   `:root` rule overrides, so keep the dark grays out of the light theme. */
+:root:not([data-theme='light']) {
   --sl-color-gray-1: #e8eaed;
   --sl-color-gray-2: #bdc1c6;
   --sl-color-gray-3: #9aa0a6;
   --sl-color-gray-4: #80868b;
   --sl-color-gray-5: #303134;
   --sl-color-gray-6: #1e1f20;
-  --sl-nav-height: 64px;
-  --sl-nav-pad-x: 24px;
-  --sl-nav-pad-y: 0px;
 }
 
 :root[data-theme='light'] {
@@ -107,6 +112,8 @@ header.header > .a2-sl-header {
   border-inline-end: 1px solid var(--a2-border) !important;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
+  /* Starlight reserves a gutter here; the scrollbar is hidden, so do not. */
+  scrollbar-gutter: auto;
 }
 
 .sidebar-pane:hover {
