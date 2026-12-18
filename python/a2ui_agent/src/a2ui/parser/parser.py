@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from typing import overload
 
 from a2ui.core import A2uiError
+from a2ui.core import A2uiParseError
 from a2ui.core import CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 from .errors import A2uiCompilationError
@@ -135,9 +136,8 @@ class Parser(ABC):
         once every block is applied. The messages are applied to the state all
         or nothing: if any check fails, the state is left as it was.
 
-        A block cut off at the end of the response, which formats other than
-        Direct JSON compile as far as it goes, is applied too, but the trees of
-        the surfaces it touches are not checked.
+        A block cut off before its closing tag raises `A2uiParseError`,
+        matching `open_stream().close()`, and leaves the state unchanged.
 
         Args:
           content: The response text.
@@ -146,15 +146,14 @@ class Parser(ABC):
             state for this call when None.
 
         Raises:
-          A2uiError: If a block cannot be read or the state rejects it. The
-            error's `partial_results` holds the parts before the failing block,
-            or only the text when a tree check fails, since that check spans
-            every block. None of them is applied to the state.
+          A2uiError: If a block is unclosed, cannot be read, or the state
+            rejects it. The error's `partial_results` holds the parts before
+            the failing block, or only the text when a tree check fails, since
+            that check spans every block. None of them is applied to the state.
         """
         target = state if state is not None else self._empty_state()
         response_parts: list[ResponsePart] = []
         touched: dict[str, None] = {}
-        incomplete: set[str] = set()
         with target.transaction():
             try:
                 raw_parts = (
@@ -170,20 +169,22 @@ class Parser(ABC):
                     if isinstance(raw_part.part, TextPart):
                         response_parts.append(raw_part.part)
                     elif isinstance(raw_part.part, RawA2uiPart):
+                        if not raw_part.is_final:
+                            raise A2uiParseError(
+                                "The response ended inside an unclosed A2UI block,"
+                                " before its closing tag."
+                            )
                         messages, block_touched = self._apply_block(
-                            raw_part.part.a2ui_raw, raw_part.is_final, target
+                            raw_part.part.a2ui_raw, target
                         )
                         response_parts.append(A2uiPart(a2ui=messages))
                         touched.update(dict.fromkeys(block_touched))
-                        if not raw_part.is_final:
-                            incomplete.update(block_touched)
             except A2uiError as e:
                 setattr(e, "partial_results", response_parts)
                 raise
             try:
-                complete = [s for s in touched if s not in incomplete]
-                if complete:
-                    target.check_topology(complete)
+                if touched:
+                    target.check_topology(list(touched))
             except A2uiError as e:
                 # The tree check spans every block, so no block is known to be
                 # good: only the text is kept.
@@ -193,17 +194,10 @@ class Parser(ABC):
                     [p for p in response_parts if isinstance(p, TextPart)],
                 )
                 raise
-            # A truncated block's messages are kept, as the renderer the caller
-            # sends them to will hold them, but its trees are not checked: a
-            # cut-off block is missing what it would have added. Its components
-            # are marked checked, so a later turn is not required to make them
-            # reachable; its dangling references and a missing root are still
-            # reported when a later turn checks the surface.
-            target.mark_checked(incomplete)
         return response_parts
 
     def _apply_block(
-        self, format_content: str, is_final: bool, state: RendererState
+        self, format_content: str, state: RendererState
     ) -> tuple[list[AgentToRendererMessage], list[str]]:
         """Compiles a block and applies its messages, without checking trees.
 
@@ -215,7 +209,7 @@ class Parser(ABC):
             other failure to compile is raised as `A2uiCompilationError`.
         """
         try:
-            messages = self.compile(format_content, is_final=is_final)
+            messages = self.compile(format_content, is_final=True)
         except A2uiError:
             raise
         except Exception as e:

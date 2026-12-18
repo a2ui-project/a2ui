@@ -641,3 +641,19 @@
                 component: "Column"
                 children: ["a", "b"]
     - text: "After text."
+
+- name: test_parse_response_express_unterminated_block_raises_parse_error
+  features: [F-AGT-07, F-AGT-21]
+  description: An Express block cut off before its closing tag fails parse_response with a ParseError rather than returning partial messages silently.
+  action: parse_response
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    Here is the surface.
+    <a2ui>
+    surface("s1")
+    root = Column([title, body])
+    title = Text("Hello")
+  expect_error:
+    category: "ParseError"

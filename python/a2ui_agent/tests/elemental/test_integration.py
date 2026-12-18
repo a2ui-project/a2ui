@@ -16,7 +16,7 @@
 
 import unittest
 
-from a2ui.core import Catalog
+from a2ui.core import A2uiParseError, Catalog
 from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.experimental.elemental import ElementalParser
 from a2ui.parser import A2uiCompilationError
@@ -113,19 +113,26 @@ class TestElementalIntegration(unittest.TestCase):
         self.assertEqual(len(update_components["components"]), 2)
 
     def test_elemental_parser_unclosed_tag_parsing(self):
-        """Verify parser unclosed tag auto-closing and compilation with is_final=False."""
+        """Verify parse_response rejects unclosed tags while compile(is_final=False) tolerates them."""
         truncated_response = (
             'Conversational preamble:\n<a2ui>\n  <body id="welcome">\n   '
             ' <ui-Column>\n      <ui-Text text="Hello"'
         )
 
-        parts = ElementalParser([self.catalog]).parse_response(truncated_response)
-        self.assertEqual(len(parts), 2)
-        self.assertEqual(parts[0].text, "Conversational preamble:")
-        self.assertIsNotNone(parts[1].a2ui)
+        parser = ElementalParser([self.catalog])
+        with self.assertRaises(A2uiParseError) as ctx:
+            parser.parse_response(truncated_response)
+        self.assertEqual(len(ctx.exception.partial_results), 1)
+        self.assertEqual(
+            ctx.exception.partial_results[0].text, "Conversational preamble:"
+        )
 
+        raw_parts = parser.unwrap(truncated_response)
+        self.assertEqual(len(raw_parts), 2)
+        self.assertFalse(raw_parts[1].is_final)
         messages = [
-            m.model_dump(by_alias=True, exclude_none=True) for m in parts[1].a2ui
+            m.model_dump(by_alias=True, exclude_none=True)
+            for m in parser.compile(raw_parts[1].part.a2ui_raw, is_final=False)
         ]
         compiled_components = messages[1]["updateComponents"]["components"]
         # Column and Text should both be parsed. Text is closed gracefully.
