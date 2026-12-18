@@ -1,7 +1,6 @@
 {
   "name": "@a2ui/catalog-foundation-demo",
   "private": true,
-  "version": "0.1.0",
   "description": "Interactive component gallery for @a2ui/catalog-foundation (v1)",
   "license": "Apache-2.0",
   "type": "module",
