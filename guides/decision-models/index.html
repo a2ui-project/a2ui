@@ -186,7 +186,7 @@ messages the package produces are standard messages, so renderers need no change
   gte(["GatedTemplateEvaluator"]) -.-> parts
   tpb(["ToolPointerBinder"]) -.-> bind
   df(["DecisionFormat: after the LLM replies, one path per turn"]) -.-> template & parts & bind
-  all(["All five: DecisionCascadeRouter before the LLM for gate:needs_ui and prune:*, plus DecisionFormat after it"]) -.-> router & df</script></div><script type="module" src="/_astro/DecisionDelegation.astro_astro_type_script_index_0_lang.DtJAGux0.js"></script>
+  all(["All five: DecisionCascadeRouter before the LLM for gate:needs_ui and prune:*, plus DecisionFormat after it"]) -.-> router & df</script></div><script type="module" src="/_astro/DecisionDelegation.astro_astro_type_script_index_0_lang.CzPU_rXa.js"></script>
 <p>What each step of the diagram means:</p>
 <ul>
 <li><strong>Express only:</strong> the LLM reads all 18 Basic catalog components and writes the whole Express block. All five decisions are made inside that one generation.</li>
@@ -582,6 +582,7 @@ from <code dir="auto">fmt.create_parser()</code> and await <code dir="auto">pars
 </tr>
 </tbody>
 </table></div>
+<p>Jev is faster on this benchmark for simple workloads. For larger catalogs and requests that include media, <code dir="auto">gemini-decision-2</code> is preferred because it accepts up to 262k tokens per request, compared to 64k for Jev, and also supports images, audio, video and PDFs.</p>
 <p>These are per-batch figures from the sample’s benchmark script, not end-to-end turn times. Timings vary by region and network. To reproduce the Gemini row, run the sample’s <code dir="auto">scripts/benchmark.py</code> with <code dir="auto">DECISION_BACKEND=gemini</code> and <code dir="auto">GEMINI_DECISION_MODEL=gemini-decision-2</code>.</p>
 <p>The <a href="https://github.com/a2ui-project/a2ui/tree/main/eval">A2UI evaluation framework</a> also has a <code dir="auto">decision</code> strategy that runs <code dir="auto">DecisionFormat</code> on the project’s datasets next to Express, for maintainers comparing the two formats.</p>
 <div class="sl-heading-wrapper level-h2"><h2 id="related-pages">Related pages</h2><a class="sl-anchor-link" href="#related-pages"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Related pages”</span></a></div>
