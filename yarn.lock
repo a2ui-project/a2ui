@@ -136,6 +136,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@a2ui/angular@workspace:typescript/renderers/angular"
   dependencies:
+    "@a2ui/catalog-foundation": "workspace:*"
     "@a2ui/markdown-it": "workspace:*"
     "@a2ui/web_core": "workspace:*"
     "@angular/build": "npm:^22.2.3"
@@ -179,6 +180,49 @@ __metadata:
   peerDependenciesMeta:
     "@a2ui/markdown-it":
       optional: true
+  languageName: unknown
+  linkType: soft
+
+"@a2ui/catalog-foundation-demo@workspace:typescript/catalogs/foundation/demo":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/catalog-foundation-demo@workspace:typescript/catalogs/foundation/demo"
+  dependencies:
+    "@a2ui/catalog-foundation": "workspace:*"
+    "@a2ui/lit": "workspace:*"
+    "@a2ui/markdown-it": "workspace:*"
+    "@a2ui/web_core": "workspace:*"
+    "@tailwindcss/postcss": "npm:^4.3.0"
+    "@types/node": "npm:^25.9.3"
+    basecoat-css: "npm:^1.4.5"
+    eslint: "npm:^10.4.1"
+    jsdom: "npm:^29.1.1"
+    lit: "npm:^3.3.3"
+    prettier: "npm:^3.8.4"
+    tailwindcss: "npm:^4.3.0"
+    typescript: "npm:6.0.3"
+    vite: "npm:^8.1.7"
+    vitest: "npm:^4.1.8"
+    wireit: "npm:^0.15.0-pre.2"
+  languageName: unknown
+  linkType: soft
+
+"@a2ui/catalog-foundation@workspace:*, @a2ui/catalog-foundation@workspace:typescript/catalogs/foundation":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/catalog-foundation@workspace:typescript/catalogs/foundation"
+  dependencies:
+    "@a2ui/web_core": "workspace:*"
+    "@types/jsdom": "npm:^28.0.3"
+    "@types/node": "npm:^25.9.3"
+    esbuild: "npm:^0.28.1"
+    eslint: "npm:^10.4.1"
+    jsdom: "npm:^29.1.1"
+    lucide: "npm:^0.525.0"
+    prettier: "npm:^3.8.4"
+    tsx: "npm:^4.22.4"
+    typescript: "npm:6.0.3"
+    wireit: "npm:^0.15.0-pre.2"
+  peerDependencies:
+    "@a2ui/web_core": "workspace:*"
   languageName: unknown
   linkType: soft
 
@@ -394,6 +438,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@a2ui/react@workspace:typescript/renderers/react"
   dependencies:
+    "@a2ui/catalog-foundation": "workspace:*"
     "@a2ui/markdown-it": "workspace:*"
     "@a2ui/web_core": "workspace:*"
     "@eslint/js": "npm:^10.0.1"
@@ -11015,6 +11060,13 @@ __metadata:
   version: 2.0.0
   resolution: "base64id@npm:2.0.0"
   checksum: 10c0/6919efd237ed44b9988cbfc33eca6f173a10e810ce50292b271a1a421aac7748ef232a64d1e6032b08f19aae48dce6ee8f66c5ae2c9e5066c82b884861d4d453
+  languageName: node
+  linkType: hard
+
+"basecoat-css@npm:^1.4.5":
+  version: 1.4.6
+  resolution: "basecoat-css@npm:1.4.6"
+  checksum: 10c0/02e8ae88048d0550bdc789f87390ece291267747c87292b339f4f5cf6374d528cbd8f5bdc0fdc2873bd6940a44aa453009cd4764af9c342af9d973640b7c0b58
   languageName: node
   linkType: hard
 

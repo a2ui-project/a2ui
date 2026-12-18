@@ -305,6 +305,118 @@ void main() {
       ),
     );
   });
+
+  test('rejects a top-down streamed DAG bomb via ancestor delta '
+      'propagation', () {
+    const deferredConfig = ValidationConfig(
+      allowOrphanComponents: true,
+      allowDanglingReferences: true,
+      allowMissingRoot: true,
+      maxDepth: 12,
+      maxExpandedNodes: 50,
+    );
+    final model = SurfaceComponentsModel(catalog: TestCatalog());
+
+    void streamBatch(List<Map<String, Object?>> batch) {
+      model.checkComponentsUpdate(batch, deferredConfig, model.refFields);
+      apply(model, batch);
+    }
+
+    // Stream parents before children so pendingDelta and _parentMultiplicity
+    // propagate upward when L1 arrives.
+    streamBatch([
+      column('L3', ['L2', 'L2', 'L2', 'L2']),
+    ]);
+    streamBatch([
+      column('L2', ['L1', 'L1', 'L1', 'L1']),
+    ]);
+    // L3 is now 1 + 4 * (1 + 4) = 21 <= 50. Adding L1 -> [leaf x 4] expands
+    // L1 from 1 to 5 (delta +4), L2 by +16 to 21, and L3 by +64 to 85 > 50.
+    expect(
+      () => streamBatch([
+        column('L1', ['leaf', 'leaf', 'leaf', 'leaf']),
+      ]),
+      throwsA(
+        isA<A2uiRecursionError>().having(
+          (e) => e.message,
+          'message',
+          contains('Expanded component tree limit exceeded'),
+        ),
+      ),
+    );
+  });
+
+  test('guards against 64-bit signed integer overflow in deep binary DAGs', () {
+    final model = SurfaceComponentsModel(catalog: TestCatalog());
+
+    // 65-level binary DAG: expanded size is 2^66 - 1, which wraps 64-bit
+    // signed int without overflow guards.
+    final graph = <String, (String, Map<String, Object?>)>{
+      'L00': ('Text', <String, Object?>{}),
+    };
+    for (var i = 1; i <= 65; i++) {
+      final prev = 'L${(i - 1).toString().padLeft(2, '0')}';
+      graph['L${i.toString().padLeft(2, '0')}'] = (
+        'Column',
+        <String, Object?>{
+          'children': [prev, prev],
+        },
+      );
+    }
+
+    final bound = ComponentGraphBound.of(graph, model.refFields);
+    expect(
+      bound.admits(
+        {'extra': ('Text', <String, Object?>{})},
+        model.refFields,
+        100,
+        graph.containsKey,
+      ),
+      isFalse,
+    );
+
+    // Top-down delta multiplication guard: delta * mult would wrap 64-bit
+    // signed int when maxExpandedNodes is near the 64-bit limit.
+    const int hugeCap = 1 << 61;
+    final topDown = ComponentGraphBound.of({
+      'parent': (
+        'Column',
+        <String, Object?>{
+          'children': ['mid', 'mid', 'mid', 'mid'],
+        },
+      ),
+      'mid': ('Text', <String, Object?>{}),
+    }, model.refFields);
+    // Replace mid with a chain whose expansion pushes parent past hugeCap;
+    // build a 61-level chain so delta * 4 > hugeCap without overflowing.
+    final bigBatch = <String, (String, Map<String, Object?>)>{
+      'b0': ('Text', <String, Object?>{}),
+    };
+    for (var i = 1; i <= 60; i++) {
+      bigBatch['b$i'] = (
+        'Column',
+        <String, Object?>{
+          'children': ['b${i - 1}', 'b${i - 1}'],
+        },
+      );
+    }
+    bigBatch['mid'] = (
+      'Column',
+      <String, Object?>{
+        'children': ['b60'],
+      },
+    );
+    expect(
+      topDown.admits(
+        bigBatch,
+        model.refFields,
+        100,
+        (id) => id == 'parent' || id == 'mid',
+        maxExpandedNodes: hugeCap,
+      ),
+      isFalse,
+    );
+  });
 }
 
 /// A map that counts its lookups.
