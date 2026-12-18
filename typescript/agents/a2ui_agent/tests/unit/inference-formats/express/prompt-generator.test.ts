@@ -1933,5 +1933,91 @@ describe('ExpressPromptGenerator', () => {
       expect(customInstructions).toContain('• CustomOverride()');
       expect(customInstructions).not.toContain('## Common Component Properties');
     });
+
+    it('stops cyclic allOf $defs at depth 1 and bounds diamond $defs expansion', () => {
+      const cyclicAllOfCat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/cyclic_allof',
+        protocolVersion: '1.0',
+        $defs: {
+          BaseNode: {
+            type: 'object',
+            properties: {
+              label: {type: 'string'},
+            },
+          },
+          AllOfTreeNode: {
+            allOf: [
+              {$ref: '#/$defs/BaseNode'},
+              {
+                type: 'object',
+                properties: {
+                  children: {
+                    type: 'array',
+                    items: {$ref: '#/$defs/AllOfTreeNode'},
+                  },
+                },
+              },
+            ],
+          },
+        },
+        components: {
+          AllOfTree: {
+            type: 'object',
+            properties: {
+              component: {const: 'AllOfTree'},
+              rootNode: {$ref: '#/$defs/AllOfTreeNode'},
+            },
+            required: ['component', 'rootNode'],
+          },
+        },
+      });
+      const cyclicInstructions = new ExpressPromptGenerator([
+        cyclicAllOfCat,
+      ]).generateCatalogInstructions(cyclicAllOfCat);
+      expect(cyclicInstructions).toContain(
+        '  - rootNode: Map with keys:\n    * label\n    * children',
+      );
+      expect(cyclicInstructions).not.toContain('    * children\n      List of maps keys:');
+      expect(cyclicInstructions).not.toContain('      * label');
+
+      const diamondDefs: Record<string, unknown> = {
+        D20: {
+          type: 'object',
+          properties: {leaf: {type: 'string'}},
+        },
+      };
+      for (let i = 19; i >= 0; i--) {
+        diamondDefs[`D${i}`] = {
+          type: 'object',
+          properties: {
+            left: {$ref: `#/$defs/D${i + 1}`},
+            right: {$ref: `#/$defs/D${i + 1}`},
+          },
+        };
+      }
+      const diamondCat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/diamond_budget',
+        protocolVersion: '1.0',
+        $defs: diamondDefs,
+        components: {
+          Diamond: {
+            type: 'object',
+            properties: {
+              component: {const: 'Diamond'},
+              root: {$ref: '#/$defs/D0'},
+            },
+            required: ['component', 'root'],
+          },
+        },
+      });
+      const diamondInstructions = new ExpressPromptGenerator([
+        diamondCat,
+      ]).generateCatalogInstructions(diamondCat);
+      expect(diamondInstructions).toContain('  - root: Map with keys:\n    * left');
+      const nestedMapHeadings = diamondInstructions.match(/^\s{6,}Map keys:$/gm) ?? [];
+      expect(nestedMapHeadings.length).toBe(256);
+    });
   });
 });

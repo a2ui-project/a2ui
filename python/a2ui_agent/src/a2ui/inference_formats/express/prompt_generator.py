@@ -502,6 +502,7 @@ def _format_component_arg_label(
 
 
 _MAX_STRUCTURED_PROPERTY_DEPTH = 20
+_MAX_STRUCTURED_PROPERTY_EXPANSIONS = 256
 
 
 def _format_nested_sub_keys(
@@ -511,9 +512,14 @@ def _format_nested_sub_keys(
     call_key: str,
     depth: int,
     active_property_maps: set[int],
+    expansion_budget: list[int],
 ) -> list[str]:
     """Formats nested map or list-of-maps lines for a single sub-key schema."""
-    if depth >= _MAX_STRUCTURED_PROPERTY_DEPTH or _get_schema_enum(sub_schema):
+    if (
+        depth >= _MAX_STRUCTURED_PROPERTY_DEPTH
+        or expansion_budget[0] <= 0
+        or _get_schema_enum(sub_schema)
+    ):
         return []
     structured = _resolve_structured_property(sub_schema, path_key, call_key)
     if structured is None:
@@ -521,6 +527,7 @@ def _format_nested_sub_keys(
     kind, nested_props = structured
     if id(nested_props) in active_property_maps:
         return []
+    expansion_budget[0] -= 1
     next_depth = depth + 1
     header_indent = " " * (2 + 2 * next_depth)
     header = "Map keys:" if kind == "object" else "List of maps keys:"
@@ -530,6 +537,7 @@ def _format_nested_sub_keys(
         call_key=call_key,
         depth=next_depth,
         active_property_maps=active_property_maps,
+        expansion_budget=expansion_budget,
     )
     return [f"{header_indent}{header}", nested_lines] if nested_lines else []
 
@@ -541,9 +549,15 @@ def _format_sub_key_lines(
     call_key: str = "@call",
     depth: int = 1,
     active_property_maps: set[int] | None = None,
+    expansion_budget: list[int] | None = None,
 ) -> str:
     """Formats nested map keys and their descriptions as indented bullet lines."""
     active = active_property_maps if active_property_maps is not None else set()
+    budget = (
+        expansion_budget
+        if expansion_budget is not None
+        else [_MAX_STRUCTURED_PROPERTY_EXPANSIONS]
+    )
     props_id = id(properties)
     if props_id in active:
         return ""
@@ -562,6 +576,7 @@ def _format_sub_key_lines(
                     call_key=call_key,
                     depth=depth,
                     active_property_maps=active,
+                    expansion_budget=budget,
                 )
             )
         return "\n".join(lines)

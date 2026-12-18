@@ -1636,6 +1636,50 @@ class TestExpressPromptGenerator(unittest.TestCase):
         self.assertNotIn("* level22", instructions)
         self.assertNotIn(f"{' ' * 44}Map keys:", instructions)
 
+    def test_express_signatures_expansion_budget_bounds_diamond_dag(self):
+        """Caps nested structured expansions per property on non-cyclic diamond DAGs."""
+        node: dict[str, object] = {
+            "type": "object",
+            "properties": {"leaf": {"type": "string"}},
+        }
+        for _ in range(20):
+            node = {
+                "type": "object",
+                "properties": {"left": node, "right": node},
+            }
+        cat = Catalog.from_json(
+            protocol_version=ProtocolVersion.V1_0,
+            catalog_id="https://example.com/diamond_dag.json",
+            catalog_schema={
+                "catalogId": "https://example.com/diamond_dag.json",
+                "protocolVersion": "1.0",
+                "components": {
+                    "Diamond": {
+                        "type": "object",
+                        "properties": {
+                            "component": {"const": "Diamond"},
+                            "root": {
+                                "type": "object",
+                                "properties": {"placeholder": {"type": "string"}},
+                            },
+                        },
+                        "required": ["component", "root"],
+                    }
+                },
+            },
+        )
+        generator = ExpressFormat([cat]).prompt_generator
+        generator.helpers[cat.catalog_id].components["Diamond"]["properties"][
+            "root"
+        ] = node
+        instructions = generator.generate_catalog_instructions(catalog=cat)
+        nested_headings = [
+            line
+            for line in instructions.splitlines()
+            if line.startswith("      ") and line.endswith("Map keys:")
+        ]
+        self.assertEqual(len(nested_headings), 256)
+
 
 if __name__ == "__main__":
     unittest.main()

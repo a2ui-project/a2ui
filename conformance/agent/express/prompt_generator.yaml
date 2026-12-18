@@ -506,6 +506,8 @@
     - "* level1"
     - "* level20"
   expect_absent:
+    - "      * children\n        List of maps keys:"
+    - "        * label"
     - "* level21"
     - "* level22"
 

@@ -2955,6 +2955,82 @@ surface("s1")
         2,
       );
     });
+
+    test('omits trailing separator for empty sub-key description and bounds '
+        'diamond DAG expansion', () {
+      final CatalogApi emptyDescCat = Catalog.fromJson({
+        'catalogId': 'test/empty_desc',
+        'protocolVersion': '1.0',
+        'components': {
+          'Panel': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Panel'},
+              'config': {
+                'type': 'object',
+                'properties': {
+                  'mode': {'type': 'string', 'description': ''},
+                  'label': {'type': 'string', 'description': 'Visible label'},
+                },
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+      final String emptyDescSnippet = processor([emptyDescCat]).promptSnippet;
+      expect(
+        emptyDescSnippet,
+        contains(
+          '  - config: Map with keys:\n'
+          '    * mode\n'
+          '    * label - Visible label',
+        ),
+      );
+      expect(emptyDescSnippet, isNot(contains('* mode -')));
+
+      var node = <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'leaf': <String, Object?>{'type': 'string'},
+        },
+      };
+      for (var i = 0; i < 20; i++) {
+        node = <String, Object?>{
+          'type': 'object',
+          'properties': <String, Object?>{'left': node, 'right': node},
+        };
+      }
+      final CatalogApi diamondCat = Catalog.fromJson({
+        'catalogId': 'test/diamond_dag',
+        'protocolVersion': '1.0',
+        'components': {
+          'Diamond': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Diamond'},
+              'root': <String, Object?>{
+                'type': 'object',
+                'properties': <String, Object?>{
+                  'placeholder': {'type': 'string'},
+                },
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+      final diamondProps =
+          diamondCat.resolvedComponentSchema('Diamond')!.value['properties']!
+              as Map<Object?, Object?>;
+      diamondProps['root'] = node;
+      final String diamondSnippet = processor([diamondCat]).promptSnippet;
+      final int nestedHeadings = RegExp(
+        r'^ {6,}Map keys:$',
+        multiLine: true,
+      ).allMatches(diamondSnippet).length;
+      expect(nestedHeadings, 256);
+    });
   });
 
   group('raw string boundary streaming', () {

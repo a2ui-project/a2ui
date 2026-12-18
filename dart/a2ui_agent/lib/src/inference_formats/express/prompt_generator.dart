@@ -672,6 +672,7 @@ _StructuredProperty? _resolveStructuredProperty(
 }
 
 const int _maxStructuredPropertyDepth = 20;
+const int _maxStructuredPropertyExpansions = 256;
 
 /// What the model needs to know about one property beyond its name.
 String? _propertyDetail(
@@ -723,8 +724,10 @@ _StructuredProperty? _nestedStructuredProperty(
   required String pathKey,
   required String callKey,
   required Set<Object> activePropertyMaps,
+  required List<int> expansionBudget,
 }) {
   if (depth >= _maxStructuredPropertyDepth ||
+      expansionBudget[0] <= 0 ||
       rawSubSchema is! Map<Object?, Object?>) {
     return null;
   }
@@ -737,6 +740,7 @@ _StructuredProperty? _nestedStructuredProperty(
   if (nested == null || activePropertyMaps.contains(nested.properties)) {
     return null;
   }
+  expansionBudget[0] -= 1;
   return nested;
 }
 
@@ -746,8 +750,11 @@ String _keys(
   required String callKey,
   int depth = 1,
   Set<Object>? activePropertyMaps,
+  List<int>? expansionBudget,
 }) {
   final Set<Object> active = activePropertyMaps ?? Set<Object>.identity();
+  final List<int> budget =
+      expansionBudget ?? <int>[_maxStructuredPropertyExpansions];
   if (!active.add(properties)) return '';
   try {
     final String indent = ' ' * (2 + 2 * depth);
@@ -755,7 +762,7 @@ String _keys(
     final lines = <String>[];
     for (final MapEntry<Object?, Object?> entry in properties.entries) {
       final String bullet = switch (entry.value) {
-        {'description': final String description} =>
+        {'description': final String description} when description.isNotEmpty =>
           '$indent* ${entry.key} - $description',
         _ => '$indent* ${entry.key}',
       };
@@ -766,6 +773,7 @@ String _keys(
         pathKey: pathKey,
         callKey: callKey,
         activePropertyMaps: active,
+        expansionBudget: budget,
       );
       if (nested != null) {
         final heading = nested.isArray ? 'List of maps keys:' : 'Map keys:';
@@ -778,6 +786,7 @@ String _keys(
               callKey: callKey,
               depth: depth + 1,
               activePropertyMaps: active,
+              expansionBudget: budget,
             ),
           );
       }
