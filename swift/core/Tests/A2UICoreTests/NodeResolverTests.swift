@@ -4172,12 +4172,12 @@ struct NodeResolverTests {
       "B": ComponentModel(
         id: "B",
         type: "Container",
-        properties: ["children": .array([.string("b1")])]
+        properties: ["children": .array([])]
       ),
       "C": ComponentModel(
         id: "C",
         type: "Container",
-        properties: ["children": .array([.string("c1")])]
+        properties: ["children": .array([])]
       ),
       "a1": ComponentModel(id: "a1", type: "Text", properties: ["text": .string("a1")]),
       "b1": ComponentModel(id: "b1", type: "Text", properties: ["text": .string("b1")]),
@@ -4193,12 +4193,24 @@ struct NodeResolverTests {
       maxNodes: 5
     )
 
-    // Initial resolve: root, A, a1, B, C (5 nodes) -> both B (first) and C (second) are truncated.
-    let initialRoot = try #require(resolver.resolveTree())
+    // Initial resolve fills exact cap: root, A, a1, B, C (5 nodes).
+    _ = try #require(resolver.resolveTree())
     #expect(resolver.activeNodeCount == 5)
-    let initialChildren = initialRoot.children(for: "children")
-    #expect(initialChildren[1].children(for: "children").isEmpty)
-    #expect(initialChildren[2].children(for: "children").isEmpty)
+
+    // Truncate B first, then C second, so truncatedParentKeys records [B, C].
+    componentsModel.addComponent(
+      ComponentModel(id: "B", type: "Container", properties: ["children": .array([.string("b1")])])
+    )
+    _ = try #require(resolver.resolveTree())
+    componentsModel.addComponent(
+      ComponentModel(id: "C", type: "Container", properties: ["children": .array([.string("c1")])])
+    )
+    let truncatedRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 5)
+    let truncatedChildren = truncatedRoot.children(for: "children")
+    #expect(truncatedChildren.count == 3)
+    #expect(truncatedChildren[1].children(for: "children").isEmpty)
+    #expect(truncatedChildren[2].children(for: "children").isEmpty)
 
     // Free exactly 1 slot by clearing A's children -> B must recover its child before C.
     componentsModel.addComponent(
