@@ -20,7 +20,6 @@ import 'package:shared/shared.dart';
 import 'package:ui/src/model/analysis_draft.dart';
 import 'package:ui/src/model/applier.dart';
 import 'package:ui/src/model/github_item.dart';
-import 'package:ui/src/model/log_entry.dart';
 import 'package:ui/src/model/triage_controller.dart';
 import 'package:ui/src/model/triage_item.dart';
 
@@ -399,7 +398,17 @@ void main() {
     );
 
     await controller.apply(item);
-    expect(controller.lastResult(a2ui(10))!.succeeded, isFalse);
+    final ApplyResult failed = controller.lastResult(a2ui(10))!;
+    expect(failed.succeeded, isFalse);
+    // The reply, removing "status: needs-triage", and the assignee.
+    expect(failed.steps.map((StepResult s) => s.status), [
+      StepStatus.done,
+      StepStatus.done,
+      StepStatus.failed,
+    ]);
+    expect(failed.steps.first.text, '${replyHeading}Thanks!');
+    expect(failed.steps.last.description, 'Assign: stranger');
+    expect(failed.steps.last.error, isNotNull);
     expect(controller.selected!.number, 20);
     expect(controller.session.isApplied(a2ui(10)), isFalse);
 
@@ -408,28 +417,11 @@ void main() {
     controller.draftFor(item, const TriageAnalysis()).newAssignees = [];
     await controller.apply(controller.item(a2ui(10))!);
 
-    expect(controller.lastResult(a2ui(10))!.succeeded, isTrue);
+    final ApplyResult retried = controller.lastResult(a2ui(10))!;
+    expect(retried.succeeded, isTrue);
     expect(github.calls.where((c) => c.contains('comments')), hasLength(1));
-
-    // The log has both applies, with every step, the reply and the error.
-    final List<LogEntry> log = controller.logOf(a2ui(10));
-    expect(log.map((LogEntry e) => e.title), [
-      'Some changes failed',
-      'Applied the suggestion',
-    ]);
-    expect(log.first.failed, isTrue);
-    // The reply, removing "status: needs-triage", and the assignee.
-    expect(log.first.steps.map((StepResult s) => s.status), [
-      StepStatus.done,
-      StepStatus.done,
-      StepStatus.failed,
-    ]);
-    expect(log.first.steps.first.text, '${replyHeading}Thanks!');
-    expect(log.first.steps.last.description, 'Assign: stranger');
-    expect(log.first.steps.last.error, isNotNull);
-    expect(log.last.failed, isFalse);
-    expect(log.last.steps.first.description, 'Post the reply: already posted');
-    expect(log.last.steps.first.status, StepStatus.skipped);
+    expect(retried.steps.first.description, 'Post the reply: already posted');
+    expect(retried.steps.first.status, StepStatus.skipped);
   });
 
   test('refresh drops triaged items and resets the drafts of changed '
@@ -455,8 +447,6 @@ void main() {
       controller.draftFor(controller.item(a2ui(10))!, empty).reply.text,
       '',
     );
-    expect(controller.logOf(a2ui(10)).single.title, contains('changed on'));
-    expect(controller.logOf(a2ui(11)), isEmpty);
     expect(
       controller.draftFor(controller.item(a2ui(11))!, empty).reply.text,
       'B',
@@ -484,7 +474,6 @@ void main() {
     expect(controller.item(a2ui(10))!.needsTriage, isFalse);
     expect(controller.changedOnGitHub(a2ui(10)), isTrue);
     expect(controller.changedOnGitHub(a2ui(11)), isFalse);
-    expect(controller.logOf(a2ui(10)).single.title, contains('changed on'));
     const empty = TriageAnalysis();
     expect(
       controller.draftFor(controller.item(a2ui(10))!, empty).reply.text,
@@ -885,6 +874,28 @@ void main() {
     expect(pr.number, 12);
 
     expect(controller.draftFor(pr).hasChanges, isFalse);
+  });
+
+  test('assigns items for triage together, to one person', () async {
+    await controller.start();
+    final TriageItem issue = controller.item(a2ui(11))!;
+    final TriageItem pr = controller.item(a2ui(20))!;
+
+    controller.assignAllForTriage([issue, pr], 'octocat');
+
+    for (final i in [issue, pr]) {
+      final AnalysisDraft draft = controller.draftFor(i);
+      expect(draft.addedLabels, [assignedForTriageLabel]);
+      expect(draft.newAssignees, ['octocat']);
+    }
+    expect(
+      controller.draftFor(issue).reply.text,
+      'Assigning this issue to `octocat` to finish the triage.',
+    );
+    expect(
+      controller.draftFor(pr).reply.text,
+      'Assigning this PR to `octocat` to finish the triage.',
+    );
   });
 
   test(

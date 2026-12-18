@@ -15,7 +15,6 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,12 +25,16 @@ import 'package:ui/src/model/report_prompt.dart';
 import 'package:ui/src/model/triage_controller.dart';
 import 'package:ui/src/model/triage_item.dart';
 import 'package:ui/src/model/triage_session.dart';
+import 'package:ui/src/ui/analysis_editor.dart';
+import 'package:ui/src/ui/assign_for_triage_button.dart';
 import 'package:ui/src/ui/chip_list_field.dart';
+import 'package:ui/src/ui/item_details.dart';
 import 'package:ui/src/ui/item_info.dart';
 import 'package:ui/src/ui/item_list.dart';
 import 'package:ui/src/ui/label_colors.dart';
 import 'package:ui/src/ui/links.dart';
 import 'package:ui/src/ui/multi_selection_view.dart';
+import 'package:ui/src/ui/step_list.dart';
 import 'package:ui/src/ui/triage_app.dart';
 
 import '../../support/fake_github.dart';
@@ -143,15 +146,32 @@ void main() {
     return side.style != BorderStyle.none && side.color.a > 0;
   }
 
-  /// The tab of the item with [name], such as "#20", whether it is the
-  /// selected item's tab or a linked item's, such as "Linked PR · #20".
-  Finder tab(String name) => find.ancestor(
-    of: find.byWidgetPredicate(
-      (w) =>
-          w is Text && (w.data == name || (w.data ?? '').endsWith(' · $name')),
-    ),
-    matching: find.byType(Tab),
+  /// The header of the column of the item with [name], such as "#20",
+  /// whether it is the selected item or a linked one, such as
+  /// "Linked PR · #20".
+  Finder header(String name) => find.byWidgetPredicate(
+    (w) => w is Text && (w.data == name || (w.data ?? '').endsWith(' · $name')),
   );
+
+  /// What the column of the item with [number] says about it.
+  Finder infoOf(int number) =>
+      find.byWidgetPredicate((w) => w is ItemInfo && w.item.number == number);
+
+  /// The editor of the item with [number], in the item's column.
+  Finder editorOf(int number) => find.byWidgetPredicate(
+    (w) => w is AnalysisEditor && w.item.number == number,
+  );
+
+  /// [finder] in the editor of the item with [number].
+  Finder inEditor(int number, Finder finder) =>
+      find.descendant(of: editorOf(number), matching: finder);
+
+  Future<void> tapVisible(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('shows the queue, and the analysis of the first item', (
     tester,
@@ -204,14 +224,20 @@ void main() {
     expect(find.text('Priority is not set.'), findsOneWidget);
     expect(find.text('Set P1 and assign octocat.'), findsOneWidget);
     expect(find.text('Outdated'), findsNothing);
-    expect(find.text('Thanks for the report.'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextField, 'Thanks for the report.'),
+      findsOneWidget,
+    );
     // The priority is a segmented button, not a label chip.
     expect(priorityOf(tester), {'P1'});
     expect(find.widgetWithText(InputChip, 'P1'), findsNothing);
     expect(find.widgetWithText(InputChip, 'octocat'), findsOneWidget);
     // Item 10 has only `status: needs-triage`, which apply removes whatever
     // the triager does, so it is struck through and cannot be kept.
-    expect(find.byTooltip('Apply removes $needsTriageLabel'), findsOneWidget);
+    expect(
+      inEditor(10, find.byTooltip('Apply removes $needsTriageLabel')),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Keep $needsTriageLabel'), findsNothing);
     // The assignee to add is marked as added.
     expect(find.byTooltip('Apply adds octocat'), findsOneWidget);
@@ -255,11 +281,47 @@ void main() {
       findsNothing,
     );
 
-    // The linked PR needs triage too, so it has a tab next to the issue's.
-    expect(tab('#10'), findsOneWidget);
-    await tester.tap(tab('#20'));
-    await tester.pumpAndSettle();
-    expect(find.text('PR #20: Fix the Row crash'), findsOneWidget);
+    // The linked PR needs triage too, so it has a column next to the
+    // issue's, with what GitHub says about it above its editor.
+    expect(header('#10'), findsOneWidget);
+    expect(find.text('Linked PR · #20'), findsOneWidget);
+    final Offset issue = tester.getTopLeft(infoOf(10));
+    final Offset pr = tester.getTopLeft(infoOf(20));
+    expect(
+      find.descendant(
+        of: infoOf(20),
+        matching: find.text('PR #20: Fix the Row crash'),
+      ),
+      findsOneWidget,
+    );
+    expect(pr.dy, issue.dy);
+    expect(pr.dx, greaterThan(issue.dx));
+    final Offset prEditor = tester.getTopLeft(editorOf(20));
+    expect(prEditor.dy, greaterThan(pr.dy));
+    expect(prEditor.dx, pr.dx);
+    expect(prEditor.dy, tester.getTopLeft(editorOf(10)).dy);
+
+    // Below the columns, the buttons that act on all the items, side by
+    // side in the center of the details.
+    final Rect assign = tester.getRect(
+      find.widgetWithText(OutlinedButton, 'Assign all for triage'),
+    );
+    final Rect apply = tester.getRect(
+      find.widgetWithText(FilledButton, 'Apply to 2 items'),
+    );
+    final Rect details = tester.getRect(find.byType(ItemDetails));
+    expect(assign.top, greaterThan(tester.getBottomLeft(editorOf(20)).dy));
+    expect(assign.center.dy, moreOrLessEquals(apply.center.dy));
+    expect(assign.right, lessThan(apply.left));
+    expect(
+      (assign.left + apply.right) / 2,
+      moreOrLessEquals(details.center.dx),
+    );
+    // What Apply will change is under the buttons, from the left edge.
+    final Rect summary = tester.getRect(find.textContaining('#10: reply'));
+    expect(summary.top, greaterThan(apply.bottom));
+    expect(summary.left, details.left + 24);
+    expect(find.byType(Tab), findsNothing);
   });
 
   testWidgets('lists the approved PRs of a group in a subgroup of their '
@@ -509,7 +571,13 @@ void main() {
       Colors.black,
     );
     // In the labels of the item, and not in the labels to remove.
-    expect(find.widgetWithText(LabelPill, needsTriageLabel), findsOneWidget);
+    expect(
+      find.descendant(
+        of: infoOf(10),
+        matching: find.widgetWithText(LabelPill, needsTriageLabel),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('picks labels from the dropdown', (tester) async {
@@ -630,9 +698,6 @@ void main() {
       ..select(a2ui(10));
     await tester.pumpAndSettle();
 
-    // The heading that Apply posts the reply under shows below it.
-    expect(find.textContaining(teamNoteTitle), findsOneWidget);
-
     await tester.tap(find.widgetWithText(FilledButton, 'Apply to 2 items'));
     await tester.pump();
     for (
@@ -687,36 +752,39 @@ void main() {
     );
   });
 
-  testWidgets('marks edited tabs, reverts them, and applies all tabs '
+  testWidgets('marks edited items, reverts them, and applies all the items '
       'together', (tester) async {
     await pumpApp(tester);
-    final Finder revert = find.widgetWithText(TextButton, 'Revert');
+    TextButton revert(int number) => tester.widget(
+      inEditor(number, find.widgetWithText(TextButton, 'Revert')),
+    );
     final Finder edited = find.byTooltip('Edited');
     expect(edited, findsNothing);
-    expect(tester.widget<TextButton>(revert).onPressed, isNull);
+    expect(revert(10).onPressed, isNull);
+    expect(revert(20).onPressed, isNull);
 
     Future<void> addBugLabelToThePr() async {
-      await tester.tap(tab('#20'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Choose labels'));
-      await tester.pumpAndSettle();
+      await tapVisible(tester, inEditor(20, find.byTooltip('Choose labels')));
       await tester.tap(find.widgetWithText(MenuItemButton, 'type: bug'));
       await tester.tapAt(Offset.zero);
       await tester.pumpAndSettle();
     }
 
     await addBugLabelToThePr();
+    // The dot is in the header of the PR's column.
     expect(edited, findsOneWidget);
+    expect(
+      tester.getCenter(edited).dx,
+      greaterThan(tester.getCenter(header('#20')).dx),
+    );
     expect(find.widgetWithText(InputChip, 'type: bug'), findsOneWidget);
 
-    // Each Edit tab has its own Revert, for its own analysis.
-    await tester.tap(tab('#10'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextButton>(revert).onPressed, isNull);
-    await tester.tap(tab('#20'));
-    await tester.pumpAndSettle();
-    await tester.tap(revert);
-    await tester.pumpAndSettle();
+    // Each editor has its own Revert, for its own analysis.
+    expect(revert(10).onPressed, isNull);
+    await tapVisible(
+      tester,
+      inEditor(20, find.widgetWithText(TextButton, 'Revert')),
+    );
     expect(edited, findsNothing);
     expect(find.widgetWithText(InputChip, 'type: bug'), findsNothing);
 
@@ -746,19 +814,98 @@ void main() {
     expect(controller.selected!.number, 11);
   });
 
-  testWidgets('shows a failed apply in the Edit tab, and every step in the '
-      'Log tab', (tester) async {
-    github.unassignable.add('octocat');
+  testWidgets('Assign all for triage, next to Apply, assigns every item to '
+      'the chosen person, alone, with the label and a reply', (tester) async {
+    github.change(20, (item) {
+      item['assignees'] = {
+        'nodes': [
+          {'login': 'stranger'},
+        ],
+      };
+    });
     await pumpApp(tester);
-    expect(find.widgetWithText(Tab, 'Log'), findsOneWidget);
-    await tester.tap(find.widgetWithText(Tab, 'Log'));
+
+    await tester.tap(find.text('Assign all for triage'));
     await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'hubot'));
+    await tester.pumpAndSettle();
+
+    // Choosing the person closes the dropdown, and each editor shows the
+    // person as the only assignee, and in the reply.
+    expect(find.byType(MenuItemButton), findsNothing);
+    expect(inEditor(10, find.byTooltip('Apply adds hubot')), findsOneWidget);
+    expect(inEditor(20, find.byTooltip('Apply adds hubot')), findsOneWidget);
+    expect(find.byTooltip('Apply adds octocat'), findsNothing);
+    expect(inEditor(20, find.byTooltip('Keep stranger')), findsOneWidget);
     expect(
-      find.text('Nothing was done to this item in this session.'),
+      inEditor(
+        20,
+        find.widgetWithText(
+          TextField,
+          'Assigning this PR to `hubot` to finish the triage.',
+        ),
+      ),
       findsOneWidget,
     );
-    await tester.tap(find.widgetWithText(Tab, 'Edit'));
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply to 2 items'));
+    await tester.pump();
+    for (var i = 0; i < 100 && controller.isApplyingAny; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
     await tester.pumpAndSettle();
+
+    expect(github.calls, [
+      'POST issues/10/comments {"body":"**From triage:**\\n\\nAssigning this '
+          'issue to `hubot` to finish the triage."}',
+      'DELETE issues/10/labels/status%3A%20needs-triage',
+      'POST issues/10/labels {"labels":["P1","status: assigned-for-triage"]}',
+      'POST issues/10/assignees {"assignees":["hubot"]}',
+      'POST issues/20/comments {"body":"**From triage:**\\n\\nAssigning this '
+          'PR to `hubot` to finish the triage."}',
+      'DELETE issues/20/labels/status%3A%20needs-triage',
+      'POST issues/20/labels {"labels":["status: assigned-for-triage"]}',
+      'DELETE issues/20/assignees {"assignees":["stranger"]}',
+      'POST issues/20/assignees {"assignees":["hubot"]}',
+      'POST pulls/20/requested_reviewers {"reviewers":["hubot"]}',
+    ]);
+  });
+
+  testWidgets('a PR has no priority control, and its priority labels are '
+      'among its labels', (tester) async {
+    await pumpApp(tester);
+
+    expect(inEditor(10, find.text('Priority')), findsOneWidget);
+    expect(inEditor(20, find.text('Priority')), findsNothing);
+    expect(inEditor(20, find.byType(SegmentedButton<String>)), findsOneWidget);
+
+    await tapVisible(tester, inEditor(20, find.byTooltip('Choose labels')));
+    await tester.tap(find.widgetWithText(MenuItemButton, 'P1'));
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+    expect(inEditor(20, find.widgetWithText(InputChip, 'P1')), findsOneWidget);
+    expect(controller.draftFor(controller.item(a2ui(20))!).addedLabels, ['P1']);
+  });
+
+  testWidgets('one item has Assign for triage instead', (tester) async {
+    await pumpApp(tester, selectFirst: false);
+    await expand(tester, 'Needs triage (3/3)');
+    await expand(tester, 'Issues without open PRs (1/1)');
+    await tester.tap(inList('author11, #11 Docs are unclear'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Assign all for triage'), findsNothing);
+    await tester.tap(find.text('Assign for triage'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'hubot'));
+    await tester.pumpAndSettle();
+    expect(controller.draftFor(controller.selected!).newAssignees, ['hubot']);
+  });
+
+  testWidgets('shows the steps of a failed apply in the editor of the '
+      'item', (tester) async {
+    github.unassignable.add('octocat');
+    await pumpApp(tester);
 
     await tester.tap(find.widgetWithText(FilledButton, 'Apply to 2 items'));
     await tester.pump();
@@ -781,30 +928,27 @@ void main() {
       findsOneWidget,
     );
 
-    // Back on the issue, its Edit tab says what failed.
+    // Back on the issue, its editor says what failed.
     await tester.tap(
       inList('author10, #10 Flutter renderer crashes on an empty Row'),
     );
     await tester.pumpAndSettle();
+    Finder inSteps(Finder finder) =>
+        find.descendant(of: find.byType(StepList), matching: finder);
     expect(find.textContaining('Some changes failed.'), findsOneWidget);
-
-    await tester.tap(find.widgetWithText(Tab, 'Log (1)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Some changes failed'), findsOneWidget);
-    expect(find.text('Post the reply'), findsOneWidget);
+    expect(inSteps(find.text('Post the reply')), findsOneWidget);
     // The posted reply, in full.
-    expect(find.text('Thanks for the report.'), findsOneWidget);
-    expect(find.text('Add labels: P1'), findsOneWidget);
-    expect(find.text('Assign: octocat'), findsOneWidget);
-    expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    expect(
+      inSteps(find.textContaining('Thanks for the report.')),
+      findsOneWidget,
+    );
+    expect(inSteps(find.text('Add labels: P1')), findsOneWidget);
+    expect(inSteps(find.text('Assign: octocat')), findsOneWidget);
+    expect(inSteps(find.byIcon(Icons.error_outline)), findsOneWidget);
 
-    // The PR's apply succeeded, and its log says so.
-    await tester.tap(tab('#20'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(Tab, 'Log (1)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Applied the suggestion'), findsOneWidget);
-    expect(find.text('Remove labels: status: needs-triage'), findsOneWidget);
+    // The PR's apply succeeded, so its editor shows no steps.
+    expect(inEditor(10, find.byType(StepList)), findsOneWidget);
+    expect(inEditor(20, find.byType(StepList)), findsNothing);
   });
 
   testWidgets('shows the type and state of related items', (tester) async {
@@ -908,22 +1052,22 @@ void main() {
       matching: find.byTooltip('Copy link'),
     );
 
-    await tester.tap(
+    await tapVisible(
+      tester,
       copyNextTo(find.widgetWithText(ActionChip, 'Fixed by PR #20')),
     );
-    await tester.pump();
     expect(clipboard.last, 'https://github.com/a2ui-project/a2ui/pull/20');
     expect(
       find.text('Copied https://github.com/a2ui-project/a2ui/pull/20'),
       findsOneWidget,
     );
 
-    await tester.tap(
+    await tapVisible(
+      tester,
       copyNextTo(
         find.text('Issue #10: Flutter renderer crashes on an empty Row'),
       ),
     );
-    await tester.pump();
     expect(clipboard.last, 'https://github.com/a2ui-project/a2ui/issues/10');
   });
 
@@ -1032,6 +1176,8 @@ void main() {
     await shiftTap('author11, #11 Docs are unclear');
 
     expect([for (final i in controller.multiSelection) i.number], [10, 11]);
+    // The items' analyses are not editable here.
+    expect(find.byType(AssignForTriageButton), findsNothing);
     expect(find.text('2 items selected'), findsOneWidget);
     // Both tiles have the border of a selected item.
     expect(
@@ -1191,27 +1337,6 @@ void main() {
     expect((tile.shape! as RoundedRectangleBorder).side.width, 2);
   });
 
-  testWidgets('Locate in the list has the color of the selected tab number', (
-    tester,
-  ) async {
-    await pumpApp(tester);
-
-    Color? colorOf(Finder finder) => tester
-        .renderObject<RenderParagraph>(
-          find.descendant(of: finder, matching: find.byType(RichText)),
-        )
-        .text
-        .style
-        ?.color;
-
-    expect(
-      colorOf(find.byIcon(Icons.my_location)),
-      colorOf(
-        find.descendant(of: find.byType(Tab), matching: find.text('#10')),
-      ),
-    );
-  });
-
   testWidgets('Locate in the list expands the groups of the selected item '
       'and shows it', (tester) async {
     await pumpApp(tester);
@@ -1244,7 +1369,7 @@ void main() {
     expect(tile, findsOneWidget);
   });
 
-  testWidgets('Copy context copies the items in the tabs', (tester) async {
+  testWidgets('Copy context copies the items in the columns', (tester) async {
     await pumpApp(tester);
 
     await tester.tap(find.byTooltip(RegExp('^Copy context')));
@@ -1285,10 +1410,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(controller.selected!.ref, genui(7));
-    expect(find.widgetWithText(Tab, 'genui #7'), findsOneWidget);
+    expect(header('genui #7'), findsOneWidget);
     expect(find.text('genui PR #7: Add a Slider'), findsOneWidget);
 
-    await tester.tap(find.text('P1').first);
+    await tapVisible(tester, find.byTooltip('Choose labels'));
+    await tester.tap(find.widgetWithText(MenuItemButton, 'P1'));
+    await tester.tapAt(Offset.zero);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Apply').first);
     await tester.pump();
@@ -1318,32 +1445,29 @@ void main() {
     expect(tester.getSize(list).width, greaterThan(500));
   });
 
-  testWidgets('the divider resizes the columns of the item, in every tab', (
+  testWidgets('the divider resizes the rows of the columns, for every item', (
     tester,
   ) async {
     await pumpApp(tester);
-    final Finder info = find.byType(ItemInfo).first;
-    final double before = tester.getSize(info).width;
+    double editorTop(int number) => tester.getTopLeft(editorOf(number)).dy;
+    final double before = editorTop(10);
 
     await tester.drag(
-      find.bySemanticsLabel('Resize the columns'),
-      const Offset(150, 0),
+      find.bySemanticsLabel('Resize the rows'),
+      const Offset(0, 100),
     );
     await tester.pumpAndSettle();
-    final double after = tester.getSize(info).width;
-    expect(after, greaterThan(before + 100));
+    final double after = editorTop(10);
+    expect(after, greaterThan(before + 50));
+    // The linked item's column has the same rows.
+    expect(editorTop(20), after);
 
-    // The linked item's tab has the same columns.
-    await tester.tap(tab('#20'));
-    await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(ItemInfo).first).width, after);
-
-    // So does another item.
+    // Another item keeps the new share of the height.
     await expand(tester, 'Needs triage (3/3)');
     await expand(tester, 'Issues without open PRs (1/1)');
     await tester.tap(inList('author11, #11 Docs are unclear'));
     await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(ItemInfo).first).width, after);
+    expect(editorTop(11), after);
   });
 
   testWidgets('labels an outdated analysis "Outdated", without a warning', (
@@ -1472,7 +1596,7 @@ void main() {
     expect(find.text('Issue #10: Renamed'), findsOneWidget);
     expect(find.textContaining('The item changed on GitHub'), findsOneWidget);
   });
-  testWidgets('Refresh next to the tabs loads the items in the tabs again', (
+  testWidgets('Refresh above the columns loads their items again', (
     tester,
   ) async {
     await pumpApp(tester);
@@ -1486,12 +1610,13 @@ void main() {
     });
 
     expect(find.text('Issue #10: Renamed'), findsOneWidget);
-    expect(find.textContaining('The item changed on GitHub'), findsOneWidget);
-    expect(controller.item(a2ui(20))!.title, 'Also renamed');
+    expect(find.text('PR #20: Also renamed'), findsOneWidget);
+    // Both items changed.
+    expect(find.textContaining('The item changed on GitHub'), findsNWidgets(2));
   });
 
   testWidgets('marks an item that left its group on GitHub after Refresh '
-      'next to the tabs', (tester) async {
+      'above the columns', (tester) async {
     await pumpApp(tester);
     github.change(10, (item) => item['labels'] = {'nodes': <Object?>[]});
 
@@ -1507,7 +1632,7 @@ void main() {
     expect(find.text('Needs triage (2/3)'), findsOneWidget);
   });
 
-  group('after Refresh next to the tabs, a closed item', () {
+  group('after Refresh above the columns, a closed item', () {
     /// The colors of the item icons that [label] names.
     List<Color?> colorsOf(WidgetTester tester, String label) => [
       for (final Icon icon in tester.widgetList<Icon>(
@@ -1521,12 +1646,12 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     });
 
-    testWidgets('has a purple icon in the list and on its tab, for an '
-        'issue', (tester) async {
+    testWidgets('has a purple icon in the list and above its column, for '
+        'an issue', (tester) async {
       await pumpApp(tester);
       await tester.tap(find.byTooltip('Locate in the list'));
       await tester.pumpAndSettle();
-      // One icon in the list, and one on the tab.
+      // One icon in the list, and one above the item's column.
       expect(colorsOf(tester, 'Issue with open PRs'), [
         Colors.green.shade700,
         Colors.green.shade700,

@@ -36,8 +36,7 @@ import 'triage_scope.dart';
 /// 4. The item's description and comments, as GitHub shows them, so that
 ///    the triager can check the analysis without opening GitHub.
 ///
-/// The details show it in their left column, next to the editable
-/// analysis.
+/// The details show it in the item's column, above the editable analysis.
 class ItemInfo extends StatelessWidget {
   const ItemInfo({super.key, required this.item});
 
