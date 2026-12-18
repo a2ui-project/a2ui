@@ -21,10 +21,10 @@ negotiation, context isolation, surface lifecycle, and translating user
 
 1. **Dual-era capability negotiation (`org.a2ui/ui`):** On MCP `2026-07-28`+,
    hosts advertise A2UI renderer capabilities on every request via
-   `params._meta["io.modelcontextprotocol/clientCapabilities"]`, servers
-   advertise coarse support in `server/discover`, and tools declare per-tool
-   catalog requirements in `Tool._meta["org.a2ui/ui"]`. On MCP `2025-11-25`,
-   standard peers negotiate `org.a2ui/ui` in `initialize`.
+   `params._meta["io.modelcontextprotocol/clientCapabilities"]`, and tools
+   declare per-tool catalog requirements in `Tool._meta["org.a2ui/ui"]`
+   (`tools/list`). On MCP `2025-11-25`, standard clients advertise
+   `org.a2ui/ui` in the `initialize` request.
 2. **Inline tool-result payloads (`application/a2ui+json`):** When a compatible
    catalog matches, tools return a self-contained A2UI v1.0 message array inside
    an inline `EmbeddedResource` (`a2ui://...`) in `CallToolResult.content[]`,
@@ -47,15 +47,13 @@ sequenceDiagram
   participant Host as MCP Host + A2UI Renderer
   participant Server as MCP Server
 
-  opt Connection discovery (2026-07-28+)
-    Host->>Server: server/discover + tools/list
-    Server-->>Host: agentCapabilities + Tool._meta["org.a2ui/ui"]
-  end
+  Host->>Server: tools/list
+  Server-->>Host: tools[] + Tool._meta["org.a2ui/ui"]
 
   Host->>Server: tools/call (_meta.clientCapabilities.extensions["org.a2ui/ui"])
   alt Compatible catalog matched (Tier 1)
     Server-->>Host: CallToolResult (resultType: complete, TextContent + a2ui:// EmbeddedResource)
-    Note over Host: Exclude A2UI from LLM prompt;<br/>render single-surface card
+    Note over Host: Exclude A2UI from LLM prompt,<br/>render single-surface card
   else MCP Apps fallback (Tier 2) or Text only (Tier 3)
     Server-->>Host: CallToolResult (TextContent [+ Tier 2 payload])
   end
@@ -64,7 +62,7 @@ sequenceDiagram
   alt Matches explicit "app"-callable tool (name or handlesEvents)
     Host->>Server: tools/call (arguments = event.context, _meta["org.a2ui/ui"] = action + rendererDataModel)
     Server-->>Host: updateDataModel / createSurface [+ _meta["org.a2ui/ui"].userMessage]
-    Note over Host: Delete-then-create on createSurface;<br/>update in place on updateDataModel
+    Note over Host: Delete-then-create on createSurface,<br/>update in place on updateDataModel
   else Unmatched + event.userMessage present
     Note over Host: Composer pre-fill or provenance-tagged<br/>host chat turn per trust policy
   else Unmatched + no userMessage
@@ -173,26 +171,30 @@ interface A2uiClientExtensionSettings {
 carrying `"1.0"` with `supportedCatalogIds` (ordered by renderer preference,
 preferred first) and optional `inlineCatalogs`. Because `org.a2ui/ui`
 exclusively carries `application/a2ui+json` and negotiates versions and catalogs
-via `rendererCapabilities`, no separate `mimeTypes` array is required.
+via `rendererCapabilities`, no client-side `mimeTypes` array is included in the
+capability object (servers still stamp standard MCP
+`resource.mimeType: "application/a2ui+json"` on each A2UI `EmbeddedResource` in
+`CallToolResult.content[]`).
 
 ### Dual-era negotiation (`2026-07-28`+ and `2025-11-25`)
 
-1. **MCP `2026-07-28`+ (primary, stateless):** Because `initialize` is removed
-   in MCP `2026-07-28`, A2UI-capable hosts MUST advertise
-   `extensions["org.a2ui/ui"]` on every MCP request (`tools/list`, `tools/call`,
-   etc.) inside `params._meta["io.modelcontextprotocol/clientCapabilities"]`,
-   alongside `io.modelcontextprotocol/protocolVersion: "2026-07-28"` and the
-   required Streamable HTTP headers (`MCP-Protocol-Version`, `Mcp-Method`, and
-   `Mcp-Name` on `tools/call`).
-2. **MCP `2025-11-25` (legacy, session-based):** Standard `2025-11-25` hosts and
-   servers negotiate `capabilities.extensions["org.a2ui/ui"]` inside
-   `initialize` (client request and server response). Hosts running on MCP
-   `2025-11-25` MUST NOT stamp reserved `io.modelcontextprotocol/*` keys inside
-   request `params._meta`, because dual-era MCP servers reject those keys on
-   `2025-11-25` connections (`-32600`, `-32020`, or `-32022`). Stateless proxies
-   bridging `2025-11-25` clients that drop `initialize` capabilities MUST either
-   send conforming `2026-07-28` requests (with required HTTP headers) or carry a
-   transitional `params._meta["org.a2ui/ui"].rendererCapabilities` fallback.
+1. **MCP `2026-07-28`+ (primary, stateless):** A2UI-capable hosts MUST
+   advertise `extensions["org.a2ui/ui"]` on every MCP request (`tools/list`,
+   `tools/call`, etc.) inside
+   `params._meta["io.modelcontextprotocol/clientCapabilities"]`, alongside
+   `io.modelcontextprotocol/protocolVersion: "2026-07-28"` and the required
+   Streamable HTTP headers (`MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name`
+   on `tools/call`).
+2. **MCP `2025-11-25` (legacy, session-based):** Standard `2025-11-25` clients
+   advertise `capabilities.extensions["org.a2ui/ui"]` inside the `initialize`
+   request (servers advertise per-tool metadata in `tools/list`). Hosts running
+   on MCP `2025-11-25` MUST NOT stamp reserved `io.modelcontextprotocol/*` keys
+   inside request `params._meta`, because dual-era MCP servers reject those keys
+   on `2025-11-25` connections (`-32600`, `-32020`, or `-32022`). Stateless
+   proxies bridging `2025-11-25` clients that drop `initialize` capabilities
+   MUST either send conforming `2026-07-28` requests (with required HTTP
+   headers) or carry a transitional
+   `params._meta["org.a2ui/ui"].rendererCapabilities` fallback.
 
 Example MCP `2026-07-28` `tools/call` request carrying `org.a2ui/ui` client
 capabilities (sent with HTTP headers `MCP-Protocol-Version: 2026-07-28`,
@@ -230,84 +232,27 @@ capabilities (sent with HTTP headers `MCP-Protocol-Version: 2026-07-28`,
 }
 ```
 
-### Server discovery (`server/discover`) and per-tool catalogs (`tools/list`)
+### Per-tool catalog advertisement (`tools/list`)
 
-1. **Coarse server advertisement (`server/discover` or `initialize`):** Servers
-   SHOULD advertise A2UI support under `"org.a2ui/ui"` inside
-   `DiscoverResult.capabilities.extensions` on `2026-07-28`+ (and
-   `InitializeResult.capabilities.extensions` on `2025-11-25`):
-
-```typescript
-interface A2uiServerExtensionSettings {
-  /**
-   * Version-keyed server capabilities validating against
-   * `agent_capabilities.json` (`supportedCatalogIds`,
-   * `acceptsInlineCatalogs`).
-   */
-  agentCapabilities?: AgentCapabilities;
-  /**
-   * Optional extension wire revision identifier per SEP-3392.
-   */
-  revision?: string;
-}
-```
-
-Example `server/discover` response:
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": "discover-1",
-  "result": {
-    "resultType": "complete",
-    "supportedVersions": ["2026-07-28"],
-    "capabilities": {
-      "tools": {},
-      "extensions": {
-        "org.a2ui/ui": {
-          "agentCapabilities": {
-            "1.0": {
-              "supportedCatalogIds": [
-                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
-              ],
-              "acceptsInlineCatalogs": false
-            }
-          }
-        }
-      }
-    },
-    "_meta": {
-      "io.modelcontextprotocol/serverInfo": {
-        "name": "example-server",
-        "version": "1.0.0"
-      }
-    },
-    "ttlMs": 3600000,
-    "cacheScope": "public"
-  }
-}
-```
-
-2. **Per-tool catalog requirements (`Tool._meta["org.a2ui/ui"]`):** Because one
-   MCP server or aggregating gateway can expose heterogeneous tools (for
-   example, one tool requiring a domain catalog, another requiring Basic plus a
-   chart catalog, and a third returning plain text), per-tool catalog
-   requirements live in `Tool._meta["org.a2ui/ui"]` in `tools/list`, keyed by
-   A2UI version (`requiredCatalogIds`, optional `supportedCatalogIds`, and
-   optional `acceptsInlineCatalogs`; see
-   [Tool metadata, visibility, and event aliasing](#tool-metadata-visibility-and-event-aliasing-toolslist)).
-   Catalogs listed in `supportedCatalogIds` but omitted from
-   `requiredCatalogIds` are optional enhancements (supporting composite
-   catalogs). Declaring requirements per tool also supports hosts that skip
-   optional `server/discover` and multi-version N / N-1 servers.
+Because one MCP server or aggregating gateway can expose heterogeneous tools
+(for example, one tool requiring a domain catalog, another requiring Basic plus
+a chart catalog, and a third returning plain text), servers declare catalog
+requirements per tool inside `Tool._meta["org.a2ui/ui"]` in `tools/list`, keyed
+by A2UI version (`requiredCatalogIds`, optional `supportedCatalogIds`, and
+optional `acceptsInlineCatalogs`; see
+[Tool metadata, visibility, and event aliasing](#tool-metadata-visibility-and-event-aliasing-toolslist)).
+Catalogs listed in `supportedCatalogIds` but omitted from `requiredCatalogIds`
+are optional enhancements (supporting composite catalogs). This specification
+does not define server-wide advertisement in `server/discover` or
+`InitializeResult` in v1, keeping `tools/list` as the single source of truth.
 
 ### Catalog-agnostic transport and negotiation rules
 
 This extension is catalog-agnostic in v1: it does not mandate a single baseline
 catalog at the transport layer. Native rendering occurs whenever the host's
 advertised `supportedCatalogIds` satisfy the catalogs used by the server's
-surface, or when the server or tool declares `acceptsInlineCatalogs: true` and
-generates UI against a host-supplied catalog in `inlineCatalogs`.
+surface, or when the tool declares `acceptsInlineCatalogs: true` and generates
+UI against a host-supplied catalog in `inlineCatalogs`.
 
 1. **Per-request scoping (`2026-07-28`+):** Capabilities carried in
    `params._meta` apply only to that request.
@@ -316,10 +261,10 @@ generates UI against a host-supplied catalog in `inlineCatalogs`.
    advertised `"1.0"` `supportedCatalogIds` (or `inlineCatalogs` when
    supported).
 3. **`inlineCatalogs` bloat guard:** Clients MUST NOT attach `inlineCatalogs`
-   unless the server or tool declared `acceptsInlineCatalogs: true`, and SHOULD
-   attach `inlineCatalogs` only on `tools/call` for tools that accept inline
-   catalogs (omitting it from `server/discover`, `tools/list`, and unrelated
-   tool calls).
+   unless the tool declared `acceptsInlineCatalogs: true` in
+   `Tool._meta["org.a2ui/ui"]`, and SHOULD attach `inlineCatalogs` only on
+   `tools/call` for tools that accept inline catalogs (omitting it from
+   `tools/list` and unrelated tool calls).
 
 ### Fallback and degradation rules
 
@@ -597,8 +542,8 @@ interface A2uiToolMeta {
    */
   supportedCatalogIds?: Record<string, string[]>;
   /**
-   * Optional per-tool override indicating whether this tool accepts
-   * `inlineCatalogs` on `tools/call`.
+   * Optional flag indicating whether this tool accepts `inlineCatalogs` on
+   * `tools/call` (default `false`).
    */
   acceptsInlineCatalogs?: boolean;
 }
