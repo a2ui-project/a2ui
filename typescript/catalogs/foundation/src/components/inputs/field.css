@@ -94,6 +94,31 @@ input.a2ui-f-input-wrap:disabled {
   cursor: not-allowed;
 }
 
+input.a2ui-f-input-wrap {
+  display: block;
+  width: 100%;
+  font-size: 0.875rem;
+  outline: none;
+}
+
+input.a2ui-f-input-wrap:is([type='date'], [type='time']) {
+  position: relative;
+  padding-inline-end: 2.25rem;
+}
+
+input.a2ui-f-input-wrap:is([type='date'], [type='time'])::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset-inline-end: 0.625rem;
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+input.a2ui-f-input-wrap:is([type='date'], [type='time'])::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
 .a2ui-f-control {
   flex: 1;
   min-width: 0;
@@ -107,6 +132,12 @@ input.a2ui-f-input-wrap:disabled {
 
 .a2ui-f-control:disabled {
   cursor: not-allowed;
+}
+
+.a2ui-f-affix {
+  font-size: 0.8125rem;
+  color: var(--a2ui-sys-color-foreground-muted);
+  flex-shrink: 0;
 }
 
 .a2ui-f-helper {

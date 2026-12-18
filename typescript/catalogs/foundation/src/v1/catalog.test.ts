@@ -336,6 +336,11 @@ describe('Foundation Catalog v1 parity and zero-Lit invariants', () => {
     );
     assert.match(
       distCss,
+      /input\.a2ui-f-input-wrap\s*\{[^}]*outline:\s*none;/,
+      'styles.css must normalize direct input.a2ui-f-input-wrap controls without double focus rings',
+    );
+    assert.match(
+      distCss,
       /\.a2ui-f-select-control\s*\{[^}]*padding-inline:\s*0\.625rem\s+2\.25rem;/,
       'styles.css must use logical padding-inline on .a2ui-f-select-control for RTL support',
     );

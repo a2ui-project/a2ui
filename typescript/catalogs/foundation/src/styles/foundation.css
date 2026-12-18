@@ -45,6 +45,11 @@
 @import '../components/inputs/radio_button.css';
 @import '../components/inputs/switch.css';
 @import '../components/inputs/option_selector.css';
+@import '../components/inputs/text_field.css';
+@import '../components/inputs/search.css';
+@import '../components/inputs/slider.css';
+@import '../components/inputs/datepicker.css';
+@import '../components/inputs/timepicker.css';
 
 :where(.dark, .a2ui-dark) {
   color-scheme: dark;

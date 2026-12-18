@@ -27,9 +27,14 @@ import {A2uiFoundationProgressIndicator} from './content/progress_indicator.js';
 import {A2uiFoundationText} from './content/text.js';
 import {A2uiFoundationCheckbox} from './inputs/checkbox.js';
 import {A2uiFoundationChips} from './inputs/chips.js';
+import {A2uiFoundationDatepicker} from './inputs/datepicker.js';
 import {A2uiFoundationOptionSelector} from './inputs/option_selector.js';
 import {A2uiFoundationRadioButton} from './inputs/radio_button.js';
+import {A2uiFoundationSearch} from './inputs/search.js';
+import {A2uiFoundationSlider} from './inputs/slider.js';
 import {A2uiFoundationSwitch} from './inputs/switch.js';
+import {A2uiFoundationTextField} from './inputs/text_field.js';
+import {A2uiFoundationTimepicker} from './inputs/timepicker.js';
 import {A2uiFoundationColumn} from './layout/column.js';
 import {A2uiFoundationDivider} from './layout/divider.js';
 import {A2uiFoundationRow} from './layout/row.js';
@@ -48,11 +53,16 @@ export const FOUNDATION_COMPONENTS: WebComponentImplementation[] = [
   A2uiFoundationButtonGroup,
   A2uiFoundationCheckbox,
   A2uiFoundationChips,
+  A2uiFoundationDatepicker,
   A2uiFoundationDivider,
   A2uiFoundationIconButton,
   A2uiFoundationProgressIndicator,
   A2uiFoundationRadioButton,
   A2uiFoundationSegmentedButton,
+  A2uiFoundationSlider,
   A2uiFoundationSwitch,
+  A2uiFoundationTextField,
+  A2uiFoundationTimepicker,
   A2uiFoundationOptionSelector,
+  A2uiFoundationSearch,
 ];
