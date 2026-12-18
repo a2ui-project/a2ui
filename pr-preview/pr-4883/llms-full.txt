@@ -13905,6 +13905,8 @@ To ensure complete cross-language compatibility across renderer SDKs, parsers, a
 ^[\p{XID_Start}_][\p{XID_Continue}]*$
 ```
 
+Because `common_types.json` embeds this ECMA-262 Unicode property-escape pattern on `ComponentId` and `Extensions`, JSON Schema validators evaluating the published schemas must support `\p{XID_Start}` and `\p{XID_Continue}` (for example Ajv, or Python's `regex` package rather than the standard-library `re` module used by stock `jsonschema.Draft202012Validator`).
+
 ##### Examples
 
 - **Valid**: `UserProfileCard`, `submit_form`, `item_id_1`, `_internal_state`
@@ -15563,58 +15565,66 @@ Canonical URL: https://a2ui.org/specification/v1.0-mcp-extension-specification/
 ## Overview
 
 This specification defines the **A2UI MCP Extension** (`org.a2ui/ui`), a
-third-party [Model Context Protocol (MCP)](https://modelcontextprotocol.io/extensions/overview)
+third-party
+[Model Context Protocol (MCP)](https://modelcontextprotocol.io/extensions/overview)
 extension for carrying declarative [A2UI v1.0](/docs/a2ui_protocol.md)
-user interfaces over [MCP `2026-07-28`](https://modelcontextprotocol.io/specification/2026-07-28).
+user interfaces over
+[MCP `2026-07-28`](https://modelcontextprotocol.io/specification/2026-07-28) (with
+legacy compatibility rules for MCP `2025-11-25`).
 
 A2UI payloads stay transport-agnostic: an MCP server emits standard A2UI v1.0
 messages inline inside tool results, and the MCP host handles capability
 negotiation, context isolation, surface lifecycle, and translating user
 `action.event` interactions into MCP tool calls or host chat turns.
 
-1. **Stateless capability negotiation (`org.a2ui/ui`):** Hosts advertise A2UI
-   support and supported catalog IDs on every request via
-   `params._meta["io.modelcontextprotocol/clientCapabilities"]`. Servers
-   optionally advertise catalog support upfront in `server/discover`.
+1. **Dual-era capability negotiation (`org.a2ui/ui`):** On MCP `2026-07-28`+,
+   hosts advertise A2UI renderer capabilities on every request via
+   `params._meta["io.modelcontextprotocol/clientCapabilities"]`, servers
+   advertise coarse support in `server/discover`, and tools declare per-tool
+   catalog requirements in `Tool._meta["org.a2ui/ui"]`. On MCP `2025-11-25`,
+   standard peers negotiate `org.a2ui/ui` in `initialize`.
 2. **Inline tool-result payloads (`application/a2ui+json`):** When a compatible
    catalog matches, tools return a self-contained A2UI v1.0 message array inside
    an inline `EmbeddedResource` (`a2ui://...`) in `CallToolResult.content[]`,
    paired with a concise `TextContent` summary. No `resources/read` round-trip
    is required.
 3. **Stateless single-surface cards:** Each UI-producing tool call owns one
-   isolated surface scoped by the host to
-   `(UI session, MCP server, tool call)`. Servers do not track cross-turn
-   surface IDs.
-4. **Transport-level `action.event` routing:** Components author pure A2UI
-   `action.event` payloads with no MCP-specific functions in the UI tree. Hosts
-   route matched `"app"`-visible MCP tools to `tools/call`, route unmatched
-   events carrying `userMessage` to a host chat turn, and fail closed on
-   unmatched events without `userMessage`.
+   isolated surface scoped by the host to `(UI session, MCP server, tool call)`.
+   Servers do not track cross-turn surface IDs, and hosts perform atomic
+   delete-then-create replacement when a callback returns `createSurface`.
+4. **Fail-closed transport-level `action.event` routing:** Components author
+   pure A2UI `action.event` payloads with no MCP-specific functions in the UI
+   tree. Hosts route matched tools that explicitly opt into `"app"` invocation
+   to `tools/call` (carrying action and data-model metadata under a single
+   `params._meta["org.a2ui/ui"]` key), hand off unmatched events carrying
+   `userMessage` under host trust policy, and fail closed on unmatched events
+   without `userMessage`.
 
 ```mermaid
 sequenceDiagram
   participant Host as MCP Host + A2UI Renderer
   participant Server as MCP Server
 
-  opt Connection-time discovery
-    Host->>Server: server/discover
-    Server-->>Host: capabilities.extensions["org.a2ui/ui"]
+  opt Connection discovery (2026-07-28+)
+    Host->>Server: server/discover + tools/list
+    Server-->>Host: agentCapabilities + Tool._meta["org.a2ui/ui"]
   end
 
   Host->>Server: tools/call (_meta.clientCapabilities.extensions["org.a2ui/ui"])
   alt Compatible catalog matched (Tier 1)
-    Server-->>Host: CallToolResult (TextContent + a2ui:// EmbeddedResource)
+    Server-->>Host: CallToolResult (resultType: complete, TextContent + a2ui:// EmbeddedResource)
     Note over Host: Exclude A2UI from LLM prompt;<br/>render single-surface card
   else MCP Apps fallback (Tier 2) or Text only (Tier 3)
-    Server-->>Host: CallToolResult (TextContent [+ structuredContent])
+    Server-->>Host: CallToolResult (TextContent [+ Tier 2 payload])
   end
 
   Note over Host: User triggers action.event
-  alt Matches "app"-visible tool (name or handlesEvents)
-    Host->>Server: tools/call (arguments = event.context, _meta = action + rendererDataModel)
-    Server-->>Host: updateDataModel / replacement createSurface [+ _meta.userMessage]
-  else Unmatched + userMessage present
-    Note over Host: Post user-attributed host chat turn
+  alt Matches explicit "app"-callable tool (name or handlesEvents)
+    Host->>Server: tools/call (arguments = event.context, _meta["org.a2ui/ui"] = action + rendererDataModel)
+    Server-->>Host: updateDataModel / createSurface [+ _meta["org.a2ui/ui"].userMessage]
+    Note over Host: Delete-then-create on createSurface;<br/>update in place on updateDataModel
+  else Unmatched + event.userMessage present
+    Note over Host: Composer pre-fill or provenance-tagged<br/>host chat turn per trust policy
   else Unmatched + no userMessage
     Note over Host: Fail closed (unhandled action)
   end
@@ -15634,18 +15644,18 @@ document are to be interpreted as described in
 
 An A2UI-over-MCP deployment involves three logical roles:
 
-1. **MCP Server:** Exposes domain tools and `"app"`-visible UI callback tools.
-   Inspects per-request client capabilities, emits inline A2UI v1.0 payloads
-   when a compatible catalog matches, and degrades gracefully when it does not.
-2. **MCP Host / Client:** Manages JSON-RPC transport to one or more MCP
-   servers, attaches per-request capability and data-model `_meta` fields,
-   excludes UI-only A2UI blocks from language model prompts, enforces
-   per-`(UI session, MCP server, tool call)` isolation, and routes user
-   interactions under host security policy.
+1. **MCP Server:** Exposes domain tools and explicitly `"app"`-callable UI
+   callback tools. Inspects negotiated client capabilities, emits inline A2UI
+   v1.0 payloads when a compatible catalog matches, and degrades gracefully when
+   it does not.
+2. **MCP Host / Client:** Manages JSON-RPC transport to one or more MCP servers,
+   attaches capability and callback metadata, excludes UI-only A2UI blocks from
+   language model prompts, enforces per-`(UI session, MCP server, tool call)`
+   isolation, and routes user interactions under host security policy.
 3. **A2UI Renderer:** Validates inbound A2UI v1.0 messages against the
-   renderer's supported catalogs, manages component trees and local data
-   models, renders native host-themed UI, and dispatches `action.event`
-   interactions back to the host.
+   renderer's supported catalogs, manages component trees and local data models,
+   executes local catalog `action.functionCall` handlers, renders native
+   host-themed UI, and dispatches `action.event` interactions back to the host.
 
 ### Relationship to adjacent specifications
 
@@ -15665,12 +15675,12 @@ This extension reserves the following protocol identifiers following
 [MCP Extensions Overview](https://modelcontextprotocol.io/extensions/overview)
 reverse-DNS conventions:
 
-| Artifact                 | Value                                                          | Purpose                                                                                                                               |
-| :----------------------- | :------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
-| **Extension identifier** | `org.a2ui/ui`                                                  | Identifies this extension in MCP `extensions` capability maps.                                                                        |
-| **Vendor `_meta` keys**  | `org.a2ui/ui`, `org.a2ui/action`, `org.a2ui/rendererDataModel` | Carries tool event-alias declarations, result diagnostics and follow-up `userMessage`, action metadata, and synchronized data models. |
-| **Media type**           | `application/a2ui+json`                                        | Identifies UTF-8 JSON-serialized A2UI message arrays in inline `EmbeddedResource` tool results.                                       |
-| **URI scheme**           | `a2ui://`                                                      | Logical identifier scheme for inline A2UI `EmbeddedResource` items.                                                                   |
+| Artifact                 | Value                   | Purpose                                                                                                                                                                                                                |
+| :----------------------- | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Extension identifier** | `org.a2ui/ui`           | Identifies this extension in MCP `extensions` capability maps.                                                                                                                                                         |
+| **Vendor `_meta` key**   | `org.a2ui/ui`           | Single consolidated `_meta` key across `Tool._meta` (visibility, `handlesEvents`, per-tool catalogs), `CallToolRequest._meta` (action, data model), and `CallToolResult._meta` (diagnostics, follow-up `userMessage`). |
+| **Media type**           | `application/a2ui+json` | Identifies UTF-8 JSON-serialized A2UI message arrays in inline `EmbeddedResource` tool results.                                                                                                                        |
+| **URI scheme**           | `a2ui://`               | Logical identifier scheme for inline A2UI `EmbeddedResource` items.                                                                                                                                                    |
 
 ### URI syntax
 
@@ -15678,51 +15688,73 @@ Every inline A2UI `EmbeddedResource.resource.uri` MUST conform to
 [RFC 3986](https://datatracker.ietf.org/doc/html/rfc3986) and use the `a2ui://`
 scheme (for example, `a2ui://loans/offers` or `a2ui://billing/invoice`).
 `a2ui://` URIs are logical resource identifiers, not network endpoints, and
-hosts MUST NOT fetch them via external HTTP requests.
+hosts MUST NOT fetch them via external HTTP requests or MCP `resources/read`.
 
 ### Media type matching
 
 Producers MUST emit the exact string `"application/a2ui+json"` (with no
 parameters). Receivers SHOULD match the media type essence
-(`application/a2ui+json`) case-insensitively and ignore optional parameters
-such as `; charset=utf-8`. Legacy strings such as `application/json+a2ui` and
+(`application/a2ui+json`) case-insensitively and ignore optional parameters such
+as `; charset=utf-8`. Legacy strings such as `application/json+a2ui` and
 `application/vnd.a2ui+json` are deprecated for producers; receivers MAY accept
 them during migration.
 
 ## Capability negotiation
 
 Extensions in MCP are opt-in and disabled by default unless explicitly
-negotiated. This specification uses stateless per-request capability
-advertisement so every request is self-contained behind load balancers and
-stateless HTTP proxies.
+negotiated. This specification defines the primary stateless handshake for MCP
+`2026-07-28`+ and standard `initialize` compatibility for MCP `2025-11-25`
+following
+[MCP Extensions Overview](https://modelcontextprotocol.io/extensions/overview).
 
-### Client capabilities (per-request `_meta`)
+### Client capability settings
 
-A2UI-capable hosts MUST advertise support on every MCP request inside
-`params._meta["io.modelcontextprotocol/clientCapabilities"].extensions["org.a2ui/ui"]`:
+Clients advertise A2UI support using the following settings object under
+`extensions["org.a2ui/ui"]`:
 
 ```typescript
 interface A2uiClientExtensionSettings {
-  /** Supported A2UI media types. MUST include "application/a2ui+json". */
-  mimeTypes: string[];
   /**
    * Version-keyed renderer capabilities validating against
    * `renderer_capabilities.json`.
    */
   rendererCapabilities: RendererCapabilities;
+  /**
+   * Optional extension wire revision identifier per SEP-3392.
+   */
+  revision?: string;
 }
 ```
 
 `rendererCapabilities` MUST validate against
 [`renderer_capabilities.json`](/json/renderer_capabilities.json),
 carrying `"1.0"` with `supportedCatalogIds` (ordered by renderer preference,
-preferred first) and optional `inlineCatalogs`. Hosts running on MCP
-`2025-11-25` SDKs SHOULD attach the same
-`params._meta["io.modelcontextprotocol/clientCapabilities"]` object on each
-`tools/call` request so servers maintain a single stateless code path without
-relying on `initialize`.
+preferred first) and optional `inlineCatalogs`. Because `org.a2ui/ui`
+exclusively carries `application/a2ui+json` and negotiates versions and catalogs
+via `rendererCapabilities`, no separate `mimeTypes` array is required.
 
-Example `tools/call` request carrying `org.a2ui/ui` client capabilities:
+### Dual-era negotiation (`2026-07-28`+ and `2025-11-25`)
+
+1. **MCP `2026-07-28`+ (primary, stateless):** Because `initialize` is removed
+   in MCP `2026-07-28`, A2UI-capable hosts MUST advertise
+   `extensions["org.a2ui/ui"]` on every MCP request (`tools/list`, `tools/call`,
+   etc.) inside `params._meta["io.modelcontextprotocol/clientCapabilities"]`,
+   alongside `io.modelcontextprotocol/protocolVersion: "2026-07-28"` and the
+   required Streamable HTTP headers (`MCP-Protocol-Version`, `Mcp-Method`, and
+   `Mcp-Name` on `tools/call`).
+2. **MCP `2025-11-25` (legacy, session-based):** Standard `2025-11-25` hosts and
+   servers negotiate `capabilities.extensions["org.a2ui/ui"]` inside
+   `initialize` (client request and server response). Hosts running on MCP
+   `2025-11-25` MUST NOT stamp reserved `io.modelcontextprotocol/*` keys inside
+   request `params._meta`, because dual-era MCP servers reject those keys on
+   `2025-11-25` connections (`-32600`, `-32020`, or `-32022`). Stateless proxies
+   bridging `2025-11-25` clients that drop `initialize` capabilities MUST either
+   send conforming `2026-07-28` requests (with required HTTP headers) or carry a
+   transitional `params._meta["org.a2ui/ui"].rendererCapabilities` fallback.
+
+Example MCP `2026-07-28` `tools/call` request carrying `org.a2ui/ui` client
+capabilities (sent with HTTP headers `MCP-Protocol-Version: 2026-07-28`,
+`Mcp-Method: tools/call`, and `Mcp-Name: list_offers` on Streamable HTTP):
 
 ```json
 {
@@ -15741,7 +15773,6 @@ Example `tools/call` request carrying `org.a2ui/ui` client capabilities:
       "io.modelcontextprotocol/clientCapabilities": {
         "extensions": {
           "org.a2ui/ui": {
-            "mimeTypes": ["application/a2ui+json"],
             "rendererCapabilities": {
               "1.0": {
                 "supportedCatalogIds": [
@@ -15757,27 +15788,25 @@ Example `tools/call` request carrying `org.a2ui/ui` client capabilities:
 }
 ```
 
-### Server discovery (`server/discover`)
+### Server discovery (`server/discover`) and per-tool catalogs (`tools/list`)
 
-Servers SHOULD advertise A2UI support under `"org.a2ui/ui"` inside
-`DiscoverResult.capabilities.extensions` so hosts can detect catalog
-compatibility at connection time before any user query runs:
+1. **Coarse server advertisement (`server/discover` or `initialize`):** Servers
+   SHOULD advertise A2UI support under `"org.a2ui/ui"` inside
+   `DiscoverResult.capabilities.extensions` on `2026-07-28`+ (and
+   `InitializeResult.capabilities.extensions` on `2025-11-25`):
 
 ```typescript
 interface A2uiServerExtensionSettings {
   /**
-   * Version-keyed agent capabilities validating against
+   * Version-keyed server capabilities validating against
    * `agent_capabilities.json` (`supportedCatalogIds`,
    * `acceptsInlineCatalogs`).
    */
   agentCapabilities?: AgentCapabilities;
   /**
-   * Optional subset of catalog IDs that a host MUST all support together
-   * before this server can emit native A2UI. Catalog IDs present in
-   * `agentCapabilities["1.0"].supportedCatalogIds` but omitted here are
-   * optional enhancements (supporting composite catalogs).
+   * Optional extension wire revision identifier per SEP-3392.
    */
-  requiredCatalogIds?: string[];
+  revision?: string;
 }
 ```
 
@@ -15801,8 +15830,7 @@ Example `server/discover` response:
               ],
               "acceptsInlineCatalogs": false
             }
-          },
-          "requiredCatalogIds": ["https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"]
+          }
         }
       }
     },
@@ -15818,53 +15846,76 @@ Example `server/discover` response:
 }
 ```
 
+2. **Per-tool catalog requirements (`Tool._meta["org.a2ui/ui"]`):** Because one
+   MCP server or aggregating gateway can expose heterogeneous tools (for
+   example, one tool requiring a domain catalog, another requiring Basic plus a
+   chart catalog, and a third returning plain text), per-tool catalog
+   requirements live in `Tool._meta["org.a2ui/ui"]` in `tools/list`, keyed by
+   A2UI version (`requiredCatalogIds`, optional `supportedCatalogIds`, and
+   optional `acceptsInlineCatalogs`; see
+   [Tool metadata, visibility, and event aliasing](#tool-metadata-visibility-and-event-aliasing-toolslist)).
+   Catalogs listed in `supportedCatalogIds` but omitted from
+   `requiredCatalogIds` are optional enhancements (supporting composite
+   catalogs). Declaring requirements per tool also supports hosts that skip
+   optional `server/discover` and multi-version N / N-1 servers.
+
 ### Catalog-agnostic transport and negotiation rules
 
 This extension is catalog-agnostic in v1: it does not mandate a single baseline
 catalog at the transport layer. Native rendering occurs whenever the host's
 advertised `supportedCatalogIds` satisfy the catalogs used by the server's
-surface, or when the server declares `acceptsInlineCatalogs: true` and
+surface, or when the server or tool declares `acceptsInlineCatalogs: true` and
 generates UI against a host-supplied catalog in `inlineCatalogs`.
 
-1. **Per-request scoping:** Capabilities carried in `params._meta` apply only
-   to that request.
+1. **Per-request scoping (`2026-07-28`+):** Capabilities carried in
+   `params._meta` apply only to that request.
 2. **Pre-render catalog gate:** Servers MUST NOT emit `application/a2ui+json`
    messages referencing any `catalogId` that is absent from the client's
    advertised `"1.0"` `supportedCatalogIds` (or `inlineCatalogs` when
    supported).
+3. **`inlineCatalogs` bloat guard:** Clients MUST NOT attach `inlineCatalogs`
+   unless the server or tool declared `acceptsInlineCatalogs: true`, and SHOULD
+   attach `inlineCatalogs` only on `tools/call` for tools that accept inline
+   catalogs (omitting it from `server/discover`, `tools/list`, and unrelated
+   tool calls).
 
 ### Fallback and degradation rules
 
 1. **Domain tools (`visibility` includes `"model"`):** If the client omits
-   `extensions["org.a2ui/ui"]`, omits `"application/a2ui+json"` from
-   `mimeTypes`, or lacks a compatible catalog, the server MUST NOT fail the
-   tool call with a JSON-RPC error or `isError: true`. Instead, the server MUST
-   omit `application/a2ui+json` payloads and fall back to Tier 2 (an MCP App if
-   `io.modelcontextprotocol/ui` was negotiated; see
+   `extensions["org.a2ui/ui"]` or lacks a compatible catalog, the server MUST
+   NOT fail the tool call with a JSON-RPC error or `isError: true`. Instead, the
+   server MUST omit `application/a2ui+json` payloads and fall back to Tier 2 (an
+   MCP App if `io.modelcontextprotocol/ui` was negotiated; see
    [Coexistence with MCP Apps](#coexistence-with-mcp-apps)) or Tier 3 (plain
    `TextContent` and/or `structuredContent`).
-2. **Non-fatal developer diagnostics:** When the client advertised
-   `org.a2ui/ui` but lacked a catalog required by the tool, the server SHOULD
-   attach a diagnostic object under
+2. **Non-fatal developer diagnostics (optional enhancement):** When the client
+   negotiated `org.a2ui/ui` but lacked a catalog required by the tool, the
+   server SHOULD attach a diagnostic object under
    `CallToolResult._meta["org.a2ui/ui"].diagnostic` so developers can identify
-   catalog mismatches immediately without breaking end users:
+   catalog mismatches without breaking end users. Diagnostics are optional and
+   degrade cleanly if an intermediate harness strips `CallToolResult._meta`:
 
 ```typescript
 interface A2uiDiagnostic {
   code: 'UNSUPPORTED_CATALOG' | 'UNSUPPORTED_VERSION' | 'INVALID_CAPABILITIES';
   message: string;
+  a2uiVersion?: string;
   requiredCatalogIds?: string[];
   offeredCatalogIds?: string[];
 }
 ```
 
-3. **UI-only callback tools (`visibility: ["app"]`):** Because non-A2UI hosts
-   do not enforce `"app"`-only visibility, servers MAY reject calls to
-   `visibility: ["app"]` tools that advertise neither `org.a2ui/ui` nor
-   `io.modelcontextprotocol/ui`. On MCP `2026-07-28`, servers SHOULD return
-   JSON-RPC `-32021` (`MissingRequiredClientCapabilityError`) with
-   `error.data.requiredCapabilities`; on legacy MCP `2025-11-25`, servers MUST
-   NOT emit `-32021` and SHOULD return `CallToolResult` with `isError: true`.
+3. **UI-only callback tools (`visibility: ["app"]`):** Because non-UI hosts do
+   not enforce `"app"`-only visibility, servers MAY reject calls to
+   `visibility: ["app"]` tools when the client negotiated neither `org.a2ui/ui`
+   nor (on dual-mode servers) `io.modelcontextprotocol/ui`. On MCP
+   `2026-07-28`+, servers SHOULD return HTTP `400 Bad Request` with JSON-RPC
+   `-32021` (`MissingRequiredClientCapabilityError`) and
+   `error.data.requiredCapabilities` (for example, `{"extensions":
+{"org.a2ui/ui": {}}}`); on MCP `2025-11-25`, servers MUST NOT emit `-32021`
+   and SHOULD return `CallToolResult` with `isError: true`. Catalog-ID
+   mismatches on negotiated clients SHOULD use non-fatal `diagnostic` (or
+   `isError: true` on UI-only tools) rather than overloading `-32021`.
 
 ## Tool result encoding (`tools/call`)
 
@@ -15884,23 +15935,36 @@ Servers MUST encode A2UI messages as an MCP `EmbeddedResource` item
 4. `resource.text` (`string`, REQUIRED): A UTF-8 JSON-serialized array of A2UI
    v1.0 messages validating against
    [`agent_to_renderer_list.json`](/json/agent_to_renderer_list.json).
-   Servers MUST provide A2UI JSON in `text` (`TextResourceContents`), not
-   binary `blob`.
-5. `annotations` (`Annotations`, RECOMMENDED): Set `"audience": ["user"]` as an
-   advisory hint alongside the normative isolation rules below.
+   Servers MUST provide A2UI JSON in `text` (`TextResourceContents`); hosts MUST
+   reject `resource_link` and binary `BlobResourceContents` (`blob`) for A2UI
+   payloads.
+5. `annotations` (`Annotations`, SHOULD): Set `"audience": ["user"]` as a
+   defense-in-depth hint alongside the normative isolation rules below.
 
-On initial tool calls, the message array SHOULD be self-contained, beginning
-with [`createSurface`](/json/agent_to_renderer.json#/$defs/CreateSurfaceMessage)
-using inline `components` and `dataModel` (or `createSurface` followed by
-`updateComponents` and `updateDataModel` in the same array). No
-`resources/read` call is required.
+Additional `CallToolResult` rules:
 
-Servers SHOULD also include at least one `TextContent` item (`type: "text"`) in
-`CallToolResult.content[]` summarizing the result for the host language model
-and non-UI fallback. Servers MAY populate `CallToolResult.structuredContent`
-with domain data or summaries without interfering with A2UI rendering.
+- **No `resources` capability required:** `org.a2ui/ui` servers need not
+  advertise the MCP `resources` capability solely to return inline `a2ui://`
+  `EmbeddedResource` items, and hosts MUST NOT dereference `a2ui://` URIs via
+  `resources/read`.
+- **Single vs. multiple `EmbeddedResource` blocks:** Producers SHOULD emit at
+  most one `application/a2ui+json` `EmbeddedResource` per single-surface tool
+  result. If multiple appear, hosts process them in array order against the
+  card's single surface (rejecting multiple `createSurface` messages per
+  [Stateless single-surface lifecycle](#stateless-single-surface-lifecycle)).
+  Non-`application/a2ui+json` `EmbeddedResource` items remain untouched as
+  standard MCP content.
+- **Self-contained initial payloads and text summary:** On initial tool calls,
+  the message array SHOULD begin with
+  [`createSurface`](/json/agent_to_renderer.json#/$defs/CreateSurfaceMessage)
+  using inline `components` and `dataModel` (or `createSurface` followed by
+  `updateComponents` and `updateDataModel` in the same array). Servers SHOULD
+  also include at least one concise `TextContent` item (`type: "text"`) in
+  `CallToolResult.content[]` summarizing the result for the host language model
+  and non-UI fallback. Servers MAY populate `CallToolResult.structuredContent`
+  with domain data or summaries without interfering with A2UI rendering.
 
-Example `tools/call` response:
+Example MCP `2026-07-28` `tools/call` response:
 
 ```json
 {
@@ -15943,10 +16007,13 @@ To keep declarative UI JSON out of language model prompts:
 
 ### Envelope processing rules
 
-1. **Allowed messages:** Tool results in this v1.0 binding carry declarative
-   surface messages (`createSurface`, `updateComponents`, `updateDataModel`,
-   `deleteSurface`), each with `"version": "1.0"`. Hosts MUST ignore or reject
-   unsupported envelope types per renderer security policy.
+1. **Allowed messages:** Tool results in this v1.0 binding carry only the four
+   declarative surface messages (`createSurface`, `updateComponents`,
+   `updateDataModel`, `deleteSurface`), each with `"version": "1.0"`. A2UI
+   v1.0's bidirectional RPC envelopes (`callAgentFunction`,
+   `callRendererFunction`, `agentFunctionResponse`, `rendererFunctionResponse`)
+   are unsupported in this request-response MCP binding and MUST be rejected by
+   hosts.
 2. **Sequential execution:** A message array is not a transactional unit;
    atomicity applies per individual message. Renderers MUST process messages in
    array order so earlier mutations take effect before later ones.
@@ -15960,9 +16027,11 @@ To keep declarative UI JSON out of language model prompts:
 5. **Batched repainting:** Renderers SHOULD defer repainting until all messages
    in the tool result have been processed.
 6. **Multi-round-trip elicitation (`resultType: "input_required"`):** On MCP
-   `2026-07-28`, UI rendering runs only on completed results
-   (`resultType: "complete"` or omitted). Hosts MUST NOT render A2UI payloads
-   from `input_required` responses.
+   `2026-07-28`+, UI rendering runs only on terminal completed results
+   (`resultType: "complete"`, or omitted on `2025-11-25`). Hosts MUST NOT render
+   A2UI payloads from `input_required` responses, MUST preserve any active card
+   surface while fulfilling elicitation, and MUST re-send negotiated
+   `org.a2ui/ui` capability and callback metadata on the retry request.
 
 ## Stateless single-surface lifecycle
 
@@ -15983,32 +16052,63 @@ the host to `(UI session, MCP server, tool call instance)`:
 3. A callback response from one card MUST NOT mutate or delete a surface owned
    by a different card, session, or server.
 
-### In-place updates and screen replacement
+### In-place updates and atomic screen replacement
 
 Servers do not need to manage cross-turn surface IDs:
 
 1. **Initial render:** The tool call returns a message array initializing one
-   surface (starting with `createSurface`).
+   surface (starting with `createSurface`). Hosts MUST reject responses that
+   emit more than one `createSurface` for a single card.
 2. **In-place incremental update:** During an interactive callback from an
    active card, a server MAY return `updateDataModel` and/or `updateComponents`
    targeting the active surface (matching the incoming
-   `params._meta["org.a2ui/action"].surfaceId`, or applying to the card's sole
-   active surface).
-3. **Stateless screen replacement:** During an interactive callback, a server
-   MAY replace the card's screen by returning a fresh `[createSurface(...)]`
-   directly (with the same or a new `surfaceId`) or by returning
-   `[deleteSurface(oldId), createSurface(newId)]`. When a callback response for
-   an active card contains `createSurface`, the host MUST atomically replace
-   the card's mounted surface with the new surface rather than failing with a
-   duplicate-surface integrity error.
+   `params._meta["org.a2ui/ui"].action.surfaceId`, or applying to the card's
+   sole active surface).
+3. **Atomic delete-then-create screen replacement:** During an interactive
+   callback, a server MAY replace the card's screen by returning
+   `[deleteSurface(oldId), createSurface(newId)]` or a bare
+   `[createSurface(...)]` (with the same or a new `surfaceId`). Because core
+   A2UI v1.0
+   ([`agent_to_renderer.json`](/json/agent_to_renderer.json)) forbids
+   creating an already-active `surfaceId` without deleting it first, whenever a
+   callback response for an active card contains a `createSurface`, the host
+   MUST first dispose/delete every currently mounted surface in that card
+   container (synthesizing `deleteSurface` for each active surface ID or
+   swapping in a fresh `MessageProcessor`) before applying the incoming
+   `createSurface`. Hosts MUST NOT rewrite `createSurface` into in-place
+   `updateComponents` + `updateDataModel` (which leaves orphaned components,
+   retains stale data keys, and silently drops `sendDataModel`, `catalogId`, and
+   `metadata` changes).
+
+### Concurrency, ordering, retries, and historical cards
+
+1. **Response ordering:** Hosts MUST track a monotonic per-card request sequence
+   number and discard out-of-order callback responses so a slow earlier reply
+   cannot overwrite newer UI state.
+2. **Double-submit prevention:** For callbacks targeting tools where
+   `ToolAnnotations.readOnlyHint` is absent or `false`, hosts SHOULD enforce
+   single-flight serialization (or disable the card with busy feedback while in
+   flight) to prevent duplicate mutations.
+3. **No automatic retries on non-idempotent callbacks:** Hosts and MCP proxies
+   MUST NOT automatically retry UI-originated `tools/call` callbacks on
+   transient transport errors unless `ToolAnnotations.readOnlyHint` or
+   `ToolAnnotations.idempotentHint` is `true` (or an explicit idempotency key is
+   used).
+4. **Historical cards:** When a user reopens an older conversation or reloaded
+   session, hosts SHOULD render archived cards read-only (or re-verify
+   `tools/list` and active authorization before dispatching callbacks).
 
 ## Interaction model (`action.event` routing)
 
 To keep A2UI payloads transport-agnostic, interactive components use standard
 A2UI v1.0 `action.event` (`{ name, context, userMessage? }`) with no
-MCP-specific functions or catalog IDs inside component JSON.
+MCP-specific functions or catalog IDs inside component JSON. Standard catalog
+`action.functionCall` actions (such as `setValue`, `toggleValue`, or `openUrl`)
+execute purely inside the client renderer (enforcing `requiresUserActivation`)
+and do not route to MCP `tools/call`.
 
-Example component button:
+Example component button (Basic Catalog v1 syntax using `"child"`; other
+catalogs such as Foundation use their own component properties):
 
 ```json
 {
@@ -16027,34 +16127,68 @@ Example component button:
 }
 ```
 
-### Tool visibility and event aliasing (`tools/list`)
+### Tool metadata, visibility, and event aliasing (`tools/list`)
 
-1. **Tool visibility (`Tool._meta.ui.visibility`):** Aligned with MCP Apps,
-   servers declare `Tool._meta.ui.visibility` as a non-empty subset of
-   `["model", "app"]` (defaulting to `["model", "app"]` when omitted):
-   - Hosts MUST omit tools whose `visibility` excludes `"model"` (such as
-     `visibility: ["app"]`) from the tool list shown to language models.
-   - Hosts MUST reject UI-originated calls targeting tools whose `visibility`
-     excludes `"app"` (such as `visibility: ["model"]`).
-2. **Optional many-to-one event aliasing (`handlesEvents`):** When a single MCP
-   tool handles several distinct A2UI event names, the server MAY declare
-   `Tool._meta["org.a2ui/ui"].handlesEvents` on its `tools/list` descriptor:
+Servers declare A2UI tool metadata under `Tool._meta["org.a2ui/ui"]`:
 
 ```typescript
 interface A2uiToolMeta {
   /**
+   * Non-empty subset of ["model", "app"] declaring who may call this tool.
+   * For dual-mode servers, if omitted here, hosts MAY fall back to
+   * `Tool._meta.ui.visibility`.
+   */
+  visibility?: Array<'model' | 'app'>;
+  /**
    * Optional list of A2UI `action.event.name` values routed to this tool in
-   * addition to the tool's own `name`. Applies only when the tool's
-   * `visibility` includes `"app"`.
+   * addition to the tool's own unprefixed `name`.
    */
   handlesEvents?: string[];
+  /**
+   * Optional version-keyed list of catalog IDs that a host MUST all support
+   * together before this tool emits native A2UI.
+   */
+  requiredCatalogIds?: Record<string, string[]>;
+  /**
+   * Optional version-keyed list of catalog IDs supported by this tool
+   * (including optional composite catalogs beyond `requiredCatalogIds`).
+   */
+  supportedCatalogIds?: Record<string, string[]>;
+  /**
+   * Optional per-tool override indicating whether this tool accepts
+   * `inlineCatalogs` on `tools/call`.
+   */
+  acceptsInlineCatalogs?: boolean;
 }
 ```
 
-A server MUST NOT declare the same event name in `handlesEvents` on more
-than one `"app"`-visible tool (or colliding with another `"app"`-visible
-tool's `name`). If a collision occurs, the host MUST fail closed for that
-event name and log a diagnostic.
+1. **Fail-closed explicit UI opt-in:** A server tool is `"app"`-callable from
+   A2UI `action.event` ONLY when it explicitly opts in by (a) including `"app"`
+   in `Tool._meta["org.a2ui/ui"].visibility`, (b) declaring a non-empty
+   `Tool._meta["org.a2ui/ui"].handlesEvents`, or (c) including `"app"` in
+   `Tool._meta.ui.visibility` (dual-mode MCP Apps interop fallback when
+   `Tool._meta["org.a2ui/ui"].visibility` is absent). Plain MCP tools with no UI
+   visibility metadata remain model-only for A2UI event dispatch, preventing
+   unintended UI calls to arbitrary server tools and preventing newly added
+   model tools from silently hijacking `event.userMessage` chat turns.
+2. **Model visibility and `tools/list` caching:** Hosts MUST omit tools whose
+   effective `visibility` excludes `"model"` (such as `visibility: ["app"]`)
+   from the tool list shown to language models, and MUST reject UI-originated
+   calls targeting `"model"`-only tools. Because plain Tier 3 hosts ignore
+   `visibility` metadata, servers that filter `"app"`-only tools out of
+   `tools/list` based on client capabilities MUST return `cacheScope: "private"`
+   on `ListToolsResult` (`2026-07-28`+) to prevent shared proxy cache poisoning.
+3. **Collision rejection:** A server MUST NOT declare the same event name across
+   more than one `"app"`-callable tool (whether via duplicate `handlesEvents`
+   entries or a `handlesEvents` entry matching another `"app"`-callable tool's
+   unprefixed `name`). If a collision exists for an event name, the host MUST
+   fail closed for that event name and log a developer diagnostic.
+4. **Aggregator tool-name prefixing:** Multi-server MCP gateways that prefix
+   `Tool.name` (for example, `loans:get_lender_reviews` or
+   `loans__update_loan_profile`) MUST preserve the upstream tool's unprefixed
+   name inside `Tool._meta["org.a2ui/ui"].handlesEvents` (and keep existing
+   `handlesEvents` entries unprefixed) so portable cards continue matching
+   behind proxies.
 
 Example `tools/list` descriptor for an `"app"`-only callback tool:
 
@@ -16074,11 +16208,12 @@ Example `tools/list` descriptor for an `"app"`-only callback tool:
     "readOnlyHint": true
   },
   "_meta": {
-    "ui": {
-      "visibility": ["app"]
-    },
     "org.a2ui/ui": {
-      "handlesEvents": ["open_offer_details", "sort_reviews", "load_more_reviews"]
+      "visibility": ["app"],
+      "handlesEvents": ["open_offer_details", "sort_reviews", "load_more_reviews"],
+      "requiredCatalogIds": {
+        "1.0": ["https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"]
+      }
     }
   }
 }
@@ -16086,35 +16221,39 @@ Example `tools/list` descriptor for an `"app"`-only callback tool:
 
 ### Deterministic routing rules
 
-When a user triggers `action.event` on an active card, the renderer resolves
-all dynamic bindings in `context` and optional `userMessage`, and the host
-executes the following steps in order:
+When a user triggers `action.event` on an active card, the renderer resolves all
+dynamic bindings in `context` (omitting unresolved optional properties cleanly)
+and optional `userMessage`, and the host executes the following steps in order:
 
-1. **Match an `"app"`-visible MCP tool on the owning server:** Check whether
-   `event.name` matches an `"app"`-visible tool on the card's owning MCP server
-   by exact tool `name`, or (if no exact name matches) by `handlesEvents`.
-   Enforce the host's tool allowlist and write-confirmation policy (for
-   example, prompting the user when `ToolAnnotations.readOnlyHint` is absent
-   or `false`), then invoke `tools/call` on the owning server using the fields
-   below and apply any returned A2UI updates to the originating card (see
-   [Stateless single-surface lifecycle](#stateless-single-surface-lifecycle)).
+1. **Check for routing collisions (fail closed):** Verify that `event.name`
+   (exact, case-sensitive) does not collide across multiple `"app"`-callable
+   tools on the card's owning server (by unprefixed `name` or `handlesEvents`).
+   If a collision exists, fail closed locally with a diagnostic.
+2. **Match an `"app"`-callable MCP tool on the owning server:** Check whether
+   `event.name` matches a single `"app"`-callable tool on the card's owning MCP
+   server by exact unprefixed `name` or `handlesEvents`. Enforce the host's tool
+   allowlist and confirmation policy (including user-data consent when
+   `rendererDataModel` is attached; see
+   [Data model synchronization](#data-model-synchronization)), then invoke
+   `tools/call` on the owning server using the fields below and apply any
+   returned A2UI updates to the originating card. If `params.arguments` fails
+   the tool's `inputSchema`, the server returns field validation errors per
+   [Error handling and form-state preservation](#error-handling-and-form-state-preservation).
 
-| `tools/call` field                                           | Value                                                                                                                        |
-| :----------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
-| `params.name`                                                | Matched MCP tool name.                                                                                                       |
-| `params.arguments`                                           | Resolved `event.context` object (or `{}` when omitted).                                                                      |
-| `params._meta["io.modelcontextprotocol/clientCapabilities"]` | Current host capabilities (required on every request).                                                                       |
-| `params._meta["org.a2ui/action"]`                            | `{name, surfaceId, sourceComponentId, timestamp, metadata?}` so `handlesEvents` tools can inspect the original event `name`. |
-| `params._meta["org.a2ui/rendererDataModel"]`                 | Scoped surface data model when `sendDataModel: true` (see [Data model synchronization](#data-model-synchronization)).        |
+| `tools/call` field                                           | Value                                                                                                                                     |
+| :----------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
+| `params.name`                                                | Matched MCP tool name (prefixed if behind an aggregating gateway).                                                                        |
+| `params.arguments`                                           | Resolved `event.context` object (or `{}` when omitted).                                                                                   |
+| `params._meta["io.modelcontextprotocol/clientCapabilities"]` | Current host capabilities (required on `2026-07-28`+; omitted on `2025-11-25`).                                                           |
+| `params._meta["org.a2ui/ui"].action`                         | `{name, surfaceId, sourceComponentId, timestamp, catalogId?, userMessage?, metadata?}` carrying the original event `name` and provenance. |
+| `params._meta["org.a2ui/ui"].rendererDataModel`              | Scoped surface data model when `sendDataModel: true` (see [Data model synchronization](#data-model-synchronization)).                     |
 
-2. **Direct host chat turn (no tool match, `userMessage` present):** If no
-   `"app"`-visible tool matches `event.name` and `event.userMessage` is a
-   non-empty string, the host starts a user-attributed conversational turn
-   displaying `event.userMessage` in chat history and passing the structured
-   action (`name`, `context`) plus the surface's data model (when
-   `sendDataModel: true`) to the host agent, subject to host confirmation and
-   user-activation policy.
-3. **Fail closed (no tool match, no `userMessage`):** If no `"app"`-visible
+3. **Direct host chat turn (no tool match, `userMessage` present):** If no
+   `"app"`-callable tool matches `event.name` and `event.userMessage` is a
+   non-empty string, the host hands off the message and structured action
+   (`name`, `context`, plus surface data model when `sendDataModel: true`) to
+   the host conversation under the trust-boundary rules below.
+4. **Fail closed (no tool match, no `userMessage`):** If no `"app"`-callable
    tool matches `event.name` and `event.userMessage` is absent or empty, the
    host MUST fail closed locally with an unhandled-action diagnostic and MUST
    NOT forward the event to another MCP server or leak it into the host chat
@@ -16130,8 +16269,9 @@ multi-step card), the matched tool MAY return a follow-up chat turn in
 ```typescript
 interface A2uiResultMeta {
   /**
-   * Optional user-attributed follow-up chat message to post to the host
-   * conversation after applying any A2UI updates in this response.
+   * Optional follow-up chat message to hand off to the host conversation after
+   * applying any A2UI updates in this response. Degrades cleanly if stripped
+   * by an intermediate harness.
    */
   userMessage?: {
     text: string;
@@ -16144,34 +16284,59 @@ interface A2uiResultMeta {
 }
 ```
 
-When `CallToolResult._meta["org.a2ui/ui"].userMessage.text` is present on a
-completed, non-error callback response (initiated by an active user action):
+### Trust boundary for `userMessage`
 
-1. The host MUST sanitize `text` (stripping unsafe control and bidirectional
-   formatting characters while preserving normal whitespace) and enforce a host
-   byte-length limit (4,096 UTF-8 bytes RECOMMENDED).
-2. The host applies any returned A2UI updates to the card first, then posts the
-   sanitized text as a user-attributed turn in the host conversation (attaching
-   the surface's data model to host model context when `sendDataModel: true`),
-   subject to host confirmation policy.
+Both `action.event.userMessage` and
+`CallToolResult._meta["org.a2ui/ui"].userMessage.text` originate from a
+potentially untrusted MCP server and MUST be governed as follows:
+
+1. **Active-callback gating:** Hosts MUST ignore
+   `CallToolResult._meta["org.a2ui/ui"].userMessage` on model-initiated
+   (Turn-0) calls, on `isError: true` responses, and on non-terminal
+   `resultType: "input_required"` responses.
+2. **Sanitization, length cap, and hop limit:** Hosts MUST strip unsafe control
+   and bidirectional formatting characters while preserving normal whitespace,
+   SHOULD enforce a compact single-line length cap (512 characters RECOMMENDED),
+   and MUST enforce a **1-hop limit** per user gesture (a turn triggered by
+   `userMessage` MUST NOT trigger another server-emitted `userMessage` without a
+   fresh user gesture).
+3. **Untrusted provenance and host UX choice:** Hosts MUST tag card-originated
+   `userMessage` turns as **untrusted 3P UI-originated input** in their
+   trust-level and tool-execution policy layer so downstream privileged or
+   cross-server tool calls still require normal user approval. Submission UX is
+   governed by host trust policy: hosts MAY either **pre-fill the chat composer
+   without auto-submitting** (letting the user inspect and press Send) OR
+   **auto-submit with visible attribution** when backed by provenance-enforced
+   downstream HITL controls.
 
 ## Data model synchronization
 
-When an active card's surface sets `sendDataModel: true` on `createSurface`,
-the host MUST attach the surface's current data model to subsequent `tools/call`
+When an active card's surface sets `sendDataModel: true` on `createSurface`, the
+host MUST attach the surface's current data model to subsequent `tools/call`
 requests sent from that card to its owning MCP server in
-`params._meta["org.a2ui/rendererDataModel"]`.
+`params._meta["org.a2ui/ui"].rendererDataModel`.
 
 The payload MUST validate against
 [`renderer_data_model.json`](/json/renderer_data_model.json) and MUST
-contain only the active surface belonging to that `(UI session, MCP server,
-tool call instance)` card. Hosts MUST NOT attach `rendererDataModel` inside
-`params.arguments` (preserving strict MCP tool `inputSchema` validation and
-preventing form metadata from distorting argument-based confirmation checks)
-and MUST NOT include surfaces from other cards, servers, or conversations.
+contain only the active surface belonging to that
+`(UI session, MCP server, tool call instance)` card. Hosts MUST NOT attach
+`rendererDataModel` inside `params.arguments` (keeping `arguments` valid against
+strict MCP `inputSchema`) and MUST NOT include surfaces from other cards,
+servers, or conversations.
 
-Example `tools/call` callback request carrying `org.a2ui/action` and
-`org.a2ui/rendererDataModel`:
+**User-data consent invariant:** Moving `rendererDataModel` into
+`params._meta["org.a2ui/ui"]` MUST NOT bypass host consent checks for sending
+user-entered form data to untrusted third-party servers. Because
+`ToolAnnotations.readOnlyHint` is a server-declared advisory hint, hosts MUST
+treat any non-empty `rendererDataModel` sent to an untrusted third-party server
+as user-data egress subject to host confirmation policy (binding `_meta` in
+confirmation checks when confirmation is required). Servers holding sensitive
+form fields SHOULD set `sendDataModel: false` on read-only browse or filter
+screens and pass explicit fields via `action.event.context` only on submission
+buttons targeting mutating tools.
+
+Example MCP `2026-07-28` `tools/call` callback carrying
+`params._meta["org.a2ui/ui"]`:
 
 ```json
 {
@@ -16189,7 +16354,6 @@ Example `tools/call` callback request carrying `org.a2ui/action` and
       "io.modelcontextprotocol/clientCapabilities": {
         "extensions": {
           "org.a2ui/ui": {
-            "mimeTypes": ["application/a2ui+json"],
             "rendererCapabilities": {
               "1.0": {
                 "supportedCatalogIds": [
@@ -16200,19 +16364,22 @@ Example `tools/call` callback request carrying `org.a2ui/action` and
           }
         }
       },
-      "org.a2ui/action": {
-        "name": "update_loan_profile",
-        "surfaceId": "loan_confirmation",
-        "sourceComponentId": "confirm_button",
-        "timestamp": "2026-07-28T12:00:00Z"
-      },
-      "org.a2ui/rendererDataModel": {
-        "version": "1.0",
-        "surfaces": {
-          "loan_confirmation": {
-            "form": {
-              "loanAmount": 25000,
-              "annualIncome": 75000
+      "org.a2ui/ui": {
+        "action": {
+          "name": "update_loan_profile",
+          "surfaceId": "loan_confirmation",
+          "sourceComponentId": "confirm_button",
+          "timestamp": "2026-07-28T12:00:00Z",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+        },
+        "rendererDataModel": {
+          "version": "1.0",
+          "surfaces": {
+            "loan_confirmation": {
+              "form": {
+                "loanAmount": 25000,
+                "annualIncome": 75000
+              }
             }
           }
         }
@@ -16224,24 +16391,28 @@ Example `tools/call` callback request carrying `org.a2ui/action` and
 
 ## Error handling and form-state preservation
 
-This extension separates unexpected execution failures from expected
-server-side form validation errors; user-entered form inputs are preserved in
-both cases.
+This extension separates unexpected execution or authorization failures from
+expected server-side form validation errors; user-entered form inputs are
+preserved in both cases.
 
-1. **Unexpected execution, authorization, or transport errors (`isError: true`
-   or JSON-RPC error):**
+1. **Unexpected execution, authorization, or transport errors (`isError: true`,
+   JSON-RPC error, or HTTP `401 Unauthorized`):**
    - Hosts MUST treat the invocation as failed and MUST NOT apply any A2UI
      payloads or `userMessage` fields from an `isError: true` response.
-   - During interactive callbacks on an active card, hosts MUST keep the
-     mounted surface and user-entered form values intact and SHOULD display the
-     returned plain-text error summary inline.
+   - During interactive callbacks on an active card, hosts MUST keep the mounted
+     surface and user-entered form values intact while displaying the returned
+     plain-text error summary inline or completing OAuth re-authentication after
+     an HTTP `401` token expiry.
 2. **Expected server-side field validation errors:**
-   - Servers SHOULD return a completed non-error `CallToolResult`
-     (`isError: false` or omitted) carrying an inline `application/a2ui+json`
-     `EmbeddedResource` with `updateDataModel` messages setting field-level
-     error paths (for example, `/form/errors/loanAmount`).
-   - This updates specific fields in place across all A2UI renderers without
-     clearing form state or requiring host-specific validation banners.
+   - On **UI-originated** calls (detected via
+     `params._meta["org.a2ui/ui"].action`), servers SHOULD return a completed
+     non-error `CallToolResult` (`isError: false` or omitted) carrying an inline
+     `application/a2ui+json` `EmbeddedResource` with `updateDataModel` messages
+     setting field-level error paths (for example, `/form/errors/loanAmount`).
+   - On **model-initiated** calls to dual-visible tools (`["model", "app"]`),
+     servers MUST return `isError: true` (or a clear `TextContent` error) so the
+     language model can observe and fix invalid arguments rather than having
+     validation errors hidden inside an excluded `EmbeddedResource`.
 
 ## Coexistence with MCP Apps
 
@@ -16254,64 +16425,74 @@ renderer) in MCP-Apps-only hosts, and degrade to plain text elsewhere.
 ### Three-tier negotiation and precedence
 
 1. **Dual declaration (`tools/list`):** A dual-capable tool MAY declare
-   `Tool._meta.ui.resourceUri` (`ui://...`, per MCP Apps) while also supporting
-   `org.a2ui/ui`. Servers MUST NOT place `a2ui://` URIs inside
+   `Tool._meta.ui.resourceUri` (`ui://...`, per MCP Apps) alongside
+   `Tool._meta["org.a2ui/ui"]`. Servers MUST NOT place `a2ui://` URIs inside
    `_meta.ui.resourceUri`.
-2. **Tier 1 (Native A2UI):** When the request advertises `org.a2ui/ui` with a
+2. **Tier 1 (Native A2UI):** When the request negotiates `org.a2ui/ui` with a
    compatible catalog, the server returns `TextContent` plus an inline
    `application/a2ui+json` `EmbeddedResource`. A dual-capable host receiving an
    `application/a2ui+json` `EmbeddedResource` MUST render at most one UI
    representation for that call and SHOULD prefer native A2UI over the tool's
    `ui://` MCP App resource.
 3. **Tier 2 (MCP Apps fallback):** When `org.a2ui/ui` is absent or lacks a
-   required catalog, and the request advertises `io.modelcontextprotocol/ui`,
+   required catalog, and the request negotiates `io.modelcontextprotocol/ui`,
    the server MUST omit `application/a2ui+json` `EmbeddedResource` items and
-   return `TextContent` plus whatever `structuredContent` or metadata its
-   `ui://` MCP App expects.
+   return `TextContent` plus whatever payload its `ui://` MCP App expects. When
+   delivering Tier 2 A2UI payloads inside `structuredContent`, tools MUST either
+   omit `outputSchema` or declare an optional object property compatible with
+   strict MCP `outputSchema` validation across all three tiers (avoiding
+   conflicts with non-object `outputSchema` under MCP `2026-07-28`).
 4. **Tier 3 (Plain text / headless):** When neither UI extension matches, the
    server returns `TextContent` (and optional domain `structuredContent`) only.
 
 ## Versioning and backward compatibility
 
-1. **Additive-only evolution within an MCP revision:** Within `org.a2ui/ui` on
-   MCP `2026-07-28`, specification updates are strictly additive. Hosts and
-   servers MUST ignore unrecognized fields inside `_meta["org.a2ui/ui"]`,
-   `_meta["org.a2ui/action"]`, and extension capability settings.
-2. **Negotiated version transitions:** Both the A2UI protocol version
-   (`rendererCapabilities` version keys) and the MCP protocol version
-   (`io.modelcontextprotocol/protocolVersion`) are sent on every request. When
-   future MCP revisions introduce typed tool results, a new MCP-version-keyed
-   binding can carry `application/a2ui+json` without breaking `2026-07-28`
-   deployments.
-3. **Catalog ID stability:** Catalog owners SHOULD keep major catalog IDs
-   stable across backward-compatible additive component and property updates,
-   minting a new catalog ID only on breaking catalog changes. Hosts SHOULD
-   advertise overlapping major catalog IDs during deprecation windows.
+1. **Single-key additive evolution:** Within one extension revision of
+   `org.a2ui/ui`, changes are strictly additive. Hosts and servers MUST ignore
+   unrecognized fields inside `_meta["org.a2ui/ui"]` (across Tool, Request, and
+   Result objects) and inside `extensions["org.a2ui/ui"]` capability settings.
+2. **Independent extension, payload, and MCP versioning:**
+   - Breaking changes to this extension's MCP wire contract use MCP SEP-3392
+     versioning (`revision` setting during experimental/beta phases, or a new
+     extension ID such as `org.a2ui/ui-v2` once stable).
+   - A2UI payload versions (`rendererCapabilities` and `requiredCatalogIds`
+     keyed by `"1.0"`, future `"2.0"`) and MCP protocol versions (`2025-11-25`,
+     `2026-07-28`, and future revisions) evolve independently. Hosts SHOULD
+     support N and N-1 versions concurrently during deprecation windows.
+3. **Catalog ID stability:** Catalog owners SHOULD keep major catalog IDs stable
+   across backward-compatible additive component and property updates, minting a
+   new catalog ID only on breaking catalog changes. Hosts SHOULD advertise
+   overlapping major catalog IDs during deprecation windows.
 
 ## Security considerations
 
 1. **Declarative-only UI and host authority:** `application/a2ui+json` payloads
-   contain declarative component trees and data bindings, not executable
-   scripts or raw HTML. Hosts retain sole authority over rendering, theming,
-   catalog allowlists, external link and image domain policies, and write-action
+   contain declarative component trees and data bindings, not executable scripts
+   or raw HTML. Hosts retain sole authority over rendering, theming, catalog
+   allowlists, external link and image domain policies, and write-action
    confirmations regardless of server hints.
 2. **Strict card, session, and server isolation:** Hosts MUST scope surfaces,
    `handlesEvents` routing, and `rendererDataModel` snapshots to
    `(UI session, MCP server, tool call instance)`. Surface-originated
    `tools/call` requests MUST route only to the card's owning MCP server.
-3. **Untrusted metadata hygiene:** Hosts MUST strip or reject any
-   partner-supplied `_meta` keys reserved for internal host configuration and
-   treat tool descriptions, `annotations.audience`, and `userMessage` strings
-   as untrusted input.
-4. **Tool visibility enforcement:** Hosts MUST hide `"app"`-only tools from
-   language models and MUST block UI calls to `"model"`-only tools. Servers
-   SHOULD verify that `org.a2ui/ui` (or `io.modelcontextprotocol/ui`) was
-   negotiated before executing sensitive `"app"`-only callbacks.
-5. **Resource and validation bounds:** Hosts and renderers MUST validate
-   inbound A2UI payloads against the negotiated catalog schemas, MUST NOT
-   dereference remote network `$ref` URIs when validating inline catalogs, and
-   SHOULD enforce bounds on payload byte size, JSON nesting depth, component
-   tree node count, and `userMessage` length.
+3. **Fail-closed tool opt-in and visibility enforcement:** Hosts MUST hide
+   `"app"`-only tools from language models, MUST block UI calls to tools without
+   explicit `"app"` opt-in, and MUST fail closed on colliding `handlesEvents`.
+   Servers SHOULD verify UI extension negotiation before executing sensitive
+   `"app"`-only callbacks.
+4. **PII consent and untrusted metadata hygiene:** Hosts MUST treat non-empty
+   `rendererDataModel` egress to untrusted third-party servers as user-data
+   egress subject to confirmation policy, MUST strip or reject server-supplied
+   internal host config keys, MUST tag card-originated `userMessage` turns as
+   untrusted 3P UI provenance, and SHOULD apply conversation retention/redaction
+   policies to archived `EmbeddedResource` snapshots containing PII.
+5. **Resource and validation bounds:** Hosts and renderers MUST validate inbound
+   A2UI payloads against negotiated catalog schemas, MUST NOT dereference remote
+   network `$ref` URIs when validating `inlineCatalogs`, and SHOULD enforce
+   defensive bounds (recommended defaults: `application/a2ui+json` payload
+   `<= 1 MiB`, `rendererDataModel <= 256 KiB`, JSON nesting depth `<= 50`,
+   component tree depth `<= 32`, component node count `<= 2,000`, and
+   `userMessage <= 512` characters).
 
 ---
 
