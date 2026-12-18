@@ -19,4 +19,4 @@ These documents describe the pure, transport-agnostic A2UI protocol:
 For integrations using specific communication channels, A2UI defines transport-specific extensions:
 
 - [A2A (Agent-to-Agent) extension](extensions/a2a/docs/a2ui_extension_specification.md): The specification mapping A2UI envelopes into A2A messages, including Agent Card metadata and two-way data model synchronization.
-- [MCP (Model Context Protocol) extension](extensions/mcp/docs/a2ui_extension_specification.md): The specification mapping A2UI layout templates (`a2ui://`), per-call tool updates, capability negotiation, and renderer events over MCP.
+- [MCP (Model Context Protocol) extension](extensions/mcp/docs/a2ui_extension_specification.md): The specification mapping A2UI v1.0 inline tool results (`application/a2ui+json`), stateless capability negotiation (`org.a2ui/ui`), transport-level `action.event` routing, and data model synchronization over MCP.
