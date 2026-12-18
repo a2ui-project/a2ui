@@ -1,3 +1,9 @@
+## 0.4.1
+
+<!-- release-notes: agent 0.4.1 range npm/agent/v0.4.0..1dec625a065ee1054d797fc96984462e84e77a51 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0`.
+
 ## 0.4.0
 
 <!-- release-notes: agent 0.4.0 range npm/agent/v0.3.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
