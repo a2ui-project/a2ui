@@ -198,7 +198,7 @@ const mermaid = `flowchart LR
       all: 'all 18 Basic catalog components, on every turn.',
       gate: 'the catalog only on turns that need a screen.',
       pruned: 'only the components this request needs: 4 of 18.',
-      block: 'the DecisionBlock rules, with no catalog schema. It writes only the content, as a small JSON block. When no template fits, it gets the pruned catalog and writes Express.'
+      block: 'the DecisionBlock rules, with no catalog schema. The LLM writes only the content, as a small JSON block. When no template fits, the LLM receives the pruned catalog and writes Express.'
     };
 
     // Captions for one decision delegated on its own (index = decision).
