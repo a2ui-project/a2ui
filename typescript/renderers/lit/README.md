@@ -204,12 +204,12 @@ The standard basic catalog components are implemented as framework-agnostic univ
 
 ## Migration from v0.8
 
-If you are migrating an existing application from v0.8 to v0.9, you can reference the migration of the shell sample in [Pull Request #1105](https://github.com/a2ui-project/a2ui/pull/1105) (commit `a5ad0c328628df6fd8f53aef86f5b3db452ba3a8`).
+If you are migrating an existing application from v0.8 to v1.0, read the [v1.0 evolution guide](../../../specification/v1_0/docs/evolution_guide.md) (or use the `a2ui-migration` agent skill). You can also reference the earlier shell sample migration in [Pull Request #1105](https://github.com/a2ui-project/a2ui/pull/1105) (commit `a5ad0c328628df6fd8f53aef86f5b3db452ba3a8`).
 
-Key changes in that migration included:
+Key changes when moving from v0.8 to v1.0 include:
 
-- **Header Update in `client.ts`**: You must update the `X-A2A-Extensions` header to request the v0.9 protocol: `https://a2ui.org/a2a-extension/a2ui/v0.9`.
-- **Removal of Manual Action Handling in `app.ts`**: In v0.8, applications had to listen for custom action events (like `@a2uiaction`) and manually resolve context paths to build action messages. In v0.9, the `MessageProcessor` and the Generic Binder handle this automatically. You can remove complex event listeners from your templates.
+- **Header Update in `client.ts`**: Update the `X-A2A-Extensions` header to request the v1.0 protocol: `https://a2ui.org/a2a-extension/a2ui/v1.0`.
+- **Removal of Manual Action Handling in `app.ts`**: In v0.8, applications had to listen for custom action events (like `@a2uiaction`) and manually resolve context paths to build action messages. In v1.0, the `MessageProcessor` and the Generic Binder handle this automatically, so you can remove those event listeners from your templates.
 - **CSS-based Basic Catalog Theming**: The Basic Catalog widgets can now be styled
   by overriding CSS variables, like `--a2ui-color-primary`.
 
