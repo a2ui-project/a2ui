@@ -21,7 +21,6 @@ import {defineFoundationComponent} from '../../v1/schema.js';
 /** Native Web Component rendering the Foundation `Divider` horizontal or vertical separator. */
 export class A2uiFoundationDividerElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-divider';
-  protected readonly api = DividerComponentApi;
   private hrEl?: HTMLHRElement;
 
   protected override renderProps(props: Record<string, unknown>): void {

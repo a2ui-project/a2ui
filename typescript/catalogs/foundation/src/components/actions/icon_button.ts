@@ -22,16 +22,17 @@ import {defineFoundationComponent} from '../../v1/schema.js';
 /** Native Web Component rendering the Foundation `IconButton` icon-only action and toggle button. */
 export class A2uiFoundationIconButtonElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-icon-button';
-  protected readonly api = IconButtonComponentApi;
   private btnEl?: HTMLButtonElement;
 
   protected override renderProps(props: Record<string, unknown>): void {
     const btn = this.ensureButton();
     const iconName = typeof props['icon'] === 'string' ? props['icon'] : '';
     const size = typeof props['size'] === 'string' ? props['size'] : 'medium';
+    const rawTooltip = typeof props['tooltip'] === 'string' ? props['tooltip'].trim() : '';
+    const tooltip = rawTooltip || undefined;
 
-    this.syncButtonAttributes(btn, props, size);
-    this.syncFallbackAriaLabel(btn, props, iconName);
+    this.syncButtonAttributes(btn, props, size, tooltip);
+    this.syncFallbackAriaLabel(btn, props, iconName, tooltip);
     this.applyColorVars(btn, '--a2ui-btn-color', props['color'], '--a2ui-btn-fg');
     this.applyShapeVar(btn, '--a2ui-btn-radius', props['containerShape']);
 
@@ -75,6 +76,7 @@ export class A2uiFoundationIconButtonElement extends A2uiFoundationElement {
     btn: HTMLButtonElement,
     props: Record<string, unknown>,
     size: string,
+    tooltip: string | undefined,
   ): void {
     const variant = typeof props['variant'] === 'string' ? props['variant'] : 'standard';
     const width = typeof props['width'] === 'string' ? props['width'] : 'default';
@@ -94,7 +96,6 @@ export class A2uiFoundationIconButtonElement extends A2uiFoundationElement {
       btn.removeAttribute('data-selected');
     }
 
-    const tooltip = typeof props['tooltip'] === 'string' ? props['tooltip'] : undefined;
     if (tooltip) {
       btn.title = tooltip;
     } else {
@@ -109,10 +110,10 @@ export class A2uiFoundationIconButtonElement extends A2uiFoundationElement {
     btn: HTMLButtonElement,
     props: Record<string, unknown>,
     iconName: string,
+    tooltip: string | undefined,
   ): void {
     const a11yLabel = this.resolveAccessibility(props)?.label;
     if (!a11yLabel) {
-      const tooltip = typeof props['tooltip'] === 'string' ? props['tooltip'] : undefined;
       const fallbackLabel = tooltip ?? humanizeIconName(iconName);
       if (fallbackLabel) {
         btn.setAttribute('aria-label', fallbackLabel);

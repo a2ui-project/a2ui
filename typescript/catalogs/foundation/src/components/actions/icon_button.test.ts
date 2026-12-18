@@ -167,6 +167,40 @@ describe('A2uiFoundationIconButtonElement', () => {
     ]);
     assert.equal(btn.hasAttribute('title'), false);
     assert.equal(btn.getAttribute('aria-label'), 'bookmark');
+
+    // Empty and whitespace-only tooltips are ignored and fall back to humanized icon name.
+    updateComponents([
+      {
+        id: 'root',
+        component: 'IconButton',
+        icon: 'sys-icon-bookmark',
+        tooltip: '',
+      },
+    ]);
+    assert.equal(btn.hasAttribute('title'), false);
+    assert.equal(btn.getAttribute('aria-label'), 'bookmark');
+
+    updateComponents([
+      {
+        id: 'root',
+        component: 'IconButton',
+        icon: 'sys-icon-bookmark',
+        tooltip: '   ',
+      },
+    ]);
+    assert.equal(btn.hasAttribute('title'), false);
+    assert.equal(btn.getAttribute('aria-label'), 'bookmark');
+
+    updateComponents([
+      {
+        id: 'root',
+        component: 'IconButton',
+        icon: 'sys-icon-bookmark',
+        tooltip: '  Save bookmark  ',
+      },
+    ]);
+    assert.equal(btn.title, 'Save bookmark');
+    assert.equal(btn.getAttribute('aria-label'), 'Save bookmark');
   });
 
   it('applies containerShape and clears stale --a2ui-btn-fg when switching color from token to CustomColor', () => {

@@ -17,5 +17,49 @@
 a2ui-foundation-column {
   display: flex;
   flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: var(--a2ui-column-gap, var(--a2ui-spacing-small));
+  padding: var(--a2ui-column-padding, var(--a2ui-padding-none));
   min-width: 0;
+}
+
+a2ui-foundation-column[data-justify='start'] {
+  justify-content: flex-start;
+}
+
+a2ui-foundation-column[data-justify='center'] {
+  justify-content: center;
+}
+
+a2ui-foundation-column[data-justify='end'] {
+  justify-content: flex-end;
+}
+
+a2ui-foundation-column[data-justify='spaceBetween'] {
+  justify-content: space-between;
+}
+
+a2ui-foundation-column[data-justify='spaceAround'] {
+  justify-content: space-around;
+}
+
+a2ui-foundation-column[data-justify='spaceEvenly'] {
+  justify-content: space-evenly;
+}
+
+a2ui-foundation-column[data-align='start'] {
+  align-items: flex-start;
+}
+
+a2ui-foundation-column[data-align='center'] {
+  align-items: center;
+}
+
+a2ui-foundation-column[data-align='end'] {
+  align-items: flex-end;
+}
+
+a2ui-foundation-column[data-align='stretch'] {
+  align-items: stretch;
 }

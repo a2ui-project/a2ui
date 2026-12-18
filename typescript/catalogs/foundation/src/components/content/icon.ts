@@ -22,7 +22,6 @@ import {defineFoundationComponent} from '../../v1/schema.js';
 /** Native Web Component rendering the Foundation `Icon` vector glyph. */
 export class A2uiFoundationIconElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-icon';
-  protected readonly api = IconComponentApi;
 
   protected override renderProps(props: Record<string, unknown>): void {
     const iconName = typeof props['icon'] === 'string' ? props['icon'] : '';

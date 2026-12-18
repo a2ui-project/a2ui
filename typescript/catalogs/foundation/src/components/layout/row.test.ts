@@ -34,90 +34,99 @@ describe('A2uiFoundationRowElement', () => {
     env.teardown();
   });
 
-  it('applies default spacing, padding, justify, align, and overflow styles', () => {
+  it('applies default spacing, padding, justify, align, and overflow attributes without inline layout writes', () => {
     const {rootEl} = env.mountSurface([
       {id: 'root', component: 'Row', children: ['t1']},
       {id: 't1', component: 'Text', text: 'One'},
     ]);
 
     assert.equal(rootEl.tagName.toLowerCase(), 'a2ui-foundation-row');
-    assert.equal(rootEl.style.gap, 'var(--a2ui-spacing-extra-small)');
-    assert.equal(rootEl.style.padding, 'var(--a2ui-padding-none)');
-    assert.equal(rootEl.style.justifyContent, 'flex-start');
-    assert.equal(rootEl.style.alignItems, 'stretch');
+    assert.equal(
+      rootEl.style.getPropertyValue('--a2ui-row-gap'),
+      'var(--a2ui-spacing-extra-small)',
+    );
+    assert.equal(rootEl.style.getPropertyValue('--a2ui-row-padding'), 'var(--a2ui-padding-none)');
+    assert.equal(rootEl.getAttribute('data-justify'), 'start');
+    assert.equal(rootEl.getAttribute('data-align'), 'stretch');
     assert.equal(rootEl.getAttribute('data-overflow'), 'none');
-    assert.equal(rootEl.style.flexWrap, 'nowrap');
+    assert.equal(rootEl.style.justifyContent, '');
+    assert.equal(rootEl.style.alignItems, '');
+    assert.equal(rootEl.style.gap, '');
+    assert.equal(rootEl.style.padding, '');
+    assert.equal(rootEl.style.flexWrap, '');
     assert.equal(rootEl.style.overflowX, '');
   });
 
-  it('maps spacing and padding tokens to Foundation CSS variables', () => {
+  it('maps spacing and padding tokens to Foundation CSS custom properties', () => {
     const {rootEl} = env.mountSurface([
       {id: 'root', component: 'Row', spacing: 'large', padding: 'compact', children: []},
     ]);
-    assert.equal(rootEl.style.gap, 'var(--a2ui-spacing-large)');
-    assert.equal(rootEl.style.padding, 'var(--a2ui-padding-compact)');
+    assert.equal(rootEl.style.getPropertyValue('--a2ui-row-gap'), 'var(--a2ui-spacing-large)');
+    assert.equal(
+      rootEl.style.getPropertyValue('--a2ui-row-padding'),
+      'var(--a2ui-padding-compact)',
+    );
 
     const roomy = env.mountSurface([
       {id: 'root', component: 'Row', spacing: 'none', padding: 'roomy', children: []},
     ]);
-    assert.equal(roomy.rootEl.style.gap, 'var(--a2ui-spacing-none)');
-    assert.equal(roomy.rootEl.style.padding, 'var(--a2ui-padding-roomy)');
+    assert.equal(roomy.rootEl.style.getPropertyValue('--a2ui-row-gap'), 'var(--a2ui-spacing-none)');
+    assert.equal(
+      roomy.rootEl.style.getPropertyValue('--a2ui-row-padding'),
+      'var(--a2ui-padding-roomy)',
+    );
   });
 
-  it('maps justify and align options including baseline', () => {
-    const justifyCases: Array<[string, string]> = [
-      ['start', 'flex-start'],
-      ['center', 'center'],
-      ['end', 'flex-end'],
-      ['spaceBetween', 'space-between'],
-      ['spaceAround', 'space-around'],
-      ['spaceEvenly', 'space-evenly'],
-    ];
-    for (const [justify, expected] of justifyCases) {
+  it('maps justify and align options including baseline via data attributes', () => {
+    const justifyCases = [
+      'start',
+      'center',
+      'end',
+      'spaceBetween',
+      'spaceAround',
+      'spaceEvenly',
+    ] as const;
+    for (const justify of justifyCases) {
       const {rootEl, cleanup} = env.mountSurface([
         {id: 'root', component: 'Row', justify, children: []},
       ]);
-      assert.equal(rootEl.style.justifyContent, expected);
+      assert.equal(rootEl.getAttribute('data-justify'), justify);
+      assert.equal(rootEl.style.justifyContent, '');
       cleanup();
     }
 
-    const alignCases: Array<[string, string]> = [
-      ['start', 'flex-start'],
-      ['center', 'center'],
-      ['end', 'flex-end'],
-      ['stretch', 'stretch'],
-      ['baseline', 'baseline'],
-    ];
-    for (const [align, expected] of alignCases) {
+    const alignCases = ['start', 'center', 'end', 'stretch', 'baseline'] as const;
+    for (const align of alignCases) {
       const {rootEl, cleanup} = env.mountSurface([
         {id: 'root', component: 'Row', align, children: []},
       ]);
-      assert.equal(rootEl.style.alignItems, expected);
+      assert.equal(rootEl.getAttribute('data-align'), align);
+      assert.equal(rootEl.style.alignItems, '');
       cleanup();
     }
   });
 
-  it('handles overflow modes none, wrap, stack, and scroll reactively', () => {
+  it('handles overflow modes none, wrap, stack, and scroll reactively via data-overflow', () => {
     const surface = env.mountSurface([
       {id: 'root', component: 'Row', overflow: 'wrap', children: []},
     ]);
     assert.equal(surface.rootEl.getAttribute('data-overflow'), 'wrap');
-    assert.equal(surface.rootEl.style.flexWrap, 'wrap');
+    assert.equal(surface.rootEl.style.flexWrap, '');
     assert.equal(surface.rootEl.style.overflowX, '');
 
     surface.updateComponents([{id: 'root', component: 'Row', overflow: 'stack', children: []}]);
     assert.equal(surface.rootEl.getAttribute('data-overflow'), 'stack');
-    assert.equal(surface.rootEl.style.flexWrap, 'wrap');
+    assert.equal(surface.rootEl.style.flexWrap, '');
     assert.equal(surface.rootEl.style.overflowX, '');
 
     surface.updateComponents([{id: 'root', component: 'Row', overflow: 'scroll', children: []}]);
     assert.equal(surface.rootEl.getAttribute('data-overflow'), 'scroll');
-    assert.equal(surface.rootEl.style.flexWrap, 'nowrap');
-    assert.equal(surface.rootEl.style.overflowX, 'auto');
+    assert.equal(surface.rootEl.style.flexWrap, '');
+    assert.equal(surface.rootEl.style.overflowX, '');
 
     surface.updateComponents([{id: 'root', component: 'Row', overflow: 'none', children: []}]);
     assert.equal(surface.rootEl.getAttribute('data-overflow'), 'none');
-    assert.equal(surface.rootEl.style.flexWrap, 'nowrap');
+    assert.equal(surface.rootEl.style.flexWrap, '');
     assert.equal(surface.rootEl.style.overflowX, '');
   });
 

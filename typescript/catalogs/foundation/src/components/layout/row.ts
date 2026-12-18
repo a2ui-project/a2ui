@@ -19,41 +19,33 @@ import {resolvePaddingCss, resolveSpacingCss} from '../../styles/tokens.js';
 import {RowComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-const JUSTIFY_MAP: Record<string, string> = {
-  start: 'flex-start',
-  center: 'center',
-  end: 'flex-end',
-  spaceBetween: 'space-between',
-  spaceAround: 'space-around',
-  spaceEvenly: 'space-evenly',
-};
+const VALID_JUSTIFY: ReadonlySet<string> = new Set([
+  'start',
+  'center',
+  'end',
+  'spaceBetween',
+  'spaceAround',
+  'spaceEvenly',
+]);
 
-const ALIGN_MAP: Record<string, string> = {
-  start: 'flex-start',
-  center: 'center',
-  end: 'flex-end',
-  stretch: 'stretch',
-  baseline: 'baseline',
-};
+const VALID_ALIGN: ReadonlySet<string> = new Set(['start', 'center', 'end', 'stretch', 'baseline']);
+
+const VALID_OVERFLOW: ReadonlySet<string> = new Set(['none', 'wrap', 'stack', 'scroll']);
 
 /** Native Web Component rendering the Foundation `Row` horizontal flex layout container. */
 export class A2uiFoundationRowElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-row';
-  protected readonly api = RowComponentApi;
 
   protected override renderProps(props: Record<string, unknown>): void {
-    const justify = typeof props['justify'] === 'string' ? props['justify'] : 'start';
-    const align = typeof props['align'] === 'string' ? props['align'] : 'stretch';
-    const overflow = typeof props['overflow'] === 'string' ? props['overflow'] : 'none';
+    const rawJustify = typeof props['justify'] === 'string' ? props['justify'] : 'start';
+    const rawAlign = typeof props['align'] === 'string' ? props['align'] : 'stretch';
+    const rawOverflow = typeof props['overflow'] === 'string' ? props['overflow'] : 'none';
 
-    this.style.justifyContent = JUSTIFY_MAP[justify] ?? 'flex-start';
-    this.style.alignItems = ALIGN_MAP[align] ?? 'stretch';
-    this.style.gap = resolveSpacingCss(props['spacing'], 'extra-small');
-    this.style.padding = resolvePaddingCss(props['padding'], 'none');
-    this.setAttribute('data-overflow', overflow);
-
-    this.style.flexWrap = overflow === 'wrap' || overflow === 'stack' ? 'wrap' : 'nowrap';
-    this.style.overflowX = overflow === 'scroll' ? 'auto' : '';
+    this.setAttribute('data-justify', VALID_JUSTIFY.has(rawJustify) ? rawJustify : 'start');
+    this.setAttribute('data-align', VALID_ALIGN.has(rawAlign) ? rawAlign : 'stretch');
+    this.setAttribute('data-overflow', VALID_OVERFLOW.has(rawOverflow) ? rawOverflow : 'none');
+    this.style.setProperty('--a2ui-row-gap', resolveSpacingCss(props['spacing'], 'extra-small'));
+    this.style.setProperty('--a2ui-row-padding', resolvePaddingCss(props['padding'], 'none'));
 
     this.reconcileChildList(this, props['children']);
   }

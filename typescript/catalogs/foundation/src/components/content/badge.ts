@@ -28,7 +28,6 @@ interface BadgeElements {
 /** Native Web Component rendering the Foundation `Badge` notification dot or count indicator. */
 export class A2uiFoundationBadgeElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-badge';
-  protected readonly api = BadgeComponentApi;
   private wrapperEl?: HTMLSpanElement;
   private childSlot?: HTMLSpanElement;
   private badgeEl?: HTMLSpanElement;
@@ -116,12 +115,13 @@ export class A2uiFoundationBadgeElement extends A2uiFoundationElement {
     }
 
     badge.removeAttribute('role');
-    if (this.hasFallbackAriaLabel) {
-      if (!hasExplicitLabel) {
-        badge.removeAttribute('aria-label');
-      }
-      this.hasFallbackAriaLabel = false;
+    if (
+      !hasExplicitLabel &&
+      (this.hasFallbackAriaLabel || badge.getAttribute('aria-label') === 'Notification indicator')
+    ) {
+      badge.removeAttribute('aria-label');
     }
+    this.hasFallbackAriaLabel = false;
   }
 
   /** Renders the optional 12px icon and text span for `large` and `label` badge variants. */

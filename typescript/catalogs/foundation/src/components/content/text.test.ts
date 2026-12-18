@@ -218,4 +218,56 @@ describe('Text (a2ui-foundation-text)', () => {
     await flushTick();
     assert.equal(textEl.textContent, 'Third');
   });
+
+  it('does not re-invoke markdown renderer or clear rendered HTML on style-only updates', async () => {
+    let callCount = 0;
+    setMarkdownRenderer(async text => {
+      callCount++;
+      return `<p><em>${text}</em></p>`;
+    });
+
+    const {rootEl, updateComponents} = env.mountSurface([
+      {id: 'root', component: 'Text', text: '*Styled*', textStyle: 'sys-typescale-body'},
+    ]);
+    const textEl = rootEl.querySelector('.a2ui-f-text') as HTMLDivElement;
+
+    await flushTick();
+    assert.equal(callCount, 1);
+    assert.equal(textEl.innerHTML, '<p><em>*Styled*</em></p>');
+
+    // Updating textColor and textStyle without changing text must keep rendered HTML
+    // and skip re-invoking the markdown renderer.
+    updateComponents([
+      {
+        id: 'root',
+        component: 'Text',
+        text: '*Styled*',
+        textStyle: 'sys-typescale-title',
+        textColor: 'sys-color-primary',
+      },
+    ]);
+    assert.equal(callCount, 1);
+    assert.equal(textEl.className, 'a2ui-f-text a2ui-f-sys-typescale-title');
+    assert.equal(
+      textEl.style.getPropertyValue('--a2ui-text-color'),
+      'var(--a2ui-sys-color-primary)',
+    );
+    assert.equal(textEl.innerHTML, '<p><em>*Styled*</em></p>');
+  });
+
+  it('falls back to plain text without throwing when markdown renderer throws synchronously', async () => {
+    setMarkdownRenderer(() => {
+      throw new Error('Synchronous markdown failure');
+    });
+
+    const {rootEl} = env.mountSurface([
+      {id: 'root', component: 'Text', text: 'Sync fallback text'},
+    ]);
+    const textEl = rootEl.querySelector('.a2ui-f-text') as HTMLDivElement;
+    assert.equal(textEl.textContent, 'Sync fallback text');
+
+    await flushTick();
+    assert.equal(textEl.textContent, 'Sync fallback text');
+    assert.equal(textEl.innerHTML, 'Sync fallback text');
+  });
 });

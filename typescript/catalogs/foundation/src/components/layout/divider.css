@@ -39,7 +39,18 @@ a2ui-foundation-divider {
 .a2ui-f-divider[data-vertical='true'] {
   border-top: 0;
   border-inline-start: 1px solid var(--a2ui-divider-color, var(--a2ui-sys-color-outline));
+  margin-inline: 0;
   width: 1px;
   height: 100%;
   min-height: 1.25rem;
+}
+
+.a2ui-f-divider[data-vertical='true'][data-variant='inset'] {
+  margin-block-start: 1rem;
+  height: calc(100% - 1rem);
+}
+
+.a2ui-f-divider[data-vertical='true'][data-variant='middle-inset'] {
+  margin-block: 1rem;
+  height: calc(100% - 2rem);
 }

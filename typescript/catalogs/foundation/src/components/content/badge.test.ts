@@ -219,4 +219,30 @@ describe('Badge (a2ui-foundation-badge)', () => {
     assert.equal(badge.getAttribute('role'), 'status');
     assert.equal(badge.getAttribute('aria-label'), 'Notification indicator');
   });
+
+  it('clears fallback aria-label when transitioning small -> @accessibility.label -> large without label', () => {
+    const {rootEl, updateComponents} = env.mountSurface([
+      {id: 'root', component: 'Badge', variant: 'small'},
+    ]);
+
+    const badge = rootEl.querySelector('.a2ui-f-badge') as HTMLSpanElement;
+    assert.equal(badge.getAttribute('aria-label'), 'Notification indicator');
+
+    updateComponents([
+      {
+        id: 'root',
+        component: 'Badge',
+        variant: 'small',
+        '@accessibility': {label: 'Custom alert'},
+      },
+    ]);
+    assert.equal(badge.getAttribute('aria-label'), 'Custom alert');
+
+    // Switching to large while dropping @accessibility.label must clear aria-label
+    // even if HostAccessibility restores the previously observed fallback string.
+    updateComponents([{id: 'root', component: 'Badge', variant: 'large', text: '7'}]);
+    assert.equal(badge.hasAttribute('role'), false);
+    assert.equal(badge.hasAttribute('aria-label'), false);
+    assert.equal(badge.textContent, '7');
+  });
 });

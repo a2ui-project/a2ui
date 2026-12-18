@@ -24,9 +24,16 @@ import {defineFoundationComponent} from '../../v1/schema.js';
 /** Native Web Component rendering the Foundation `Text` typography and Markdown block. */
 export class A2uiFoundationTextElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-text';
-  protected readonly api = TextComponentApi;
   private textEl?: HTMLDivElement;
   private renderToken = 0;
+  private lastRenderedText?: string;
+  private lastMarkdownRenderer?: ReturnType<typeof getMarkdownRenderer>;
+
+  protected override onTeardown(): void {
+    this.renderToken++;
+    this.lastRenderedText = undefined;
+    this.lastMarkdownRenderer = undefined;
+  }
 
   protected override renderProps(props: Record<string, unknown>): void {
     if (!this.textEl) {
@@ -40,19 +47,29 @@ export class A2uiFoundationTextElement extends A2uiFoundationElement {
 
     this.applyColorVars(el, '--a2ui-text-color', props['textColor']);
 
-    const token = ++this.renderToken;
     const mdRenderer = getMarkdownRenderer();
+    if (text === this.lastRenderedText && mdRenderer === this.lastMarkdownRenderer) {
+      return;
+    }
+    this.lastRenderedText = text;
+    this.lastMarkdownRenderer = mdRenderer;
+
+    const token = ++this.renderToken;
     if (mdRenderer && text.length > 0) {
       el.textContent = text;
-      void mdRenderer(text, {renderMode: 'block'})
-        .then(html => {
-          if (this.renderToken === token && this.isConnected) {
-            el.innerHTML = html;
-          }
-        })
-        .catch(() => {
-          // Keep plain textContent fallback when the host markdown renderer rejects.
-        });
+      try {
+        void Promise.resolve(mdRenderer(text, {renderMode: 'block'}))
+          .then(html => {
+            if (this.renderToken === token && this.isConnected) {
+              el.innerHTML = html;
+            }
+          })
+          .catch(() => {
+            // Keep plain textContent fallback when the host markdown renderer rejects.
+          });
+      } catch {
+        // Keep plain textContent fallback when the host markdown renderer throws synchronously.
+      }
     } else {
       el.textContent = text;
     }

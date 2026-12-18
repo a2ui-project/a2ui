@@ -34,20 +34,27 @@ describe('A2uiFoundationColumnElement', () => {
     env.teardown();
   });
 
-  it('applies default spacing, padding, justify, and align styles', () => {
+  it('applies default spacing, padding, justify, and align attributes without inline layout writes', () => {
     const {rootEl} = env.mountSurface([
       {id: 'root', component: 'Column', children: ['c1']},
       {id: 'c1', component: 'Text', text: 'Item 1'},
     ]);
 
     assert.equal(rootEl.tagName.toLowerCase(), 'a2ui-foundation-column');
-    assert.equal(rootEl.style.gap, 'var(--a2ui-spacing-small)');
-    assert.equal(rootEl.style.padding, 'var(--a2ui-padding-none)');
-    assert.equal(rootEl.style.justifyContent, 'flex-start');
-    assert.equal(rootEl.style.alignItems, 'stretch');
+    assert.equal(rootEl.style.getPropertyValue('--a2ui-column-gap'), 'var(--a2ui-spacing-small)');
+    assert.equal(
+      rootEl.style.getPropertyValue('--a2ui-column-padding'),
+      'var(--a2ui-padding-none)',
+    );
+    assert.equal(rootEl.getAttribute('data-justify'), 'start');
+    assert.equal(rootEl.getAttribute('data-align'), 'stretch');
+    assert.equal(rootEl.style.justifyContent, '');
+    assert.equal(rootEl.style.alignItems, '');
+    assert.equal(rootEl.style.gap, '');
+    assert.equal(rootEl.style.padding, '');
   });
 
-  it('maps spacing and padding tokens to Foundation CSS variables', () => {
+  it('maps spacing and padding tokens to Foundation CSS custom properties', () => {
     const spacings = [
       'none',
       'extra-extra-small',
@@ -63,47 +70,53 @@ describe('A2uiFoundationColumnElement', () => {
       const {rootEl, cleanup} = env.mountSurface([
         {id: 'root', component: 'Column', spacing, padding: 'roomy', children: []},
       ]);
-      assert.equal(rootEl.style.gap, `var(--a2ui-spacing-${spacing})`);
-      assert.equal(rootEl.style.padding, 'var(--a2ui-padding-roomy)');
+      assert.equal(
+        rootEl.style.getPropertyValue('--a2ui-column-gap'),
+        `var(--a2ui-spacing-${spacing})`,
+      );
+      assert.equal(
+        rootEl.style.getPropertyValue('--a2ui-column-padding'),
+        'var(--a2ui-padding-roomy)',
+      );
       cleanup();
     }
 
     const {rootEl} = env.mountSurface([
       {id: 'root', component: 'Column', padding: 'compact', children: []},
     ]);
-    assert.equal(rootEl.style.padding, 'var(--a2ui-padding-compact)');
+    assert.equal(
+      rootEl.style.getPropertyValue('--a2ui-column-padding'),
+      'var(--a2ui-padding-compact)',
+    );
   });
 
-  it('maps all justify and align values to flexbox CSS properties', () => {
-    const justifyCases: Array<[string, string]> = [
-      ['start', 'flex-start'],
-      ['center', 'center'],
-      ['end', 'flex-end'],
-      ['spaceBetween', 'space-between'],
-      ['spaceAround', 'space-around'],
-      ['spaceEvenly', 'space-evenly'],
-    ];
+  it('maps all justify and align values via data attributes', () => {
+    const justifyCases = [
+      'start',
+      'center',
+      'end',
+      'spaceBetween',
+      'spaceAround',
+      'spaceEvenly',
+    ] as const;
 
-    for (const [justify, expected] of justifyCases) {
+    for (const justify of justifyCases) {
       const {rootEl, cleanup} = env.mountSurface([
         {id: 'root', component: 'Column', justify, children: []},
       ]);
-      assert.equal(rootEl.style.justifyContent, expected);
+      assert.equal(rootEl.getAttribute('data-justify'), justify);
+      assert.equal(rootEl.style.justifyContent, '');
       cleanup();
     }
 
-    const alignCases: Array<[string, string]> = [
-      ['start', 'flex-start'],
-      ['center', 'center'],
-      ['end', 'flex-end'],
-      ['stretch', 'stretch'],
-    ];
+    const alignCases = ['start', 'center', 'end', 'stretch'] as const;
 
-    for (const [align, expected] of alignCases) {
+    for (const align of alignCases) {
       const {rootEl, cleanup} = env.mountSurface([
         {id: 'root', component: 'Column', align, children: []},
       ]);
-      assert.equal(rootEl.style.alignItems, expected);
+      assert.equal(rootEl.getAttribute('data-align'), align);
+      assert.equal(rootEl.style.alignItems, '');
       cleanup();
     }
   });

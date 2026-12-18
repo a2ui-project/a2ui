@@ -22,7 +22,6 @@ import {defineFoundationComponent} from '../../v1/schema.js';
 /** Native Web Component rendering the Foundation `Button` action and toggle button. */
 export class A2uiFoundationButtonElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-button';
-  protected readonly api = ButtonComponentApi;
   private btnEl?: HTMLButtonElement;
 
   protected override renderProps(props: Record<string, unknown>): void {

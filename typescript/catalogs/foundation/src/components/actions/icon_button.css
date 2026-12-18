@@ -18,31 +18,31 @@ a2ui-foundation-icon-button {
   display: inline-flex;
 }
 
-.a2ui-f-icon-btn {
+.a2ui-f-btn.a2ui-f-icon-btn {
   padding-inline: 0;
   width: 2.25rem;
 }
 
-.a2ui-f-icon-btn[data-f-size='extra-small'] {
+.a2ui-f-btn.a2ui-f-icon-btn[data-f-size='extra-small'] {
   width: 1.75rem;
 }
 
-.a2ui-f-icon-btn[data-f-size='small'] {
+.a2ui-f-btn.a2ui-f-icon-btn[data-f-size='small'] {
   width: 2rem;
 }
 
-.a2ui-f-icon-btn[data-f-size='large'] {
+.a2ui-f-btn.a2ui-f-icon-btn[data-f-size='large'] {
   width: 2.75rem;
 }
 
-.a2ui-f-icon-btn[data-f-size='extra-large'] {
+.a2ui-f-btn.a2ui-f-icon-btn[data-f-size='extra-large'] {
   width: 3.25rem;
 }
 
-.a2ui-f-icon-btn[data-width='narrow'] {
+.a2ui-f-btn.a2ui-f-icon-btn[data-width='narrow'] {
   width: 1.75rem;
 }
 
-.a2ui-f-icon-btn[data-width='wide'] {
+.a2ui-f-btn.a2ui-f-icon-btn[data-width='wide'] {
   width: 3.5rem;
 }

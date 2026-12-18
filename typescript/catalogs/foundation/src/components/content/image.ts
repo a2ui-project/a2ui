@@ -29,7 +29,6 @@ const IMAGE_SIZE_PX: Record<string, number> = {
 /** Native Web Component rendering the Foundation `Image` media element. */
 export class A2uiFoundationImageElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-image';
-  protected readonly api = ImageComponentApi;
   private imgEl?: HTMLImageElement;
   private currentSizePx?: number;
 
@@ -46,7 +45,7 @@ export class A2uiFoundationImageElement extends A2uiFoundationElement {
       return;
     }
 
-    img.style.maxWidth = `${sizePx}px`;
+    img.style.maxWidth = `min(100%, ${sizePx}px)`;
     img.style.maxHeight = `${sizePx}px`;
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       if (img.naturalWidth >= img.naturalHeight) {
@@ -140,7 +139,7 @@ export class A2uiFoundationImageElement extends A2uiFoundationElement {
     if (!urlChanged || (img.complete && img.naturalWidth > 0)) {
       this.applySizeScale();
     } else if (this.currentSizePx) {
-      img.style.maxWidth = `${this.currentSizePx}px`;
+      img.style.maxWidth = `min(100%, ${this.currentSizePx}px)`;
       img.style.maxHeight = `${this.currentSizePx}px`;
     } else {
       img.style.maxWidth = '';

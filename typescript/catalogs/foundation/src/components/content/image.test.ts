@@ -69,7 +69,7 @@ describe('Image (a2ui-foundation-image)', () => {
         },
       ]);
       const img = rootEl.querySelector('img.a2ui-f-image') as HTMLImageElement;
-      assert.equal(img.style.maxWidth, px);
+      assert.equal(img.style.maxWidth, `min(100%, ${px})`);
       assert.equal(img.style.maxHeight, px);
       assert.equal(
         img.style.getPropertyValue('--a2ui-image-radius'),
@@ -88,7 +88,7 @@ describe('Image (a2ui-foundation-image)', () => {
       },
     ]);
     const img = rootEl.querySelector('img.a2ui-f-image') as HTMLImageElement;
-    assert.equal(img.style.maxWidth, '80px');
+    assert.equal(img.style.maxWidth, 'min(100%, 80px)');
     assert.equal(img.style.getPropertyValue('--a2ui-image-radius'), 'var(--a2ui-sys-shape-full)');
 
     updateComponents([{id: 'root', component: 'Image', url: 'https://example.com/pic.png'}]);
@@ -97,30 +97,31 @@ describe('Image (a2ui-foundation-image)', () => {
     assert.equal(img.style.getPropertyValue('--a2ui-image-radius'), '');
   });
 
-  it('scales smaller images up to size preset on load while preserving aspect ratio', () => {
+  it('scales smaller images up to size preset on load while clamping width and preserving aspect ratio', () => {
     const {rootEl, updateComponents, updateData} = env.mountSurface(
-      [{id: 'root', component: 'Image', url: {'@path': '/src'}, size: 'medium'}],
+      [{id: 'root', component: 'Image', url: {'@path': '/src'}, size: 'large'}],
       {src: 'https://example.com/portrait.png'},
     );
 
     const img = rootEl.querySelector('img.a2ui-f-image') as HTMLImageElement;
-    assert.equal(img.style.maxWidth, '160px');
-    assert.equal(img.style.maxHeight, '160px');
+    assert.equal(img.style.maxWidth, 'min(100%, 320px)');
+    assert.equal(img.style.maxHeight, '320px');
     assert.equal(img.style.width, '');
     assert.equal(img.style.height, '');
 
-    // Portrait 50x100 scales height to 160px and width to auto.
+    // Portrait 50x100 scales height to 320px and width to auto.
     Object.defineProperty(img, 'naturalWidth', {configurable: true, value: 50});
     Object.defineProperty(img, 'naturalHeight', {configurable: true, value: 100});
     img.dispatchEvent(new env.dom.window.Event('load'));
-    assert.equal(img.style.height, '160px');
+    assert.equal(img.style.height, '320px');
     assert.equal(img.style.width, 'auto');
 
-    // Landscape 100x50 scales width to 160px and height to auto.
+    // Landscape 100x50 scales width to 320px (clamped by maxWidth min(100%, 320px)) and height to auto.
     Object.defineProperty(img, 'naturalWidth', {configurable: true, value: 100});
     Object.defineProperty(img, 'naturalHeight', {configurable: true, value: 50});
     img.dispatchEvent(new env.dom.window.Event('load'));
-    assert.equal(img.style.width, '160px');
+    assert.equal(img.style.maxWidth, 'min(100%, 320px)');
+    assert.equal(img.style.width, '320px');
     assert.equal(img.style.height, 'auto');
 
     // Changing URL clears explicit width/height until next load.

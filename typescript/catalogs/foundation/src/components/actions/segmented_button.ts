@@ -14,20 +14,14 @@
  * limitations under the License.
  */
 
+import {reconcileKeyedChildren} from '../../base/dom.js';
 import {A2uiFoundationElement, disambiguateKey} from '../../base/foundation-element.js';
 import {humanizeIconName, renderIconElement} from '../../icons/icons.js';
 import {SegmentedButtonComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-interface SegmentOption {
-  value: string;
-  labelText?: unknown;
-  icon?: unknown;
-  tooltip?: unknown;
-}
-
 interface SegmentButtonState {
-  option: SegmentOption;
+  option: Record<string, unknown>;
   value: string;
   isSelected: boolean;
   disabled: boolean;
@@ -36,12 +30,11 @@ interface SegmentButtonState {
 /** Native Web Component rendering the Foundation `SegmentedButton` single- or multi-select option group. */
 export class A2uiFoundationSegmentedButtonElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-segmented-button';
-  protected readonly api = SegmentedButtonComponentApi;
   private groupEl?: HTMLDivElement;
   private readonly btnByValue = new Map<string, HTMLButtonElement>();
 
   protected override renderProps(props: Record<string, unknown>): void {
-    const options = Array.isArray(props['options']) ? (props['options'] as SegmentOption[]) : [];
+    const options = Array.isArray(props['options']) ? props['options'] : [];
     const selectedValues = Array.isArray(props['selectedValues'])
       ? (props['selectedValues'] as string[])
       : [];
@@ -60,13 +53,14 @@ export class A2uiFoundationSegmentedButtonElement extends A2uiFoundationElement 
     const keyCounts = new Map<string, number>();
     const desiredButtons: HTMLButtonElement[] = [];
 
-    for (const opt of options) {
-      if (!opt || typeof opt !== 'object') continue;
-      const val = String(opt.value);
+    for (const rawOpt of options) {
+      if (!rawOpt || typeof rawOpt !== 'object' || Array.isArray(rawOpt)) continue;
+      const opt = rawOpt as Record<string, unknown>;
+      const val = String(opt['value']);
       const key = disambiguateKey(val, keyCounts);
       activeKeys.add(key);
 
-      const btn = this.getOrCreateSegmentButton(key, val);
+      const btn = this.getOrCreateSegmentButton(key);
       this.syncSegmentButton(btn, {
         option: opt,
         value: val,
@@ -76,7 +70,7 @@ export class A2uiFoundationSegmentedButtonElement extends A2uiFoundationElement 
       desiredButtons.push(btn);
     }
 
-    this.reconcileSegmentButtons(group, desiredButtons, activeKeys);
+    reconcileKeyedChildren(group, this.btnByValue, activeKeys, desiredButtons);
   }
 
   /**
@@ -100,15 +94,20 @@ export class A2uiFoundationSegmentedButtonElement extends A2uiFoundationElement 
    *
    * @return The segment button element.
    */
-  private getOrCreateSegmentButton(key: string, value: string): HTMLButtonElement {
+  private getOrCreateSegmentButton(key: string): HTMLButtonElement {
     let btn = this.btnByValue.get(key);
     if (!btn) {
-      btn = this.ownerDocument.createElement('button');
-      btn.type = 'button';
-      btn.className = 'a2ui-f-segment-btn';
-      btn.setAttribute('data-value', value);
-      btn.addEventListener('click', () => this.handleSegmentClick(value));
-      this.btnByValue.set(key, btn);
+      const el = this.ownerDocument.createElement('button');
+      el.type = 'button';
+      el.className = 'a2ui-f-segment-btn';
+      el.addEventListener('click', () => {
+        const value = el.getAttribute('data-value');
+        if (value !== null) {
+          this.handleSegmentClick(value);
+        }
+      });
+      this.btnByValue.set(key, el);
+      btn = el;
     }
     return btn;
   }
@@ -139,14 +138,15 @@ export class A2uiFoundationSegmentedButtonElement extends A2uiFoundationElement 
   }
 
   /**
-   * Syncs disabled state, selection ARIA attributes, tooltip, and inner content on `btn`.
+   * Syncs `data-value`, disabled state, selection ARIA attributes, tooltip, and inner content on `btn`.
    */
   private syncSegmentButton(btn: HTMLButtonElement, state: SegmentButtonState): void {
-    const {option, isSelected, disabled} = state;
+    const {option, value, isSelected, disabled} = state;
+    btn.setAttribute('data-value', value);
     btn.disabled = disabled;
     btn.setAttribute('aria-pressed', String(isSelected));
-    const tooltip =
-      typeof option.tooltip === 'string' && option.tooltip ? option.tooltip : undefined;
+    const rawTooltip = option['tooltip'];
+    const tooltip = typeof rawTooltip === 'string' && rawTooltip ? rawTooltip : undefined;
     if (tooltip) {
       btn.title = tooltip;
     } else {
@@ -164,11 +164,11 @@ export class A2uiFoundationSegmentedButtonElement extends A2uiFoundationElement 
     tooltip: string | undefined,
   ): void {
     const {option, value, isSelected} = state;
-    const iconName = typeof option.icon === 'string' && option.icon ? option.icon : undefined;
+    const rawIcon = option['icon'];
+    const iconName = typeof rawIcon === 'string' && rawIcon ? rawIcon : undefined;
+    const rawLabelText = option['labelText'];
     const labelText =
-      typeof option.labelText === 'string' && option.labelText.length > 0
-        ? option.labelText
-        : undefined;
+      typeof rawLabelText === 'string' && rawLabelText.length > 0 ? rawLabelText : undefined;
 
     const parts: Node[] = [];
     if (iconName) {
@@ -192,29 +192,6 @@ export class A2uiFoundationSegmentedButtonElement extends A2uiFoundationElement 
       btn.setAttribute('aria-label', fallbackLabel);
     }
     btn.replaceChildren(...parts);
-  }
-
-  /**
-   * Removes stale segment buttons and reorders `desiredButtons` in place within `group`.
-   */
-  private reconcileSegmentButtons(
-    group: HTMLDivElement,
-    desiredButtons: HTMLButtonElement[],
-    activeKeys: Set<string>,
-  ): void {
-    for (const [key, btn] of this.btnByValue) {
-      if (!activeKeys.has(key)) {
-        btn.remove();
-        this.btnByValue.delete(key);
-      }
-    }
-
-    for (let i = 0; i < desiredButtons.length; i++) {
-      const btn = desiredButtons[i];
-      if (group.children[i] !== btn) {
-        group.insertBefore(btn, group.children[i] ?? null);
-      }
-    }
   }
 }
 

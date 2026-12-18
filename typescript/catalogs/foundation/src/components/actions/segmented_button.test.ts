@@ -336,4 +336,48 @@ describe('A2uiFoundationSegmentedButtonElement', () => {
     assert.equal(btns[2].getAttribute('data-value'), 'dup');
     assert.equal(btns[2].querySelector('span')?.textContent, 'Second');
   });
+
+  it('updates data-value and dispatches the new value when a disambiguated button is reused for a literal key', async () => {
+    const {rootEl, surfaceId, processor, updateData} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'SegmentedButton',
+          selectedValues: {'@path': '/selected'},
+          options: {'@path': '/opts'},
+        },
+      ],
+      {
+        selected: [],
+        opts: [
+          {value: 'a', labelText: 'First A'},
+          {value: 'a', labelText: 'Second A'},
+        ],
+      },
+    );
+
+    const initialBtns = Array.from(
+      rootEl.querySelectorAll('.a2ui-f-segment-btn'),
+    ) as HTMLButtonElement[];
+    assert.equal(initialBtns.length, 2);
+    const secondBtn = initialBtns[1];
+    assert.equal(secondBtn.getAttribute('data-value'), 'a');
+
+    // Second option's disambiguated key was 'a#1'; now update options to ['a', 'a#1']
+    // so the second button is reused under key 'a#1' with value 'a#1'.
+    updateData('/opts', [
+      {value: 'a', labelText: 'First A'},
+      {value: 'a#1', labelText: 'Literal A#1'},
+    ]);
+
+    const updatedBtns = Array.from(
+      rootEl.querySelectorAll('.a2ui-f-segment-btn'),
+    ) as HTMLButtonElement[];
+    assert.strictEqual(updatedBtns[1], secondBtn);
+    assert.equal(secondBtn.getAttribute('data-value'), 'a#1');
+
+    secondBtn.click();
+    await flushTick();
+    assert.deepEqual(processor.model.getSurface(surfaceId)!.dataModel.get('/selected'), ['a#1']);
+  });
 });

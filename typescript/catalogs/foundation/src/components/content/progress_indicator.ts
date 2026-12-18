@@ -45,7 +45,6 @@ function clampProgressValue(raw: unknown): number {
 /** Native Web Component rendering the Foundation `ProgressIndicator` linear or circular progress bar. */
 export class A2uiFoundationProgressIndicatorElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-progress-indicator';
-  protected readonly api = ProgressIndicatorComponentApi;
 
   private currentVariant?: 'linear' | 'circular';
   private linearTrackEl?: HTMLDivElement;
