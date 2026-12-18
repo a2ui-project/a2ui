@@ -193,7 +193,7 @@ void main() {
       expect(report.warnings, anyElement(contains('acceptedOutputModes')));
     });
 
-    test('chains run auto across all 19 auto cases with cleanup deleteSurface', () {
+    test('chains run auto across all 21 auto cases with cleanup deleteSurface', () {
       final VerifierBundle bundle = defaultVerifierBundle();
       final List<VerifierCase> all = loadVerifierCases(bundle);
       final List<VerifierCase> runnableProbes = all
@@ -260,9 +260,13 @@ void main() {
           ),
         );
         if (i + 1 < runnableProbes.length) {
+          final VerifierCase nextProbe = runnableProbes[i + 1];
           final List<Map<String, Object?>> nextMsgs = _a2uiMessages(reply);
+          final int prependedCount =
+              nextMsgs.length - nextProbe.probePayload.length;
           final bool hadDelete =
-              nextMsgs.isNotEmpty &&
+              prependedCount > 0 &&
+              nextMsgs.first['version'] == verifierProtocolVersion &&
               nextMsgs.first['deleteSurface'] is Map<String, Object?> &&
               (nextMsgs.first['deleteSurface']!
                       as Map<String, Object?>)['surfaceId'] ==
@@ -276,7 +280,7 @@ void main() {
       }
 
       final VerifierReport report = engine.finalize();
-      expect(report.summary.passed, equals(19));
+      expect(report.summary.passed, equals(21));
       expect(report.summary.failed, equals(0));
       expect(report.summary.skipped, equals(6));
       expect(report.allPassed, isTrue);

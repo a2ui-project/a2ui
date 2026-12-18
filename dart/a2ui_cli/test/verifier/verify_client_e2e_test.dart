@@ -840,7 +840,7 @@ Future<void> main() async {
             );
         expect(scRes.statusCode, equals(200));
         final list = jsonDecode(scRes.body) as List<Object?>;
-        expect(list, hasLength(28));
+        expect(list, hasLength(30));
         expect(
           list.where((e) => (e! as Map<String, Object?>)['selected'] == true),
           hasLength(1),
