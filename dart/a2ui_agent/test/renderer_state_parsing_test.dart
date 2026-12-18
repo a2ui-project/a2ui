@@ -910,7 +910,9 @@ void main() {
 
     test('A2uiGenerator binds a state to the processor it creates', () {
       final generator = A2uiGenerator(catalogs: [CatalogConfig(basic)]);
-      final capabilities = A2uiRendererCapabilities.forCatalogIds([basic.id]);
+      final capabilities = A2uiRendererCapabilities.forCatalogIds([
+        basic.id,
+      ], version: A2uiProtocolVersion.v0_9);
       final RendererState state = generator
           .createProcessor(capabilities)
           .createState();
@@ -923,7 +925,9 @@ void main() {
 
     test('A2uiGenerator rejects a state for other catalogs', () {
       final generator = A2uiGenerator(catalogs: [CatalogConfig(basic)]);
-      final capabilities = A2uiRendererCapabilities.forCatalogIds([basic.id]);
+      final capabilities = A2uiRendererCapabilities.forCatalogIds([
+        basic.id,
+      ], version: A2uiProtocolVersion.v0_9);
       final other = RendererState([
         Catalog.fromJson({
           'catalogId': 'other',
