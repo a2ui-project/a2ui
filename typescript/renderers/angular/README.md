@@ -53,7 +53,7 @@ export const appConfig: ApplicationConfig = {
 
 `provideA2UI` provides the `A2UI_RENDERER_CONFIG` injection token, which you can also provide yourself. `A2uiRendererService` is provided in root, so it needs no provider entry.
 
-The v1.0 basic catalog's components are universal Web Components. `useUniversalComponents`, which defaults to `true`, mounts them as Custom Elements. Set it to `false` only to render the entries that have both a Web Component and a native Angular component, such as those in the v0.9 basic catalog, as Angular components. With `false`, the v1.0 basic catalog's components render nothing.
+The v1.0 basic catalog's components are universal Web Components, which the renderer mounts as Custom Elements.
 
 ### Custom components
 
@@ -92,7 +92,20 @@ export const a2uiProviders = provideA2UI({
 });
 ```
 
-With dependency injection, provide the same options through `BASIC_CATALOG_OPTIONS` and inject `BasicCatalog`.
+With dependency injection, provide the same options through `BASIC_CATALOG_OPTIONS` and resolve `BasicCatalog` inside a `provideA2UI` factory. `new BasicCatalog()` in a plain configuration object bypasses the injector, so it ignores `BASIC_CATALOG_OPTIONS`:
+
+```typescript
+import {inject} from '@angular/core';
+import {BASIC_CATALOG_OPTIONS, BasicCatalog, provideA2UI} from '@a2ui/angular';
+
+export const a2uiProviders = [
+  {
+    provide: BASIC_CATALOG_OPTIONS,
+    useValue: {extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)]},
+  },
+  provideA2UI(() => ({catalogs: [inject(BasicCatalog)]})),
+];
+```
 
 ## Usage
 
