@@ -624,4 +624,20 @@ describe('MessageProcessor composition cases of the Dart core, against a whole-s
       A2uiRecursionError,
     );
   });
+
+  it('rejects a top-down streamed DAG bomb via pendingDelta and parentMultiplicity propagation', () => {
+    const processor = createProcessor({...DEFERRED, maxDepth: 12, maxExpandedNodes: 50});
+
+    // Stream parents before children (L3 -> L2 -> L1) so adding L1 propagates
+    // positive deltas upward through L2 to L3 using parentMultiplicity.
+    update(processor, {id: 'L3', component: 'Box', children: ['L2', 'L2', 'L2', 'L2']});
+    // L2 expanded size rises from 1 to 5 (delta = 4); L3 rises by 4 * 4 = 16 -> 21 <= 50.
+    update(processor, {id: 'L2', component: 'Box', children: ['L1', 'L1', 'L1', 'L1']});
+    // L1 expanded size rises from 1 to 5 (delta = 4); L2 rises to 21, L3 rises by 16 * 4 = 64 -> 85 > 50.
+    assert.throws(
+      () =>
+        update(processor, {id: 'L1', component: 'Box', children: ['leaf', 'leaf', 'leaf', 'leaf']}),
+      A2uiRecursionError,
+    );
+  });
 });

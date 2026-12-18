@@ -464,12 +464,38 @@ describe('SurfaceComponentsModel', () => {
       );
     });
 
-    it('throws RangeError for invalid maxExpandedNodes values', () => {
+    it('throws RangeError for invalid maxExpandedNodes values on both empty and non-empty surfaces', () => {
+      for (const bad of [0, NaN, -1, 1.5]) {
+        assert.throws(() => model.validateTopology({maxExpandedNodes: bad}), RangeError);
+      }
+
       model.addComponent(new ComponentModel('root', 'Text', {text: 'x'}, testCatalog));
 
       for (const bad of [0, NaN, -1, 1.5]) {
         assert.throws(() => model.validateTopology({maxExpandedNodes: bad}), RangeError);
       }
+    });
+
+    it('handles a deep 5,000-node leaf-first chain iteratively without overflowing the call stack', () => {
+      // Insert in reverse order (4999 -> 4998 -> ... -> 0000) so sorted-ID
+      // detectCycles visits each node at depth 0 under allowMissingRoot: true,
+      // while checkExpandedNodeLimit walks the full 5,000-node chain.
+      const depth = 5_000;
+      for (let i = depth - 1; i >= 0; i--) {
+        const id = String(i).padStart(4, '0');
+        const props = i === 0 ? {text: 'leaf'} : {child: String(i - 1).padStart(4, '0')};
+        model.addComponent(new ComponentModel(id, i === 0 ? 'Text' : 'Box', props, testCatalog));
+      }
+
+      assert.doesNotThrow(() =>
+        model.validateTopology({allowMissingRoot: true, maxExpandedNodes: depth}),
+      );
+      assert.throws(
+        () => model.validateTopology({allowMissingRoot: true, maxExpandedNodes: 100}),
+        (err: any) =>
+          err.name === 'A2uiRecursionError' &&
+          err.message.includes('Expanded component tree limit exceeded'),
+      );
     });
   });
 });

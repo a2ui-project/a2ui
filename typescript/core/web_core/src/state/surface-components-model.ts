@@ -299,6 +299,16 @@ export class SurfaceComponentsModel {
    * @throws {RangeError} If `options.maxExpandedNodes` is not a positive integer or `Infinity`.
    */
   validateTopology(options: ValidationConfig = {}): void {
+    const maxExpandedNodes = options.maxExpandedNodes ?? MAX_EXPANDED_NODES;
+    if (
+      maxExpandedNodes !== Infinity &&
+      (!Number.isInteger(maxExpandedNodes) || maxExpandedNodes < 1)
+    ) {
+      throw new RangeError(
+        `maxExpandedNodes must be a positive integer or Infinity, got ${maxExpandedNodes}`,
+      );
+    }
+
     if (this.components.size === 0) return;
 
     const rootId = options.rootId ?? 'root';
@@ -342,54 +352,69 @@ export class SurfaceComponentsModel {
     }
 
     // 5. Expanded Node Count Check (O(V + E) memoized DAG expansion guard)
-    const maxExpandedNodes = options.maxExpandedNodes ?? MAX_EXPANDED_NODES;
     this.checkExpandedNodeLimit(rootId, allowMissingRoot, maxExpandedNodes);
   }
 
   /**
-   * Computes memoized bottom-up expanded subtree node counts in O(V + E) and
-   * throws `A2uiRecursionError` as soon as the expanded count exceeds
-   * `maxExpandedNodes`.
+   * Computes memoized bottom-up expanded subtree node counts in O(V + E) using
+   * an explicit iterative post-order stack and throws `A2uiRecursionError` as
+   * soon as the expanded count exceeds `maxExpandedNodes`.
    */
   private checkExpandedNodeLimit(
     rootId: string,
     allowMissingRoot: boolean,
     maxExpandedNodes: number,
   ): void {
-    if (
-      maxExpandedNodes !== Infinity &&
-      (!Number.isInteger(maxExpandedNodes) || maxExpandedNodes < 1)
-    ) {
-      throw new RangeError(
-        `maxExpandedNodes must be a positive integer or Infinity, got ${maxExpandedNodes}`,
-      );
-    }
     if (maxExpandedNodes === Infinity) {
       return;
     }
 
     const memo = new Map<string, number>();
-    const countSubtree = (nodeId: string): number => {
-      const cached = memo.get(nodeId);
-      if (cached !== undefined) {
-        return cached;
+    const countSubtree = (startId: string): void => {
+      if (memo.has(startId)) {
+        return;
       }
-      let total = 1;
-      if (total > maxExpandedNodes) {
-        throw new A2uiRecursionError(
-          `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
-        );
-      }
-      for (const childId of this.getChildIds(nodeId)) {
-        total += this.components.has(childId) ? countSubtree(childId) : 1;
-        if (total > maxExpandedNodes) {
-          throw new A2uiRecursionError(
-            `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
-          );
+      const stack: Array<{id: string; childIds: string[]; index: number; total: number}> = [
+        {id: startId, childIds: this.getChildIds(startId), index: 0, total: 1},
+      ];
+      while (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+        if (frame.index < frame.childIds.length) {
+          const childId = frame.childIds[frame.index++];
+          if (!this.components.has(childId)) {
+            frame.total += 1;
+            if (frame.total > maxExpandedNodes) {
+              throw new A2uiRecursionError(
+                `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
+              );
+            }
+            continue;
+          }
+          const cached = memo.get(childId);
+          if (cached !== undefined) {
+            frame.total += cached;
+            if (frame.total > maxExpandedNodes) {
+              throw new A2uiRecursionError(
+                `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
+              );
+            }
+            continue;
+          }
+          stack.push({id: childId, childIds: this.getChildIds(childId), index: 0, total: 1});
+        } else {
+          memo.set(frame.id, frame.total);
+          stack.pop();
+          if (stack.length > 0) {
+            const parent = stack[stack.length - 1];
+            parent.total += frame.total;
+            if (parent.total > maxExpandedNodes) {
+              throw new A2uiRecursionError(
+                `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
+              );
+            }
+          }
         }
       }
-      memo.set(nodeId, total);
-      return total;
     };
 
     if (allowMissingRoot) {

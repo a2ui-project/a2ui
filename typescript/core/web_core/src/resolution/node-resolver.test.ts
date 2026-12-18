@@ -2803,5 +2803,159 @@ describe('NodeResolver dynamic and unannotated ref schemas (#3783)', () => {
 
       surface.dispose();
     });
+
+    it('recovers a truncated sibling (rows + footer) when a list shrinks and resets the episode at exact cap', () => {
+      const catalog = new Catalog<ComponentApi>(
+        'rows-footer-recovery-catalog',
+        '0.9',
+        [TextApi, ColumnApi],
+        [],
+      );
+      const surface = new SurfaceModel('surf-rows-footer', catalog);
+      const errors: string[] = [];
+      surface.onError.subscribe(err => {
+        errors.push(err.code);
+      });
+      const resolver = new NodeResolver(surface, catalog, {maxNodes: 6});
+
+      surface.dataModel.set(
+        '/items',
+        Array.from({length: 5}, (_, i) => ({v: `row-${i}`})),
+      );
+      add(surface, 'row-tpl', 'Text', {text: {path: 'v'}});
+      add(surface, 'rows', 'Column', {children: {componentId: 'row-tpl', path: '/items'}});
+      add(surface, 'footer', 'Text', {text: 'Footer'});
+      add(surface, 'root', 'Column', {children: ['rows', 'footer']});
+
+      // root (1) + rows (1) + 4 rows = 6 active nodes; footer is omitted.
+      assert.strictEqual(resolver.activeNodeCount, 6);
+      const root = getValue(resolver.rootNode)!;
+      assert.deepStrictEqual(
+        (props(root).children as ComponentNode[]).map(n => n.componentId),
+        ['rows'],
+      );
+      assert.strictEqual(errors.filter(c => c === 'MAX_NODES_EXCEEDED').length, 1);
+
+      // Shrink rows from 5 to 3 items -> freed slot allows footer to materialize at exact cap (6).
+      surface.dataModel.set(
+        '/items',
+        Array.from({length: 3}, (_, i) => ({v: `row-${i}`})),
+      );
+      assert.strictEqual(resolver.activeNodeCount, 6);
+      assert.deepStrictEqual(
+        (props(root).children as ComponentNode[]).map(n => n.componentId),
+        ['rows', 'footer'],
+      );
+      const rowsNode = (props(root).children as ComponentNode[])[0];
+      assert.strictEqual((props(rowsNode).children as ComponentNode[]).length, 3);
+
+      // Episode reset at exact cap (zero truncated parents): growing again reports once more.
+      surface.dataModel.set(
+        '/items',
+        Array.from({length: 4}, (_, i) => ({v: `row-${i}`})),
+      );
+      assert.strictEqual(resolver.activeNodeCount, 6);
+      assert.strictEqual(errors.filter(c => c === 'MAX_NODES_EXCEEDED').length, 2);
+
+      resolver.dispose();
+      surface.dispose();
+    });
+
+    it('recovers a child moved from A to B at maxNodes once A releases it', () => {
+      const catalog = new Catalog<ComponentApi>(
+        'move-at-cap-catalog',
+        '0.9',
+        [TextApi, ColumnApi],
+        [],
+      );
+      const surface = new SurfaceModel('surf-move-at-cap', catalog);
+      const errors: string[] = [];
+      surface.onError.subscribe(err => {
+        errors.push(err.code);
+      });
+      const resolver = new NodeResolver(surface, catalog, {maxNodes: 4});
+
+      add(surface, 'x', 'Text', {text: 'Moved'});
+      add(surface, 'a', 'Column', {children: ['x']});
+      add(surface, 'b', 'Column', {children: []});
+      add(surface, 'root', 'Column', {children: ['a', 'b']});
+
+      // root (1) + a (1) + x (1) + b (1) = 4 active nodes.
+      assert.strictEqual(resolver.activeNodeCount, 4);
+      assert.strictEqual(errors.length, 0);
+
+      // Add x to b first while at cap -> b is truncated and MAX_NODES_EXCEEDED fires once.
+      surface.componentsModel.get('b')!.properties = {children: ['x']};
+      assert.strictEqual(resolver.activeNodeCount, 4);
+      assert.strictEqual(errors.filter(c => c === 'MAX_NODES_EXCEEDED').length, 1);
+
+      // Remove x from a -> recovery materializes x under b at exact cap (4).
+      surface.componentsModel.get('a')!.properties = {children: []};
+      assert.strictEqual(resolver.activeNodeCount, 4);
+      const root = getValue(resolver.rootNode)!;
+      const [aNode, bNode] = props(root).children as ComponentNode[];
+      assert.deepStrictEqual(
+        (props(aNode).children as ComponentNode[]).map(n => n.componentId),
+        [],
+      );
+      assert.deepStrictEqual(
+        (props(bNode).children as ComponentNode[]).map(n => n.componentId),
+        ['x'],
+      );
+
+      // Episode reset at exact cap: overflowing again reports once more.
+      add(surface, 'y', 'Text', {text: 'Extra'});
+      surface.componentsModel.get('a')!.properties = {children: ['y']};
+      assert.strictEqual(resolver.activeNodeCount, 4);
+      assert.strictEqual(errors.filter(c => c === 'MAX_NODES_EXCEEDED').length, 2);
+
+      resolver.dispose();
+      surface.dispose();
+    });
+
+    it('emits zero MAX_NODES_EXCEEDED errors when swapping stale children for a new container below cap', () => {
+      const catalog = new Catalog<ComponentApi>(
+        'container-swap-below-cap-catalog',
+        '0.9',
+        [TextApi, ColumnApi],
+        [],
+      );
+      const surface = new SurfaceModel('surf-container-swap', catalog);
+      const errors: string[] = [];
+      surface.onError.subscribe(err => {
+        errors.push(err.code);
+      });
+      const resolver = new NodeResolver(surface, catalog, {maxNodes: 4});
+
+      add(surface, 'old-a', 'Text', {text: 'Old A'});
+      add(surface, 'old-b', 'Text', {text: 'Old B'});
+      add(surface, 'root', 'Column', {children: ['old-a', 'old-b']});
+
+      // root + old-a + old-b = 3 (< maxNodes 4).
+      assert.strictEqual(resolver.activeNodeCount, 3);
+      assert.strictEqual(errors.length, 0);
+
+      // Replace [old-a, old-b] with [x] where x -> [x1, x2] (final active = 4).
+      add(surface, 'x1', 'Text', {text: 'X1'});
+      add(surface, 'x2', 'Text', {text: 'X2'});
+      add(surface, 'x', 'Column', {children: ['x1', 'x2']});
+      surface.componentsModel.get('root')!.properties = {children: ['x']};
+
+      assert.strictEqual(resolver.activeNodeCount, 4);
+      const root = getValue(resolver.rootNode)!;
+      const [xNode] = props(root).children as ComponentNode[];
+      assert.strictEqual(xNode.componentId, 'x');
+      assert.deepStrictEqual(
+        (props(xNode).children as ComponentNode[]).map(n => n.componentId),
+        ['x1', 'x2'],
+      );
+      assert.deepStrictEqual(
+        errors.filter(c => c === 'MAX_NODES_EXCEEDED'),
+        [],
+      );
+
+      resolver.dispose();
+      surface.dispose();
+    });
   });
 });

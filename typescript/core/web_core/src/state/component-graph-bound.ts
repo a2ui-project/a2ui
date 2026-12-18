@@ -240,7 +240,6 @@ export class ComponentGraphBound {
         size += holds(child) ? (this.expandedSizes.get(child) ?? 1) : 1;
         if (size > maxExpandedNodes) return false;
       }
-      if (size > maxExpandedNodes) return false;
       this.expandedSizes.set(id, size);
       if (size > this.maxExpandedSize) this.maxExpandedSize = size;
 
