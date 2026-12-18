@@ -16,7 +16,33 @@
 
 import type {WebComponentImplementation} from '@a2ui/web_core/universal/host';
 
+import {A2uiFoundationButton} from './actions/button.js';
+import {A2uiFoundationButtonGroup} from './actions/button_group.js';
+import {A2uiFoundationIconButton} from './actions/icon_button.js';
+import {A2uiFoundationSegmentedButton} from './actions/segmented_button.js';
+import {A2uiFoundationBadge} from './content/badge.js';
+import {A2uiFoundationIcon} from './content/icon.js';
+import {A2uiFoundationImage} from './content/image.js';
+import {A2uiFoundationProgressIndicator} from './content/progress_indicator.js';
+import {A2uiFoundationText} from './content/text.js';
+import {A2uiFoundationColumn} from './layout/column.js';
+import {A2uiFoundationDivider} from './layout/divider.js';
+import {A2uiFoundationRow} from './layout/row.js';
+
 /**
  * Registered Foundation Catalog (v1) Web Component implementations.
  */
-export const FOUNDATION_COMPONENTS: WebComponentImplementation[] = [];
+export const FOUNDATION_COMPONENTS: WebComponentImplementation[] = [
+  A2uiFoundationRow,
+  A2uiFoundationColumn,
+  A2uiFoundationText,
+  A2uiFoundationImage,
+  A2uiFoundationIcon,
+  A2uiFoundationBadge,
+  A2uiFoundationButton,
+  A2uiFoundationButtonGroup,
+  A2uiFoundationDivider,
+  A2uiFoundationIconButton,
+  A2uiFoundationProgressIndicator,
+  A2uiFoundationSegmentedButton,
+];

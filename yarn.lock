@@ -189,6 +189,7 @@ __metadata:
     "@a2ui/web_core": "workspace:*"
     "@types/jsdom": "npm:^28.0.3"
     "@types/node": "npm:^25.9.3"
+    esbuild: "npm:^0.28.1"
     eslint: "npm:^10.4.1"
     jsdom: "npm:^29.1.1"
     lucide: "npm:^0.525.0"

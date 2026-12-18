@@ -15,8 +15,28 @@
  */
 
 /**
- * A2UI Foundation Catalog (v1) semantic token mappings and Light DOM component styles.
+ * A2UI Foundation Catalog (v1) semantic token mappings and shared base styles.
+ * Component stylesheets are imported below and bundled into `dist/styles.css`
+ * and `src/styles/foundation_css.ts` at build time via esbuild.
  */
+
+/* Layout */
+@import '../components/layout/column.css';
+@import '../components/layout/row.css';
+@import '../components/layout/divider.css';
+
+/* Content */
+@import '../components/content/text.css';
+@import '../components/content/icon.css';
+@import '../components/content/image.css';
+@import '../components/content/badge.css';
+@import '../components/content/progress_indicator.css';
+
+/* Actions (button.css must precede icon_button.css and button_group.css) */
+@import '../components/actions/button.css';
+@import '../components/actions/icon_button.css';
+@import '../components/actions/button_group.css';
+@import '../components/actions/segmented_button.css';
 
 :where(.dark, .a2ui-dark) {
   color-scheme: dark;
@@ -362,5 +382,5 @@
   font-size: 0.75rem;
   line-height: 1.4;
   font-weight: 400;
-  color: var(--a2ui-sys-color-foreground-muted);
+  color: var(--a2ui-text-color, var(--a2ui-sys-color-foreground-muted));
 }

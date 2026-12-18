@@ -71,6 +71,11 @@ export default [
                 'Use relative imports within @a2ui/catalog-foundation instead of self-importing the package.',
             },
             {
+              group: ['esbuild', 'esbuild/*'],
+              message:
+                '@a2ui/catalog-foundation uses esbuild at build time only; do not import it at runtime.',
+            },
+            {
               group: ['lit', 'lit/*'],
               message: '@a2ui/catalog-foundation is zero-Lit.',
             },

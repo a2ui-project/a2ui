@@ -73,7 +73,7 @@
     "generate-css-module": {
       "command": "node scripts/generate-css-module.js",
       "files": [
-        "src/styles/foundation.css",
+        "src/**/*.css",
         "scripts/generate-css-module.js"
       ],
       "output": [
@@ -98,7 +98,7 @@
         "build:tsc"
       ],
       "files": [
-        "src/styles/foundation.css",
+        "src/**/*.css",
         "scripts/generate-css-module.js",
         "THIRD_PARTY_LICENSES"
       ],
@@ -192,6 +192,7 @@
     "@a2ui/web_core": "workspace:*",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^25.9.3",
+    "esbuild": "^0.28.1",
     "eslint": "^10.4.1",
     "jsdom": "^29.1.1",
     "lucide": "^0.525.0",
