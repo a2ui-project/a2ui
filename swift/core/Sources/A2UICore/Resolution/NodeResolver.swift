@@ -3275,24 +3275,22 @@ public final class NodeResolver: Sendable {
     guard reservedNodeCount >= maxNodes else { return false }
     let rootProp = Self.rootPropertyName(of: propertyPath)
     let matched = currentNodeMatchedReusableCountByProperty[rootProp, default: 0]
-    if currentNodeHasUncheckedReusableChildren {
+    if currentNodeHasUncheckedReusableChildren, currentNodeReusableCountByProperty == nil {
       guard let parentKey = currentComponentKey, let oldRecord = nodeRecords[parentKey] else {
         return true
       }
-      var totalExisting = 0
+      var existingByProperty: [String: Int] = [:]
       for childKey in oldRecord.childSlots.keys {
-        if let spec = childNodeKeySpecs[childKey],
-          Self.rootPropertyName(of: spec.propertyPath) == rootProp
-        {
-          totalExisting += 1
+        if let spec = childNodeKeySpecs[childKey] {
+          let keyProp = Self.rootPropertyName(of: spec.propertyPath)
+          existingByProperty[keyProp, default: 0] += 1
         }
       }
       for cyclicKey in oldRecord.cyclicKeys {
-        if Self.rootPropertyName(of: cyclicKey.propertyPath) == rootProp {
-          totalExisting += 1
-        }
+        let keyProp = Self.rootPropertyName(of: cyclicKey.propertyPath)
+        existingByProperty[keyProp, default: 0] += 1
       }
-      return matched >= totalExisting
+      currentNodeReusableCountByProperty = existingByProperty
     }
     let totalReusable = currentNodeReusableCountByProperty?[rootProp, default: 0] ?? 0
     return matched >= totalReusable

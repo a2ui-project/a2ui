@@ -4223,6 +4223,94 @@ struct NodeResolverTests {
     #expect(recoveredChildren[1].children(for: "children").map(\.id) == ["b1"])
     #expect(recoveredChildren[2].children(for: "children").isEmpty)
   }
+
+  @Test func largeStaticChildListBeforeAnotherActiveChildPropertyBreaksEarlyAtCap() throws {
+    let layoutSchema = try Schema(
+      instance: """
+        {
+          "allOf": [
+            { "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentCommon" },
+            {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "component": { "type": "string" },
+                "a_children": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ChildList"
+                },
+                "z_footer": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentId"
+                }
+              }
+            }
+          ]
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let baseCatalog = try makeCatalog()
+    let catalog = Catalog(
+      id: "static-before-footer",
+      components: Array(baseCatalog.components.values) + [
+        AnyComponentAPI(name: "Layout", schema: layoutSchema)
+      ]
+    )
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Layout",
+        properties: [
+          "a_children": .array([.string("item0"), .string("item1")]),
+          "z_footer": .string("footer"),
+        ]
+      ),
+      "item0": ComponentModel(id: "item0", type: "Text", properties: ["text": .string("0")]),
+      "item1": ComponentModel(id: "item1", type: "Text", properties: ["text": .string("1")]),
+      "item2": ComponentModel(id: "item2", type: "Text", properties: ["text": .string("2")]),
+      "footer": ComponentModel(
+        id: "footer",
+        type: "Text",
+        properties: ["text": .string("Footer")]
+      ),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-static-before-footer",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 6
+    )
+
+    let initialRoot = try #require(resolver.resolveTree())
+    #expect(initialRoot.children(for: "a_children").count == 2)
+    #expect(initialRoot.child(for: "z_footer")?.id == "footer")
+    #expect(resolver.activeNodeCount == 4)
+
+    // Update a_children to a large static list while z_footer remains active after it.
+    let largeList: [JSONValue] =
+      [.string("item0"), .string("item1")]
+      + Array(repeating: JSONValue.string("item2"), count: 1_000)
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Layout",
+        properties: [
+          "a_children": .array(largeList),
+          "z_footer": .string("footer"),
+        ]
+      )
+    )
+
+    let cappedRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 6)
+    #expect(cappedRoot.children(for: "a_children").count == 4)
+    #expect(cappedRoot.child(for: "z_footer")?.id == "footer")
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+  }
 }
 
 @MainActor
