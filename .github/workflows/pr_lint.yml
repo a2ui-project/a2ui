@@ -1,0 +1,132 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Enforces pull request conventions (L1, L2, and L6 in `.github/scripts/release_notes.py`):
+# - L1: Conventional title `<type>(<scope>)!: <subject>` within 120 characters.
+# - L2: `!` in the title matches the `breaking-change` label or a `BREAKING CHANGE:` footer.
+# - L6: Feature PRs do not edit package `CHANGELOG.md` files (reserved for release PRs
+#       or PRs carrying the `changelog-edit` label).
+name: PR Lint
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pr-lint:
+    name: pr-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Check PR title, labels, and changed paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import tempfile
+
+          def changed_paths() -> str:
+              merge_second = subprocess.run(
+                  ["git", "rev-parse", "--verify", "HEAD^2"],
+                  capture_output=True,
+                  text=True,
+              )
+              if merge_second.returncode == 0:
+                  cmd = ["git", "diff", "--name-only", "--no-renames", "HEAD^1..HEAD"]
+              else:
+                  base_sha = os.environ["BASE_SHA"]
+                  head_sha = os.environ["HEAD_SHA"]
+                  has_base = subprocess.run(
+                      ["git", "merge-base", base_sha, head_sha],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if has_base.returncode != 0:
+                      is_shallow = subprocess.run(
+                          ["git", "rev-parse", "--is-shallow-repository"],
+                          capture_output=True,
+                          text=True,
+                      )
+                      fetch_cmd = ["git", "fetch", "--no-tags"]
+                      if (
+                          is_shallow.returncode == 0
+                          and is_shallow.stdout.strip() == "true"
+                      ):
+                          fetch_cmd.append("--unshallow")
+                      fetch_cmd.extend(["origin", base_sha, head_sha])
+                      subprocess.run(fetch_cmd, check=True)
+                  cmd = [
+                      "git",
+                      "diff",
+                      "--name-only",
+                      "--no-renames",
+                      f"{base_sha}...{head_sha}",
+                  ]
+              return subprocess.check_output(cmd, text=True)
+
+          with tempfile.TemporaryDirectory() as tmp:
+              title_file = os.path.join(tmp, "title.txt")
+              body_file = os.path.join(tmp, "body.txt")
+              paths_file = os.path.join(tmp, "paths.txt")
+              with open(title_file, "w", encoding="utf-8") as fh:
+                  fh.write(os.environ.get("PR_TITLE", ""))
+              with open(body_file, "w", encoding="utf-8") as fh:
+                  fh.write(os.environ.get("PR_BODY", ""))
+              with open(paths_file, "w", encoding="utf-8") as fh:
+                  fh.write(changed_paths())
+              proc = subprocess.run(
+                  [
+                      sys.executable,
+                      ".github/scripts/release_notes.py",
+                      "check-pr",
+                      "--title-file",
+                      title_file,
+                      "--body-file",
+                      body_file,
+                      "--labels",
+                      os.environ.get("PR_LABELS", ""),
+                      "--paths-file",
+                      paths_file,
+                  ],
+                  check=False,
+              )
+              sys.exit(proc.returncode)
+          PY

@@ -439,15 +439,19 @@ if state is None or not processor.accepts_state(state):
     state = states[session_id] = processor.create_state()
 ```
 
+A sub-agent that updates a surface another agent created can make its state
+with `RendererState(catalogs, assume_unknown_surfaces=True)`. That state
+accepts updates to surfaces it never saw created, and still checks their
+components. If several catalogs are active, pass the catalog of each of those
+surfaces in `surface_catalog_ids`. Otherwise the state picks the first catalog
+that fits and keeps it.
+
 ## Use Cases
 
 ### 1. Simple Agents with Static Schemas
 
 For agents with a fixed set of catalogs, build the system instruction from the
 request's `processor.prompt_snippet`, and the agent around it.
-
-**Example Samples:**
-[restaurant_finder](../../samples/agent/adk/restaurant_finder)
 
 ```python
 # Per request
@@ -469,8 +473,6 @@ Some agents may need to attach different catalogs or examples depending on the
 user's request, client capabilities, or conversational context. This is common
 for dashboard-style agents that support multiple distinct visualization types (
 e.g., Charts vs. Maps).
-
-**Example Sample:** [rizzcharts](../../samples/community/agent/adk/rizzcharts/python)
 
 #### 2a. Negotiating a Processor per Request
 
@@ -633,8 +635,6 @@ else:
 
 Orchestrator agents delegate work to sub-agents. They often need to propagate UI
 capabilities and handle cross-agent UI state.
-
-**Example Sample:** [orchestrator](../../samples/community/agent/adk/orchestrator)
 
 The orchestrator inspects sub-agent capabilities and aggregates their supported
 catalog IDs into its own `AgentCard`.

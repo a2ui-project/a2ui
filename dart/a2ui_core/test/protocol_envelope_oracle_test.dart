@@ -26,10 +26,10 @@
 ///
 /// - `format: date-time` is an annotation by default, so the schema accepts
 ///   any `timestamp` string while the typed parser requires ISO 8601.
-/// - The v1.0 `Extensions` key pattern uses `\p{XID_Start}` and
-///   `\p{XID_Continue}`. `json_schema_builder` 0.1.7 matches no key against
-///   it, so it rejects every extension, while the typed parser requires only
-///   that `extensions` is an object. The table uses empty `extensions`.
+/// - The v1.0 `Extensions` key pattern and `ComponentId` pattern use
+///   `\p{XID_Start}` and `\p{XID_Continue}`. `json_schema_builder` 0.1.7
+///   matches no string against them, so `ComponentId`'s pattern is stripped
+///   when loading `common_types.json` and the table uses empty `extensions`.
 /// - An optional field set to null is read as absent by the typed parser; the
 ///   schema rejects it as the wrong type.
 /// - The v1.0 `Component` definition sets `unevaluatedProperties: false`, so
@@ -81,10 +81,17 @@ class _Oracle {
       Schema.fromMap(_stubCatalog),
     );
     for (final sibling in siblings) {
-      registry.addSchema(
-        base.resolve(sibling),
-        Schema.fromMap(_load('$version/json/$sibling')),
-      );
+      final Map<String, Object?> doc = _load('$version/json/$sibling');
+      if (sibling == 'common_types.json') {
+        final Object? defs = doc[r'$defs'];
+        if (defs is Map<String, Object?>) {
+          final Object? componentId = defs['ComponentId'];
+          if (componentId is Map<String, Object?>) {
+            componentId.remove('pattern');
+          }
+        }
+      }
+      registry.addSchema(base.resolve(sibling), Schema.fromMap(doc));
     }
     schema = Schema.fromMap(_load('$version/json/$file'));
   }

@@ -58,6 +58,30 @@ class TestExpressPromptGenerator(unittest.TestCase):
         self.assertIn("# A2UI Express DSL Output Contract", prompt)
         self.assertIn("Text(", prompt)
 
+    def test_express_allowed_messages_accepts_pascal_case_names(self):
+        generator = ExpressFormat([self.catalog]).prompt_generator
+        equivalents = [
+            (["createSurface"], ["CreateSurfaceMessage"]),
+            (["updateComponents"], ["UpdateComponentsMessage"]),
+            (["updateDataModel"], ["UpdateDataModelMessage"]),
+            (
+                ["createSurface", "updateComponents"],
+                ["CreateSurfaceMessage", "UpdateComponentsMessage"],
+            ),
+        ]
+        for camel, pascal in equivalents:
+            with self.subTest(allowed_messages=pascal):
+                self.assertEqual(
+                    generator.generate_base_rules(allowed_messages=pascal),
+                    generator.generate_base_rules(allowed_messages=camel),
+                )
+        # The filtered rules differ from the unfiltered ones, so the equalities
+        # above do not hold only because the names were ignored.
+        self.assertNotEqual(
+            generator.generate_base_rules(allowed_messages=["CreateSurfaceMessage"]),
+            generator.generate_base_rules(),
+        )
+
     def test_catalog_description_before_generate(self):
         express_format = ExpressFormat([self.catalog])
         generator = express_format.prompt_generator

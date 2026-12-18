@@ -16,6 +16,7 @@
 
 import {Catalog} from '../catalog/types.js';
 import {Subscription} from '../common/events.js';
+import {MAX_EXPANDED_NODES} from '../validation/integrity-checker.js';
 import {ComponentModel} from './component-model.js';
 import {SurfaceComponentsModel} from './surface-components-model.js';
 
@@ -42,11 +43,20 @@ export class ComponentGraphBound {
   /** The components that reference each id, held or not. */
   private readonly parents = new Map<string, Set<string>>();
 
+  /** Reference multiplicity from each parent to each child id. */
+  private readonly parentMultiplicity = new Map<string, Map<string, number>>();
+
   /** For each component, at least the number of references in the longest chain below it. */
   private readonly heights = new Map<string, number>();
 
   /** At least the largest of `heights`. */
   private maxHeight = 0;
+
+  /** For each component, an upper bound on its expanded subtree node count. */
+  private readonly expandedSizes = new Map<string, number>();
+
+  /** At least the largest of `expandedSizes`. */
+  private maxExpandedSize = 0;
 
   private constructor() {}
 
@@ -68,8 +78,8 @@ export class ComponentGraphBound {
     const waiting = new Set<string>();
     for (const start of graph.keys()) {
       if (bound.heights.has(start)) continue;
-      const stack: Array<{id: string; childIndex: number; height: number}> = [
-        {id: start, childIndex: 0, height: 0},
+      const stack: Array<{id: string; childIndex: number; height: number; expandedSize: number}> = [
+        {id: start, childIndex: 0, height: 0, expandedSize: 1},
       ];
       waiting.add(start);
       while (stack.length > 0) {
@@ -79,21 +89,29 @@ export class ComponentGraphBound {
         while (frame.childIndex < children.length) {
           const child = children[frame.childIndex];
           frame.childIndex++;
-          if (!graph.has(child)) continue;
+          if (!graph.has(child)) {
+            frame.expandedSize += 1;
+            continue;
+          }
           const below = bound.heights.get(child);
           if (below === undefined) {
             if (waiting.has(child)) return undefined;
             frame.childIndex--;
-            stack.push({id: child, childIndex: 0, height: 0});
+            stack.push({id: child, childIndex: 0, height: 0, expandedSize: 1});
             waiting.add(child);
             ready = false;
             break;
           }
           if (below >= frame.height) frame.height = below + 1;
+          frame.expandedSize += bound.expandedSizes.get(child) ?? 1;
         }
         if (!ready) continue;
         bound.heights.set(frame.id, frame.height);
         if (frame.height > bound.maxHeight) bound.maxHeight = frame.height;
+        bound.expandedSizes.set(frame.id, frame.expandedSize);
+        if (frame.expandedSize > bound.maxExpandedSize) {
+          bound.maxExpandedSize = frame.expandedSize;
+        }
         waiting.delete(frame.id);
         stack.pop();
       }
@@ -114,6 +132,7 @@ export class ComponentGraphBound {
   private setChildren(id: string, children: readonly string[]): void {
     for (const child of this.children.get(id) ?? []) {
       this.parents.get(child)?.delete(id);
+      this.parentMultiplicity.get(child)?.delete(id);
     }
     for (const child of children) {
       let parents = this.parents.get(child);
@@ -122,28 +141,37 @@ export class ComponentGraphBound {
         this.parents.set(child, parents);
       }
       parents.add(id);
+
+      let counts = this.parentMultiplicity.get(child);
+      if (!counts) {
+        counts = new Map();
+        this.parentMultiplicity.set(child, counts);
+      }
+      counts.set(id, (counts.get(id) ?? 0) + 1);
     }
     this.children.set(id, children);
   }
 
   /**
    * Updates the bound to the graph with `batch` applied, and tells whether it
-   * shows that graph has no self-reference, no cycle and no chain of more
-   * than `limit` references.
+   * shows that graph has no self-reference, no cycle, no chain of more than
+   * `limit` references, and no expanded subtree larger than `maxExpandedNodes`.
    *
    * The references and parents are updated whatever the answer, so
    * `childrenOf` and `parentsOf` describe the graph with the batch applied.
    * False means the bound cannot show the graph passes, not that it fails,
-   * and leaves the heights unusable.
+   * and leaves the heights and expanded sizes unusable.
    *
    * @param batch Each component of the batch with the ids it references.
    * @param limit The longest chain allowed.
    * @param held Whether the graph holds an id before the batch.
+   * @param maxExpandedNodes Maximum expanded subtree node count allowed.
    */
   admits(
     batch: ReadonlyMap<string, readonly string[]>,
     limit: number,
     held: (id: string) => boolean,
+    maxExpandedNodes: number = MAX_EXPANDED_NODES,
   ): boolean {
     for (const [id, children] of batch) {
       this.setChildren(id, children);
@@ -176,6 +204,80 @@ export class ComponentGraphBound {
           this.heights.set(parent, height + 1);
           rising.push(parent);
         }
+      }
+    }
+
+    return this.admitsExpandedSizes(batch, holds, maxExpandedNodes);
+  }
+
+  /**
+   * Updates expanded subtree size upper bounds for `batch` and propagates only
+   * positive deltas upward in ascending height order (O(1) per ancestor edge,
+   * avoiding O(degree) sibling re-summation when streaming children one by one).
+   */
+  private admitsExpandedSizes(
+    batch: ReadonlyMap<string, readonly string[]>,
+    holds: (id: string) => boolean,
+    maxExpandedNodes: number,
+  ): boolean {
+    if (
+      maxExpandedNodes !== Infinity &&
+      (!Number.isInteger(maxExpandedNodes) || maxExpandedNodes < 1)
+    ) {
+      return false;
+    }
+    if (this.maxExpandedSize > maxExpandedNodes) return false;
+
+    const batchOrdered = Array.from(batch.keys()).sort(
+      (a, b) => (this.heights.get(a) ?? 0) - (this.heights.get(b) ?? 0),
+    );
+    const pendingDelta = new Map<string, number>();
+
+    for (const id of batchOrdered) {
+      const prev = this.expandedSizes.get(id) ?? 1;
+      let size = 1;
+      for (const child of this.children.get(id) ?? []) {
+        size += holds(child) ? (this.expandedSizes.get(child) ?? 1) : 1;
+        if (size > maxExpandedNodes) return false;
+      }
+      this.expandedSizes.set(id, size);
+      if (size > this.maxExpandedSize) this.maxExpandedSize = size;
+
+      const delta = size - prev;
+      if (delta > 0) {
+        for (const [parent, mult] of this.parentMultiplicity.get(id) ?? []) {
+          if (!batch.has(parent)) {
+            pendingDelta.set(parent, (pendingDelta.get(parent) ?? 0) + delta * mult);
+          }
+        }
+      }
+    }
+
+    if (pendingDelta.size === 0) return true;
+
+    const affected = new Set<string>(pendingDelta.keys());
+    const queue = Array.from(pendingDelta.keys());
+    for (let i = 0; i < queue.length; i++) {
+      for (const parent of this.parents.get(queue[i]) ?? []) {
+        if (!affected.has(parent)) {
+          affected.add(parent);
+          queue.push(parent);
+        }
+      }
+    }
+
+    const ordered = Array.from(affected).sort(
+      (a, b) => (this.heights.get(a) ?? 0) - (this.heights.get(b) ?? 0),
+    );
+    for (const id of ordered) {
+      const delta = pendingDelta.get(id) ?? 0;
+      if (delta <= 0) continue;
+      const updated = (this.expandedSizes.get(id) ?? 1) + delta;
+      if (updated > maxExpandedNodes) return false;
+      this.expandedSizes.set(id, updated);
+      if (updated > this.maxExpandedSize) this.maxExpandedSize = updated;
+      for (const [parent, mult] of this.parentMultiplicity.get(id) ?? []) {
+        pendingDelta.set(parent, (pendingDelta.get(parent) ?? 0) + delta * mult);
       }
     }
     return true;

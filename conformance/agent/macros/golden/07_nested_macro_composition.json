@@ -25,9 +25,7 @@
         {
           "component": "Row",
           "id": "nested_1__row_1",
-          "children": ["nested_1__text_2", "nested_1__text_3"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["nested_1__text_2", "nested_1__text_3"]
         },
         {
           "component": "Card",
@@ -37,9 +35,7 @@
         {
           "component": "Column",
           "id": "nested_1__column_1",
-          "children": ["nested_1__text_1", "nested_1__card_1"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["nested_1__text_1", "nested_1__card_1"]
         },
         {
           "component": "Card",

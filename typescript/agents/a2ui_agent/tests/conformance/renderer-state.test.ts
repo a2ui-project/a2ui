@@ -37,12 +37,20 @@ import {
 
 const DEFAULT_CATALOG = 'test_data/catalogs/simplified_catalog_v1_0.json';
 
-const RENDERER_STATE_CASE_KEYS = new Set([...CASE_METADATA_KEYS, 'catalogs', 'turns']);
+const RENDERER_STATE_CASE_KEYS = new Set([
+  ...CASE_METADATA_KEYS,
+  'assumeUnknownSurfaces',
+  'catalogs',
+  'surfaceCatalogIds',
+  'turns',
+]);
 const RENDERER_STATE_TURN_KEYS = new Set([
   'format',
   'payload',
   'response',
   'expect_surfaces',
+  'expect_touched',
+  'expect_surface_catalogs',
   'expectError',
   'expect_error',
 ]);
@@ -107,7 +115,10 @@ forEachSuiteVersion(
     const catalogs = rawCatalogs.map(
       entry => loadCatalogEntry(entry, isLowered).transformedCatalog,
     );
-    const state = new RendererState(catalogs);
+    const state = new RendererState(catalogs, {
+      assumeUnknownSurfaces: tc.assumeUnknownSurfaces === true,
+      surfaceCatalogIds: tc.surfaceCatalogIds as Record<string, string> | undefined,
+    });
 
     const turns = tc.turns as Array<Record<string, unknown>>;
     for (const turn of turns) {
@@ -117,6 +128,7 @@ forEachSuiteVersion(
         | string
         | undefined;
 
+      let touched: string[] | undefined;
       let applyTurn: () => void;
       if (turn.payload !== undefined) {
         const rawPayload = turn.payload as Array<Record<string, unknown>>;
@@ -124,9 +136,7 @@ forEachSuiteVersion(
           ? lowerMessages(rawPayload, injId)
           : (rawPayload as unknown as AgentToRendererMessage[]);
         applyTurn = () => {
-          state.transaction(() => {
-            state.checkTopology(state.apply(messages));
-          });
+          touched = state.commit(messages);
         };
       } else {
         const formatName = turn.format ?? 'direct_json';
@@ -148,6 +158,12 @@ forEachSuiteVersion(
       }
 
       applyTurn();
+      if (turn.expect_touched !== undefined) {
+        expect(touched).toEqual(turn.expect_touched);
+      }
+      if (turn.expect_surface_catalogs !== undefined) {
+        expect(state.surfaceCatalogs).toEqual(turn.expect_surface_catalogs);
+      }
       if (turn.expect_surfaces !== undefined) {
         assertExpectedSurfaces(state, turn.expect_surfaces as Record<string, unknown>, isLowered);
       }

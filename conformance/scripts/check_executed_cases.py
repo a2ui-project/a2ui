@@ -283,21 +283,88 @@ def _parse_manifest_line(
     )
 
 
+def status_rank(status: str, reason: str | None = None) -> int:
+    """Ranks a `(status, reason)` outcome; the lowest rank wins.
+
+    Precedence: `failed` (0), `xfailed` or `skipped` without a reason (1),
+    reasoned `xfailed` (2), `passed` (3), reasoned `skipped` (4). Any
+    unrecognized status is ranked at 0 so it never yields to `passed`.
+    """
+    if status == "failed":
+        return 0
+    if status in REASON_REQUIRED_STATUSES and not (reason and reason.strip()):
+        return 1
+    if status == "xfailed":
+        return 2
+    if status == "passed":
+        return 3
+    if status == "skipped":
+        return 4
+    return 0
+
+
+def _combine_records(first: ManifestRecord, second: ManifestRecord) -> ManifestRecord:
+    """Combines two valid records for one case, written by different processes.
+
+    A harness that splits its run across processes (for example, pytest-xdist
+    workers) can run the variants of one case in different processes, so each
+    writes a record for the case. The combined status is the first of
+    `failed`, `xfailed` or `skipped` without a reason, reasoned `xfailed`,
+    `passed`, and reasoned `skipped` that either record has. When both have
+    the same rank, `first` wins.
+    """
+    if (first.harness, first.suite, first.case) != (
+        second.harness,
+        second.suite,
+        second.case,
+    ):
+        raise ValueError("Cannot combine records for different cases")
+    if first.error is not None:
+        return first
+    if second.error is not None:
+        return second
+    return (
+        second
+        if status_rank(second.status, second.reason)
+        < status_rank(first.status, first.reason)
+        else first
+    )
+
+
 def load_records(manifest_dir: Path, harness: str) -> list[ManifestRecord]:
-    """Loads and schema-validates JSONL manifest records for the given harness."""
+    """Loads and schema-validates JSONL manifest records for the given harness.
+
+    Valid records for the same case in different files are combined with
+    `_combine_records`. Repeated records for one case within a single file are
+    kept, so `compare` reports them as duplicates.
+    """
     if not manifest_dir.is_dir():
         return []
     records: list[ManifestRecord] = []
+    # Index in `records` of the first valid record for each case.
+    first_seen: dict[tuple[str, str], int] = {}
     for jsonl_path in sorted(manifest_dir.glob("*.jsonl")):
         lines = jsonl_path.read_text(encoding="utf-8").splitlines()
+        file_keys: set[tuple[str, str]] = set()
         for lineno, raw_line in enumerate(lines, start=1):
             stripped = raw_line.strip()
             if not stripped:
                 continue
             source = f"{jsonl_path.name}:{lineno}"
             parsed = _parse_manifest_line(stripped, source, harness)
-            if parsed is not None:
+            if parsed is None:
+                continue
+            if parsed.error is not None:
                 records.append(parsed)
+                continue
+            key = (parsed.suite, parsed.case)
+            index = first_seen.get(key)
+            if key in file_keys or index is None:
+                first_seen.setdefault(key, len(records))
+                records.append(parsed)
+            else:
+                records[index] = _combine_records(records[index], parsed)
+            file_keys.add(key)
     return records
 
 
