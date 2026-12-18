@@ -149,9 +149,9 @@ name its key in `progressiveKeys` of the `ExpressFormatFactory` or
 ### An app that is both agent and renderer
 
 Every Express answer that assigns `root` creates the surface `main` unless the
-model writes `surface("id")` for it. On a shared `MessageProcessor`, the second
-answer then fails with `Surface main already exists`. To avoid it, use one of
-these:
+model specifies a custom surface ID using `surface("id")`. On a shared
+`MessageProcessor`, the second answer then fails with
+`Surface main already exists`. To avoid this, use one of these:
 
 1. Create a `MessageProcessor` for each answer.
 2. Tell the model in the system prompt to start each answer with
