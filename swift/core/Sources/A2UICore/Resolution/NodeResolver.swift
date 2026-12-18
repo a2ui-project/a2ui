@@ -1592,6 +1592,7 @@ public final class NodeResolver: Sendable {
       }
     }
     resolvedInCurrentPass.insert(nodeKey)
+    truncatedParentKeys.remove(nodeKey)
     let record = NodeResolutionRecord(
       nodeKey: nodeKey,
       cycleKey: cycleKey,
