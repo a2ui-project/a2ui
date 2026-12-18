@@ -686,12 +686,12 @@ Each sample's README lists its prerequisites, the `./run.sh` launcher and the in
 
 ## Latency and evaluation
 
-The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of five questions, over 30 batches per model:
+The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of six questions, over 30 batches per model:
 
-| Decision model      | Median |
-| :------------------ | -----: |
-| Jev (`jev-1.14.0`)  | 113 ms |
-| `gemini-decision-2` | 317 ms |
+| Decision model      | Median | 95th percentile |
+| :------------------ | -----: | --------------: |
+| Jev (`jev-1.14.0`)  | 117 ms |          211 ms |
+| `gemini-decision-2` | 289 ms |          461 ms |
 
 These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network. To reproduce the Gemini row, run the sample's `scripts/benchmark.py` with `DECISION_BACKEND=gemini` and `GEMINI_DECISION_MODEL=gemini-decision-2`.
 
