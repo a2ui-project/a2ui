@@ -1,0 +1,86 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Kotlin Express CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "kotlin/a2ui_express/**"
+      - "specification/v1_0/json/**"
+      - "specification/inference_formats/**"
+      - "catalogs/basic/v1/**"
+      - "conformance/**"
+      - ".github/workflows/kotlin_express_ci.yml"
+  pull_request:
+    paths:
+      - "kotlin/a2ui_express/**"
+      - "specification/v1_0/json/**"
+      - "specification/inference_formats/**"
+      - "catalogs/basic/v1/**"
+      - "conformance/**"
+      - ".github/workflows/kotlin_express_ci.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: "gradle"
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Make gradlew executable
+        working-directory: kotlin/a2ui_express
+        run: chmod +x gradlew
+
+      - name: Check formatting
+        working-directory: kotlin/a2ui_express
+        run: ./gradlew ktfmtCheck
+
+      - name: Run unit, round-trip, and conformance tests
+        working-directory: kotlin/a2ui_express
+        env:
+          A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
+        run: ./gradlew test --info
+
+      - name: Verify conformance manifest
+        env:
+          MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
+        run: |
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "$MANIFEST_DIR" \
+            --harness kotlin-express \
+            --corpus agent \
+            --only 'agent/express/*.yaml' \
+            --only 'agent/multi_catalog_formats.yaml'
