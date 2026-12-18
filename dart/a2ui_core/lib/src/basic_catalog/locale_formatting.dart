@@ -85,12 +85,57 @@ String formatNumber(
   return format.format(number);
 }
 
+/// CLDR's symbols for a currency outside the countries that use it, with the
+/// shorter `$` and `¥` of English. CLDR shows any other currency as its code.
+const Map<String, String> _foreignSymbols = {
+  'AUD': r'A$',
+  'BRL': r'R$',
+  'CAD': r'CA$',
+  'CNY': 'CN¥',
+  'EUR': '€',
+  'GBP': '£',
+  'HKD': r'HK$',
+  'ILS': '₪',
+  'INR': '₹',
+  'JPY': '¥',
+  'KRW': '₩',
+  'MXN': r'MX$',
+  'NZD': r'NZ$',
+  'PHP': '₱',
+  'TWD': r'NT$',
+  'USD': r'$',
+  'VND': '₫',
+  'XAF': 'FCFA',
+  'XCD': r'EC$',
+  'XCG': 'Cg.',
+  'XOF': 'F\u202fCFA',
+  'XPF': 'CFPF',
+};
+
+/// The symbol of [currency] in the locale of [local], a currency format.
+///
+/// `package:intl` has the same `$` for 30 currencies, so its symbol is only
+/// used for the locale's own currency.
+String _currencySymbol(String currency, NumberFormat local) {
+  if (currency == local.currencyName) return local.currencySymbol;
+  final String? symbol = _foreignSymbols[currency];
+  if (symbol == null) return currency;
+  // Where `$` is the peso, the US dollar is `US$`.
+  return symbol == local.currencySymbol
+      ? '${currency.substring(0, 2)}$symbol'
+      : symbol;
+}
+
+final RegExp _startsWithText = RegExp(r'^\P{S}', unicode: true);
+final RegExp _endsWithText = RegExp(r'\P{S}$', unicode: true);
+
 /// Formats [value] as an amount of the ISO 4217 [currency], for example
 /// `$1,234.50`.
 ///
-/// [decimals] defaults to two. The currency code is upper-cased, and a code
-/// the locale has no symbol for is shown as the code itself. Returns an empty
-/// string when [value] is not a number.
+/// [decimals] defaults to two. The currency code is upper-cased. Two
+/// currencies never look the same: in `en-US`, Mexican pesos are
+/// `MX$1,234.50`, and Colombian pesos, which have no symbol there, are
+/// `COP 1,234.50`. Returns an empty string when [value] is not a number.
 String formatCurrency(
   Object? value, {
   required Object? currency,
@@ -100,10 +145,24 @@ String formatCurrency(
 }) {
   final num number = toNumber(value);
   if (!number.isFinite) return '';
-  final format = NumberFormat.simpleCurrency(
+  final String code = coerceToString(currency).toUpperCase();
+  final local = NumberFormat.simpleCurrency(locale: locale);
+  final String symbol = _currencySymbol(code, local);
+  // CLDR puts a space between an amount and a symbol that touches it with
+  // text, such as `COP`, and `package:intl` does not.
+  String pattern = local.symbols.CURRENCY_PATTERN;
+  if (_endsWithText.hasMatch(symbol)) {
+    pattern = pattern.replaceAll('\u00a4#', '\u00a4\u00a0#');
+  }
+  if (_startsWithText.hasMatch(symbol)) {
+    pattern = pattern.replaceAll('0\u00a4', '0\u00a0\u00a4');
+  }
+  final format = NumberFormat.currency(
     locale: locale,
-    name: coerceToString(currency).toUpperCase(),
+    name: code,
+    symbol: symbol,
     decimalDigits: _digits(decimals) ?? 2,
+    customPattern: pattern,
   );
   if (_groupingOff(grouping)) format.turnOffGrouping();
   return format.format(number);
