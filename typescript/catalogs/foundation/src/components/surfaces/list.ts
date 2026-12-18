@@ -22,20 +22,13 @@ import {isValidIconName, renderIconElement} from '../../icons/icons.js';
 import {ListComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-interface ResolvedListItem {
-  headline?: unknown;
-  supportingText?: unknown;
-  trailingSupportingText?: unknown;
-  badge?: unknown;
-  leadingIcon?: unknown;
-  trailingIcon?: unknown;
-  leadingAvatar?: unknown;
-  selected?: unknown;
-  disabled?: unknown;
-  action?: unknown;
+interface NormalizedListItem {
+  rawIndex: number;
+  item: Record<string, unknown>;
 }
 
 interface ListItemState {
+  rawIndex: number;
   disabled: boolean;
   selected: boolean;
   hasSelected: boolean;
@@ -45,7 +38,8 @@ interface ListItemState {
 
 interface ListItemRenderContext {
   idx: number;
-  item: ResolvedListItem;
+  rawIndex: number;
+  item: Record<string, unknown>;
   hasSelected: boolean;
   allSelectable: boolean;
 }
@@ -59,8 +53,17 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
   private readonly itemState = new Map<number, ListItemState>();
 
   protected override renderProps(props: Record<string, unknown>): void {
-    const items = Array.isArray(props['items']) ? (props['items'] as ResolvedListItem[]) : [];
-    const itemSelectable = items.map((item, idx) => this.itemHasSelectedProp(idx, item));
+    const rawItems = Array.isArray(props['items']) ? props['items'] : [];
+    const items: NormalizedListItem[] = [];
+    for (let i = 0; i < rawItems.length; i++) {
+      const entry = rawItems[i];
+      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        items.push({rawIndex: i, item: entry as Record<string, unknown>});
+      }
+    }
+    const itemSelectable = items.map(({rawIndex, item}) =>
+      this.itemHasSelectedProp(rawIndex, item),
+    );
     const allSelectable = items.length > 0 && itemSelectable.every(Boolean);
 
     const ul = this.ensureList();
@@ -110,7 +113,7 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
   /** Reconciles the pooled `<li>` elements, ARIA state, and content slots inside `ul`. */
   private syncListItems(
     ul: HTMLUListElement,
-    items: readonly ResolvedListItem[],
+    items: readonly NormalizedListItem[],
     itemSelectable: readonly boolean[],
     allSelectable: boolean,
   ): void {
@@ -120,7 +123,7 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
       this.itemState.delete(this.liPool.length);
     }
 
-    items.forEach((item, idx) => {
+    items.forEach(({rawIndex, item}, idx) => {
       let li = this.liPool[idx];
       if (!li) {
         li = this.createListItem(idx);
@@ -129,6 +132,7 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
       }
       this.renderListItem(li, {
         idx,
+        rawIndex,
         item,
         hasSelected: itemSelectable[idx],
         allSelectable,
@@ -138,15 +142,17 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
 
   /** Updates selection state, ARIA attributes, and rendered content for a single list row. */
   private renderListItem(li: HTMLLIElement, ctx: ListItemRenderContext): void {
-    const {idx, item, hasSelected, allSelectable} = ctx;
+    const {idx, rawIndex, item, hasSelected, allSelectable} = ctx;
+    const itemAction = item['action'];
     const state: ListItemState = {
-      disabled: item.disabled === true,
-      selected: item.selected === true,
+      rawIndex,
+      disabled: item['disabled'] === true,
+      selected: item['selected'] === true,
       hasSelected,
       useOptionRole: allSelectable && hasSelected,
-      action: item.action,
+      action: itemAction,
     };
-    const useItemButton = !allSelectable && (typeof item.action === 'function' || hasSelected);
+    const useItemButton = !allSelectable && (typeof itemAction === 'function' || hasSelected);
 
     this.itemState.set(idx, state);
     this.syncListItemAria(li, state);
@@ -187,7 +193,7 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
    *
    * @return Ordered child nodes for the row content.
    */
-  private buildItemParts(item: ResolvedListItem): Node[] {
+  private buildItemParts(item: Record<string, unknown>): Node[] {
     const parts: Node[] = [];
     const leading = this.buildItemLeading(item);
     if (leading) {
@@ -206,12 +212,13 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
    *
    * @return The leading avatar or icon node, or `undefined` when none applies.
    */
-  private buildItemLeading(item: ResolvedListItem): Node | undefined {
-    if (typeof item.leadingAvatar === 'string' && item.leadingAvatar) {
-      if (isValidIconName(item.leadingAvatar)) {
-        return renderIconElement(this.ownerDocument, item.leadingAvatar, 24);
+  private buildItemLeading(item: Record<string, unknown>): Node | undefined {
+    const leadingAvatar = item['leadingAvatar'];
+    if (typeof leadingAvatar === 'string' && leadingAvatar) {
+      if (isValidIconName(leadingAvatar)) {
+        return renderIconElement(this.ownerDocument, leadingAvatar, 24);
       }
-      const safeAvatar = sanitizeImageUrl(item.leadingAvatar);
+      const safeAvatar = sanitizeImageUrl(leadingAvatar);
       if (safeAvatar) {
         const img = this.ownerDocument.createElement('img');
         img.className = 'a2ui-f-list-avatar';
@@ -221,8 +228,9 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
       }
       return undefined;
     }
-    if (typeof item.leadingIcon === 'string' && item.leadingIcon) {
-      return renderIconElement(this.ownerDocument, item.leadingIcon, 20);
+    const leadingIcon = item['leadingIcon'];
+    if (typeof leadingIcon === 'string' && leadingIcon) {
+      return renderIconElement(this.ownerDocument, leadingIcon, 20);
     }
     return undefined;
   }
@@ -232,18 +240,20 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
    *
    * @return The main text container element.
    */
-  private buildItemMain(item: ResolvedListItem): HTMLDivElement {
+  private buildItemMain(item: Record<string, unknown>): HTMLDivElement {
     const main = this.ownerDocument.createElement('div');
     main.className = 'a2ui-f-list-main';
     const headline = this.ownerDocument.createElement('div');
     headline.className = 'a2ui-f-list-headline';
-    headline.textContent = typeof item.headline === 'string' ? item.headline : '';
+    const headlineVal = item['headline'];
+    headline.textContent = typeof headlineVal === 'string' ? headlineVal : '';
     main.appendChild(headline);
 
-    if (typeof item.supportingText === 'string' && item.supportingText) {
+    const supportingText = item['supportingText'];
+    if (typeof supportingText === 'string' && supportingText) {
       const sub = this.ownerDocument.createElement('div');
       sub.className = 'a2ui-f-list-supporting';
-      sub.textContent = item.supportingText;
+      sub.textContent = supportingText;
       main.appendChild(sub);
     }
     return main;
@@ -254,26 +264,29 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
    *
    * @return The trailing slot element, or `undefined` when no trailing props are set.
    */
-  private buildItemTrailing(item: ResolvedListItem): HTMLDivElement | undefined {
-    if (!item.trailingSupportingText && !item.badge && !item.trailingIcon) {
+  private buildItemTrailing(item: Record<string, unknown>): HTMLDivElement | undefined {
+    const trailingText = item['trailingSupportingText'];
+    const badgeVal = item['badge'];
+    const trailingIcon = item['trailingIcon'];
+    if (!trailingText && !badgeVal && !trailingIcon) {
       return undefined;
     }
     const trailing = this.ownerDocument.createElement('div');
     trailing.className = 'a2ui-f-list-trailing';
-    if (typeof item.trailingSupportingText === 'string' && item.trailingSupportingText) {
+    if (typeof trailingText === 'string' && trailingText) {
       const meta = this.ownerDocument.createElement('span');
-      meta.textContent = item.trailingSupportingText;
+      meta.textContent = trailingText;
       trailing.appendChild(meta);
     }
-    if (typeof item.badge === 'string' && item.badge) {
+    if (typeof badgeVal === 'string' && badgeVal) {
       const badge = this.ownerDocument.createElement('span');
       badge.className = 'a2ui-f-badge';
       badge.setAttribute('data-variant', 'large');
-      badge.textContent = item.badge.slice(0, 4);
+      badge.textContent = badgeVal.slice(0, 4);
       trailing.appendChild(badge);
     }
-    if (typeof item.trailingIcon === 'string' && item.trailingIcon) {
-      trailing.appendChild(renderIconElement(this.ownerDocument, item.trailingIcon, 18));
+    if (typeof trailingIcon === 'string' && trailingIcon) {
+      trailing.appendChild(renderIconElement(this.ownerDocument, trailingIcon, 18));
     }
     return trailing;
   }
@@ -309,7 +322,7 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
     const activateOption = () => {
       const state = this.itemState.get(idx);
       if (!state || state.disabled || !state.useOptionRole) return;
-      this.toggleItemSelected(idx, !state.selected);
+      this.toggleItemSelected(state.rawIndex, !state.selected);
       this.dispatchAction(state.action);
     };
     li.addEventListener('click', activateOption);
@@ -345,7 +358,7 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
       const state = this.itemState.get(idx);
       if (!state || state.disabled) return;
       if (state.hasSelected) {
-        this.toggleItemSelected(idx, !state.selected);
+        this.toggleItemSelected(state.rawIndex, !state.selected);
       }
       this.dispatchAction(state.action);
     });
@@ -370,15 +383,15 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
   }
 
   /**
-   * Determines whether item `idx` declares a `selected` prop, including an unset binding.
+   * Determines whether item at `rawIndex` declares a `selected` prop, including an unset binding.
    *
    * @return True when the item participates in selection state.
    */
-  private itemHasSelectedProp(idx: number, item: ResolvedListItem): boolean {
-    if (item.selected !== undefined) {
+  private itemHasSelectedProp(rawIndex: number, item: Record<string, unknown>): boolean {
+    if (item['selected'] !== undefined) {
       return true;
     }
-    const rawItem = this.getRawItem(idx);
+    const rawItem = this.getRawItem(rawIndex);
     if (!rawItem) {
       return false;
     }

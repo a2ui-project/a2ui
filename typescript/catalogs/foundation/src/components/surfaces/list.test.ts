@@ -17,6 +17,9 @@
 import assert from 'node:assert/strict';
 import {after, afterEach, before, describe, it} from 'node:test';
 
+import {peekValue, signal} from '@a2ui/web_core/reactivity';
+import type {ComponentNode} from '@a2ui/web_core/resolution';
+
 import {type FoundationTestEnv, flushTick, setupFoundationTestEnv} from '../testing/harness.js';
 
 describe('A2uiFoundationListElement', () => {
@@ -447,5 +450,37 @@ describe('A2uiFoundationListElement', () => {
     assert.equal(dm.get('/rowSel'), true);
     assert.equal(li.getAttribute('aria-selected'), 'true');
     assert.equal(actions.length, 3);
+  });
+
+  it('skips null or non-object items without throwing and preserves rawIndex selection write-back', async () => {
+    const {rootEl, processor, surfaceId} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'List',
+          items: [{headline: 'Valid row', selected: {'@path': '/sel'}}],
+        },
+      ],
+      {sel: false},
+    );
+
+    const baseNode = rootEl.node!;
+    const baseProps = peekValue(baseNode.props);
+    const validRawItem = (baseProps['items'] as unknown[])[0];
+    rootEl.node = Object.assign(Object.create(baseNode) as ComponentNode, {
+      props: signal({
+        ...baseProps,
+        items: [null, ['bad-item'], validRawItem],
+      }),
+    });
+
+    const dm = processor.model.getSurface(surfaceId)!.dataModel;
+    const lis = rootEl.querySelectorAll('ul.a2ui-f-list > li');
+    assert.equal(lis.length, 1);
+    assert.equal(lis[0].querySelector('.a2ui-f-list-headline')?.textContent, 'Valid row');
+
+    (lis[0] as HTMLLIElement).click();
+    await flushTick();
+    assert.equal(dm.get('/sel'), true);
   });
 });

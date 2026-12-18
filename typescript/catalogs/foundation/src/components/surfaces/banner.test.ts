@@ -17,7 +17,8 @@
 import assert from 'node:assert/strict';
 import {after, afterEach, before, describe, it} from 'node:test';
 
-import {getValue} from '@a2ui/web_core/reactivity';
+import {getValue, peekValue, signal} from '@a2ui/web_core/reactivity';
+import type {ComponentNode} from '@a2ui/web_core/resolution';
 
 import {type FoundationTestEnv, flushTick, setupFoundationTestEnv} from '../testing/harness.js';
 
@@ -355,5 +356,34 @@ describe('A2uiFoundationBannerElement', () => {
 
     updateData('/visible', false);
     assert.equal(rootEl.hidden, true);
+  });
+
+  it('skips null or non-object entries in actions without throwing', async () => {
+    const {rootEl, actions} = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Banner',
+        text: 'Resilient banner',
+        actions: [{label: 'Retry', action: {event: {name: 'retry_ok'}}}],
+      },
+    ]);
+
+    const baseNode = rootEl.node!;
+    const baseProps = peekValue(baseNode.props);
+    const validRawAction = (baseProps['actions'] as unknown[])[0];
+    rootEl.node = Object.assign(Object.create(baseNode) as ComponentNode, {
+      props: signal({
+        ...baseProps,
+        actions: [null, ['bad-action'], validRawAction],
+      }),
+    });
+
+    const btns = rootEl.querySelectorAll('.a2ui-f-banner-actions button');
+    assert.equal(btns.length, 1);
+    assert.equal(btns[0].textContent, 'Retry');
+    (btns[0] as HTMLButtonElement).click();
+    await flushTick();
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, 'retry_ok');
   });
 });

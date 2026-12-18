@@ -19,11 +19,6 @@ import {renderIconElement} from '../../icons/icons.js';
 import {BannerComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
 
-interface BannerActionItem {
-  label?: unknown;
-  action?: unknown;
-}
-
 interface BannerDom {
   containerEl: HTMLDivElement;
   contentEl: HTMLDivElement;
@@ -73,7 +68,13 @@ export class A2uiFoundationBannerElement extends A2uiFoundationElement {
       this.setAccessibilityTarget(dom.containerEl);
     }
 
-    const actions = Array.isArray(props['actions']) ? (props['actions'] as BannerActionItem[]) : [];
+    const rawActions = Array.isArray(props['actions']) ? props['actions'] : [];
+    const actions: Array<Record<string, unknown>> = [];
+    for (const entry of rawActions) {
+      if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        actions.push(entry as Record<string, unknown>);
+      }
+    }
 
     this.syncContainerStyle(dom.containerEl, props);
     this.syncLeadingMedia(dom, props);
@@ -235,7 +236,7 @@ export class A2uiFoundationBannerElement extends A2uiFoundationElement {
   }
 
   /** Reconciles pooled action buttons and visibility of the banner action bar. */
-  private syncActions(dom: BannerDom, actions: readonly BannerActionItem[]): void {
+  private syncActions(dom: BannerDom, actions: ReadonlyArray<Record<string, unknown>>): void {
     while (this.actionBtns.length > actions.length) {
       this.actionBtns.pop()!.remove();
       this.actionCallbacks.pop();
@@ -250,14 +251,15 @@ export class A2uiFoundationBannerElement extends A2uiFoundationElement {
 
     for (let i = 0; i < actions.length; i++) {
       const item = actions[i];
-      this.actionCallbacks[i] = item.action;
+      this.actionCallbacks[i] = item['action'];
       let btn = this.actionBtns[i];
       if (!btn) {
         btn = this.createActionButton(i);
         this.actionBtns.push(btn);
         dom.actionBarEl.appendChild(btn);
       }
-      btn.textContent = typeof item.label === 'string' ? item.label : '';
+      const label = item['label'];
+      btn.textContent = typeof label === 'string' ? label : '';
     }
 
     if (dom.actionBarEl.parentNode !== dom.contentEl) {
