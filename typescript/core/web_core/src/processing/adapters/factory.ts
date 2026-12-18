@@ -86,6 +86,9 @@ export class VersionAdapterFactory implements VersionAdapterResolver {
         .join(', ');
       throw new A2uiValidationError(
         `[VersionAdapterFactory] Unsupported protocol version '${version}'. Supported versions: ${supported}.`,
+        undefined,
+        'VALIDATION_ERROR',
+        {path: '/version'},
       );
     }
     return adapter;
@@ -109,6 +112,9 @@ export class VersionAdapterFactory implements VersionAdapterResolver {
         if (typeof ver !== 'string') {
           throw new A2uiValidationError(
             `[VersionAdapterFactory] Message payload is missing a valid 'version' string: 'version' property must be a string, got ${typeof ver}.`,
+            undefined,
+            'VALIDATION_ERROR',
+            {path: '/version'},
           );
         }
         return this.getAdapter(ver);
@@ -124,6 +130,9 @@ export class VersionAdapterFactory implements VersionAdapterResolver {
     }
     throw new A2uiValidationError(
       "[VersionAdapterFactory] Message payload is missing a valid 'version' string.",
+      undefined,
+      'VALIDATION_ERROR',
+      {path: '/version'},
     );
   }
 

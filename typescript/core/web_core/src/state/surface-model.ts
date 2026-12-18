@@ -83,6 +83,8 @@ export interface A2uiErrorPayload {
   message: string;
   /** Identifier of the surface where the error occurred, if applicable. */
   surfaceId?: string;
+  /** RFC 6901 JSON Pointer to the failing field, if applicable. */
+  path?: string;
   /** Identifier of the failed RPC function invocation, if applicable. */
   functionCallId?: string;
   /** Expression string or function name that caused the error, if applicable. */
