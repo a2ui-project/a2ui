@@ -24,16 +24,17 @@ import {z} from 'zod';
 
 import {basicCatalog as v10BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {A2uiText as V10Text} from '../catalogs/basic/v1/components/index.js';
-import {A2uiCatalogError, A2uiValidationError} from '../errors.js';
+import {A2uiCatalogError, A2uiExpressionError, A2uiValidationError} from '../errors.js';
 import {MessageProcessor, STRICT_VALIDATION} from '../processing/message-processor.js';
+import {activeCallCatalogId, DataContext, withoutAgentRouting} from '../resolution/index.js';
 import {basicCatalog as v08BasicCatalog} from '../v0_8/basic_catalog/catalog.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {A2uiText as V09Text} from '../v0_9/basic_catalog/components/index.js';
 import {exclusiveUnion} from './exclusive_union.js';
-import {JsonComponentApi, JsonFunctionApi} from './json_entries.js';
+import {copyLoadedDefinition, JsonComponentApi, JsonFunctionApi, withStringValue} from './index.js';
 import {generateValidationSchema} from './schema_generator.js';
 import {DEFAULT_PROTOCOL_VERSION} from './schema_loader.js';
-import {spec, specDef} from './spec_annotations.js';
+import {getSpecAnnotation, spec, specDef} from './spec_annotations.js';
 import {
   Catalog,
   type CatalogInterface,
@@ -1354,6 +1355,399 @@ describe('entry definitions', () => {
     ]);
   });
 
+  it('preserves a loaded component definition via copyLoadedDefinition without eagerly deriving schema', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedText = loaded.components.get('Text')!;
+    let schemaReads = 0;
+    const rawComp = (loadedText as JsonComponentApi).jsonSchema;
+    const countedApi = new JsonComponentApi('Text', rawComp, () => {
+      schemaReads++;
+      return loadedText.schema;
+    });
+
+    const wrapped: ComponentApi & {tagName: string} = {
+      name: countedApi.name,
+      get schema() {
+        return countedApi.schema;
+      },
+      get allowedParents() {
+        return countedApi.allowedParents;
+      },
+      get allowedChildren() {
+        return countedApi.allowedChildren;
+      },
+      get metadata() {
+        return countedApi.metadata;
+      },
+      tagName: 'custom-text',
+    };
+    copyLoadedDefinition(countedApi, wrapped);
+
+    assert.strictEqual(schemaReads, 0, 'wrapping does not evaluate schema');
+    const rebuilt = loaded.withEntries([wrapped], []);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().components as Record<string, unknown>).Text,
+      document.components.Text,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(wrapped.schema, loadedText.schema);
+    assert.strictEqual(schemaReads, 1);
+  });
+
+  it('preserves a loaded function definition and keeps schema lazy in createFunctionImplementation', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedFormatNumber = loaded.functions.get('formatNumber') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedApi = new JsonFunctionApi('formatNumber', loadedFormatNumber.jsonSchema, () => {
+      schemaReads++;
+      return loadedFormatNumber.schema;
+    });
+
+    const impl = createFunctionImplementation(countedApi, args =>
+      String((args as {value: number}).value),
+    );
+    assert.strictEqual(schemaReads, 0, 'createFunctionImplementation does not evaluate schema');
+
+    const rebuilt = loaded.withEntries([], [impl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).formatNumber,
+      document.functions.formatNumber,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(rebuilt.invoker('formatNumber', {value: 42}, {} as DataContext), '42');
+    assert.strictEqual(schemaReads, 1, 'invoker derives schema lazily on first call');
+    assert.strictEqual(impl.schema, loadedFormatNumber.schema);
+    assert.strictEqual(schemaReads, 1, 'derived schema stays cached after invocation');
+    assert.throws(
+      () => rebuilt.invoker('formatNumber', {value: 'not-a-number'}, {} as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError &&
+        /Validation failed for function 'formatNumber'/.test(err.message),
+    );
+
+    // Spreading the implementation drops the WeakMap-backed definition so an
+    // overridden schema serializes from the new Zod schema instead.
+    const altered = {
+      ...impl,
+      schema: z.object({customArg: z.string()}),
+    };
+    const alteredOut = new Catalog('https://example.com/altered', '1.0', [], [altered]).toJson();
+    const alteredFunctions = alteredOut.functions as Record<
+      string,
+      {properties: {args: {properties: Record<string, unknown>}}}
+    >;
+    assert.deepStrictEqual(Object.keys(alteredFunctions.formatNumber.properties.args.properties), [
+      'customArg',
+    ]);
+  });
+
+  it('enforces permission getters through invoker on wrapped JsonFunctionApi', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedOpenUrl = loaded.functions.get('openUrl') as JsonFunctionApi;
+    const opened: string[] = [];
+    const openUrlImpl = createFunctionImplementation(loadedOpenUrl, args => {
+      opened.push((args as {url: string}).url);
+    });
+    assert.strictEqual(openUrlImpl.requiresUserActivation, true);
+
+    const rebuilt = loaded.withEntries([], [openUrlImpl]);
+    assert.throws(
+      () =>
+        rebuilt.invoker('openUrl', {url: 'https://example.com'}, {
+          isPassiveEvaluation: true,
+        } as unknown as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError && /requires user activation/.test(err.message),
+    );
+    assert.deepStrictEqual(opened, []);
+
+    rebuilt.invoker('openUrl', {url: 'https://example.com'}, {
+      isUserActivated: true,
+    } as unknown as DataContext);
+    assert.deepStrictEqual(opened, ['https://example.com']);
+
+    const agentOnlyDoc = {
+      catalogId: 'https://example.com/agent-only',
+      protocolVersion: '1.0',
+      components: {},
+      functions: {
+        secretOp: {
+          type: 'object',
+          description: 'Agent-only operation.',
+          returnType: 'string',
+          allowedCallers: 'agentOnly',
+          properties: {
+            '@call': {const: 'secretOp'},
+            args: {
+              type: 'object',
+              properties: {token: {type: 'string'}},
+              required: ['token'],
+              unevaluatedProperties: false,
+            },
+          },
+          required: ['@call', 'args'],
+        },
+      },
+    };
+    const agentLoaded = Catalog.fromJson(agentOnlyDoc);
+    const secretImpl = createFunctionImplementation(
+      agentLoaded.functions.get('secretOp') as JsonFunctionApi,
+      args => (args as {token: string}).token,
+    );
+    assert.strictEqual(secretImpl.allowedCallers, 'agentOnly');
+
+    const agentRebuilt = agentLoaded.withEntries([], [secretImpl]);
+    assert.throws(
+      () => agentRebuilt.invoker('secretOp', {token: 'abc'}, {} as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError &&
+        /cannot be called by renderer \(allowedCallers is agentOnly\)/.test(err.message),
+    );
+  });
+
+  it('preserves a loaded v0.9 function definition in createFunctionImplementation', () => {
+    const document = readRepoJson('catalogs/basic/v0_9/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    assert.strictEqual(loaded.protocolVersion, '0.9');
+
+    const loadedFormatNumber = loaded.functions.get('formatNumber') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedApi = new JsonFunctionApi('formatNumber', loadedFormatNumber.jsonSchema, () => {
+      schemaReads++;
+      return loadedFormatNumber.schema;
+    });
+
+    const impl = createFunctionImplementation(
+      countedApi,
+      args => `v0.9:${(args as {value: number}).value}`,
+    );
+    assert.strictEqual(schemaReads, 0, 'createFunctionImplementation does not evaluate schema');
+
+    const rebuilt = loaded.withEntries([], [impl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).formatNumber,
+      document.functions.formatNumber,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(rebuilt.invoker('formatNumber', {value: 7}, {} as DataContext), 'v0.9:7');
+    assert.strictEqual(schemaReads, 1);
+  });
+
+  it('preserves prototype and this-bound getters in createFunctionImplementation', () => {
+    const reads = {
+      returnType: 0,
+      schema: 0,
+      allowedCallers: 0,
+      requiresUserActivation: 0,
+      description: 0,
+    };
+    class CustomFnApi {
+      readonly name = 'custom';
+      private readonly _returnType = 'string' as const;
+      private readonly _schema = z.object({x: z.string()});
+      private readonly _allowedCallers = 'rendererOrAgent' as const;
+      private readonly _requiresUserActivation = true;
+      private readonly _description = 'Custom description';
+
+      get returnType(): 'string' {
+        reads.returnType++;
+        return this._returnType;
+      }
+      get schema(): z.ZodObject<{x: z.ZodString}> {
+        reads.schema++;
+        return this._schema;
+      }
+      get allowedCallers(): 'rendererOrAgent' {
+        reads.allowedCallers++;
+        return this._allowedCallers;
+      }
+      get requiresUserActivation(): boolean {
+        reads.requiresUserActivation++;
+        return this._requiresUserActivation;
+      }
+      get description(): string {
+        reads.description++;
+        return this._description;
+      }
+    }
+    const api = new CustomFnApi();
+    const impl = createFunctionImplementation(api, args => args.x);
+    assert.deepStrictEqual(reads, {
+      returnType: 0,
+      schema: 0,
+      allowedCallers: 0,
+      requiresUserActivation: 0,
+      description: 0,
+    });
+    assert.strictEqual(impl.returnType, api.returnType);
+    assert.strictEqual(impl.schema, api.schema);
+    assert.strictEqual(impl.allowedCallers, api.allowedCallers);
+    assert.strictEqual(impl.requiresUserActivation, api.requiresUserActivation);
+    assert.strictEqual(impl.description, api.description);
+    assert.deepStrictEqual(reads, {
+      returnType: 2,
+      schema: 2,
+      allowedCallers: 2,
+      requiresUserActivation: 2,
+      description: 2,
+    });
+  });
+
+  it('widens runtime argument schemas lazily via withStringValue without affecting toJson', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedNumeric = loaded.functions.get('numeric') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedNumeric = new JsonFunctionApi('numeric', loadedNumeric.jsonSchema, () => {
+      schemaReads++;
+      return loadedNumeric.schema;
+    });
+
+    const numericImpl = withStringValue(
+      createFunctionImplementation(countedNumeric, args => {
+        const value = (args as {value: unknown}).value;
+        return {valid: typeof value === 'string' || typeof value === 'number'};
+      }),
+    );
+    assert.strictEqual(schemaReads, 0, 'withStringValue does not eagerly derive schema');
+
+    const rebuilt = loaded.withEntries([], [numericImpl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).numeric,
+      document.functions.numeric,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson stays lazy after withStringValue');
+
+    // Accepts bound numeric strings, null, and undefined while preserving anyOf (min/max) refine.
+    assert.deepStrictEqual(rebuilt.invoker('numeric', {value: '42', min: 10}, {} as DataContext), {
+      valid: true,
+    });
+    assert.strictEqual(schemaReads, 1, 'runtime schema builds lazily on first invocation');
+    assert.deepStrictEqual(rebuilt.invoker('numeric', {value: null, min: 10}, {} as DataContext), {
+      valid: false,
+    });
+    assert.deepStrictEqual(
+      rebuilt.invoker('numeric', {value: undefined, min: 10}, {} as DataContext),
+      {valid: false},
+    );
+    assert.strictEqual(schemaReads, 1, 'widened runtime schema stays cached');
+
+    // Omitted required key and violated anyOf(min/max) refine still fail.
+    assert.throws(
+      () => rebuilt.invoker('numeric', {min: 10}, {} as DataContext),
+      A2uiExpressionError,
+    );
+    assert.throws(
+      () => rebuilt.invoker('numeric', {value: '42'}, {} as DataContext),
+      A2uiExpressionError,
+    );
+
+    // Multi-key widening works for custom key names (e.g. a/b).
+    const compareDoc = {
+      catalogId: 'https://example.com/compare',
+      protocolVersion: '1.0',
+      components: {},
+      functions: {
+        comparePair: {
+          type: 'object',
+          returnType: 'boolean',
+          properties: {
+            '@call': {const: 'comparePair'},
+            args: {
+              type: 'object',
+              properties: {
+                a: {type: 'number'},
+                b: {type: 'number'},
+              },
+              required: ['a', 'b'],
+              unevaluatedProperties: false,
+            },
+          },
+          required: ['@call', 'args'],
+        },
+      },
+    };
+    const compareLoaded = Catalog.fromJson(compareDoc);
+    const compareImpl = withStringValue(
+      createFunctionImplementation(
+        compareLoaded.functions.get('comparePair') as JsonFunctionApi,
+        args => Number((args as {a: unknown}).a) < Number((args as {b: unknown}).b),
+      ),
+      ['a', 'b'],
+    );
+    const compareCatalog = compareLoaded.withEntries([], [compareImpl]);
+    assert.strictEqual(
+      compareCatalog.invoker('comparePair', {a: '1', b: '2'}, {} as DataContext),
+      true,
+    );
+    assert.strictEqual(
+      compareCatalog.invoker('comparePair', {a: undefined, b: null}, {} as DataContext),
+      false,
+    );
+    assert.throws(
+      () => compareCatalog.invoker('comparePair', {a: '1'}, {} as DataContext),
+      A2uiExpressionError,
+    );
+  });
+
+  it('exposes activeCallCatalogId and withoutAgentRouting for custom catalog functions', () => {
+    const seenCatalogIds: Array<string | undefined> = [];
+    let agentCalls = 0;
+
+    const customCatalog = new Catalog(
+      'https://example.com/custom',
+      '1.0',
+      [],
+      [
+        createFunctionImplementation(
+          {
+            name: 'evalNested',
+            returnType: 'string',
+            schema: z.object({}).strict(),
+          },
+          (_args, ctx) => {
+            seenCatalogIds.push(activeCallCatalogId(ctx));
+            const blockedCtx = withoutAgentRouting(ctx);
+            const result = blockedCtx.resolveDynamicValue({
+              '@call': 'unimplementedAgentFn',
+              args: {},
+            });
+            return result === undefined ? 'blocked' : String(result);
+          },
+        ),
+      ],
+    );
+
+    const processor = new MessageProcessor([v10BasicCatalog, customCatalog]);
+    processor.processMessages({
+      version: '1.0',
+      createSurface: {surfaceId: 's1', catalogId: v10BasicCatalog.id},
+    });
+    const surface = processor.model.getSurface('s1')!;
+    surface.agentFunctionCaller = async () => {
+      agentCalls++;
+      return 'from-agent';
+    };
+    const errors: string[] = [];
+    surface.onError.subscribe(e => {
+      errors.push(e.message);
+    });
+
+    const ctx = new DataContext(surface, '/');
+    const out = ctx.resolveDynamicValue({
+      '@call': 'evalNested',
+      catalogId: customCatalog.id,
+      args: {},
+    });
+    assert.strictEqual(out, 'blocked');
+    assert.deepStrictEqual(seenCatalogIds, [customCatalog.id]);
+    assert.strictEqual(agentCalls, 0);
+    assert.ok(errors.some(m => m.includes('unimplementedAgentFn')));
+  });
+
   it('cannot be changed through the catalog', () => {
     const catalog = Catalog.fromJson(readRepoJson('catalogs/basic/v1/catalog.json'));
     const before = catalog.toJson();
@@ -2067,5 +2461,327 @@ describe('v1.0 catalog metadata and theme omission', () => {
     const upgraded = v09.copyWith({protocolVersion: '1.0'});
     assert.strictEqual(upgraded.extensionFields, undefined);
     assert.strictEqual(upgraded.defs, undefined);
+  });
+});
+
+describe('x-a2ui-url-context annotation preservation', () => {
+  it('deep-merges keywords in spec(), indexes _def, and preserves keywords across specDef().describe()', () => {
+    const base = spec(z.string(), {keywords: {format: 'uri'}});
+    const layered = spec(base, {keywords: {'x-a2ui-url-context': 'media'}});
+
+    assert.deepStrictEqual(getSpecAnnotation(layered)?.keywords, {
+      format: 'uri',
+      'x-a2ui-url-context': 'media',
+    });
+    assert.deepStrictEqual(getSpecAnnotation(layered._def)?.keywords, {
+      format: 'uri',
+      'x-a2ui-url-context': 'media',
+    });
+
+    const defSchema = specDef('MediaDef', base, {keywords: {'x-a2ui-url-context': 'media'}});
+    const describedDef = defSchema.describe('Media URL');
+    assert.deepStrictEqual(getSpecAnnotation(describedDef._def)?.keywords, {
+      format: 'uri',
+      'x-a2ui-url-context': 'media',
+    });
+  });
+
+  it('preserves x-a2ui-url-context on local $defs refs and unions loaded via Catalog.fromJson', () => {
+    const doc = {
+      catalogId: 'https://example.com/catalogs/url-ctx-loader-test/v1/catalog.json',
+      protocolVersion: '1.0',
+      $defs: {
+        UrlRef: {
+          type: 'string',
+          'x-a2ui-url-context': 'media',
+        },
+        EmbedRef: {
+          type: 'string',
+          'x-a2ui-url-context': 'embed',
+        },
+      },
+      components: {
+        Card: {
+          type: 'object',
+          properties: {
+            component: {const: 'Card'},
+            directRef: {
+              $ref: '#/$defs/UrlRef',
+              description: 'Described ref',
+            },
+            overriddenRef: {
+              $ref: '#/$defs/UrlRef',
+              'x-a2ui-url-context': 'embed',
+            },
+            cannotWeakenRef: {
+              $ref: '#/$defs/EmbedRef',
+              'x-a2ui-url-context': 'media',
+            },
+            singleBranchOneOf: {
+              oneOf: [{type: 'string', 'x-a2ui-url-context': 'media'}],
+              description: 'Hero image',
+            },
+            unionUrl: {
+              oneOf: [{type: 'string'}, {type: 'null'}],
+              'x-a2ui-url-context': 'navigation',
+            },
+          },
+          required: ['component', 'directRef', 'overriddenRef', 'cannotWeakenRef', 'unionUrl'],
+        },
+      },
+    };
+    const loaded = Catalog.fromJson(doc, '1.0');
+    const cardShape = (loaded.components.get('Card')!.schema as z.AnyZodObject).shape;
+
+    assert.strictEqual(
+      getSpecAnnotation(cardShape.directRef)?.keywords?.['x-a2ui-url-context'],
+      'media',
+    );
+    assert.strictEqual(
+      getSpecAnnotation(cardShape.overriddenRef)?.keywords?.['x-a2ui-url-context'],
+      'embed',
+    );
+    assert.strictEqual(
+      getSpecAnnotation(cardShape.cannotWeakenRef)?.keywords?.['x-a2ui-url-context'],
+      'embed',
+    );
+    assert.strictEqual(
+      getSpecAnnotation((cardShape.singleBranchOneOf as z.ZodOptional<z.ZodTypeAny>).unwrap())
+        ?.keywords?.['x-a2ui-url-context'],
+      'media',
+    );
+    assert.strictEqual(
+      getSpecAnnotation(cardShape.unionUrl)?.keywords?.['x-a2ui-url-context'],
+      'navigation',
+    );
+  });
+
+  it('preserves x-a2ui-url-context in toJson() and validationSchema for nullable, primitive unions, and exclusive unions', () => {
+    const markedMedia = spec(z.string(), {keywords: {'x-a2ui-url-context': 'media'}});
+    const markedExclusive = spec(exclusiveUnion([z.string(), z.number()]), {
+      keywords: {'x-a2ui-url-context': 'embed'},
+    });
+    const comp: ComponentApi = {
+      name: 'MediaBox',
+      schema: z.object({
+        nullableUrl: markedMedia.nullable(),
+        unionUrl: z.union([markedMedia, z.number()]),
+        anyOfUrl: z.union([z.enum(['home', 'back']), markedMedia]),
+        exclusiveUrl: markedExclusive,
+      }),
+    };
+    const cat = new Catalog('https://example.com/catalogs/url-roundtrip/v1/catalog.json', '1.0', [
+      comp,
+    ]);
+    const docProps = (cat.toJson().components as Record<string, any>).MediaBox.properties;
+    const valProps = (cat.validationSchema.components as Record<string, any>).MediaBox.properties;
+
+    for (const props of [docProps, valProps]) {
+      assert.strictEqual(props.nullableUrl['x-a2ui-url-context'], 'media');
+      assert.strictEqual(props.unionUrl['x-a2ui-url-context'], 'media');
+      assert.strictEqual(props.anyOfUrl['x-a2ui-url-context'], undefined);
+      assert.strictEqual(props.anyOfUrl.anyOf[0]['x-a2ui-url-context'], undefined);
+      assert.strictEqual(props.anyOfUrl.anyOf[1]['x-a2ui-url-context'], 'media');
+      assert.strictEqual(props.exclusiveUrl['x-a2ui-url-context'], 'embed');
+    }
+
+    // Layering weaker spec() or outer wrapper over an inner embed context never weakens it.
+    const markedEmbed = spec(z.string(), {keywords: {'x-a2ui-url-context': 'embed'}});
+    const layered = spec(markedEmbed, {keywords: {'x-a2ui-url-context': 'media'}});
+    const wrappedNone = spec(markedEmbed.optional(), {keywords: {'x-a2ui-url-context': 'none'}});
+    const collapsedOuterMedia = spec(z.union([markedEmbed, z.number()]), {
+      keywords: {'x-a2ui-url-context': 'media'},
+    });
+    const guardCat = new Catalog('https://example.com/catalogs/url-guard/v1/catalog.json', '1.0', [
+      {
+        name: 'GuardBox',
+        schema: z.object({
+          layered,
+          wrappedNone,
+          collapsedOuterMedia,
+        }),
+      },
+    ]);
+    const guardProps = (guardCat.toJson().components as Record<string, any>).GuardBox.properties;
+    assert.strictEqual(guardProps.layered['x-a2ui-url-context'], 'embed');
+    assert.strictEqual(guardProps.wrappedNone['x-a2ui-url-context'], 'embed');
+    assert.strictEqual(guardProps.collapsedOuterMedia['x-a2ui-url-context'], 'embed');
+
+    // Spec-shaped (mixins-bearing) components must also preserve inner embed across outer keywords.
+    const wrappedDeprecated = spec(markedEmbed.optional(), {keywords: {deprecated: true}});
+    const wrappedNullableNone = spec(markedEmbed.nullable(), {
+      keywords: {'x-a2ui-url-context': 'none'},
+    });
+    const specShapedCat = new Catalog(
+      'https://example.com/catalogs/url-spec-shaped/v1/catalog.json',
+      '1.0',
+      [
+        {
+          name: 'SpecGuardBox',
+          schema: spec(
+            z.object({
+              wrappedNone,
+              wrappedDeprecated,
+              wrappedNullableNone,
+            }),
+            {mixins: []},
+          ),
+        },
+      ],
+    );
+    const specShapedProps = (specShapedCat.toJson().components as Record<string, any>).SpecGuardBox
+      .properties;
+    assert.strictEqual(specShapedProps.wrappedNone['x-a2ui-url-context'], 'embed');
+    assert.strictEqual(specShapedProps.wrappedDeprecated['x-a2ui-url-context'], 'embed');
+    assert.strictEqual(specShapedProps.wrappedDeprecated.deprecated, true);
+    assert.strictEqual(specShapedProps.wrappedNullableNone['x-a2ui-url-context'], 'embed');
+  });
+
+  it('rejects a non-string x-a2ui-url-context in spec() and specDef() and keeps the valid mark', () => {
+    const markedMedia = spec(z.string(), {keywords: {'x-a2ui-url-context': 'media'}});
+    for (const invalid of [true, 123, null, ['media']]) {
+      assert.throws(
+        () => spec(markedMedia, {keywords: {'x-a2ui-url-context': invalid}}),
+        A2uiCatalogError,
+      );
+      assert.throws(
+        () => spec(z.string(), {keywords: {'x-a2ui-url-context': invalid}}),
+        A2uiCatalogError,
+      );
+      assert.throws(
+        () => specDef('InvalidUrlDef', markedMedia, {keywords: {'x-a2ui-url-context': invalid}}),
+        A2uiCatalogError,
+      );
+    }
+    // An unknown string is kept, so that loading the document can reject it.
+    const unknown = spec(z.string(), {keywords: {'x-a2ui-url-context': 'iframe'}});
+    assert.strictEqual(getSpecAnnotation(unknown)?.keywords?.['x-a2ui-url-context'], 'iframe');
+
+    // The schema a rejected call was given still serializes its mark, in a
+    // component with mixins and in one without.
+    const shape = {url: markedMedia};
+    const cat = new Catalog('https://example.com/catalogs/url-invalid/v1/catalog.json', '1.0', [
+      {name: 'PlainBox', schema: z.object(shape)},
+      {name: 'SpecBox', schema: spec(z.object(shape), {mixins: []})},
+    ]);
+    for (const doc of [cat.toJson(), cat.validationSchema]) {
+      const components = doc.components as Record<string, any>;
+      assert.strictEqual(components.PlainBox.properties.url['x-a2ui-url-context'], 'media');
+      assert.strictEqual(components.SpecBox.properties.url['x-a2ui-url-context'], 'media');
+    }
+  });
+
+  it('writes the mark of an optional array item on the item only', () => {
+    const markedMedia = spec(z.string(), {keywords: {'x-a2ui-url-context': 'media'}});
+    const cat = new Catalog('https://example.com/catalogs/url-items/v1/catalog.json', '1.0', [
+      {name: 'Gallery', schema: z.object({urls: z.array(markedMedia.optional())})},
+    ]);
+    for (const doc of [cat.toJson(), cat.validationSchema]) {
+      const items = (doc.components as Record<string, any>).Gallery.properties.urls.items;
+      assert.strictEqual(items['x-a2ui-url-context'], undefined);
+      assert.deepStrictEqual(items.anyOf, [
+        {not: {}},
+        {type: 'string', 'x-a2ui-url-context': 'media'},
+      ]);
+    }
+  });
+
+  it('carries the mark on the schema of a loaded property, optional or required, and on items and recursive defs', () => {
+    const doc = {
+      catalogId: 'https://example.com/catalogs/url-ctx-loader-depth/v1/catalog.json',
+      protocolVersion: '1.0',
+      $defs: {
+        UrlRef: {type: 'string', 'x-a2ui-url-context': 'media'},
+        Tree: {
+          type: 'object',
+          properties: {
+            iconUrl: {type: 'string', 'x-a2ui-url-context': 'media'},
+            children: {type: 'array', items: {$ref: '#/$defs/Tree'}},
+          },
+        },
+      },
+      components: {
+        Card: {
+          type: 'object',
+          properties: {
+            component: {const: 'Card'},
+            optionalUrl: {type: 'string', 'x-a2ui-url-context': 'media'},
+            requiredUrl: {type: 'string', 'x-a2ui-url-context': 'media'},
+            optionalRef: {$ref: '#/$defs/UrlRef', description: 'Optional ref'},
+            optionalUnion: {
+              oneOf: [{type: 'string'}, {type: 'null'}],
+              'x-a2ui-url-context': 'navigation',
+            },
+            defaultUrl: {
+              type: 'string',
+              default: 'https://example.com/a.png',
+              'x-a2ui-url-context': 'media',
+            },
+            requiredDefaultRef: {
+              allOf: [{$ref: '#/$defs/UrlRef'}],
+              default: 'https://example.com/a.png',
+            },
+            slides: {type: 'array', items: {type: 'string', 'x-a2ui-url-context': 'media'}},
+            refSlides: {type: 'array', items: {$ref: '#/$defs/UrlRef'}},
+            tree: {$ref: '#/$defs/Tree'},
+            label: {type: 'string'},
+          },
+          required: ['component', 'requiredUrl', 'requiredDefaultRef'],
+        },
+      },
+    };
+    const loaded = Catalog.fromJson(doc, '1.0');
+    const shape = (loaded.components.get('Card')!.schema as z.AnyZodObject).shape;
+    const mark = (schema: z.ZodTypeAny) =>
+      getSpecAnnotation(schema)?.keywords?.['x-a2ui-url-context'];
+
+    assert.strictEqual(mark(shape.optionalUrl), 'media');
+    assert.strictEqual(mark(shape.requiredUrl), 'media');
+    assert.strictEqual(mark(shape.optionalRef), 'media');
+    assert.strictEqual(mark(shape.optionalUnion), 'navigation');
+    assert.strictEqual(mark(shape.defaultUrl), 'media');
+    assert.strictEqual(mark(shape.requiredDefaultRef), 'media');
+    assert.strictEqual(mark(shape.label), undefined);
+
+    // A mark on `items` stays on the item, not on the array.
+    for (const name of ['slides', 'refSlides']) {
+      const array = (shape[name] as z.ZodOptional<z.ZodArray<z.ZodTypeAny>>).unwrap();
+      assert.strictEqual(mark(shape[name]), undefined);
+      assert.strictEqual(mark(array), undefined);
+      assert.strictEqual(mark(array.element), 'media');
+    }
+
+    // A recursive definition keeps the mark at every level.
+    const tree = (shape.tree as z.ZodOptional<z.AnyZodObject>).unwrap();
+    assert.strictEqual(mark(tree.shape.iconUrl), 'media');
+    const children = (tree.shape.children as z.ZodOptional<z.ZodArray<z.ZodTypeAny>>).unwrap();
+    const child = (children.element as z.ZodLazy<z.AnyZodObject>).schema;
+    assert.strictEqual(mark(child.shape.iconUrl), 'media');
+
+    // Hoisting the mark does not change what the properties accept.
+    const schema = loaded.components.get('Card')!.schema;
+    const valid = {requiredUrl: 'https://example.com/a.png', requiredDefaultRef: 'x'};
+    assert.strictEqual(schema.safeParse(valid).success, true);
+    assert.strictEqual(schema.safeParse({...valid, optionalUrl: 5}).success, false);
+    assert.strictEqual(schema.safeParse({requiredDefaultRef: 'x'}).success, false);
+    assert.strictEqual(schema.safeParse({requiredUrl: 'x'}).success, false);
+    assert.strictEqual(
+      (schema.parse(valid) as Record<string, unknown>).defaultUrl,
+      'https://example.com/a.png',
+    );
+  });
+
+  it('carries the marks of the v0.9 basic catalog in the inline catalog of the renderer capabilities', () => {
+    const capabilities = new MessageProcessor([v09BasicCatalog]).getClientCapabilities({
+      versions: ['v0.9'],
+      includeInlineCatalogs: true,
+    }) as Record<string, any>;
+    const inline = capabilities['v0.9'].inlineCatalogs[0];
+    for (const name of ['Image', 'Video', 'AudioPlayer']) {
+      const properties = inline.components[name].allOf[1].properties;
+      assert.strictEqual(properties.url['x-a2ui-url-context'], 'media', name);
+    }
+    assert.strictEqual(inline.theme.iconUrl['x-a2ui-url-context'], 'media');
+    assert.strictEqual(inline.theme.agentDisplayName['x-a2ui-url-context'], undefined);
   });
 });

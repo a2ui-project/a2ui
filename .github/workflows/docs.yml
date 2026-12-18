@@ -21,8 +21,8 @@
 # and `llms.txt` into `docs/site/dist/`), prunes closed and stale PR preview
 # directories from the preserved `/pr-preview/` tree, and publishes a single
 # commit to `gh-pages` via `ghp-import` so main deploys do not race with
-# `docs_site_preview_deploy.yml`. Runs only on the upstream `a2ui-project/a2ui`
-# repository.
+# `docs_site_preview_deploy.yml`. A nightly run does the build-only check on
+# `main`. Runs only on the upstream `a2ui-project/a2ui` repository.
 name: Docs
 
 on:
@@ -44,12 +44,18 @@ on:
   pull_request:
     branches:
       - main
+  # Catches breakage from outside the repository, such as a new dependency
+  # release or runner image, when no change touches the paths above.
+  schedule:
+    - cron: "30 3 * * *" # daily at 03:30 UTC
+  workflow_dispatch:
 
 # Shared `gh-pages-deploy` group on main-branch pushes coordinates with
 # `docs_site_preview_deploy.yml` (`workflow_run`, `schedule`, `workflow_dispatch`)
-# so `gh-pages` updates never race.
+# so `gh-pages` updates never race. The other events have a group each, so
+# that a manual run does not cancel the scheduled run.
 concurrency:
-  group: ${{ github.event_name == 'push' && 'gh-pages-deploy' || format('{0}-{1}', github.workflow, github.ref_name || github.ref) }}
+  group: ${{ github.event_name == 'push' && 'gh-pages-deploy' || format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref_name || github.ref) }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
@@ -61,8 +67,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # Outside push and pull_request events the filter would only diff the last
+    # commit, so a scheduled or manual run skips it, and the output falls back
+    # to 'true'.
     outputs:
-      docs: ${{ steps.filter.outputs.docs }}
+      docs: ${{ steps.filter.outputs.docs || 'true' }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,12 +80,13 @@ jobs:
       - name: Check for docs changes
         uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
         id: filter
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
         with:
           # An empty token makes the action diff `pull_request.base.sha..HEAD`
           # with git instead of reading the pull request's files from the
           # GitHub API, which fails the job when the API has a transient
           # error. It fetches the base commit itself, so the shallow checkout
-          # above is enough. Push and scheduled runs always used git.
+          # above is enough. Push runs always used git.
           token: ""
           filters: |
             docs:
@@ -151,23 +161,24 @@ jobs:
       - name: Validate JSON examples in documentation
         run: uv run python docs/scripts/validate_doc_examples.py --paths docs/site/src/content/docs
 
-      - name: Build Site (PR Check)
-        if: github.event_name == 'pull_request'
+      - name: Build Site (Check)
+        if: github.event_name != 'push'
         run: npm --prefix docs/site run build
 
-      # Pre-submit only: verify that links in every Markdown file resolve,
-      # catching broken internal paths and dead external URLs. Placeholder URLs
-      # and tuning live in lychee.toml at the repository root.
+      # Pull requests and nightly runs only: verify that links in every
+      # Markdown file resolve, catching broken internal paths and dead external
+      # URLs. Placeholder URLs and tuning live in lychee.toml at the repository
+      # root.
       - name: Restore lychee link-check cache
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .lycheecache
           key: lychee-${{ github.sha }}
           restore-keys: lychee-
 
-      - name: Verify Markdown links (PR Check)
-        if: github.event_name == 'pull_request'
+      - name: Verify Markdown links (Check)
+        if: github.event_name != 'push'
         uses: lycheeverse/lychee-action@8646ba30535128ac92d33dfc9133794bfdd9b411 # v2.8.0
         with:
           args: >-
@@ -265,3 +276,23 @@ jobs:
               closedRemovedPrNumbers: JSON.parse(process.env.CLOSED_PRS || '[]'),
               staleRemovedPrNumbers: JSON.parse(process.env.STALE_PRS || '[]'),
             });
+
+  # Files an issue when the nightly run fails, or adds the run to the open
+  # issue. A manual run does not file one, and neither does a run in a fork.
+  report-failure:
+    needs: [build_and_deploy, notify_pruned_previews]
+    if: (failure() || contains(needs.*.result, 'cancelled')) && !cancelled() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
+    runs-on: ubuntu-latest
+    permissions:
+      # Lets create_issue.sh find the last passing run.
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create Issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/create_issue.sh "Docs" "ci_failure"

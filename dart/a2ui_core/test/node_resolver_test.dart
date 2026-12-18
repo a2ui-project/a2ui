@@ -156,10 +156,10 @@ typedef TestSetup = ({
   NodeResolver<ComponentApi> resolver,
 });
 
-TestSetup setup() {
+TestSetup setup({int? maxNodes}) {
   final Catalog<ComponentApi, FunctionImplementation> catalog = makeCatalog();
   final surface = SurfaceModel<ComponentApi>('surf-1', defaultCatalog: catalog);
-  final resolver = NodeResolver<ComponentApi>(surface);
+  final resolver = NodeResolver<ComponentApi>(surface, maxNodes: maxNodes);
   return (catalog: catalog, surface: surface, resolver: resolver);
 }
 
@@ -1681,7 +1681,7 @@ void main() {
     });
 
     test('caps ChildList expansion at maxDynamicChildListSize', () {
-      final TestSetup fixture = setup();
+      final TestSetup fixture = setup(maxNodes: maxDynamicChildListSize + 1);
       addTearDown(() {
         fixture.resolver.dispose();
         fixture.surface.dispose();
@@ -2531,5 +2531,525 @@ void main() {
         expect(resolver.activeNodeCount, 0);
       },
     );
+
+    group('maxNodes runtime cap', () {
+      test('halts a high-fanout DAG bomb at maxNodes and emits '
+          'MAX_NODES_EXCEEDED once', () async {
+        final TestSetup fixture = setup(maxNodes: 25);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+        final errors = <String>[];
+        fixture.surface.onError.subscribe((err) {
+          errors.add(err.code);
+        });
+
+        // Depth 12, fan-out 4 per level -> ~22.4M expanded nodes if uncapped.
+        add(fixture.surface, 'leaf', 'Text', {'text': 'x'});
+        add(fixture.surface, 'L01', 'Column', {
+          'children': ['leaf', 'leaf', 'leaf', 'leaf'],
+        });
+        for (var i = 2; i <= 11; i++) {
+          final prev = 'L${(i - 1).toString().padLeft(2, '0')}';
+          add(fixture.surface, 'L${i.toString().padLeft(2, '0')}', 'Column', {
+            'children': [prev, prev, prev, prev],
+          });
+        }
+        add(fixture.surface, 'root', 'Column', {
+          'children': ['L11', 'L11', 'L11', 'L11'],
+        });
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 25);
+        expect(
+          errors.where((code) => code == 'MAX_NODES_EXCEEDED'),
+          hasLength(1),
+        );
+      });
+
+      test('caps dynamic ChildList template expansion at maxNodes and '
+          'recovers when data shrinks', () async {
+        final TestSetup fixture = setup(maxNodes: 6);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+        final errors = <String>[];
+        fixture.surface.onError.subscribe((err) {
+          errors.add(err.code);
+        });
+
+        fixture.surface.dataModel.set('/items', [
+          for (var i = 0; i < 20; i++) {'v': 'item-$i'},
+        ]);
+        add(fixture.surface, 'item-comp', 'Text', {
+          'text': {'path': 'v'},
+        });
+        add(fixture.surface, 'root', 'Column', {
+          'children': {'componentId': 'item-comp', 'path': '/items'},
+        });
+        await flush();
+
+        // root (1) + 5 children = 6 active nodes
+        expect(fixture.resolver.activeNodeCount, 6);
+        final ComponentNode root = fixture.resolver.rootNode.value!;
+        expect(props(root)['children'] as List, hasLength(5));
+        expect(errors.where((code) => code == 'MAX_NODES_EXCEEDED'), [
+          'MAX_NODES_EXCEEDED',
+        ]);
+
+        // Shrink below maxNodes -> episode resets; growing past cap reports
+        // once more.
+        fixture.surface.dataModel.set('/items', [
+          {'v': 'only-one'},
+        ]);
+        await flush();
+        expect(fixture.resolver.activeNodeCount, 2);
+        expect(props(root)['children'] as List, hasLength(1));
+
+        fixture.surface.dataModel.set('/items', [
+          for (var i = 0; i < 10; i++) {'v': 'again-$i'},
+        ]);
+        await flush();
+        expect(fixture.resolver.activeNodeCount, 6);
+        expect(
+          errors.where((code) => code == 'MAX_NODES_EXCEEDED'),
+          hasLength(2),
+        );
+      });
+
+      test('allows replacing a child with a different componentId and '
+          'upgrading a pending node at maxNodes', () async {
+        final TestSetup fixture = setup(maxNodes: 2);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+        final errors = <String>[];
+        fixture.surface.onError.subscribe((err) {
+          errors.add(err.code);
+        });
+
+        // root + pending c1 = 2 nodes (at cap).
+        add(fixture.surface, 'root', 'Card', {'child': 'c1'});
+        await flush();
+        expect(fixture.resolver.activeNodeCount, 2);
+        expect(errors, isEmpty);
+
+        // Upgrade pending c1 -> resolved Text in place without false cap error.
+        add(fixture.surface, 'c1', 'Text', {'text': 'first'});
+        await flush();
+        expect(fixture.resolver.activeNodeCount, 2);
+        expect(errors, isEmpty);
+        final ComponentNode root = fixture.resolver.rootNode.value!;
+        expect(child(root, 'child').componentId, 'c1');
+        expect(child(root, 'child').state, NodeState.resolved);
+
+        // Swap root's child from c1 to c2 while at maxNodes = 2.
+        add(fixture.surface, 'c2', 'Text', {'text': 'second'});
+        fixture.surface.componentsModel.get('root')!.properties = {
+          'child': 'c2',
+        };
+        await flush();
+        expect(fixture.resolver.activeNodeCount, 2);
+        expect(errors, isEmpty);
+        expect(child(root, 'child').componentId, 'c2');
+        expect(child(root, 'child').state, NodeState.resolved);
+      });
+
+      test('omits capped nested child references without leaking raw string '
+          'IDs', () async {
+        final TestSetup fixture = setup(maxNodes: 2);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+
+        add(fixture.surface, 't1', 'Text', {'text': 'one'});
+        add(fixture.surface, 't2', 'Text', {'text': 'two'});
+        add(fixture.surface, 'root', 'Tabs', {
+          'items': [
+            {'title': 'First', 'child': 't1'},
+            {'title': 'Second', 'child': 't2'},
+          ],
+        });
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 2);
+        final ComponentNode root = fixture.resolver.rootNode.value!;
+        final List<Map<String, Object?>> items = (props(root)['items'] as List)
+            .cast<Map<String, Object?>>();
+        expect(items, hasLength(2));
+        expect(items[0]['child'], isA<ComponentNode>());
+        expect(items[1].containsKey('child'), isFalse);
+      });
+
+      test('preserves existing trailing children when prepending into a list '
+          'at maxNodes', () async {
+        final TestSetup fixture = setup(maxNodes: 4);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+        final errors = <String>[];
+        fixture.surface.onError.subscribe((err) {
+          errors.add(err.code);
+        });
+
+        add(fixture.surface, 'a', 'Text', {'text': 'A'});
+        add(fixture.surface, 'b', 'Text', {'text': 'B'});
+        add(fixture.surface, 'c', 'Text', {'text': 'C'});
+        add(fixture.surface, 'd', 'Text', {'text': 'D'});
+        add(fixture.surface, 'root', 'Column', {
+          'children': ['a', 'c', 'd'],
+        });
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 4);
+        expect(errors, isEmpty);
+
+        // Prepend 'b' at the cap: 'b' is omitted, existing ['a', 'c', 'd']
+        // stay intact, and MAX_NODES_EXCEEDED is emitted once.
+        fixture.surface.componentsModel.get('root')!.properties = {
+          'children': ['b', 'a', 'c', 'd'],
+        };
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 4);
+        final ComponentNode root = fixture.resolver.rootNode.value!;
+        final List<ComponentNode> children = (props(root)['children'] as List)
+            .cast<ComponentNode>();
+        expect(children.map((n) => n.componentId).toList(), ['a', 'c', 'd']);
+        expect(errors.where((code) => code == 'MAX_NODES_EXCEEDED'), [
+          'MAX_NODES_EXCEEDED',
+        ]);
+      });
+
+      test('recovers omitted sibling footer when dynamic rows '
+          'shrink', () async {
+        final TestSetup fixture = setup(maxNodes: 6);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+        final errors = <String>[];
+        fixture.surface.onError.subscribe((err) {
+          errors.add(err.code);
+        });
+
+        fixture.surface.dataModel.set('/items', [
+          for (var i = 0; i < 10; i++) {'v': 'row-$i'},
+        ]);
+        add(fixture.surface, 'item', 'Text', {
+          'text': {'path': 'v'},
+        });
+        add(fixture.surface, 'rows', 'Column', {
+          'children': {'componentId': 'item', 'path': '/items'},
+        });
+        add(fixture.surface, 'footer', 'Text', {'text': 'Footer'});
+        add(fixture.surface, 'root', 'Column', {
+          'children': ['rows', 'footer'],
+        });
+        await flush();
+
+        // root (1) + rows (1) + 4 items = 6 active nodes; footer is omitted.
+        expect(fixture.resolver.activeNodeCount, 6);
+        final ComponentNode root = fixture.resolver.rootNode.value!;
+        expect(
+          (props(root)['children'] as List)
+              .cast<ComponentNode>()
+              .map((n) => n.componentId)
+              .toList(),
+          ['rows'],
+        );
+        expect(errors.where((code) => code == 'MAX_NODES_EXCEEDED'), [
+          'MAX_NODES_EXCEEDED',
+        ]);
+
+        // Shrink rows to 2 items -> frees 2 slots, footer recovers.
+        fixture.surface.dataModel.set('/items', [
+          {'v': 'row-0'},
+          {'v': 'row-1'},
+        ]);
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 5);
+        expect(
+          (props(root)['children'] as List)
+              .cast<ComponentNode>()
+              .map((n) => n.componentId)
+              .toList(),
+          ['rows', 'footer'],
+        );
+        expect(errors.where((code) => code == 'MAX_NODES_EXCEEDED'), [
+          'MAX_NODES_EXCEEDED',
+        ]);
+      });
+
+      test('recovers child moved from A to B at maxNodes', () async {
+        final TestSetup fixture = setup(maxNodes: 4);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+
+        add(fixture.surface, 'c', 'Text', {'text': 'C'});
+        add(fixture.surface, 'A', 'Column', {
+          'children': ['c'],
+        });
+        add(fixture.surface, 'B', 'Column', {'children': <String>[]});
+        add(fixture.surface, 'root', 'Column', {
+          'children': ['A', 'B'],
+        });
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 4);
+
+        // Move c from A to B with B updated first while at cap.
+        fixture.surface.componentsModel.get('B')!.properties = {
+          'children': ['c'],
+        };
+        fixture.surface.componentsModel.get('A')!.properties = {
+          'children': <String>[],
+        };
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 4);
+        final ComponentNode root = fixture.resolver.rootNode.value!;
+        final List<ComponentNode> top = (props(root)['children'] as List)
+            .cast<ComponentNode>();
+        final ComponentNode nodeA = top[0];
+        final ComponentNode nodeB = top[1];
+        expect(props(nodeA)['children'] as List, isEmpty);
+        expect(
+          (props(nodeB)['children'] as List)
+              .cast<ComponentNode>()
+              .map((n) => n.componentId)
+              .toList(),
+          ['c'],
+        );
+      });
+
+      test('container swap below cap emits zero MAX_NODES_EXCEEDED '
+          'errors', () async {
+        final TestSetup fixture = setup(maxNodes: 4);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+        final errors = <String>[];
+        fixture.surface.onError.subscribe((err) {
+          errors.add(err.code);
+        });
+
+        add(fixture.surface, 'old_a', 'Text', {'text': 'A'});
+        add(fixture.surface, 'old_b', 'Text', {'text': 'B'});
+        add(fixture.surface, 'x1', 'Text', {'text': 'X1'});
+        add(fixture.surface, 'x2', 'Text', {'text': 'X2'});
+        add(fixture.surface, 'x', 'Column', {
+          'children': ['x1', 'x2'],
+        });
+        add(fixture.surface, 'root', 'Column', {
+          'children': ['old_a', 'old_b'],
+        });
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 3);
+        expect(errors, isEmpty);
+
+        // Replace [old_a, old_b] with [x] (which has [x1, x2]): final count
+        // is 4 (at cap), so no MAX_NODES_EXCEEDED should be emitted.
+        fixture.surface.componentsModel.get('root')!.properties = {
+          'children': ['x'],
+        };
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 4);
+        final ComponentNode root = fixture.resolver.rootNode.value!;
+        final List<ComponentNode> top = (props(root)['children'] as List)
+            .cast<ComponentNode>();
+        expect(top.map((n) => n.componentId).toList(), ['x']);
+        expect(
+          (props(top.first)['children'] as List)
+              .cast<ComponentNode>()
+              .map((n) => n.componentId)
+              .toList(),
+          ['x1', 'x2'],
+        );
+        expect(errors, isEmpty);
+      });
+
+      test('resets MAX_NODES_EXCEEDED episode when returning to exact cap with '
+          'zero omissions', () async {
+        final TestSetup fixture = setup(maxNodes: 4);
+        addTearDown(() {
+          fixture.resolver.dispose();
+          fixture.surface.dispose();
+        });
+        final errors = <String>[];
+        fixture.surface.onError.subscribe((err) {
+          errors.add(err.code);
+        });
+
+        add(fixture.surface, 'a', 'Text', {'text': 'A'});
+        add(fixture.surface, 'b', 'Text', {'text': 'B'});
+        add(fixture.surface, 'c', 'Text', {'text': 'C'});
+        add(fixture.surface, 'd', 'Text', {'text': 'D'});
+        add(fixture.surface, 'root', 'Column', {
+          'children': ['a', 'b', 'c', 'd'],
+        });
+        await flush();
+
+        expect(fixture.resolver.activeNodeCount, 4);
+        expect(errors.where((code) => code == 'MAX_NODES_EXCEEDED'), [
+          'MAX_NODES_EXCEEDED',
+        ]);
+
+        // Return to exact cap (4 nodes, 0 omitted) -> episode must reset.
+        fixture.surface.componentsModel.get('root')!.properties = {
+          'children': ['a', 'b', 'c'],
+        };
+        await flush();
+        expect(fixture.resolver.activeNodeCount, 4);
+
+        // Exceed cap again -> must emit a second MAX_NODES_EXCEEDED.
+        fixture.surface.componentsModel.get('root')!.properties = {
+          'children': ['a', 'b', 'c', 'd'],
+        };
+        await flush();
+        expect(fixture.resolver.activeNodeCount, 4);
+        expect(
+          errors.where((code) => code == 'MAX_NODES_EXCEEDED'),
+          hasLength(2),
+        );
+      });
+
+      test('throws RangeError for invalid maxNodes options', () {
+        final Catalog<ComponentApi, FunctionImplementation> catalog =
+            makeCatalog();
+        final surface = SurfaceModel<ComponentApi>(
+          'surf-invalid-cap',
+          defaultCatalog: catalog,
+        );
+        addTearDown(surface.dispose);
+
+        for (final bad in [0, -1]) {
+          expect(
+            () => NodeResolver<ComponentApi>(surface, maxNodes: bad),
+            throwsRangeError,
+          );
+        }
+      });
+
+      test('MessageProcessor rejects a depth-12 high-fanout DAG bomb before '
+          'NodeResolver allocates any nodes', () {
+        final ProcessorSetup fixture = setupProcessor(
+          null,
+          const ValidationConfig(maxDepth: 12),
+        );
+
+        final components = <Map<String, Object?>>[
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['L11', 'L11', 'L11', 'L11'],
+          },
+        ];
+        for (var i = 11; i >= 2; i--) {
+          final next = 'L${(i - 1).toString().padLeft(2, '0')}';
+          components.add({
+            'id': 'L${i.toString().padLeft(2, '0')}',
+            'component': 'Column',
+            'children': [next, next, next, next],
+          });
+        }
+        components.add({
+          'id': 'L01',
+          'component': 'Column',
+          'children': ['leaf', 'leaf', 'leaf', 'leaf'],
+        });
+        components.add({'id': 'leaf', 'component': 'Text', 'text': 'x'});
+
+        expect(
+          () => processComponents(fixture, components),
+          throwsA(
+            isA<A2uiRecursionError>().having(
+              (e) => e.message,
+              'message',
+              contains('Expanded component tree limit exceeded'),
+            ),
+          ),
+        );
+        expect(fixture.resolver.activeNodeCount, 0);
+      });
+
+      test('early canBreakOnCap exit does not collide with retiring edge in '
+          'later ref field or bypass maxNodes', () async {
+        final catalog = Catalog<ComponentApi, FunctionImplementation>(
+          id: 'layout-test-catalog',
+          protocolVersion: A2uiProtocolVersion.v0_9,
+          components: [
+            _TestComponentApi(
+              'Text',
+              Schema.object(properties: {'text': CommonSchemas.dynamicString}),
+            ),
+            _TestComponentApi(
+              'Layout',
+              Schema.object(
+                properties: {
+                  'header': CommonSchemas.childList,
+                  'footer': CommonSchemas.componentId,
+                },
+              ),
+            ),
+          ],
+        );
+        final surface = SurfaceModel<ComponentApi>(
+          'surf-retiring-collision',
+          defaultCatalog: catalog,
+        );
+        final resolver = NodeResolver<ComponentApi>(surface, maxNodes: 3);
+        addTearDown(() {
+          resolver.dispose();
+          surface.dispose();
+        });
+
+        surface.componentsModel.addComponent(
+          ComponentModel('a', 'Text', {'text': 'a'}),
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('x', 'Text', {'text': 'x'}),
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('y', 'Text', {'text': 'y'}),
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('root', 'Layout', {
+            'header': ['a'],
+            'footer': 'a',
+          }),
+        );
+        await flush();
+        expect(resolver.activeNodeCount, 3);
+
+        // Earlier ListRef (`header`) breaks early at cap; later SingleRef
+        // (`footer`) must not reuse a retiring edge or exceed maxNodes.
+        surface.componentsModel.get('root')!.properties = {
+          'header': ['a', 'x', 'y', 'a'],
+          'footer': 'a',
+        };
+        await flush();
+        expect(resolver.activeNodeCount, lessThanOrEqualTo(3));
+
+        // Subsequent update must remain bounded and not leak retiring nodes.
+        surface.componentsModel.get('root')!.properties = {
+          'header': ['a', 'y'],
+          'footer': 'a',
+        };
+        await flush();
+        expect(resolver.activeNodeCount, lessThanOrEqualTo(3));
+      });
+    });
   });
 }

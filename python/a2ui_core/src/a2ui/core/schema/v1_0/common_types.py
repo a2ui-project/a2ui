@@ -37,15 +37,13 @@ from .._json_schema import (
     is_identifier_key,
 )
 from ..common_types import (
-    Child,
-    ChildList,
-    ComponentId,
     ComponentReference,
     ListReference,
     SingleReference,
     SpecBaseModel,
     StrictBaseModel,
-    TemplateChildList,
+    TemplateChildList as _BaseTemplateChildList,
+    _IdentifierReference,
 )
 
 
@@ -132,6 +130,9 @@ class FunctionCall(SpecBaseModel):
             " catalogId."
         ),
     )
+
+
+ComponentId = _IdentifierReference
 
 
 CallId = TypeAliasType("CallId", str)
@@ -234,6 +235,24 @@ class ComponentCommon(SpecBaseModel):
         alias="@metadata",
         description="Optional component-level metadata for vendor extensions.",
     )
+
+
+Child = TypeAliasType("Child", ComponentId)
+
+
+class TemplateChildList(_BaseTemplateChildList):
+    "A template for generating a dynamic list of children from a data model list. The `componentId` is the component to use as a template."
+
+    component_id: ComponentId = Field(..., alias="componentId")
+    path: str = Field(
+        ...,
+        description=(
+            "The path to the list of component property objects in the data model."
+        ),
+    )
+
+
+ChildList = TypeAliasType("ChildList", Union[list[ComponentId], TemplateChildList])
 
 
 def _validate_literal_object(v: Any) -> dict[str, Any]:

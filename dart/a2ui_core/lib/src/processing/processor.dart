@@ -31,6 +31,7 @@ import '../primitives/errors.dart';
 import '../primitives/protocol_version.dart';
 import '../primitives/reactivity.dart';
 import '../primitives/semver.dart';
+import '../primitives/uax31.dart';
 import '../resolution/data_context.dart';
 import '../rpc/rpc_handler.dart';
 import '../validation/component_graph.dart';
@@ -1424,6 +1425,29 @@ class MessageProcessor<T extends ComponentApi> {
     A2uiProtocolVersion version,
   ) {
     final SurfaceComponentsModel model = surface.componentsModel;
+    if (version.isAtLeast(A2uiProtocolVersion.v1_0)) {
+      for (var i = 0; i < components.length; i++) {
+        final Object? id = components[i]['id'];
+        if (id is String && !isValidUax31Identifier(id)) {
+          final msg = "Component id '$id' must be a valid UAX #31 identifier";
+          throw _rebaseComponentError(
+            A2uiValidationError(
+              msg,
+              path: '/id',
+              errors: [
+                A2uiErrorDetail(
+                  path: '/id',
+                  code: 'invalid_value',
+                  message: msg,
+                ),
+              ],
+            ),
+            i,
+            surface.id,
+          );
+        }
+      }
+    }
     final List<Map<String, Object?>> resolved = [
       for (var i = 0; i < components.length; i++)
         _resolveComponentAt(components[i], i, surface, version),

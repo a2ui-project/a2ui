@@ -17,8 +17,12 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import pytest
+
+from a2ui.builder import v0_9 as builder_v0_9, v1_0 as builder_v1_0
+from a2ui.core.common import to_canonical_version
 
 from .builder_suite import GOLDEN_DIR, Case, load_cases, run_case, validate_payload
 from .conformance_helpers import case_params
@@ -38,6 +42,31 @@ def test_matches_golden(suite: str, case: Case) -> None:
 def test_golden_is_spec_valid(case: Case) -> None:
     """The recorded payload passes the validator the agent SDK uses at runtime."""
     validate_payload(case.load_golden(), case)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
+def test_golden_round_trips_via_deserialize(case: Case) -> None:
+    """Deserializing each golden envelope list reproduces components, surface_id, and catalog_id losslessly."""
+    golden = case.load_golden()
+    is_v1 = to_canonical_version(case.version) == "1.0"
+    deser = builder_v1_0.deserialize if is_v1 else builder_v0_9.deserialize
+    catalog = builder_v1_0.basic if is_v1 else builder_v0_9.basic
+
+    expected_components: list[dict[str, Any]] = []
+    for env in golden:
+        if "createSurface" in env and env["createSurface"].get("components"):
+            expected_components.extend(env["createSurface"]["components"])
+        if "updateComponents" in env and env["updateComponents"].get("components"):
+            expected_components.extend(env["updateComponents"]["components"])
+    expected_by_id = {c["id"]: c for c in expected_components}
+
+    for strict in (False, True):
+        tree = deser(golden, catalogs=catalog, strict=strict)
+        assert tree.surface_id == case.surface_id
+        assert tree.catalog_id == case.catalog_id
+        reflatten = tree.flatten()
+        assert len(reflatten) == len(expected_components)
+        assert {c["id"]: c for c in reflatten} == expected_by_id
 
 
 def test_suite_covers_every_golden() -> None:

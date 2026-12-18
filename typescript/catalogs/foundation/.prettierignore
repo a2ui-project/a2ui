@@ -1,0 +1,9 @@
+dist
+node_modules
+.wireit
+src/v1/catalog.json
+src/v1/generated_apis.ts
+src/styles/foundation_css.ts
+src/icons/generated_icons.ts
+*.tsbuildinfo
+demo

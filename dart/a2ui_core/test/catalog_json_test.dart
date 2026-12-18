@@ -111,6 +111,128 @@ void main() {
     });
   });
 
+  group('x-a2ui-url-context on local \$defs refs', () {
+    test(
+      'does not inline when both \$ref site and \$defs target carry context',
+      () {
+        final CatalogApi catalog = Catalog.fromJson({
+          'catalogId': 'https://example.com/url-context-ref',
+          'protocolVersion': '1.0',
+          r'$defs': {
+            'EmbedUrl': {'type': 'string', 'x-a2ui-url-context': 'embed'},
+            'AliasEmbedUrl': {r'$ref': r'#/$defs/EmbedUrl'},
+          },
+          'components': {
+            'Frame': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'Frame'},
+                'direct': {
+                  r'$ref': r'#/$defs/EmbedUrl',
+                  'x-a2ui-url-context': 'media',
+                },
+                'chained': {
+                  r'$ref': r'#/$defs/AliasEmbedUrl',
+                  'x-a2ui-url-context': 'media',
+                },
+                'unmarkedChained': {r'$ref': r'#/$defs/AliasEmbedUrl'},
+              },
+              'required': ['component'],
+            },
+          },
+        });
+
+        final dataSchemaProps =
+            catalog.components['Frame']!.schema.value['properties']!
+                as Map<String, Object?>;
+        expect(dataSchemaProps['direct'], {
+          r'$ref': r'#/$defs/EmbedUrl',
+          'x-a2ui-url-context': 'media',
+        });
+        expect(dataSchemaProps['chained'], {
+          r'$ref': r'#/$defs/AliasEmbedUrl',
+          'x-a2ui-url-context': 'media',
+        });
+        expect(dataSchemaProps['unmarkedChained'], {
+          r'$ref': r'#/$defs/AliasEmbedUrl',
+        });
+
+        for (final Map<String, Object?> doc in [
+          catalog.toJson(),
+          catalog.validationSchema,
+        ]) {
+          final defs = doc[r'$defs']! as Map<String, Object?>;
+          expect(defs['EmbedUrl'], {
+            'type': 'string',
+            'x-a2ui-url-context': 'embed',
+          });
+          final props =
+              ((doc['components']! as Map<String, Object?>)['Frame']!
+                      as Map<String, Object?>)['properties']!
+                  as Map<String, Object?>;
+          expect(props['direct'], {
+            r'$ref': r'#/$defs/EmbedUrl',
+            'x-a2ui-url-context': 'media',
+          });
+          expect(props['chained'], {
+            r'$ref': r'#/$defs/AliasEmbedUrl',
+            'x-a2ui-url-context': 'media',
+          });
+          expect(props['unmarkedChained'], {r'$ref': r'#/$defs/AliasEmbedUrl'});
+        }
+      },
+    );
+
+    test('keeps a \$ref site context that repeats the \$defs target', () {
+      final Map<String, Object?> document = {
+        'catalogId': 'https://example.com/url-context-same-value',
+        'protocolVersion': '1.0',
+        r'$defs': {
+          'MediaUrl': {'type': 'string', 'x-a2ui-url-context': 'media'},
+        },
+        'components': {
+          'Thumb': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Thumb'},
+              'url': {
+                r'$ref': r'#/$defs/MediaUrl',
+                'x-a2ui-url-context': 'media',
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      };
+      final CatalogApi catalog = Catalog.fromJson(document);
+      const expectedUrl = {
+        r'$ref': r'#/$defs/MediaUrl',
+        'x-a2ui-url-context': 'media',
+      };
+
+      final loadedProps =
+          catalog.components['Thumb']!.schema.value['properties']!
+              as Map<String, Object?>;
+      expect(loadedProps['url'], expectedUrl);
+
+      for (final Map<String, Object?> doc in [
+        catalog.toJson(),
+        catalog.validationSchema,
+      ]) {
+        final defs = doc[r'$defs']! as Map<String, Object?>;
+        expect(defs['MediaUrl'], {
+          'type': 'string',
+          'x-a2ui-url-context': 'media',
+        });
+        final props =
+            ((doc['components']! as Map<String, Object?>)['Thumb']!
+                    as Map<String, Object?>)['properties']!
+                as Map<String, Object?>;
+        expect(props['url'], expectedUrl);
+      }
+    });
+  });
+
   group('Catalog.commonTypesSchema', () {
     Map<String, Object?> defsOf(CatalogApi catalog) =>
         (catalog.commonTypesSchema[r'$defs']! as Map).cast<String, Object?>();

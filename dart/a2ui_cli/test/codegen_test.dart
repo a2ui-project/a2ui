@@ -246,6 +246,9 @@ void main() {
         expect(generated, isNot(contains('call_id')));
         expect(generated, isNot(contains('Slot')));
         expect(generated, isNot(contains('def open_url(')));
+        expect(generated, contains('    UnknownComponent,'));
+        expect(generated, isNot(contains('    deserialize,')));
+        expect(generated, isNot(contains('    "deserialize",')));
 
         final String checkedInPath = p.join(
           repoRoot,

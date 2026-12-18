@@ -69,7 +69,7 @@
     "@a2ui/web_core": "workspace:*",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
-    "zod": "^3.25.76"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.1",
@@ -83,7 +83,7 @@
     "jsdom": "^29.1.1",
     "prettier": "^3.8.4",
     "typescript": "6.0.3",
-    "vite": "^8.0.16",
+    "vite": "^8.1.7",
     "vitest": "^4.1.8",
     "wireit": "^0.15.0-pre.2"
   }

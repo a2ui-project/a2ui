@@ -1855,3 +1855,146 @@ def test_surface_model_add_catalog() -> None:
 
     assert surface.available_catalogs["extra"] is extra_cat
     assert surface.resolve_catalog("extra") is extra_cat
+
+
+def test_max_expanded_nodes_exports() -> None:
+    from a2ui.core import MAX_EXPANDED_NODES as core_max
+    from a2ui.core.state import MAX_EXPANDED_NODES as state_max
+    from a2ui.core.validation import MAX_EXPANDED_NODES as val_max
+
+    assert core_max == 10_000
+    assert state_max == core_max
+    assert val_max == core_max
+
+
+def test_validate_topology_rejects_depth_12_dag_bomb() -> None:
+    from a2ui.core import ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    scm.add_component(
+        ComponentModel(
+            "root", "Column", cat, {"children": ["L11", "L11", "L11", "L11"]}
+        )
+    )
+    for i in range(11, 1, -1):
+        nxt = f"L{i - 1:02d}"
+        scm.add_component(
+            ComponentModel(
+                f"L{i:02d}", "Column", cat, {"children": [nxt, nxt, nxt, nxt]}
+            )
+        )
+    scm.add_component(
+        ComponentModel(
+            "L01", "Column", cat, {"children": ["leaf", "leaf", "leaf", "leaf"]}
+        )
+    )
+    scm.add_component(ComponentModel("leaf", "Text", cat, {"text": "x"}))
+
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        scm.validate_topology(ValidationConfig(max_depth=12))
+
+
+def test_validate_topology_enforces_exact_max_expanded_nodes_boundary() -> None:
+    from a2ui.core import ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    # root -> [c1, c1], c1 -> [leaf, leaf] => 1 + 2 * (1 + 2 * 1) = 7 expanded nodes
+    scm.add_component(ComponentModel("root", "Column", cat, {"children": ["c1", "c1"]}))
+    scm.add_component(
+        ComponentModel("c1", "Column", cat, {"children": ["leaf", "leaf"]})
+    )
+    scm.add_component(ComponentModel("leaf", "Text", cat, {"text": "x"}))
+
+    scm.validate_topology(ValidationConfig(max_expanded_nodes=7))
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        scm.validate_topology(ValidationConfig(max_expanded_nodes=6))
+
+
+def test_validate_topology_counts_dangling_placeholders_and_missing_root() -> None:
+    from a2ui.core import ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    # L2 -> [L1, L1], L1 -> [missing, missing] => 1 + 2 * (1 + 2 * 1) = 7 expanded nodes
+    scm.add_component(ComponentModel("L2", "Column", cat, {"children": ["L1", "L1"]}))
+    scm.add_component(
+        ComponentModel("L1", "Column", cat, {"children": ["missing", "missing"]})
+    )
+
+    scm.validate_topology(
+        ValidationConfig(
+            allow_missing_root=True,
+            allow_dangling_references=True,
+            max_expanded_nodes=7,
+        )
+    )
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        scm.validate_topology(
+            ValidationConfig(
+                allow_missing_root=True,
+                allow_dangling_references=True,
+                max_expanded_nodes=6,
+            )
+        )
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, False, 1.5])
+def test_validation_config_rejects_invalid_max_expanded_nodes(bad: Any) -> None:
+    from pydantic import ValidationError
+
+    from a2ui.core import ValidationConfig
+
+    with pytest.raises(ValidationError):
+        ValidationConfig(max_expanded_nodes=bad)
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, False, 1.5])
+def test_validate_topology_rejects_invalid_max_expanded_nodes_via_model_construct(
+    bad: Any,
+) -> None:
+    from a2ui.core import ValidationConfig
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    scm.add_component(ComponentModel("root", "Text", cat, {"text": "x"}))
+
+    cfg = ValidationConfig.model_construct(max_expanded_nodes=bad)
+    with pytest.raises(
+        ValueError, match="max_expanded_nodes must be a positive integer"
+    ):
+        scm.validate_topology(cfg)
+
+
+def test_leaf_first_deep_chain_under_relaxed_validation_no_recursion_error() -> None:
+    from a2ui.core import MessageProcessor, MessageProcessorOptions
+    from a2ui.core.validation import RELAXED_VALIDATION
+
+    cat = BasicCatalog("1.0")
+    comps: list[dict[str, Any]] = [{"id": "n00000", "component": "Text", "text": "x"}]
+    comps.extend(
+        {"id": f"n{i:05d}", "component": "Card", "child": f"n{i - 1:05d}"}
+        for i in range(1, 5_000)
+    )
+    processor = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(validation_config=RELAXED_VALIDATION),
+    )
+    processor.process_messages([{
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s", "catalogId": cat.catalog_id},
+    }])
+    processor.process_messages([{
+        "version": "1.0",
+        "updateComponents": {"surfaceId": "s", "components": comps},
+    }])
+    surface = processor.model.get_surface("s")
+    assert surface is not None
+    assert surface.components_model.size == 5_000

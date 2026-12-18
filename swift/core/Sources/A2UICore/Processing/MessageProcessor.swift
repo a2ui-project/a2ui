@@ -1048,6 +1048,13 @@ public final class MessageProcessor: ObservableObject {
       )
     }
 
+    let maxNodes = config.maxExpandedNodes ?? GraphTopologyValidator.maxExpandedNodes
+    guard maxNodes >= 1 else {
+      throw A2UIValidationError(
+        "maxExpandedNodes must be a positive integer, got \(maxNodes)"
+      )
+    }
+
     let vm = SurfaceViewModel(
       surfaceID: op.surfaceID,
       catalogs: catalogsByID,
@@ -1056,7 +1063,8 @@ public final class MessageProcessor: ObservableObject {
       metadata: op.metadata,
       actionHandler: actionForwarder,
       sendDataModel: op.sendDataModel,
-      protocolVersion: op.version ?? targetCatalog?.a2uiProtocolVersion
+      protocolVersion: op.version ?? targetCatalog?.a2uiProtocolVersion,
+      maxNodes: maxNodes
     )
     installAgentFunctionCaller(on: vm)
 
@@ -1309,6 +1317,26 @@ public final class MessageProcessor: ObservableObject {
       effectiveConfig.targetVersion = surface.protocolVersion.rawValue
     }
 
+    if surface.protocolVersion.isAtLeastV10 {
+      for (index, componentDict) in components.enumerated() {
+        if let id = componentDict["id"]?.stringValue,
+          !UnicodeIdentifierValidator.isValidIdentifier(id)
+        {
+          let msg = "Component id '\(id)' must be a valid Unicode identifier (UAX #31)"
+          throw A2UIValidationError(
+            msg,
+            details: [
+              A2UIErrorDetail(
+                path: "/components/\(index)/id",
+                code: "invalid_identifier",
+                message: msg
+              )
+            ]
+          )
+        }
+      }
+    }
+
     for (index, componentDict) in components.enumerated() {
       try validateBatchComponent(
         componentDict,
@@ -1359,7 +1387,8 @@ public final class MessageProcessor: ObservableObject {
       bound.admits(
         batch: batch.mapValues { componentReferences($0, on: surface) },
         limit: GraphTopologyValidator.maxGlobalDepth,
-        held: { held[$0] != nil }
+        held: { held[$0] != nil },
+        maxExpandedNodes: config.maxExpandedNodes ?? GraphTopologyValidator.maxExpandedNodes
       ),
       bound.compositionHolds(
         batch: batch.keys,
