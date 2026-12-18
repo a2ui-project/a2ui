@@ -15,8 +15,22 @@
 import 'dart:io';
 
 import 'package:a2ui_cli/a2ui_cli.dart';
+import 'package:a2ui_cli/src/update_check.dart';
 
 Future<void> main(List<String> args) async {
+  final UpdateCheck? updateCheck = _startUpdateCheck();
   final int exitCode = await runCli(args);
+  final String? notice = await updateCheck?.finish();
+  if (notice != null) {
+    stderr.writeln(notice);
+  }
   exit(exitCode);
+}
+
+UpdateCheck? _startUpdateCheck() {
+  try {
+    return UpdateCheck.forCurrentProcess()..start();
+  } catch (_) {
+    return null;
+  }
 }
