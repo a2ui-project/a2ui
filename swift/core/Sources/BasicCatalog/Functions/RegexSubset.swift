@@ -1081,6 +1081,15 @@ public enum RegexSubset {
     )
   }
 
+  private static func mergeRanges(
+    _ lhs: [CodePointRange],
+    _ rhs: [CodePointRange]
+  ) -> [CodePointRange] {
+    if lhs.isEmpty { return rhs }
+    if rhs.isEmpty { return lhs }
+    return normalizeRanges(lhs + rhs)
+  }
+
   private static func computeConcatFollows(
     _ items: [RegexNode],
     follow: [CodePointRange],
@@ -1094,11 +1103,11 @@ public enum RegexSubset {
     var suffixHasLookahead = false
     for i in stride(from: count - 1, through: 0, by: -1) {
       let item = items[i]
-      itemFollows[i] = suffixNullable ? normalizeRanges(suffixFirst + follow) : suffixFirst
+      itemFollows[i] = suffixNullable ? mergeRanges(suffixFirst, follow) : suffixFirst
       itemLookaheads[i] = suffixHasLookahead || (suffixNullable && followHasLookahead)
       let itemLook = hasLeadingLookahead(item)
       if isNullable(item) {
-        suffixFirst = normalizeRanges(firstSet(item) + suffixFirst)
+        suffixFirst = mergeRanges(firstSet(item), suffixFirst)
         suffixHasLookahead = itemLook || suffixHasLookahead
       } else {
         suffixFirst = firstSet(item)
