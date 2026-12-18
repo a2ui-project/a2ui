@@ -867,12 +867,13 @@ public enum RegexSubset {
       return true
     }
     let inner = unwrap(child)
-    let innerFirst = firstSet(inner)
-    if isNullable(inner) && !innerFirst.isEmpty {
+    guard isNullable(inner) else {
+      return false
+    }
+    if !firstSet(inner).isEmpty {
       return true
     }
-    let exceedsZeroWidth = max.map { $0 > maxZeroWidthRepeat } ?? true
-    return innerFirst.isEmpty && exceedsZeroWidth
+    return max.map { $0 > maxZeroWidthRepeat } ?? true
   }
 
   private static func hasNestedQuantifier(_ node: RegexNode) -> Bool {
