@@ -157,7 +157,8 @@
       "dependencies": [
         "build",
         "../../core/web_core:build",
-        "../markdown-it:build"
+        "../markdown-it:build",
+        "../../catalogs/foundation:build"
       ],
       "files": [
         "src/**/*",
@@ -181,7 +182,8 @@
     "test:unit": {
       "command": "vitest run",
       "dependencies": [
-        "build"
+        "build",
+        "../../catalogs/foundation:build"
       ],
       "files": [
         "src/**/*",

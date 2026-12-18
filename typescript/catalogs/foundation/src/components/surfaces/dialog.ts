@@ -36,7 +36,6 @@ interface DialogDom extends DialogHeaderDom {
 /** Native Web Component rendering the Foundation `Dialog` modal dialog and optional trigger. */
 export class A2uiFoundationDialogElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-dialog';
-  protected readonly api = DialogComponentApi;
 
   private dom?: DialogDom;
   private pointerDownTarget: EventTarget | null = null;
@@ -80,7 +79,11 @@ export class A2uiFoundationDialogElement extends A2uiFoundationElement {
 
   private attachDialogListeners(dialogEl: HTMLDialogElement): void {
     dialogEl.addEventListener('close', () => {
-      if (this.currentProps['open'] === true) {
+      if (
+        !dialogEl.open &&
+        this.currentProps['open'] === true &&
+        this.currentProps['visible'] !== false
+      ) {
         this.setProp('open', false);
       }
     });
@@ -159,6 +162,12 @@ export class A2uiFoundationDialogElement extends A2uiFoundationElement {
 
   protected override onVisibilityChange(visible: boolean): void {
     if (!visible && this.dom) {
+      this.closeDialog(this.dom.dialogEl);
+    }
+  }
+
+  protected override onTeardown(): void {
+    if (this.dom) {
       this.closeDialog(this.dom.dialogEl);
     }
   }

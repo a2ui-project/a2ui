@@ -62,7 +62,8 @@ a2ui-foundation-card {
   outline-offset: 2px;
 }
 
-.a2ui-f-card[aria-disabled='true'] {
+.a2ui-f-card[aria-disabled='true'],
+.a2ui-f-card[data-disabled='true'] {
   opacity: 0.55;
   pointer-events: none;
 }

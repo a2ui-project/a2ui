@@ -36,7 +36,6 @@ interface BannerDom {
 /** Native Web Component rendering the Foundation `Banner` inline status or alert message. */
 export class A2uiFoundationBannerElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-banner';
-  protected readonly api = BannerComponentApi;
 
   private dismissed = false;
   private lastNode?: unknown;

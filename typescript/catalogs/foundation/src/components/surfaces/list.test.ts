@@ -394,4 +394,58 @@ describe('A2uiFoundationListElement', () => {
     assert.equal(li.getAttribute('aria-selected'), 'true');
     assert.equal(li.getAttribute('data-selected'), 'true');
   });
+
+  it('does not nest a <button> inside <li role="option"> when an enabled selectable row also defines action', async () => {
+    const {rootEl, processor, surfaceId, actions} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'List',
+          items: [
+            {
+              headline: 'Selectable with action',
+              selected: {'@path': '/rowSel'},
+              action: {event: {name: 'option_activated', context: {idx: 0}}},
+            },
+            {
+              headline: 'Second selectable row',
+              selected: {'@path': '/rowSel2'},
+            },
+          ],
+        },
+      ],
+      {rowSel: false, rowSel2: false},
+    );
+
+    const dm = processor.model.getSurface(surfaceId)!.dataModel;
+    const ul = rootEl.querySelector('ul.a2ui-f-list') as HTMLUListElement;
+    assert.equal(ul.getAttribute('role'), 'listbox');
+
+    const li = ul.querySelectorAll('li')[0] as HTMLLIElement;
+    assert.equal(li.getAttribute('role'), 'option');
+    assert.equal(li.getAttribute('tabindex'), '0');
+    assert.equal(li.querySelector('button'), null);
+
+    // Click toggles selected once and dispatches action once.
+    li.click();
+    await flushTick();
+    assert.equal(dm.get('/rowSel'), true);
+    assert.equal(li.getAttribute('aria-selected'), 'true');
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, 'option_activated');
+
+    // Enter keydown toggles selected once and dispatches action once.
+    li.dispatchEvent(new env.dom.window.KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    await flushTick();
+    assert.equal(dm.get('/rowSel'), false);
+    assert.equal(li.getAttribute('aria-selected'), 'false');
+    assert.equal(actions.length, 2);
+
+    // Space keydown toggles selected once and dispatches action once.
+    li.dispatchEvent(new env.dom.window.KeyboardEvent('keydown', {key: ' ', bubbles: true}));
+    await flushTick();
+    assert.equal(dm.get('/rowSel'), true);
+    assert.equal(li.getAttribute('aria-selected'), 'true');
+    assert.equal(actions.length, 3);
+  });
 });

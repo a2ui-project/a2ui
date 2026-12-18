@@ -53,7 +53,6 @@ interface ListItemRenderContext {
 /** Native Web Component rendering the Foundation `List` vertical item and selection list. */
 export class A2uiFoundationListElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-list';
-  protected readonly api = ListComponentApi;
 
   private ulEl?: HTMLUListElement;
   private readonly liPool: HTMLLIElement[] = [];
@@ -147,7 +146,7 @@ export class A2uiFoundationListElement extends A2uiFoundationElement {
       useOptionRole: allSelectable && hasSelected,
       action: item.action,
     };
-    const useItemButton = typeof item.action === 'function' || (hasSelected && !allSelectable);
+    const useItemButton = !allSelectable && (typeof item.action === 'function' || hasSelected);
 
     this.itemState.set(idx, state);
     this.syncListItemAria(li, state);

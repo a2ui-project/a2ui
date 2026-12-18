@@ -199,6 +199,7 @@ describe('A2uiFoundationDialogElement', () => {
     // Re-open via data model, then simulate native <dialog> close event (e.g., Escape cancel).
     updateData('/open', true);
     assert.equal(dialogEl.hasAttribute('open'), true);
+    dialogEl.removeAttribute('open');
     dialogEl.dispatchEvent(new env.dom.window.Event('close'));
     assert.equal(dm.get('/open'), false);
   });
@@ -350,5 +351,92 @@ describe('A2uiFoundationDialogElement', () => {
     cardTitle.click();
     assert.equal(dm.get('/dialogOpen'), false);
     assert.equal(dialogEl.hasAttribute('open'), false);
+  });
+
+  it('preserves bound open @path when visible toggles false -> true even if close() fires a native close event', () => {
+    const {rootEl, processor, surfaceId, updateData} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'Dialog',
+          title: 'Bound open + visible',
+          open: {'@path': '/dialogOpen'},
+          visible: {'@path': '/visible'},
+        },
+      ],
+      {dialogOpen: true, visible: true},
+    );
+
+    const dm = processor.model.getSurface(surfaceId)!.dataModel;
+    const dialogEl = rootEl.querySelector('dialog.a2ui-f-dialog') as HTMLDialogElement;
+    // Simulate browser native dialog.close() behavior (clears open attribute and dispatches close).
+    dialogEl.close = () => {
+      dialogEl.removeAttribute('open');
+      dialogEl.dispatchEvent(new env.dom.window.Event('close'));
+    };
+
+    assert.equal(dialogEl.hasAttribute('open'), true);
+    assert.equal(dm.get('/dialogOpen'), true);
+
+    updateData('/visible', false);
+    assert.equal(rootEl.hidden, true);
+    assert.equal(dialogEl.hasAttribute('open'), false);
+    assert.equal(dm.get('/dialogOpen'), true);
+
+    updateData('/visible', true);
+    assert.equal(rootEl.hidden, false);
+    assert.equal(dialogEl.hasAttribute('open'), true);
+    assert.equal(dm.get('/dialogOpen'), true);
+  });
+
+  it('closes dialogEl on disconnect and on node = undefined without mutating a bound open @path', () => {
+    // Case 1: element removed from DOM (disconnectedCallback).
+    const disconnected = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'Dialog',
+          title: 'Disconnect test',
+          open: {'@path': '/openOnDisconnect'},
+        },
+      ],
+      {openOnDisconnect: true},
+    );
+    const dm1 = disconnected.processor.model.getSurface(disconnected.surfaceId)!.dataModel;
+    const dialog1 = disconnected.rootEl.querySelector('dialog.a2ui-f-dialog') as HTMLDialogElement;
+    dialog1.close = () => {
+      dialog1.removeAttribute('open');
+      dialog1.dispatchEvent(new env.dom.window.Event('close'));
+    };
+
+    assert.equal(dialog1.hasAttribute('open'), true);
+    disconnected.rootEl.remove();
+    assert.equal(dialog1.hasAttribute('open'), false);
+    assert.equal(dm1.get('/openOnDisconnect'), true);
+
+    // Case 2: node cleared while still connected (el.node = undefined).
+    const detachedNode = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'Dialog',
+          title: 'Node unset test',
+          open: {'@path': '/openOnNodeUnset'},
+        },
+      ],
+      {openOnNodeUnset: true},
+    );
+    const dm2 = detachedNode.processor.model.getSurface(detachedNode.surfaceId)!.dataModel;
+    const dialog2 = detachedNode.rootEl.querySelector('dialog.a2ui-f-dialog') as HTMLDialogElement;
+    dialog2.close = () => {
+      dialog2.removeAttribute('open');
+      dialog2.dispatchEvent(new env.dom.window.Event('close'));
+    };
+
+    assert.equal(dialog2.hasAttribute('open'), true);
+    detachedNode.rootEl.node = undefined;
+    assert.equal(detachedNode.rootEl.isConnected, true);
+    assert.equal(dialog2.hasAttribute('open'), false);
+    assert.equal(dm2.get('/openOnNodeUnset'), true);
   });
 });

@@ -93,32 +93,17 @@ describe('A2uiFoundationCardElement', () => {
     );
   });
 
-  it('makes clickable card a button with click and Enter/Space dispatch without hijacking child controls', async () => {
-    const {rootEl, actions} = env.mountSurface(
-      [
-        {
-          id: 'root',
-          component: 'Card',
-          title: 'Interactive Card',
-          action: {event: {name: 'card_open', context: {id: 'c1'}}},
-          children: ['card_text', 'card_btn', 'card_input'],
-        },
-        {id: 'card_text', component: 'Text', text: 'Tap anywhere on text'},
-        {
-          id: 'card_btn',
-          component: 'Button',
-          labelText: 'Nested Button',
-          action: {event: {name: 'nested_btn'}},
-        },
-        {
-          id: 'card_input',
-          component: 'TextField',
-          label: 'Notes',
-          value: {'@path': '/notes'},
-        },
-      ],
-      {notes: ''},
-    );
+  it('makes clickable card without interactive children a button with click and Enter/Space dispatch', async () => {
+    const {rootEl, actions} = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Card',
+        title: 'Interactive Card',
+        action: {event: {name: 'card_open', context: {id: 'c1'}}},
+        children: ['card_text'],
+      },
+      {id: 'card_text', component: 'Text', text: 'Tap anywhere on text'},
+    ]);
 
     const card = rootEl.querySelector('section.a2ui-f-card') as HTMLElement;
     assert.equal(card.getAttribute('role'), 'button');
@@ -140,9 +125,57 @@ describe('A2uiFoundationCardElement', () => {
       ['card_open', 'card_open', 'card_open', 'card_open', 'card_open'],
     );
     assert.deepEqual(actions[0].context, {id: 'c1'});
+  });
+
+  it('avoids role="button" on clickable cards with interactive children while preserving card click and child control dispatch', async () => {
+    const named = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'Card',
+          title: 'Card With Controls',
+          action: {event: {name: 'card_open', context: {id: 'c2'}}},
+          children: ['card_text', 'card_btn', 'card_input'],
+        },
+        {id: 'card_text', component: 'Text', text: 'Tap anywhere on text'},
+        {
+          id: 'card_btn',
+          component: 'Button',
+          labelText: 'Nested Button',
+          action: {event: {name: 'nested_btn'}},
+        },
+        {
+          id: 'card_input',
+          component: 'TextField',
+          label: 'Notes',
+          value: {'@path': '/notes'},
+        },
+      ],
+      {notes: ''},
+    );
+
+    const card = named.rootEl.querySelector('section.a2ui-f-card') as HTMLElement;
+    // Named clickable card with interactive descendants keeps role="region" (never role="button").
+    assert.equal(card.getAttribute('role'), 'region');
+    assert.equal(card.hasAttribute('tabindex'), false);
+    assert.equal(card.getAttribute('data-clickable'), 'true');
+
+    // Clicking the card surface, title, or non-interactive text dispatches card_open.
+    card.click();
+    (card.querySelector('h3.a2ui-f-card-title') as HTMLElement).click();
+    (card.querySelector('.a2ui-f-text') as HTMLElement).click();
+    await flushTick();
+
+    assert.equal(named.actions.length, 3);
+    assert.deepEqual(
+      named.actions.map(a => a.name),
+      ['card_open', 'card_open', 'card_open'],
+    );
 
     // Child <button> handles its own click and keyboard events without triggering the card.
-    const nestedBtn = rootEl.querySelector('a2ui-foundation-button button') as HTMLButtonElement;
+    const nestedBtn = named.rootEl.querySelector(
+      'a2ui-foundation-button button',
+    ) as HTMLButtonElement;
     nestedBtn.click();
     nestedBtn.dispatchEvent(
       new env.dom.window.KeyboardEvent('keydown', {key: 'Enter', bubbles: true}),
@@ -150,11 +183,11 @@ describe('A2uiFoundationCardElement', () => {
     nestedBtn.dispatchEvent(new env.dom.window.KeyboardEvent('keydown', {key: ' ', bubbles: true}));
     await flushTick();
 
-    assert.equal(actions.length, 6);
-    assert.equal(actions[5].name, 'nested_btn');
+    assert.equal(named.actions.length, 4);
+    assert.equal(named.actions[3].name, 'nested_btn');
 
     // Child <input> click and Enter/Space must not trigger the card action.
-    const nestedInput = rootEl.querySelector(
+    const nestedInput = named.rootEl.querySelector(
       'a2ui-foundation-text-field input',
     ) as HTMLInputElement;
     nestedInput.click();
@@ -166,7 +199,27 @@ describe('A2uiFoundationCardElement', () => {
     );
     await flushTick();
 
-    assert.equal(actions.length, 6);
+    assert.equal(named.actions.length, 4);
+
+    // Unnamed clickable card with interactive children omits role completely.
+    const unnamed = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Card',
+        action: {event: {name: 'unnamed_card_open'}},
+        children: ['nested_btn'],
+      },
+      {
+        id: 'nested_btn',
+        component: 'Button',
+        labelText: 'Action',
+        action: {event: {name: 'nested_btn_action'}},
+      },
+    ]);
+    const unnamedCard = unnamed.rootEl.querySelector('section.a2ui-f-card') as HTMLElement;
+    assert.equal(unnamedCard.hasAttribute('role'), false);
+    assert.equal(unnamedCard.hasAttribute('tabindex'), false);
+    assert.equal(unnamedCard.getAttribute('data-clickable'), 'true');
   });
 
   it('sets aria-disabled and blocks actions when disabled, and omits button semantics when non-clickable', async () => {
@@ -436,5 +489,69 @@ describe('A2uiFoundationCardElement', () => {
         {id: 'c1', component: 'Text', text: 'First'},
       ]),
     );
+  });
+
+  it('sets role="region" on non-clickable cards only when named via title or @accessibility.label', () => {
+    const unnamed = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Card',
+        children: ['body_txt'],
+      },
+      {id: 'body_txt', component: 'Text', text: 'Unnamed card body'},
+    ]);
+    const unnamedSection = unnamed.rootEl.querySelector('section.a2ui-f-card') as HTMLElement;
+    assert.equal(unnamedSection.hasAttribute('role'), false);
+
+    const titled = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Card',
+        title: 'Named via title',
+      },
+    ]);
+    const titledSection = titled.rootEl.querySelector('section.a2ui-f-card') as HTMLElement;
+    assert.equal(titledSection.getAttribute('role'), 'region');
+
+    const labelled = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Card',
+        '@accessibility': {label: 'Named via accessibility label'},
+      },
+    ]);
+    const labelledSection = labelled.rootEl.querySelector('section.a2ui-f-card') as HTMLElement;
+    assert.equal(labelledSection.getAttribute('role'), 'region');
+  });
+
+  it('does not dispatch card action when clicking inside a Light DOM <dialog> child', async () => {
+    const {rootEl, actions} = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Card',
+        title: 'Card With Dialog',
+        action: {event: {name: 'card_clicked'}},
+        children: ['nested_dialog'],
+      },
+      {
+        id: 'nested_dialog',
+        component: 'Dialog',
+        title: 'Nested Dialog',
+        open: true,
+        children: ['dialog_txt'],
+      },
+      {id: 'dialog_txt', component: 'Text', text: 'Dialog body text'},
+    ]);
+
+    const dialogEl = rootEl.querySelector('dialog.a2ui-f-dialog') as HTMLDialogElement;
+    const dialogBodyText = dialogEl.querySelector('.a2ui-f-text') as HTMLElement;
+    assert.ok(dialogEl);
+    assert.ok(dialogBodyText);
+
+    dialogBodyText.click();
+    dialogEl.click();
+    await flushTick();
+
+    assert.equal(actions.length, 0);
   });
 });

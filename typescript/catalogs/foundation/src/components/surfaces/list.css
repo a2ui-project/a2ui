@@ -91,7 +91,11 @@ a2ui-foundation-list {
 }
 
 .a2ui-f-list-item[data-clickable='true']:hover:not([aria-disabled='true']) {
-  background: var(--a2ui-sys-color-surface-muted);
+  background: color-mix(
+    in oklab,
+    currentcolor 8%,
+    var(--a2ui-list-bg, var(--a2ui-sys-color-surface))
+  );
 }
 
 .a2ui-f-list-item[data-clickable='true']:focus-visible {
@@ -101,6 +105,10 @@ a2ui-foundation-list {
 
 .a2ui-f-list-item[data-selected='true'] {
   background: color-mix(in oklab, var(--a2ui-sys-color-primary) 12%, transparent);
+}
+
+.a2ui-f-list-item[data-clickable='true'][data-selected='true']:hover:not([aria-disabled='true']) {
+  background: color-mix(in oklab, var(--a2ui-sys-color-primary) 18%, transparent);
 }
 
 .a2ui-f-list-item[aria-disabled='true'] {
