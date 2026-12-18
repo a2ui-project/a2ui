@@ -176,6 +176,12 @@ def map_error_to_renderer_message(
         sid = err.surface_id if err.surface_id is not None else (ctx.surface_id or "")
         error_body["surfaceId"] = sid
         path = _infer_error_path(err)
+        if not path and code in (
+            "VALIDATION_FAILED",
+            "UNALLOWED_PARENT",
+            "UNALLOWED_CHILD",
+        ):
+            path = "/"
         if path:
             error_body["path"] = path
 

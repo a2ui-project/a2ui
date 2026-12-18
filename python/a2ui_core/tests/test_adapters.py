@@ -682,3 +682,39 @@ def test_extract_operations_unwraps_containers_before_per_message_depth_check(
     empty_wrapped_26: object = {"messages": [empty_wrapped_25]}
     with pytest.raises(A2uiRecursionError, match="Global recursion limit exceeded"):
         adapter.extract_operations(empty_wrapped_26)
+
+
+def test_unsupported_version_sets_version_path_and_detail():
+    """Verifies version header resolution errors raise A2uiValidationError at /version."""
+    for payload in (
+        {"version": "9.9", "deleteSurface": {"surfaceId": "main"}},
+        {"version": 123, "deleteSurface": {"surfaceId": "main"}},
+        {},
+    ):
+        with pytest.raises(A2uiValidationError) as exc_info:
+            VersionAdapterFactory.resolve_from_payload(payload)
+        err = exc_info.value
+        assert err.path == "/version"
+        assert err.details
+        assert err.details[0].path == "messages.0.version"
+
+
+def test_adapter_validation_messages_format_version_value():
+    """Verifies adapter validation errors format the wire version value, not enum repr."""
+    adapter = VersionAdapterFactory.get_adapter("1.0")
+    with pytest.raises(A2uiValidationError) as exc_info:
+        adapter.extract_operations({"version": "1.0", "deleteSurface": {}})
+    assert exc_info.value.message.startswith("Invalid 1.0 message:")
+    assert "ProtocolVersion" not in exc_info.value.message
+
+    with pytest.raises(A2uiValidationError) as missing_ver:
+        adapter.extract_operations({"deleteSurface": {"surfaceId": "main"}})
+    assert missing_ver.value.message.startswith("Invalid 1.0 message:")
+    assert "ProtocolVersion" not in missing_ver.value.message
+
+    with pytest.raises(A2uiValidationError) as wrong_ver:
+        adapter.extract_operations(
+            {"version": "9.9", "deleteSurface": {"surfaceId": "main"}}
+        )
+    assert wrong_ver.value.message.startswith("Invalid 1.0 message:")
+    assert "ProtocolVersion" not in wrong_ver.value.message
