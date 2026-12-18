@@ -2983,6 +2983,73 @@ void main() {
         );
         expect(fixture.resolver.activeNodeCount, 0);
       });
+
+      test('early canBreakOnCap exit does not collide with retiring edge in '
+          'later ref field or bypass maxNodes', () async {
+        final catalog = Catalog<ComponentApi, FunctionImplementation>(
+          id: 'layout-test-catalog',
+          protocolVersion: A2uiProtocolVersion.v0_9,
+          components: [
+            _TestComponentApi(
+              'Text',
+              Schema.object(properties: {'text': CommonSchemas.dynamicString}),
+            ),
+            _TestComponentApi(
+              'Layout',
+              Schema.object(
+                properties: {
+                  'header': CommonSchemas.childList,
+                  'footer': CommonSchemas.componentId,
+                },
+              ),
+            ),
+          ],
+        );
+        final surface = SurfaceModel<ComponentApi>(
+          'surf-retiring-collision',
+          defaultCatalog: catalog,
+        );
+        final resolver = NodeResolver<ComponentApi>(surface, maxNodes: 3);
+        addTearDown(() {
+          resolver.dispose();
+          surface.dispose();
+        });
+
+        surface.componentsModel.addComponent(
+          ComponentModel('a', 'Text', {'text': 'a'}),
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('x', 'Text', {'text': 'x'}),
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('y', 'Text', {'text': 'y'}),
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('root', 'Layout', {
+            'header': ['a'],
+            'footer': 'a',
+          }),
+        );
+        await flush();
+        expect(resolver.activeNodeCount, 3);
+
+        // Earlier ListRef (`header`) breaks early at cap; later SingleRef
+        // (`footer`) must not reuse a retiring edge or exceed maxNodes.
+        surface.componentsModel.get('root')!.properties = {
+          'header': ['a', 'x', 'y', 'a'],
+          'footer': 'a',
+        };
+        await flush();
+        expect(resolver.activeNodeCount, lessThanOrEqualTo(3));
+
+        // Subsequent update must remain bounded and not leak retiring nodes.
+        surface.componentsModel.get('root')!.properties = {
+          'header': ['a', 'y'],
+          'footer': 'a',
+        };
+        await flush();
+        expect(resolver.activeNodeCount, lessThanOrEqualTo(3));
+      });
     });
   });
 }

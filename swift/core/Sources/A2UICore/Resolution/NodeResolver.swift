@@ -3245,8 +3245,8 @@ public final class NodeResolver: Sendable {
       ) {
         expandedNodes.append(itemNode)
       } else if canBreakOnCap()
-        || (reservedNodeCount >= maxNodes && currentNodeHasUncheckedReusableChildren
-          && itemIndex >= previousTemplateCount)
+        || (reservedNodeCount >= maxNodes
+          && itemIndex >= min(previousTemplateCount, maxNodes))
       {
         break
       }

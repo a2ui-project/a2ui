@@ -695,6 +695,7 @@ class NodeResolver<T extends ComponentApi> {
       // recurse forever; render the repeated reference as a placeholder.
       if (existing != null &&
           !existing.disposed &&
+          !_retiringNodes.contains(existing) &&
           existing.isPlaceholder &&
           _records[existing]?.occurrence == occurrence) {
         return existing;
@@ -703,8 +704,10 @@ class NodeResolver<T extends ComponentApi> {
           existing != null && !existing.disposed
           ? _collectSubtree(existing)
           : const [];
-      if (_effectiveNodeCount - replacing.length >= _maxNodes) {
-        _truncatedParents.add(parent);
+      final int unretiredReplacing = replacing
+          .where((node) => !_retiringNodes.contains(node))
+          .length;
+      if (_effectiveNodeCount - unretiredReplacing >= _maxNodes) {
         return null;
       }
       final newlyRetiring = <MutableComponentNode<T>>[
@@ -736,7 +739,9 @@ class NodeResolver<T extends ComponentApi> {
         rethrow;
       }
     }
-    if (existing != null && !existing.disposed) {
+    if (existing != null &&
+        !existing.disposed &&
+        !_retiringNodes.contains(existing)) {
       final ComponentModel? model = _surface.componentsModel.get(componentId);
       final T? api = model == null ? null : _componentApiFor(model);
       // A placeholder stays up to date only while its own state's
@@ -773,8 +778,10 @@ class NodeResolver<T extends ComponentApi> {
         existing != null && !existing.disposed
         ? _collectSubtree(existing)
         : const [];
-    if (_effectiveNodeCount - replacing.length >= _maxNodes) {
-      _truncatedParents.add(parent);
+    final int unretiredReplacing = replacing
+        .where((node) => !_retiringNodes.contains(node))
+        .length;
+    if (_effectiveNodeCount - unretiredReplacing >= _maxNodes) {
       return null;
     }
     final newlyRetiring = <MutableComponentNode<T>>[

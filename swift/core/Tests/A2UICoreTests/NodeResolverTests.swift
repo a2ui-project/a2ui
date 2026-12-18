@@ -4014,6 +4014,89 @@ struct NodeResolverTests {
     _ = try #require(resolver.resolveTree())
     #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED", "MAX_NODES_EXCEEDED"])
   }
+
+  @Test func largeTemplateBeforeAnotherActiveChildPropertyBreaksEarlyAtCap() throws {
+    let layoutSchema = try Schema(
+      instance: """
+        {
+          "allOf": [
+            { "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentCommon" },
+            {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "component": { "type": "string" },
+                "a_rows": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ChildList"
+                },
+                "z_footer": {
+                  "$ref": "https://a2ui.org/schemas/v0_9_1/common.json#/$defs/ComponentId"
+                }
+              }
+            }
+          ]
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let baseCatalog = try makeCatalog()
+    let catalog = Catalog(
+      id: "template-before-footer",
+      components: Array(baseCatalog.components.values) + [
+        AnyComponentAPI(name: "Layout", schema: layoutSchema)
+      ]
+    )
+    let handler = ExpressionErrorCaptureHandler()
+    let dataModel = DataModel(initial: [
+      "rows": .array((0..<5).map { .object(["v": .string("r-\($0)")]) })
+    ])
+    let componentsModel = SurfaceComponentsModel(components: [
+      "root": ComponentModel(
+        id: "root",
+        type: "Layout",
+        properties: [
+          "a_rows": .object(["path": .string("/rows"), "componentId": .string("row")]),
+          "z_footer": .string("footer"),
+        ]
+      ),
+      "row": ComponentModel(
+        id: "row",
+        type: "Text",
+        properties: ["text": .object(["path": .string("v")])]
+      ),
+      "footer": ComponentModel(
+        id: "footer",
+        type: "Text",
+        properties: ["text": .string("Footer")]
+      ),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-template-before-footer",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel,
+      actionHandler: handler,
+      maxNodes: 8
+    )
+
+    let initialRoot = try #require(resolver.resolveTree())
+    #expect(initialRoot.children(for: "a_rows").count == 5)
+    #expect(initialRoot.child(for: "z_footer")?.id == "footer")
+    #expect(resolver.activeNodeCount == 7)
+
+    // Expand a_rows well past maxNodes while z_footer remains active after it.
+    dataModel.set(
+      "/rows",
+      value: .array((0..<1000).map { .object(["v": .string("r-\($0)")]) })
+    )
+    let cappedRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 8)
+    #expect(cappedRoot.children(for: "a_rows").count == 6)
+    #expect(cappedRoot.child(for: "z_footer")?.id == "footer")
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+  }
 }
 
 @MainActor
