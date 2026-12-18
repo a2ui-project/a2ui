@@ -29,6 +29,7 @@ import {
   FormatStringImplementation as V1_0_FORMAT_STRING,
 } from '../../dist/src/catalogs/basic/v1/index.js';
 import {isAtLeastVersion, toCanonicalVersion} from '../../dist/src/common/semver.js';
+import {removeA2uiThinking} from '../../dist/src/common/thinking.js';
 import {
   A2uiCatalogError,
   A2uiDataError,
@@ -531,6 +532,9 @@ async function dispatchTestCase(testCase) {
       break;
     case 'route_agent_function':
       await validateRouteAgentFunctionTestCase(testCase);
+      break;
+    case 'remove_a2ui_thinking':
+      validateRemoveA2uiThinkingTestCase(testCase);
       break;
     default:
       throw new Error(`Unhandled action type in conformance harness: '${action}'`);
@@ -4401,6 +4405,15 @@ function validateCommonTypeTestCase(testCase) {
       }
     }
   }
+}
+
+const REMOVE_A2UI_THINKING_KNOWN_KEYS = {
+  case: new Set(['action', 'expect', 'features', 'input', 'name']),
+};
+
+function validateRemoveA2uiThinkingTestCase(testCase) {
+  assertKnownKeys(testCase, REMOVE_A2UI_THINKING_KNOWN_KEYS.case, 'remove_a2ui_thinking');
+  assert.strictEqual(removeA2uiThinking(testCase.input), testCase.expect);
 }
 
 /** Lets pending promise callbacks and timers that are already due run. */

@@ -206,6 +206,7 @@ export {
   EventEmitter,
 } from './common/events.js';
 export {sanitizeMediaUrl} from './common/sanitize_media_url.js';
+export {removeA2uiThinking} from './common/thinking.js';
 export {
   validateMetadata,
   cloneMetadata,

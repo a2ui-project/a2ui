@@ -64,7 +64,12 @@ Available with the `a2a` extra:
   stream checks against a fresh
   `RendererState(..., assume_unknown_surfaces=True)`. Passing it when the
   resolved processor already has a bound `RendererState` raises `ValueError`;
-  pass `assume_unknown_surfaces` to `RendererState` instead.
+  pass `assume_unknown_surfaces` to `RendererState` instead. A client may show
+  the model's thoughts to the user, so each thought part loses its sentences
+  about A2UI, as `a2ui.core.remove_a2ui_thinking` removes them, and a thought
+  with nothing else in it is not sent. A streamed thought is sent up to its
+  last finished sentence, so a sentence split across chunks is filtered whole.
+  Pass `filter_thinking=False` for an agent whose users ask about code or JSON.
 - `a2ui_rpc_callback` (also in `a2ui.adk.a2a`) returns a
   `before_agent_callback` that answers the renderer's A2UI v1.0
   `callAgentFunction` messages without running the agent. When the request
