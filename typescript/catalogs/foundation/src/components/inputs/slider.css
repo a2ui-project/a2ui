@@ -273,3 +273,37 @@ a2ui-foundation-slider {
   width: var(--a2ui-slider-track-h);
   height: 100%;
 }
+
+@media (forced-colors: active) {
+  .a2ui-f-slider-wrap {
+    forced-color-adjust: none;
+    --a2ui-sys-color-surface-muted: Canvas;
+    --a2ui-slider-color: Highlight !important;
+    --a2ui-sys-color-primary: Highlight;
+    --a2ui-sys-color-surface: HighlightText;
+    --a2ui-sys-color-foreground: CanvasText;
+    --a2ui-sys-color-foreground-muted: CanvasText;
+  }
+
+  .a2ui-f-range-inputs > input[type='range']::-webkit-slider-runnable-track {
+    border: 1px solid CanvasText;
+  }
+
+  .a2ui-f-range-inputs > input[type='range']::-moz-range-track {
+    border: 1px solid CanvasText;
+  }
+
+  .a2ui-f-slider-wrap[data-variant='range'] .a2ui-f-range-track {
+    border: 1px solid CanvasText;
+  }
+
+  .a2ui-f-range-inputs > input[type='range']::-webkit-slider-thumb {
+    background: Highlight;
+    border-color: HighlightText;
+  }
+
+  .a2ui-f-range-inputs > input[type='range']::-moz-range-thumb {
+    background: Highlight;
+    border-color: HighlightText;
+  }
+}

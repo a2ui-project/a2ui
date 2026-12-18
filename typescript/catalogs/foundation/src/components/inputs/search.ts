@@ -29,7 +29,6 @@ interface SearchDom {
 /** Native `<a2ui-foundation-search>` custom element rendering the Foundation `Search` input bar with optional leading and trailing icon buttons. */
 export class A2uiFoundationSearchElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-search';
-  protected readonly api = SearchComponentApi;
 
   private dom?: SearchDom;
   private renderedLeadingIcon?: string;
@@ -58,7 +57,12 @@ export class A2uiFoundationSearchElement extends A2uiFoundationElement {
     this.syncLeadingIcon(dom.leadingSlot, leadingIcon);
     this.syncTrailingControl(dom.trailingBtn, trailingIcon);
 
-    this.applyColorVars(dom.wrapEl, '--a2ui-search-bg', props['containerColor']);
+    this.applyColorVars(
+      dom.wrapEl,
+      '--a2ui-search-bg',
+      props['containerColor'],
+      '--a2ui-search-fg',
+    );
     this.applyShapeVar(dom.wrapEl, '--a2ui-search-radius', props['containerShape']);
   }
 

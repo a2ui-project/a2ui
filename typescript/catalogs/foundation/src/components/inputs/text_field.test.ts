@@ -90,7 +90,7 @@ describe('TextField component', () => {
   });
 
   it('switches cleanly between single-line input and multiline textarea with rows clamping', () => {
-    const {rootEl, updateComponents} = env.mountSurface(
+    const {rootEl, updateComponents, updateData} = env.mountSurface(
       [
         {
           id: 'root',
@@ -136,6 +136,21 @@ describe('TextField component', () => {
     ]);
     assert.equal(wrap.getAttribute('data-multiline'), 'true');
     assert.equal((wrap.querySelector('textarea.a2ui-f-control') as HTMLTextAreaElement).rows, 4);
+
+    // Non-finite rows (NaN from data binding) falls back to default 3 rows
+    updateData('/rows', Number.NaN);
+    updateComponents([
+      {
+        id: 'root',
+        component: 'TextField',
+        label: 'Bio',
+        multiline: true,
+        rows: {'@path': '/rows'},
+        value: {'@path': '/bio'},
+      },
+    ]);
+    assert.equal(wrap.getAttribute('data-multiline'), 'true');
+    assert.equal((wrap.querySelector('textarea.a2ui-f-control') as HTMLTextAreaElement).rows, 3);
 
     updateComponents([
       {
@@ -418,5 +433,52 @@ describe('TextField component', () => {
     const errorEl = rootEl.querySelector('.a2ui-f-error') as HTMLElement;
     assert.equal(input.hasAttribute('aria-invalid'), false);
     assert.equal(errorEl.hidden, true);
+  });
+
+  it('rejects values exceeding 4096 code points against validationRegexp safely', () => {
+    const {rootEl} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'TextField',
+          label: 'Notes',
+          validationRegexp: '^[a-z]+$',
+          value: {'@path': '/val'},
+        },
+      ],
+      {val: 'a'.repeat(4097)},
+    );
+
+    const wrap = rootEl.querySelector('.a2ui-f-input-wrap') as HTMLElement;
+    const input = rootEl.querySelector('input.a2ui-f-control') as HTMLInputElement;
+    const errorEl = rootEl.querySelector('.a2ui-f-error') as HTMLElement;
+    assert.equal(wrap.getAttribute('data-invalid'), 'true');
+    assert.equal(input.getAttribute('aria-invalid'), 'true');
+    assert.equal(errorEl.hidden, false);
+    assert.equal(errorEl.textContent, 'Value does not match expected format.');
+  });
+
+  it('syncs data model on programmatic change without a preceding input before dispatching action', async () => {
+    const {rootEl, processor, surfaceId, actions} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'TextField',
+          value: {'@path': '/name'},
+          action: {event: {name: 'save_name', context: {name: {'@path': '/name'}}}},
+        },
+      ],
+      {name: 'Initial'},
+    );
+
+    const input = rootEl.querySelector('input.a2ui-f-control') as HTMLInputElement;
+    input.value = 'Grace Hopper';
+    input.dispatchEvent(new env.dom.window.Event('change'));
+    await flushTick();
+
+    assert.equal(processor.model.getSurface(surfaceId)!.dataModel.get('/name'), 'Grace Hopper');
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, 'save_name');
+    assert.deepEqual(actions[0].context, {name: 'Grace Hopper'});
   });
 });

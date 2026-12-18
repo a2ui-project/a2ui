@@ -82,7 +82,25 @@ describe('Search component', () => {
       wrap.style.getPropertyValue('--a2ui-search-bg'),
       'var(--a2ui-sys-color-surface-muted)',
     );
+    assert.equal(
+      wrap.style.getPropertyValue('--a2ui-search-fg'),
+      'var(--a2ui-sys-color-foreground)',
+    );
     assert.equal(wrap.style.getPropertyValue('--a2ui-search-radius'), 'var(--a2ui-sys-shape-full)');
+
+    // Semantic dark containerColor sets paired --a2ui-search-fg for readable contrast
+    updateComponents([
+      {
+        id: 'root',
+        component: 'Search',
+        containerColor: 'sys-color-primary',
+      },
+    ]);
+    assert.equal(wrap.style.getPropertyValue('--a2ui-search-bg'), 'var(--a2ui-sys-color-primary)');
+    assert.equal(
+      wrap.style.getPropertyValue('--a2ui-search-fg'),
+      'var(--a2ui-sys-color-primary-foreground)',
+    );
 
     // CustomColor light/dark mode and hiding leadingIcon when bound value resolves to empty string
     updateComponents([
@@ -98,6 +116,7 @@ describe('Search component', () => {
     assert.equal(leadingSlot.children.length, 0);
     assert.equal(trailingBtn.hidden, true);
     assert.equal(wrap.style.getPropertyValue('--a2ui-search-bg'), 'light-dark(#ffffff, #121212)');
+    assert.equal(wrap.style.getPropertyValue('--a2ui-search-fg'), '');
     assert.equal(wrap.style.getPropertyValue('--a2ui-search-radius'), '');
   });
 

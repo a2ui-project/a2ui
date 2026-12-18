@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import {analyzeRegex} from '@a2ui/web_core';
 import type {CheckableResolvedProps} from '@a2ui/web_core/universal/host';
 
 import {A2uiFoundationElement} from '../../base/foundation-element.js';
+import {exceedsMaxRegexValueLength, tryCompileSafeRegex} from '../../functions/validation.js';
 import {renderIconElement} from '../../icons/icons.js';
 import {TextFieldComponentApi} from '../../v1/generated_apis.js';
 import {defineFoundationComponent} from '../../v1/schema.js';
@@ -48,11 +48,6 @@ interface TextFieldDom extends TextFieldLabelDom, TextFieldInputWrapDom {
   errorEl: HTMLDivElement;
 }
 
-interface CompiledRegex {
-  pattern: string;
-  regex: RegExp | null;
-}
-
 interface TextFieldRenderState {
   rawRows?: number;
   isMultiline: boolean;
@@ -73,7 +68,10 @@ interface TextFieldRenderState {
  * @return The resolved text-field render state with defaults applied.
  */
 function resolveTextFieldState(props: Record<string, unknown>): TextFieldRenderState {
-  const rawRows = typeof props['rows'] === 'number' ? Math.trunc(props['rows']) : undefined;
+  const rawRows =
+    typeof props['rows'] === 'number' && Number.isFinite(props['rows'])
+      ? Math.trunc(props['rows'])
+      : undefined;
   const isMultiline = props['multiline'] === true || (rawRows !== undefined && rawRows > 1);
   const maxLength =
     typeof props['maxLength'] === 'number' && Number.isFinite(props['maxLength'])
@@ -98,11 +96,9 @@ function resolveTextFieldState(props: Record<string, unknown>): TextFieldRenderS
 /** Native `<a2ui-foundation-text-field>` custom element rendering the Foundation `TextField` single-line or multiline input with affixes, helper text, and validation. */
 export class A2uiFoundationTextFieldElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-text-field';
-  protected readonly api = TextFieldComponentApi;
 
   private dom?: TextFieldDom;
   private lastEnterDispatchedValue?: string;
-  private compiledRegex?: CompiledRegex;
 
   protected override renderProps(props: Record<string, unknown>): void {
     const state = resolveTextFieldState(props);
@@ -231,6 +227,7 @@ export class A2uiFoundationTextFieldElement extends A2uiFoundationElement {
         return;
       }
       this.lastEnterDispatchedValue = undefined;
+      this.setProp('value', el.value);
       this.dispatchAction(this.currentProps['action']);
     });
     if (!isMultiline) {
@@ -341,26 +338,20 @@ export class A2uiFoundationTextFieldElement extends A2uiFoundationElement {
   }
 
   /**
-   * Compiles and caches a safe `validationRegexp` pattern and checks `value` against it.
+   * Evaluates `value` against a ReDoS-checked `validationRegexp` pattern.
    *
-   * @return A validation error message if the non-empty value fails to match, or `undefined`.
+   * @return A validation error message if the non-empty value fails to match or exceeds the length cap, or `undefined`.
    */
   private evaluateValidationRegexp(patternProp: unknown, value: string): string | undefined {
     const pattern = typeof patternProp === 'string' && patternProp ? patternProp : undefined;
-    if (pattern !== this.compiledRegex?.pattern) {
-      if (!pattern) {
-        this.compiledRegex = undefined;
-      } else if (analyzeRegex(pattern).ok) {
-        try {
-          this.compiledRegex = {pattern, regex: new RegExp(pattern, 'u')};
-        } catch {
-          this.compiledRegex = {pattern, regex: null};
-        }
-      } else {
-        this.compiledRegex = {pattern, regex: null};
-      }
+    if (!pattern || value.length === 0) {
+      return undefined;
     }
-    if (this.compiledRegex?.regex && value.length > 0 && !this.compiledRegex.regex.test(value)) {
+    const compiled = tryCompileSafeRegex(pattern);
+    if (!compiled) {
+      return undefined;
+    }
+    if (exceedsMaxRegexValueLength(value) || !compiled.test(value)) {
       return 'Value does not match expected format.';
     }
     return undefined;

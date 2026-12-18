@@ -131,7 +131,6 @@ function resolveSliderState(props: Record<string, unknown>): SliderRenderState {
 /** Native `<a2ui-foundation-slider>` custom element rendering the Foundation `Slider` input across standard, discrete, centered, and range variants. */
 export class A2uiFoundationSliderElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-slider';
-  protected readonly api = SliderComponentApi;
 
   private dom?: SliderDom;
 
@@ -144,7 +143,12 @@ export class A2uiFoundationSliderElement extends A2uiFoundationElement {
     this.syncThumbValues(dom, state, this.resolveAccessibility(props)?.label);
     this.syncAffix(dom.leading, props['leadingIcon'], props['leadingText'], 'before');
     this.syncAffix(dom.trailing, props['trailingIcon'], props['trailingText'], 'after');
-    this.syncValidationErrors(dom.errorEl, props as CheckableResolvedProps);
+    const isInvalid = this.syncValidationErrors(dom.errorEl, props as CheckableResolvedProps);
+    this.syncEndValidationAria(
+      dom.endInput,
+      dom.errorEl.id,
+      state.variant === 'range' && isInvalid,
+    );
   }
 
   /**
@@ -231,6 +235,7 @@ export class A2uiFoundationSliderElement extends A2uiFoundationElement {
     }
     input.addEventListener('input', onInput);
     input.addEventListener('change', () => {
+      onInput();
       this.dispatchAction(this.currentProps['action']);
     });
     return input;
@@ -394,6 +399,21 @@ export class A2uiFoundationSliderElement extends A2uiFoundationElement {
     affix.textSpan.textContent = text;
     affix.textSpan.hidden = text === '';
     affix.slot.hidden = !icon && text === '';
+  }
+
+  /** Mirrors validation ARIA attributes onto the range-end input when invalid. */
+  private syncEndValidationAria(
+    endInput: HTMLInputElement,
+    errorId: string,
+    showInvalid: boolean,
+  ): void {
+    if (showInvalid) {
+      endInput.setAttribute('aria-invalid', 'true');
+      endInput.setAttribute('aria-describedby', errorId);
+    } else {
+      endInput.removeAttribute('aria-invalid');
+      endInput.removeAttribute('aria-describedby');
+    }
   }
 }
 

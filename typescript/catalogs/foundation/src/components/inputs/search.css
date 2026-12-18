@@ -21,7 +21,13 @@ a2ui-foundation-search {
 .a2ui-f-search-wrap {
   border-radius: var(--a2ui-search-radius, var(--a2ui-sys-shape-full));
   background: var(--a2ui-search-bg, var(--a2ui-sys-color-surface));
+  color: var(--a2ui-search-fg, var(--a2ui-sys-color-foreground));
+  --a2ui-btn-color: var(--a2ui-search-fg, var(--a2ui-sys-color-foreground));
   padding-inline: 0.875rem;
+}
+
+.a2ui-f-search-wrap > .a2ui-f-affix {
+  color: var(--a2ui-search-fg, var(--a2ui-sys-color-foreground-muted));
 }
 
 .a2ui-f-search-wrap input[type='search']::-webkit-search-cancel-button,
@@ -29,9 +35,5 @@ a2ui-foundation-search {
 .a2ui-f-search-wrap input[type='search']::-webkit-search-results-button,
 .a2ui-f-search-wrap input[type='search']::-webkit-search-results-decoration {
   appearance: none;
-  display: none;
-}
-
-.a2ui-f-search-wrap [hidden] {
   display: none;
 }

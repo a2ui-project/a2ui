@@ -60,12 +60,40 @@ interface DatepickerRenderState {
   normMaxDate: string;
   normStartValue: string;
   normEndValue: string;
+  effectiveStartMax: string;
   effectiveEndMin: string;
 }
 
 function normalizeNativeDate(val: string): string {
   const match = ISO_DATETIME_PREFIX_RE.exec(val);
   return match ? match[1] : val;
+}
+
+/**
+ * Resolves the maximum selectable start date, clamping to `endDate` when in range mode
+ * without allowing `max` to fall below `normMinDate`.
+ *
+ * @return The effective `max` attribute value for the range start input.
+ */
+function getEffectiveStartMax(
+  isRange: boolean,
+  endDate: string,
+  normMinDate: string,
+  normMaxDate: string,
+): string {
+  if (isRange) {
+    const normEnd = normalizeNativeDate(endDate);
+    if (ISO_DATE_RE.test(normEnd)) {
+      if (ISO_DATE_RE.test(normMaxDate) && normMaxDate < normEnd) {
+        return normMaxDate;
+      }
+      if (ISO_DATE_RE.test(normMinDate) && normEnd < normMinDate) {
+        return normMinDate;
+      }
+      return normEnd;
+    }
+  }
+  return normMaxDate;
 }
 
 /**
@@ -119,6 +147,7 @@ function parseDatepickerState(props: Record<string, unknown>): DatepickerRenderS
     normMaxDate,
     normStartValue: isTextMode ? value : normalizeNativeDate(value),
     normEndValue: isTextMode ? endDate : normalizeNativeDate(endDate),
+    effectiveStartMax: getEffectiveStartMax(isRange, endDate, normMinDate, normMaxDate),
     effectiveEndMin: getEffectiveEndMin(isRange, value, normMinDate),
   };
 }
@@ -144,23 +173,23 @@ function checkDateBounds(
 }
 
 /**
- * Computes bounds and range-order validation errors when rendering in text-input mode.
+ * Computes bounds and range-order validation errors for text-input and range-picker modes.
  *
  * @return A validation error message, or `undefined` when valid.
  */
 function getDatepickerRangeError(state: DatepickerRenderState): string | undefined {
-  if (!state.isTextMode) return undefined;
+  if (!state.isTextMode && !state.isRange) return undefined;
   const boundError =
-    checkDateBounds(state.value, state.normMinDate, state.normMaxDate) ??
+    checkDateBounds(state.normStartValue, state.normMinDate, state.normMaxDate) ??
     (state.isRange
-      ? checkDateBounds(state.endDate, state.normMinDate, state.normMaxDate)
+      ? checkDateBounds(state.normEndValue, state.normMinDate, state.normMaxDate)
       : undefined);
   if (boundError) return boundError;
   if (
     state.isRange &&
-    ISO_DATE_RE.test(state.value) &&
-    ISO_DATE_RE.test(state.endDate) &&
-    state.endDate < state.value
+    ISO_DATE_RE.test(state.normStartValue) &&
+    ISO_DATE_RE.test(state.normEndValue) &&
+    state.normEndValue < state.normStartValue
   ) {
     return 'End date must be on or after start date.';
   }
@@ -170,7 +199,6 @@ function getDatepickerRangeError(state: DatepickerRenderState): string | undefin
 /** Native `<a2ui-foundation-datepicker>` custom element rendering the Foundation `Datepicker` input for single-date and date-range selection. */
 export class A2uiFoundationDatepickerElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-datepicker';
-  protected readonly api = DatepickerComponentApi;
 
   private dom?: DatepickerDom;
 
@@ -290,7 +318,7 @@ export class A2uiFoundationDatepickerElement extends A2uiFoundationElement {
       placeholder: state.placeholder,
       disabled: state.disabled,
       min: state.normMinDate,
-      max: state.normMaxDate,
+      max: state.effectiveStartMax,
       value: state.normStartValue,
     });
   }

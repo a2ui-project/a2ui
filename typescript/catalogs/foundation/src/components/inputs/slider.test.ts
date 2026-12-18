@@ -295,7 +295,9 @@ describe('Slider component', () => {
       {val: 5},
     );
 
-    const startInput = rootEl.querySelector('input[type="range"]') as HTMLInputElement;
+    const inputs = rootEl.querySelectorAll('input[type="range"]');
+    const startInput = inputs[0] as HTMLInputElement;
+    const endInput = inputs[1] as HTMLInputElement;
     const errorEl = rootEl.querySelector('.a2ui-f-error') as HTMLElement;
 
     assert.equal(startInput.getAttribute('aria-label'), 'Minimum threshold');
@@ -303,10 +305,104 @@ describe('Slider component', () => {
     assert.equal(errorEl.textContent, 'Must be at least 10');
     assert.equal(startInput.getAttribute('aria-invalid'), 'true');
     assert.ok(startInput.getAttribute('aria-describedby')?.includes(errorEl.id));
+    assert.equal(endInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(endInput.getAttribute('aria-describedby'), errorEl.id);
 
     updateData('/val', 25);
     assert.equal(errorEl.hidden, true);
     assert.equal(startInput.hasAttribute('aria-invalid'), false);
     assert.equal(startInput.hasAttribute('aria-describedby'), false);
+    assert.equal(endInput.hasAttribute('aria-invalid'), false);
+    assert.equal(endInput.hasAttribute('aria-describedby'), false);
+  });
+
+  it('normalizes inverted range endpoints when dragging endInput', () => {
+    const {rootEl, processor, surfaceId} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'Slider',
+          variant: 'range',
+          min: 0,
+          max: 100,
+          value: {'@path': '/low'},
+          endValue: {'@path': '/high'},
+        },
+      ],
+      {low: 80, high: 30},
+    );
+
+    const inputs = rootEl.querySelectorAll('input[type="range"]');
+    const startInput = inputs[0] as HTMLInputElement;
+    const endInput = inputs[1] as HTMLInputElement;
+    const dm = processor.model.getSurface(surfaceId)!.dataModel;
+
+    assert.equal(startInput.value, '30');
+    assert.equal(endInput.value, '80');
+
+    endInput.value = '75';
+    endInput.dispatchEvent(new env.dom.window.Event('input'));
+    assert.equal(dm.get('/low'), 30);
+    assert.equal(dm.get('/high'), 75);
+    assert.equal(startInput.value, '30');
+    assert.equal(endInput.value, '75');
+  });
+
+  it('falls back safely when step <= 0 or min >= max', () => {
+    const {rootEl, updateComponents} = env.mountSurface([
+      {
+        id: 'root',
+        component: 'Slider',
+        variant: 'discrete',
+        min: 50,
+        max: 50,
+        step: 0,
+      },
+    ]);
+
+    const wrap = rootEl.querySelector('.a2ui-f-slider-wrap') as HTMLElement;
+    const startInput = rootEl.querySelector('input[type="range"]') as HTMLInputElement;
+    assert.equal(startInput.step, '10');
+    assert.equal(wrap.style.getPropertyValue('--a2ui-slider-step-pct'), '');
+    assert.equal(startInput.style.getPropertyValue('--a2ui-slider-fill-end'), '0%');
+
+    updateComponents([
+      {
+        id: 'root',
+        component: 'Slider',
+        variant: 'standard',
+        min: 100,
+        max: 20,
+        step: -5,
+      },
+    ]);
+    assert.equal(startInput.step, '1');
+    assert.equal(startInput.style.getPropertyValue('--a2ui-slider-fill-end'), '0%');
+  });
+
+  it('syncs data model on programmatic change event without a preceding input event before dispatching action', async () => {
+    const {rootEl, processor, surfaceId, actions} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'Slider',
+          min: 0,
+          max: 100,
+          value: {'@path': '/volume'},
+          action: {event: {name: 'volume_committed', context: {v: {'@path': '/volume'}}}},
+        },
+      ],
+      {volume: 20},
+    );
+
+    const startInput = rootEl.querySelector('input[type="range"]') as HTMLInputElement;
+    startInput.value = '65';
+    startInput.dispatchEvent(new env.dom.window.Event('change'));
+    await flushTick();
+
+    assert.equal(processor.model.getSurface(surfaceId)!.dataModel.get('/volume'), 65);
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].name, 'volume_committed');
+    assert.deepEqual(actions[0].context, {v: 65});
   });
 });

@@ -30,7 +30,6 @@ interface TimepickerDom {
 /** Native `<a2ui-foundation-timepicker>` custom element rendering the Foundation `Timepicker` input in native time dial or text input mode. */
 export class A2uiFoundationTimepickerElement extends A2uiFoundationElement {
   static readonly tagName = 'a2ui-foundation-timepicker';
-  protected readonly api = TimepickerComponentApi;
 
   private dom?: TimepickerDom;
 

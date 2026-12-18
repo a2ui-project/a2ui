@@ -317,4 +317,87 @@ describe('A2uiFoundationDatepickerElement', () => {
     assert.equal(endInput.hasAttribute('aria-invalid'), false);
     assert.equal(endInput.hasAttribute('aria-describedby'), false);
   });
+
+  it('caps startInput.max to min(maxDate, endDate), preserves endInput.min >= minDate, and validates range-picker bounds and order', () => {
+    const {rootEl, updateData, updateComponents} = env.mountSurface(
+      [
+        {
+          id: 'root',
+          component: 'Datepicker',
+          variant: 'range-picker',
+          label: 'Stay',
+          value: {'@path': '/start'},
+          endDate: {'@path': '/end'},
+          minDate: '2026-06-01',
+          maxDate: '2026-06-30',
+        },
+      ],
+      {start: '2026-06-10', end: '2026-06-20'},
+    );
+
+    const inputs = rootEl.querySelectorAll('input') as NodeListOf<HTMLInputElement>;
+    const startInput = inputs[0];
+    const endInput = inputs[1];
+    const errorEl = rootEl.querySelector('.a2ui-f-error') as HTMLDivElement;
+
+    // startInput.max is capped to endDate when endDate <= maxDate
+    assert.equal(startInput.max, '2026-06-20');
+    assert.equal(endInput.min, '2026-06-10');
+    assert.equal(errorEl.hidden, true);
+    assert.equal(rootEl.hasAttribute('data-invalid'), false);
+
+    // endDate > maxDate caps startInput.max to min(maxDate, endDate) = maxDate and reports bound error
+    updateData('/end', '2026-07-05');
+    assert.equal(startInput.max, '2026-06-30');
+    assert.equal(errorEl.hidden, false);
+    assert.equal(errorEl.textContent, 'Date must be on or before 2026-06-30.');
+    assert.equal(rootEl.hasAttribute('data-invalid'), true);
+    assert.equal(startInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(endInput.getAttribute('aria-invalid'), 'true');
+
+    // Inverted range-picker dates (value > endDate) report range-order error and ARIA invalid
+    updateData('/start', '2026-06-22');
+    updateData('/end', '2026-06-15');
+    assert.equal(startInput.max, '2026-06-15');
+    assert.equal(errorEl.hidden, false);
+    assert.equal(errorEl.textContent, 'End date must be on or after start date.');
+    assert.equal(rootEl.hasAttribute('data-invalid'), true);
+    assert.equal(startInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(endInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(endInput.getAttribute('aria-describedby'), errorEl.id);
+
+    // value < minDate keeps endInput.min = minDate and reports lower-bound error
+    updateData('/start', '2026-05-15');
+    updateData('/end', '2026-06-20');
+    assert.equal(endInput.min, '2026-06-01');
+    assert.equal(errorEl.hidden, false);
+    assert.equal(errorEl.textContent, 'Date must be on or after 2026-06-01.');
+
+    // endDate < minDate keeps startInput.max >= minDate (does not set max < min)
+    updateData('/start', '2026-06-10');
+    updateData('/end', '2026-05-10');
+    assert.equal(startInput.max, '2026-06-01');
+    assert.equal(errorEl.hidden, false);
+    assert.equal(errorEl.textContent, 'Date must be on or after 2026-06-01.');
+
+    // endDate > maxDate in range-input mode reports upper-bound error
+    updateComponents([
+      {
+        id: 'root',
+        component: 'Datepicker',
+        variant: 'range-input',
+        label: 'Stay',
+        value: {'@path': '/start'},
+        endDate: {'@path': '/end'},
+        minDate: '2026-06-01',
+        maxDate: '2026-06-30',
+      },
+    ]);
+    updateData('/end', '2026-07-10');
+    assert.equal(startInput.max, '2026-06-30');
+    assert.equal(errorEl.hidden, false);
+    assert.equal(errorEl.textContent, 'Date must be on or before 2026-06-30.');
+    assert.equal(startInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(endInput.getAttribute('aria-invalid'), 'true');
+  });
 });

@@ -35,21 +35,3 @@ a2ui-foundation-datepicker[data-invalid] .a2ui-f-input-wrap {
   min-width: 9rem;
   font-size: 0.875rem;
 }
-
-input.a2ui-f-input-wrap[type='date'] {
-  position: relative;
-  padding-inline-end: 2.25rem;
-}
-
-input.a2ui-f-input-wrap[type='date']::-webkit-calendar-picker-indicator {
-  position: absolute;
-  inset-inline-end: 0.625rem;
-  top: 50%;
-  transform: translateY(-50%);
-  cursor: pointer;
-  opacity: 0.7;
-}
-
-input.a2ui-f-input-wrap[type='date']::-webkit-calendar-picker-indicator:hover {
-  opacity: 1;
-}
