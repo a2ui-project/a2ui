@@ -30,6 +30,7 @@ import {
   getValue,
   MessageProcessor,
   type ProcessableMessage,
+  type Subscription,
   type SurfaceModel,
 } from '@a2ui/web_core';
 import {type A2uiWebComponentElement, setMarkdownRenderer} from '@a2ui/web_core/universal/host';
@@ -210,6 +211,8 @@ export class FoundationGalleryApp extends LitElement {
   private errorMsg = '';
 
   private processor?: MessageProcessor<ComponentApi>;
+  private processorSubs: Subscription[] = [];
+  private surfaceSubs: Subscription[] = [];
   private stopDataEffect?: () => void;
 
   override createRenderRoot(): HTMLElement {
@@ -246,11 +249,7 @@ export class FoundationGalleryApp extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.stopDataEffect?.();
-    this.stopDataEffect = undefined;
-    this.processor?.dispose();
-    this.processor = undefined;
-    this.surface = undefined;
+    this.disposeProcessor();
   }
 
   private get currentEntry(): GalleryEntry {
@@ -284,12 +283,29 @@ export class FoundationGalleryApp extends LitElement {
     this.loadMessages(this.currentEntry.buildMessages(next));
   }
 
-  private loadMessages(messages: unknown[], options?: {syncHostModes?: boolean}): void {
+  private clearActiveSurface(): void {
     this.stopDataEffect?.();
     this.stopDataEffect = undefined;
-    this.processor?.dispose();
+    for (const sub of this.surfaceSubs) {
+      sub.unsubscribe();
+    }
+    this.surfaceSubs = [];
     this.surface = undefined;
     this.dataModelSnapshot = '{}';
+  }
+
+  private disposeProcessor(): void {
+    this.clearActiveSurface();
+    for (const sub of this.processorSubs) {
+      sub.unsubscribe();
+    }
+    this.processorSubs = [];
+    this.processor?.dispose();
+    this.processor = undefined;
+  }
+
+  private loadMessages(messages: unknown[], options?: {syncHostModes?: boolean}): void {
+    this.disposeProcessor();
     this.errorMsg = '';
     this.jsonDraft = JSON.stringify(messages, null, 2);
     const jsonBox = this.querySelector<HTMLTextAreaElement>('textarea.gallery-json-box');
@@ -300,107 +316,116 @@ export class FoundationGalleryApp extends LitElement {
     const processor = new MessageProcessor<ComponentApi>([foundationV1Catalog]);
     this.processor = processor;
 
-    processor.onSurfaceCreated(surface => {
-      this.stopDataEffect?.();
-      this.surface = surface;
-      surface.onAction.subscribe((action: ActionPayload) => {
-        const line = `[${new Date().toLocaleTimeString()}] ${action.name} (${action.sourceComponentId}) ${JSON.stringify(action.context)}`;
-        this.actionLog = [line, ...this.actionLog].slice(0, 25);
-        if (action.name === 'confirm_deployment') {
-          processor.processMessages([
-            {
-              version: '1.0',
-              updateDataModel: {
-                surfaceId: surface.id,
-                path: '/dialogOpen',
-                value: false,
-              },
-            },
-          ] as ProcessableMessage[]);
-        } else if (action.name === 'apply_theme_preset') {
-          const rawPreset = firstString(action.context['preset']);
-          if (rawPreset && Object.hasOwn(THEME_PRESET_DEFAULTS, rawPreset)) {
-            const preset = rawPreset as ThemePreset;
-            const presetValues = THEME_PRESET_DEFAULTS[preset];
-            this.stageThemePreset = preset;
-            this.stageTitleFont = presetValues.titleFont;
-            this.stageBodyFont = presetValues.bodyFont;
-            this.stageMonoFont = presetValues.monoFont;
-            this.stageRadius = presetValues.radius;
-            processor.processMessages([
-              {
-                version: '1.0',
-                updateDataModel: {
-                  surfaceId: surface.id,
-                  path: '/theming/titleFont',
-                  value: [presetValues.titleFont],
+    this.processorSubs.push(
+      processor.onSurfaceCreated(surface => {
+        this.clearActiveSurface();
+        this.surface = surface;
+        this.surfaceSubs.push(
+          surface.onAction.subscribe((action: ActionPayload) => {
+            const line = `[${new Date().toLocaleTimeString()}] ${action.name} (${action.sourceComponentId}) ${JSON.stringify(action.context)}`;
+            this.actionLog = [line, ...this.actionLog].slice(0, 25);
+            if (action.name === 'confirm_deployment') {
+              processor.processMessages([
+                {
+                  version: '1.0',
+                  updateDataModel: {
+                    surfaceId: surface.id,
+                    path: '/dialogOpen',
+                    value: false,
+                  },
                 },
-              },
-              {
-                version: '1.0',
-                updateDataModel: {
-                  surfaceId: surface.id,
-                  path: '/theming/bodyFont',
-                  value: [presetValues.bodyFont],
-                },
-              },
-              {
-                version: '1.0',
-                updateDataModel: {
-                  surfaceId: surface.id,
-                  path: '/theming/monoFont',
-                  value: [presetValues.monoFont],
-                },
-              },
-              {
-                version: '1.0',
-                updateDataModel: {
-                  surfaceId: surface.id,
-                  path: '/theming/radius',
-                  value: [presetValues.radius],
-                },
-              },
-            ] as ProcessableMessage[]);
-          }
-        } else if (action.name === 'apply_theme_tokens') {
-          const titleFont = firstString(action.context['titleFont']);
-          if (titleFont && Object.hasOwn(TITLE_FONT_STACKS, titleFont)) {
-            this.stageTitleFont = titleFont as TitleFontKey;
-          }
-          const bodyFont = firstString(action.context['bodyFont']);
-          if (bodyFont && Object.hasOwn(BODY_FONT_STACKS, bodyFont)) {
-            this.stageBodyFont = bodyFont as BodyFontKey;
-          }
-          const monoFont = firstString(action.context['monoFont']);
-          if (monoFont && Object.hasOwn(MONO_FONT_STACKS, monoFont)) {
-            this.stageMonoFont = monoFont as MonoFontKey;
-          }
-          const radius = firstString(action.context['radius']);
-          if (radius === 'sharp' || radius === 'default' || radius === 'round') {
-            this.stageRadius = radius;
-          }
-          const darkMode = action.context['darkMode'];
-          if (typeof darkMode === 'boolean' && darkMode !== this.darkMode) {
-            this.setDarkMode(darkMode, false);
-          }
-          const highContrast = action.context['highContrast'];
-          if (typeof highContrast === 'boolean') {
-            const target: DemoContrastMode = highContrast ? 'high' : 'standard';
-            if (target !== this.contrastMode) {
-              this.setContrastMode(target, false);
+              ] as ProcessableMessage[]);
+            } else if (action.name === 'apply_theme_preset') {
+              const rawPreset = firstString(action.context['preset']);
+              if (rawPreset && Object.hasOwn(THEME_PRESET_DEFAULTS, rawPreset)) {
+                const preset = rawPreset as ThemePreset;
+                const presetValues = THEME_PRESET_DEFAULTS[preset];
+                this.stageThemePreset = preset;
+                this.stageTitleFont = presetValues.titleFont;
+                this.stageBodyFont = presetValues.bodyFont;
+                this.stageMonoFont = presetValues.monoFont;
+                this.stageRadius = presetValues.radius;
+                processor.processMessages([
+                  {
+                    version: '1.0',
+                    updateDataModel: {
+                      surfaceId: surface.id,
+                      path: '/theming/titleFont',
+                      value: [presetValues.titleFont],
+                    },
+                  },
+                  {
+                    version: '1.0',
+                    updateDataModel: {
+                      surfaceId: surface.id,
+                      path: '/theming/bodyFont',
+                      value: [presetValues.bodyFont],
+                    },
+                  },
+                  {
+                    version: '1.0',
+                    updateDataModel: {
+                      surfaceId: surface.id,
+                      path: '/theming/monoFont',
+                      value: [presetValues.monoFont],
+                    },
+                  },
+                  {
+                    version: '1.0',
+                    updateDataModel: {
+                      surfaceId: surface.id,
+                      path: '/theming/radius',
+                      value: [presetValues.radius],
+                    },
+                  },
+                ] as ProcessableMessage[]);
+              }
+            } else if (action.name === 'apply_theme_tokens') {
+              const titleFont = firstString(action.context['titleFont']);
+              if (titleFont && Object.hasOwn(TITLE_FONT_STACKS, titleFont)) {
+                this.stageTitleFont = titleFont as TitleFontKey;
+              }
+              const bodyFont = firstString(action.context['bodyFont']);
+              if (bodyFont && Object.hasOwn(BODY_FONT_STACKS, bodyFont)) {
+                this.stageBodyFont = bodyFont as BodyFontKey;
+              }
+              const monoFont = firstString(action.context['monoFont']);
+              if (monoFont && Object.hasOwn(MONO_FONT_STACKS, monoFont)) {
+                this.stageMonoFont = monoFont as MonoFontKey;
+              }
+              const radius = firstString(action.context['radius']);
+              if (radius === 'sharp' || radius === 'default' || radius === 'round') {
+                this.stageRadius = radius;
+              }
+              const darkMode = action.context['darkMode'];
+              if (typeof darkMode === 'boolean' && darkMode !== this.darkMode) {
+                this.setDarkMode(darkMode, false);
+              }
+              const highContrast = action.context['highContrast'];
+              if (typeof highContrast === 'boolean') {
+                const target: DemoContrastMode = highContrast ? 'high' : 'standard';
+                if (target !== this.contrastMode) {
+                  this.setContrastMode(target, false);
+                }
+              }
             }
-          }
+          }),
+          surface.onError.subscribe(err => {
+            this.errorMsg = err.message ?? String(err.code);
+          }),
+        );
+        this.stopDataEffect = effect(() => {
+          const data = getValue(surface.dataModel.getSignal('/'));
+          this.dataModelSnapshot = JSON.stringify(data ?? {}, null, 2);
+          this.syncDataToControls(data);
+        });
+      }),
+      processor.onSurfaceDeleted(surfaceId => {
+        if (this.surface?.id === surfaceId) {
+          this.clearActiveSurface();
         }
-      });
-      surface.onError.subscribe(err => {
-        this.errorMsg = err.message ?? String(err.code);
-      });
-      this.stopDataEffect = effect(() => {
-        const data = getValue(surface.dataModel.getSignal('/'));
-        this.dataModelSnapshot = JSON.stringify(data ?? {}, null, 2);
-        this.syncDataToControls(data);
-      });
-    });
+      }),
+    );
 
     try {
       processor.processMessages(structuredClone(messages) as ProcessableMessage[]);
@@ -546,6 +571,26 @@ export class FoundationGalleryApp extends LitElement {
     return decls.join('; ');
   }
 
+  private handleNumberControlInput(
+    ctrl: ControlDef,
+    input: HTMLInputElement,
+    commit: boolean,
+  ): void {
+    const raw = input.value;
+    if (raw === '') {
+      if (commit) {
+        this.updateControl(ctrl.key, '');
+      } else {
+        this.controlValues = {...this.controlValues, [ctrl.key]: ''};
+      }
+      return;
+    }
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && this.controlValues[ctrl.key] !== parsed) {
+      this.updateControl(ctrl.key, parsed);
+    }
+  }
+
   private renderControl(ctrl: ControlDef) {
     const current = this.controlValues[ctrl.key] ?? ctrl.defaultValue;
     const inputId = `ctrl-${this.currentEntry.id}-${ctrl.key}`;
@@ -596,14 +641,16 @@ export class FoundationGalleryApp extends LitElement {
             step=${ctrl.step ?? 'any'}
             placeholder=${ifDefined(ctrl.placeholder)}
             .value=${live(current === '' || current === undefined ? '' : String(current))}
-            @input=${(e: Event) => {
-              const raw = (e.target as HTMLInputElement).value;
-              if (raw === '') {
-                this.updateControl(ctrl.key, '');
-              } else {
-                const parsed = Number(raw);
-                if (Number.isFinite(parsed)) {
-                  this.updateControl(ctrl.key, parsed);
+            @input=${(e: Event) =>
+              this.handleNumberControlInput(ctrl, e.target as HTMLInputElement, false)}
+            @change=${(e: Event) =>
+              this.handleNumberControlInput(ctrl, e.target as HTMLInputElement, true)}
+            @blur=${(e: Event) => {
+              const input = e.target as HTMLInputElement;
+              if (input.validity?.badInput) {
+                input.value = '';
+                if (this.controlValues[ctrl.key] === '' && ctrl.defaultValue !== '') {
+                  this.handleNumberControlInput(ctrl, input, true);
                 }
               }
             }}

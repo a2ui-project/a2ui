@@ -544,6 +544,87 @@ describe('Foundation Catalog (v1) Lit Demo Gallery', () => {
     expect(app.querySelector('.gallery-stage')?.textContent).toContain('Applied from JSON editor');
   });
 
+  it('clears the mounted surface and data model snapshot when applying a deleteSurface message', async () => {
+    const textarea = app.querySelector('textarea.gallery-json-box') as HTMLTextAreaElement;
+    const applyBtn = Array.from(app.querySelectorAll('button')).find(
+      b => b.textContent?.trim() === 'Apply JSON',
+    ) as HTMLButtonElement;
+    expect(textarea).toBeTruthy();
+    expect(applyBtn).toBeTruthy();
+    expect(app.querySelector('a2ui-surface')).toBeTruthy();
+
+    textarea.value = JSON.stringify([
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 'deleted_surface',
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json',
+        },
+      },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'deleted_surface',
+          components: [{id: 'root', component: 'Text', text: 'Temporary surface'}],
+        },
+      },
+      {
+        version: '1.0',
+        updateDataModel: {
+          surfaceId: 'deleted_surface',
+          path: '/',
+          value: {greeting: 'hello'},
+        },
+      },
+      {
+        version: '1.0',
+        deleteSurface: {
+          surfaceId: 'deleted_surface',
+        },
+      },
+    ]);
+    textarea.dispatchEvent(new Event('input', {bubbles: true}));
+    applyBtn.click();
+    await flushRender(app);
+
+    expect(app.querySelector('.alert[role="alert"]')).toBeNull();
+    expect(app.querySelector('a2ui-surface')).toBeNull();
+    expect(app.querySelector('.gallery-log')?.textContent?.trim()).toBe('{}');
+  });
+
+  it('keeps cleared Slider number inputs empty during typing before updating on a valid number', async () => {
+    const navButtons = Array.from(app.querySelectorAll('button.gallery-nav-btn'));
+    const sliderBtn = navButtons.find(b => b.textContent?.trim() === 'Slider') as HTMLButtonElement;
+    expect(sliderBtn).toBeTruthy();
+    sliderBtn.click();
+    await flushRender(app);
+
+    const valueInput = app.querySelector(
+      '.gallery-controls-grid [data-control-key="value"] input[type="number"]',
+    ) as HTMLInputElement;
+    expect(valueInput).toBeTruthy();
+    expect(valueInput.value).toBe('35');
+    expect(app.querySelector('.gallery-log')?.textContent).toContain('"val": 35');
+
+    // Clearing the number input keeps '' while editing instead of snapping back to 35.
+    valueInput.value = '';
+    valueInput.dispatchEvent(new Event('input', {bubbles: true}));
+    await flushRender(app);
+    expect(valueInput.value).toBe('');
+    expect(app.querySelector('.gallery-log')?.textContent).toContain('"val": 35');
+
+    // Typing a valid number updates both the surface slider and the data model.
+    valueInput.value = '60';
+    valueInput.dispatchEvent(new Event('input', {bubbles: true}));
+    await flushRender(app);
+    expect(valueInput.value).toBe('60');
+    expect(app.querySelector('.gallery-log')?.textContent).toContain('"val": 60');
+    const stageSliderInput = app.querySelector(
+      '.gallery-stage a2ui-foundation-slider input[type="range"]',
+    ) as HTMLInputElement;
+    expect(stageSliderInput?.value).toBe('60');
+  });
+
   it('drives host theme presets, separate title/body fonts, CustomColor, and mode sync from Tokens & Theming A2UI controls', async () => {
     const navButtons = Array.from(app.querySelectorAll('button.gallery-nav-btn'));
     const themingBtn = navButtons.find(
