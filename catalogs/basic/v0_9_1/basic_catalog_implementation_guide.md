@@ -265,7 +265,7 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 **Description:** Formats a timestamp into a date string.
 
-**Logic:** Parse `args.value` into a native Date/Time object. Interpret the Unicode TR35 `args.format` string (e.g., `yyyy-MM-dd`, `HH:mm`) and construct the formatted date string. You will likely need a platform-specific date formatting library to parse the TR35 pattern.
+**Logic:** Parse `args.value` into a native Date/Time object. Greedily expand only the tokens listed in the `formatDate` Token Reference (`yyyy`, `yy`, `MMMM`, `MMM`, `MM`, `M`, `EEEE`, `E`, `dd`, `d`, `HH`, `H`, `hh`, `h`, `mm`, `ss`, `a`), matching longer tokens before shorter ones (e.g., `MMMM` before `M`), and copy any unrecognized letters or quotes through as literal text rather than delegating the raw pattern to a platform TR35 formatter.
 
 ### `pluralize`
 

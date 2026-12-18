@@ -193,4 +193,26 @@ struct FormatDateFunctionTests {
       arguments: ["value": .string("invalid date"), "format": .string("yyyy")], context: context)
     #expect(result == .string(""))
   }
+
+  @Test func copiesUnrecognizedPatternLettersLiterally() throws {
+    let value = JSONValue.string("2026-02-02T15:17:09.250Z")
+    #expect(try format(value, "E MMM d, yyyy h:mm a") == .string("Mon Feb 2, 2026 3:17 PM"))
+    #expect(try format(value, "E MMM d, YYYY h:mm a") == .string("Mon Feb 2, YYYY 3:17 PM"))
+    #expect(try format(value, "YYYY-MM-DD") == .string("YYYY-02-DD"))
+    #expect(try format(value, "HH:mm:ss.SSS") == .string("15:17:09.SSS"))
+    #expect(try format(value, "y") == .string("y"))
+    #expect(try format(value, "MMMMM") == .string("February2"))
+  }
+
+  @Test func matchesTokenListAcrossQuotesRepeatedTokensAndPre1000Years() throws {
+    let value = JSONValue.string("2026-02-02T15:17:09Z")
+    #expect(try format(value, "MMM d 'at' h:mm a") == .string("Feb 2 'PMt' 3:17 PM"))
+    #expect(try format(value, "it's yyyy") == .string("it's 2026"))
+    #expect(try format(value, "yyyy'") == .string("2026'"))
+    #expect(try format(value, "EEE, MMM d") == .string("MonMonMon, Feb 2"))
+    #expect(try format(value, "EE, MMM d") == .string("MonMon, Feb 2"))
+    let early = JSONValue.string("0500-02-02T15:17:09Z")
+    #expect(try format(early, "yyyy-MM-dd") == .string("500-02-02"))
+    #expect(try format(early, "yy") == .string("00"))
+  }
 }
