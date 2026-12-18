@@ -1409,6 +1409,48 @@ const Map<String, String> bundledVerifierSuites = <String, String>{
         code: "INVALID_FUNCTION_CALL"
         functionCallId: "call-err-3"
         message: "catalogId"
+
+- name: "test_error_response_unsupported_protocol_version"
+  description: "Emits VALIDATION_FAILED with /version when a message specifies an unsupported protocol version."
+  action: "validate"
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  payload:
+    - version: "9.9"
+      deleteSurface:
+        surfaceId: "main"
+  expectError:
+    category: "ValidationError"
+    surfaceId: "main"
+    path: "/version"
+    rendererError:
+      version: "1.0"
+      error:
+        code: "VALIDATION_FAILED"
+        surfaceId: "main"
+        path: "/version"
+        message: "9.9"
+
+- name: "test_error_response_empty_envelope"
+  description: "Emits VALIDATION_FAILED with surfaceId '' and /version when an empty envelope omits version."
+  action: "validate"
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "catalogs/basic/v1/catalog.json"
+  payload:
+    - {}
+  expectError:
+    category: "ValidationError"
+    surfaceId: ""
+    path: "/version"
+    rendererError:
+      version: "1.0"
+      error:
+        code: "VALIDATION_FAILED"
+        surfaceId: ""
+        path: "/version"
+        message: "version"
 ''',
   'e2e/login_form_action.yaml': r'''
 # Copyright 2024 Google LLC
