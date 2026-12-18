@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 ROOT_ID = "root"
 MAX_GLOBAL_DEPTH = 50
+MAX_EXPANDED_NODES: int = 10_000
 RELAXED_PATH_PATTERN = re.compile(
     r"^(?:(?:\/(?:[^~\/]|~[01])*)*|(?:[^~\/]|~[01])+(?:\/(?:[^~\/]|~[01])*)*)$"
 )
@@ -41,6 +42,7 @@ RELAXED_PATH_PATTERN = re.compile(
 __all__ = [
     "ROOT_ID",
     "MAX_GLOBAL_DEPTH",
+    "MAX_EXPANDED_NODES",
     "RELAXED_PATH_PATTERN",
     "validate_component_integrity",
     "validate_recursion_and_paths",
@@ -204,7 +206,70 @@ def analyze_topology(
                     f"Component '{sorted_orphans[0]}' is not reachable from '{root_id}'"
                 )
 
+    raw_max_expanded = config.max_expanded_nodes if config else None
+    _check_expanded_node_limit(
+        adj_list,
+        all_ids,
+        root_id=root_id,
+        allow_missing_root=allow_missing_root,
+        max_expanded_nodes=raw_max_expanded,
+    )
+
     return visited
+
+
+def _check_expanded_node_limit(
+    adj_list: dict[str, list[str]],
+    all_ids: set[str],
+    *,
+    root_id: str,
+    allow_missing_root: bool,
+    max_expanded_nodes: int | None,
+) -> None:
+    """Enforces an O(V + E) memoized bottom-up expanded subtree node count cap."""
+    if max_expanded_nodes is None:
+        effective_max_expanded = MAX_EXPANDED_NODES
+    elif (
+        isinstance(max_expanded_nodes, bool)
+        or not isinstance(max_expanded_nodes, int)
+        or max_expanded_nodes < 1
+    ):
+        raise ValueError(
+            f"max_expanded_nodes must be a positive integer, got {max_expanded_nodes!r}"
+        )
+    else:
+        effective_max_expanded = max_expanded_nodes
+
+    memo: dict[str, int] = {}
+    roots = (
+        list(all_ids)
+        if allow_missing_root
+        else ([root_id] if root_id in all_ids else [])
+    )
+
+    for start_id in roots:
+        if start_id in memo:
+            continue
+        stack: list[tuple[str, bool]] = [(start_id, False)]
+        while stack:
+            node_id, expanded = stack.pop()
+            if node_id in memo:
+                continue
+            if expanded:
+                total = 1
+                for child_id in adj_list.get(node_id, ()):
+                    total += memo[child_id] if child_id in all_ids else 1
+                    if total > effective_max_expanded:
+                        raise A2uiRecursionError(
+                            "Expanded component tree limit exceeded: node count >"
+                            f" {effective_max_expanded}"
+                        )
+                memo[node_id] = total
+            else:
+                stack.append((node_id, True))
+                for child_id in adj_list.get(node_id, ()):
+                    if child_id in all_ids and child_id not in memo:
+                        stack.append((child_id, False))
 
 
 def validate_composition_constraints(
