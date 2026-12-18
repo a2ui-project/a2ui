@@ -111,6 +111,9 @@ void main() {
         r'\u{110000}',
         r'\u{}',
         r'(?=a(?=b))',
+        r'(?=a(?!b))',
+        r'(?!a(?=b))',
+        r'(?!a(?!b))',
         r'^.*(?=a.*(?=a.*(?=a.*b)))$',
       ];
       for (final pattern in invalidPatterns) {
@@ -179,6 +182,7 @@ void main() {
         '(a?)+',
         '(a?)*',
         // Excessive or unbounded zero-width repeats.
+        '(?:){17}',
         '(?:){65535}',
         '(?:)+',
         // Variable-length bodies that overlap across iterations (exponential
@@ -194,6 +198,7 @@ void main() {
         r'^(?:a{1,2}b?){30}$',
         '((?:a{1,2}b){1,4})+',
         r'^(?:a{1,2}){11,12}a$',
+        '(?:a{1,4}){6}b',
       ];
       for (final pattern in evilNested) {
         final RegexAnalysisResult res = analyzeRegex(pattern);
@@ -220,6 +225,9 @@ void main() {
         '((?=a?)){2}',
         '(?:^^){2}',
         '(|){2}',
+        '(?:){16}',
+        r'[^\s\S]+',
+        r'^(?:a{1,4}){6}b$',
         '(a{0}){2}',
         r'^(\d{1,3}\.){3}\d{1,3}$',
         r'^([0-9a-fA-F]{4}:){7}[0-9a-fA-F]{4}$',
@@ -283,6 +291,10 @@ void main() {
 
     test('Rule 4: rejects adjacent unbounded quantifiers with overlapping sets '
         'with ADJACENT_OVERLAP', () {
+      final String sixtySixBranches = List<String>.generate(
+        66,
+        (i) => String.fromCharCode(0x00C0 + i),
+      ).join('|');
       final evilAdj = <String>[
         r'\d+\d+',
         '.*.*',
@@ -353,6 +365,7 @@ void main() {
         '^.*a.*${'a' * 240}\$',
         '.*${'a' * 240}\$',
         '^.*a.*${'(?:aaaaaaaaaaaaaaa)' * 12}\$',
+        '^.*a.*(?=(?:$sixtySixBranches))\$',
         r'^a{1,2000}a{1,2000}a{1,2000}b$',
         r'^a{1,100}a{1,100}a{1,100}b$',
       ];
@@ -393,6 +406,8 @@ void main() {
         r'.*abcd',
         r'foo.*bar',
         r'^.*foo.*bar$',
+        r'^.*foo.*(?=bar!)$',
+        r'^.*foo.*(?=a|b|c|d)$',
         r'^.*foo.*(?:a)(?:b)(?:c)(?:d)$',
         r'^.*@.*\.com$',
         r'^https?:\/\/.*\/.*\.pdf$',
@@ -423,6 +438,7 @@ void main() {
           checkRegexSafety('(?=a(?=a))', nestedLookaheadTree),
           RegexRejection.unsupportedSyntax,
         );
+        expect(analyzeRegex('${'^(' * 83}^^${')' * 83}').ok, isTrue);
       },
     );
   });
