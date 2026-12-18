@@ -199,15 +199,34 @@ export const FormatStringImplementation: FunctionImplementation = withStringValu
       if (parts.length === 0) return '';
       const catalogId = activeCallCatalogId(context);
       const partContext = withoutAgentRouting(context);
-      const dynamicParts = parts.map(part => {
-        if (typeof part !== 'object' || part === null || Array.isArray(part)) {
-          return part;
+      const dynamicParts: unknown[] = [];
+      try {
+        for (const part of parts) {
+          if (typeof part !== 'object' || part === null || Array.isArray(part)) {
+            dynamicParts.push(part);
+          } else {
+            dynamicParts.push(partContext.resolveSignal(adaptAstPartForV10(part, catalogId)));
+          }
         }
-        return partContext.resolveSignal(adaptAstPartForV10(part, catalogId));
-      });
-      return computed(() =>
+      } catch (err) {
+        for (const p of dynamicParts) {
+          if (isSignal(p)) {
+            p.unsubscribe?.();
+          }
+        }
+        throw err;
+      }
+      const resultSig = computed(() =>
         dynamicParts.map(p => coerceToString(isSignal(p) ? getValue(p) : p)).join(''),
       );
+      resultSig.unsubscribe = () => {
+        for (const p of dynamicParts) {
+          if (isSignal(p)) {
+            p.unsubscribe?.();
+          }
+        }
+      };
+      return resultSig;
     },
   ),
   ['value'],

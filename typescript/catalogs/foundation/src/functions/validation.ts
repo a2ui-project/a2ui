@@ -67,11 +67,32 @@ export function parseNumericValue(val: unknown): number {
 }
 
 /**
+ * Extracts `valid` and `severity` from a `ValidationResult` object. Reads typed
+ * unquoted properties first (so Closure `ADVANCED_OPTIMIZATIONS` matches the
+ * unquoted `ValidationResult` objects returned by validation functions) with a
+ * quoted-key fallback for raw JSON objects stored in the data model.
+ */
+function readValidationState(value: unknown): {valid: boolean; severity: unknown} | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const typed = value as Partial<ValidationResult>;
+  const raw = value as Record<string, unknown>;
+  if (typed.valid === undefined && !Object.hasOwn(raw, 'valid')) {
+    return undefined;
+  }
+  const valid = (typed.valid !== undefined ? typed.valid : raw['valid']) === true;
+  const severity = typed.severity !== undefined ? typed.severity : raw['severity'];
+  return {valid, severity};
+}
+
+/**
  * Coerces a dynamic boolean or `ValidationResult` object to a plain boolean.
  */
 export function coerceBooleanOrValid(value: unknown): boolean {
-  if (value && typeof value === 'object' && !Array.isArray(value) && 'valid' in value) {
-    return (value as Record<string, unknown>)['valid'] === true;
+  const state = readValidationState(value);
+  if (state !== undefined) {
+    return state.valid;
   }
   return Boolean(value);
 }
@@ -160,12 +181,12 @@ export function tryCompileSafeRegex(pattern: string): RegExp | undefined {
  * `valid === false` and `severity: 'error'` (or omitted) fail.
  */
 function isCheckPassing(value: unknown): boolean {
-  if (value && typeof value === 'object' && !Array.isArray(value) && 'valid' in value) {
-    const rec = value as Record<string, unknown>;
-    if (rec['valid'] === true) {
+  const state = readValidationState(value);
+  if (state !== undefined) {
+    if (state.valid) {
       return true;
     }
-    return rec['severity'] === 'warning' || rec['severity'] === 'info';
+    return state.severity === 'warning' || state.severity === 'info';
   }
   return Boolean(value);
 }

@@ -19,11 +19,11 @@ import {describe, it} from 'node:test';
 
 import {Catalog} from '@a2ui/web_core/catalog';
 import {MessageProcessor} from '@a2ui/web_core/processing';
-import {getValue} from '@a2ui/web_core/reactivity';
+import {getValue, isSignal, signal} from '@a2ui/web_core/reactivity';
 import {DataContext} from '@a2ui/web_core/resolution';
 
 import {FOUNDATION_V1_CATALOG_ID, foundationV1Catalog} from '../v1/index.js';
-import {createFormatCurrencyImplementation} from './formatting.js';
+import {createFormatCurrencyImplementation, FormatStringImplementation} from './formatting.js';
 import {createFunctionTestContext} from './testing/context.js';
 
 describe('Foundation Catalog (v1) formatting functions', () => {
@@ -232,5 +232,53 @@ describe('Foundation Catalog (v1) formatting functions', () => {
       invoke('pluralize', {value: {'@path': '/countStr'}, one: 'item', other: 'items'}),
       'item',
     );
+  });
+
+  it('unsubscribes inner part signals on dispose and when a later part throws', () => {
+    const {ctx} = createFunctionTestContext({a: 'hi', b: 'world'});
+    let unsubCount = 0;
+
+    // Wrap DataContext.prototype.resolveSignal on a derived test context so we
+    // can observe inner part subscriptions created by `FormatStringImplementation`.
+    const trackedCtx = Object.create(ctx) as DataContext;
+    trackedCtx.resolveSignal = (<T>(value: unknown) => {
+      const inner = ctx.resolveSignal<T>(value);
+      const orig = inner.unsubscribe?.bind(inner);
+      inner.unsubscribe = () => {
+        unsubCount++;
+        orig?.();
+      };
+      return inner;
+    }) as DataContext['resolveSignal'];
+
+    const res = FormatStringImplementation.execute({value: '${/a} ${/b}!'}, trackedCtx);
+    assert.ok(isSignal(res));
+    assert.equal(getValue(res), 'hi world!');
+    assert.equal(unsubCount, 0);
+
+    res.unsubscribe?.();
+    assert.equal(unsubCount, 2);
+
+    // If a subsequent part throws during resolveSignal, earlier parts must still be cleaned up.
+    let callIdx = 0;
+    let throwPathUnsubCount = 0;
+    const throwingCtx = Object.create(ctx) as DataContext;
+    throwingCtx.resolveSignal = (<T>() => {
+      callIdx++;
+      if (callIdx === 2) {
+        throw new Error('boom');
+      }
+      const s = signal('ok' as unknown as T);
+      s.unsubscribe = () => {
+        throwPathUnsubCount++;
+      };
+      return s;
+    }) as DataContext['resolveSignal'];
+
+    assert.throws(
+      () => FormatStringImplementation.execute({value: '${/a} ${/b}'}, throwingCtx),
+      /boom/,
+    );
+    assert.equal(throwPathUnsubCount, 1);
   });
 });
