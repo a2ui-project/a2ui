@@ -194,22 +194,11 @@ const mermaid = `flowchart LR
       ['])', 3], ['\n'], [')', 3], ['\n'],
       ['</a2ui>', 1]
     ];
-    // What the LLM writes instead when all five decisions are delegated.
-    var BLOCK = [
-      ['<a2ui>', 'k'], ['\n{\n  '],
-      ['"surfaceId": "order",', 0], ['\n  '],
-      ['"intent": "Show the status of one order and let the user track it.",', 0], ['\n  '],
-      ['"title": "Order A-1042",', 0], ['\n  '],
-      ['"payload": {"order": {"id": "A-1042", "status": "Delayed", "eta": "Dec 14"}},', 0], ['\n  '],
-      ['"actions": {"track": "Track package"}', 0], ['\n}\n'],
-      ['</a2ui>', 'k']
-    ];
-
     var READS = {
       all: 'all 18 Basic catalog components, on every turn.',
       gate: 'the catalog only on turns that need a screen.',
       pruned: 'only the components this request needs: 4 of 18.',
-      block: 'the DecisionBlock rules on template turns (no catalog schema), or a pruned catalog with Express when no template fits.'
+      block: 'the DecisionBlock rules, with no catalog schema. It writes only the content, as a small JSON block. When no template fits, it gets the pruned catalog and writes Express.'
     };
 
     // Captions for one decision delegated on its own (index = decision).
@@ -240,7 +229,7 @@ const mermaid = `flowchart LR
     ];
     var ALL = {plain: 'DecisionCascadeRouter runs before the LLM. A turn that needs no screen gets a text answer, and a turn no template fits goes to Express with only the components it needs. On the other turns the LLM writes only what the screen should say, as a small JSON block with no components in it, and DecisionFormat picks the template, its optional components and the data binding.',
        a2ui: 'On a text-only turn no surface is created. Otherwise the LLM writes a <code>DecisionBlock</code>, or Express with a smaller catalog, and either one becomes the same A2UI messages. The renderer does not change.',
-       pkg: 'Call <code>DecisionCascadeRouter(templates=BASIC_CATALOG_PRESET.templates)</code> before the LLM. On <code>CascadeTier.TEXT_ONLY</code> leave the <code>DecisionFormat</code> prompt out; on <code>PRUNED_CATALOG</code> or <code>FULL_CATALOG</code> give the LLM <code>RouteDecision.catalogs</code> with Express; use <code>DecisionFormat</code> on <code>TEMPLATE</code>. <code>DecisionFormat</code> with <code>BASIC_CATALOG_PRESET</code> takes one path per turn, reported in <code>SynthesisResult.tier</code>: <code>template</code> (this block, two decision calls), <code>direct_binding</code>, <code>cached</code> or a fallback.'};
+       pkg: 'Call <code>DecisionCascadeRouter(templates=BASIC_CATALOG_PRESET.templates)</code> before the LLM. On <code>CascadeTier.TEXT_ONLY</code> leave the <code>DecisionFormat</code> prompt out; on <code>PRUNED_CATALOG</code> or <code>FULL_CATALOG</code> give the LLM <code>RouteDecision.catalogs</code> with Express; use <code>DecisionFormat</code> on <code>TEMPLATE</code>. <code>DecisionFormat</code> with <code>BASIC_CATALOG_PRESET</code> takes one path per turn, reported in <code>SynthesisResult.tier</code>: <code>template</code> (two decision calls), <code>direct_binding</code>, <code>cached</code> or a fallback.'};
     // What each row says while DecisionFormat is composed.
     var DFNOTE = {1: 'Asked by DecisionCascadeRouter before the LLM is called.',
                   2: 'Asked by DecisionCascadeRouter before the LLM is called. Used on turns it sends to Express; under DecisionFormat the template brings its components.',
@@ -312,8 +301,8 @@ const mermaid = `flowchart LR
         r.querySelector('small').textContent = note;
       });
       q('[data-ref="hint"]').textContent = df ? DFHINT : HINT;
-      q('[data-ref="out-h"]').textContent = df ? 'What the LLM writes under DecisionFormat' : (n === 0 ? 'What the LLM writes with Express only' : 'What the LLM writes, and who made each decision');
-      q('[data-ref="code"]').innerHTML = df ? code(BLOCK) : code(EXPRESS, back);
+      q('[data-ref="out-h"]').textContent = df ? 'The same screen, with all five decisions delegated' : (n === 0 ? 'What the LLM writes with Express only' : 'What the LLM writes, and who made each decision');
+      q('[data-ref="code"]').innerHTML = code(EXPRESS, back);
       var pre = fromPreset && p >= 0 ? PRESETS[p] : null, c;
       if (back) c = UNSURE;
       else if (df) c = ALL;
