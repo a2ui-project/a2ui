@@ -1,3 +1,10 @@
+## 0.2.7
+
+<!-- release-notes: markdown-it 0.2.7 range npm/markdown-it/v0.2.6..1dec625a065ee1054d797fc96984462e84e77a51 -->
+
+- Bump `dompurify` dependency to `^3.5.0` ([#4847](https://github.com/a2ui-project/a2ui/pull/4847)).
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0`.
+
 ## 0.2.6
 
 <!-- release-notes: markdown-it 0.2.6 range npm/markdown-it/v0.2.5..07ea4e39174f50bab880c41b097f6627da9735f2 -->
