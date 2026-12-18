@@ -66,13 +66,13 @@ An audio player.
 ### Media URLs (`Image`, `Video`, `AudioPlayer`)
 
 **Security Constraints & Implementation Requirements (Mandatory):**
-`Image.url`, `Video.url`, `Video.posterUrl` and `AudioPlayer.url` come from the agent. To keep them from running script (`javascript:` in a web renderer) or reading local and app-private resources (`file:`, `content:`, `blob:`, `ftp:`), every renderer validates them the same way, so a surface loads the same media on every platform:
+`Image.url`, `Video.url`, `Video.posterUrl` and `AudioPlayer.url` come from the agent. To keep them from running script (`javascript:` in a web renderer) or reading local and app-private resources (`file:`, `content:`, `blob:`, `ftp:`), every renderer validates them the same way, so a surface loads the same media on every platform. These rules summarize the `media` context of the [URL security policy](../../../specification/proposals/url_security_policy.md), which is the normative source: it defines the full baseline, including host and port checks, and the host allowlists an app can add on top. _(Note: these rules describe target behavior under the linked draft proposal while cross-SDK enforcement rolls out under #4045.)_
 
-1. **Trim First:** Remove leading and trailing whitespace and control characters before validating. An empty result is rejected.
-2. **Enforce Scheme Allowlist:** Accept only `http:`, `https:` and `data:` URLs, and relative paths. Reject any other scheme by rendering nothing (or the platform's empty placeholder) for that media, rather than raising an error.
-3. **Require `scheme://` for HTTP:** Accept an `http:` or `https:` URL only when it is written with `//` and a non-empty host (`https://host/...`). Reject forms such as `https:host`, which browsers resolve against the page.
-4. **Keep Relative Paths on the Same Host:** Reject a relative path that starts with two slashes (`//host`), counting `\` as `/`, because it points at another host. Check the scheme and the leading slashes after dropping tab, newline and carriage-return characters, as browser URL parsers do, so `ht\ttps://host` and `/\t/host` are rejected too.
-5. **Validate Cheaply:** Validation can run on every render, and a `data:` URL can be megabytes long, so inspect only the scheme prefix and the first characters instead of copying the whole string.
+1. **Block, Never Clean Up:** Reject an empty URL and any URL that contains whitespace, a control or format character, or a backslash anywhere, including at the start or end. Do not trim or strip these characters before validating: URL parsers drop them, so `ht\ttps://host` and `/\evil.example` would otherwise reach another scheme or host.
+2. **Enforce Scheme Allowlist:** Accept only `http:`, `https:` and `data:` URLs, and relative paths. Accept a `data:` URL only when its media type is `image/*`, `audio/*` or `video/*`. Reject `image/svg+xml`, which can carry script, and every other media type unless the host app opts in to it through the policy's `allowedMediaDataTypes`.
+3. **Require `scheme://host` for HTTP:** Accept an `http:` or `https:` URL only when it is written with `//` and a non-empty host (`https://host/...`) and has no userinfo. Reject forms such as `https:host`, which browsers resolve against the page, and `https://good.example@evil.example`.
+4. **Keep Relative Paths on the Same Host:** Reject a relative path that starts with two slashes (`//host`), because it points at another host.
+5. **Show the Empty State When Blocked:** A blocked URL resolves to no value. Render nothing (or the platform's empty placeholder) for that media without making a request, rather than raising an error, and report it locally as a `URL_BLOCKED` warning that carries only the redacted URL.
 
 ### Row
 
@@ -309,10 +309,10 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 **Logic:** Open `args.url` using the native platform's URL handler (e.g., opening in the system browser or deep-linking to an app). This function returns `void` and is executed as a side-effect.
 
 **Security Constraints & Implementation Requirements (Mandatory):**
-To prevent DOM-Based Cross-Site Scripting (XSS) via `javascript:`, `data:`, or other non-HTTP schemes:
+To prevent DOM-Based Cross-Site Scripting (XSS) via `javascript:`, `data:`, or other unsafe schemes, `openUrl` checks its URL in the `navigation` context of the [URL security policy](../../../specification/proposals/url_security_policy.md), which is the normative source for these rules _(target behavior under the linked draft proposal while cross-SDK enforcement rolls out under #4045)_:
 
-1. **Resolve Relative URLs:** Before validation, resolve relative paths against the current environment context (e.g., `window.location.href` in browsers) using standard URL parsing.
-2. **Enforce Scheme Allowlist:** Strictly validate that the resolved URL protocol/scheme is either `https:` or `http:`. Throw an execution or runtime error (such as `A2uiExpressionError`) and abort the action if any other scheme is used.
+1. **Block Relative URLs by Default:** Do not resolve a relative URL against the current environment context (e.g., `window.location.href` in browsers). Reject a URL without a scheme unless the host app opts in through the policy's `allowRelative` setting for `navigation`. A protocol-relative URL (`//host`) is always rejected.
+2. **Enforce Scheme Allowlist:** Accept only `https:` and `http:` URLs written with `//`, a non-empty host and no userinfo, and `mailto:` and `tel:` URLs. Reject a URL that contains whitespace, a control or format character, or a backslash instead of trimming it. Fail with a `URL_BLOCKED` error that carries only the redacted URL, and abort the action without calling the platform's URL handler, if any other URL is used.
 3. **Tab-Nabbing Protection:** When opening URLs in a new browser window/tab, always supply security attributes: `noopener,noreferrer` (e.g. `window.open(url, '_blank', 'noopener,noreferrer')`).
 4. **User Activation Requirement:** Enforce that `openUrl` is invoked only in response to an active, physical user interaction (such as a button click or form submit) by verifying an active Action Context with activation intent. Any uninitiated invocation (e.g. initial layout render auto-trigger or dynamic data binding evaluation) must be rejected.
 

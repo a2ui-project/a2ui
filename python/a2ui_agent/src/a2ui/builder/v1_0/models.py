@@ -37,6 +37,7 @@ from typing import (
 )
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
     AliasPath,
     ConfigDict,
@@ -67,7 +68,13 @@ from a2ui.core.schema.v1_0 import (
     FunctionCall as _CoreFunctionCall,
     LiteralObject,
 )
-from ..core.base_model import BuilderBaseModel
+from ..core.base_model import (
+    PRESERVE_MODEL_EXTRA,
+    BuilderBaseModel,
+    PreservedExtraMixin,
+    is_key_included,
+    serialize_extra_value,
+)
 from ..core.base_node import ComponentBuilderNode as CoreComponentBuilderNode
 from ..core.child import Child
 from ..core.function_call import (
@@ -130,6 +137,17 @@ def _validate_default_catalog_id(value: Any) -> str | None:
     if not isinstance(value, str) or not value:
         raise ValueError("catalog_id must not be empty.")
     return value
+
+
+def _reject_reserved_at_extras(model: Any, model_name: str) -> None:
+    extras = getattr(model, "model_extra", None)
+    if not extras:
+        return
+    reserved = sorted(k for k in extras if k.startswith("@") and not k.startswith("@@"))
+    if reserved:
+        raise ValueError(
+            f"{model_name} cannot contain reserved '@' keys: {', '.join(reserved)}."
+        )
 
 
 class ComponentBuilderNode(CoreComponentBuilderNode):
@@ -267,6 +285,62 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
             except PydanticUndefinedAnnotation:
                 cls.model_rebuild(force=True, raise_errors=False)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_metadata(cls, data: Any) -> Any:
+        """Validates v1.0 ``@metadata`` (and pre-cutover ``metadata``) envelopes and separates lenient extra keys."""
+        if not isinstance(data, Mapping):
+            return data
+        ext_field = cls.model_fields.get("extensions")
+        val_alias = ext_field.validation_alias if ext_field is not None else None
+        bare_meta_path = AliasPath("metadata", "extensions")
+        accepts_bare_meta = (
+            bare_meta_path in val_alias.choices
+            if isinstance(val_alias, AliasChoices)
+            else val_alias == bare_meta_path
+        )
+        meta_keys = ("@metadata", "metadata") if accepts_bare_meta else ("@metadata",)
+        if not any(k in data for k in meta_keys):
+            return data
+
+        accepts_extensions_key = (
+            isinstance(val_alias, AliasChoices) and "extensions" in val_alias.choices
+        )
+        extensions_supplied = accepts_extensions_key and "extensions" in data
+        cleaned: dict[str, Any] | None = None
+
+        for meta_key in meta_keys:
+            if meta_key not in data:
+                continue
+            meta = data[meta_key]
+            if not isinstance(meta, Mapping):
+                if meta_key == "@metadata":
+                    raise ValueError("'@metadata' must be an object.")
+                continue
+            if "extensions" in meta and meta["extensions"] is None:
+                raise ValueError(f"'{meta_key}.extensions' must not be null.")
+            if not meta:
+                if cleaned is None:
+                    cleaned = dict(data)
+                cleaned.pop(meta_key, None)
+                continue
+            if "extensions" in meta and not extensions_supplied:
+                extra_meta = {k: v for k, v in meta.items() if k != "extensions"}
+                if extra_meta:
+                    if accepts_extensions_key:
+                        if cleaned is None:
+                            cleaned = dict(data)
+                        cleaned["extensions"] = meta["extensions"]
+                        cleaned[meta_key] = extra_meta
+                    else:
+                        raise ValueError(
+                            f"{meta_key!r} contains unexpected keys:"
+                            f" {', '.join(sorted(extra_meta))}."
+                        )
+                extensions_supplied = True
+
+        return cleaned if cleaned is not None else data
+
     @field_validator("catalog_id")
     @classmethod
     def _reject_empty_catalog_id(cls, value: str | None) -> str | None:
@@ -310,6 +384,22 @@ class ComponentBuilderNode(CoreComponentBuilderNode):
             key = _catalog_id_dump_key(type(self), info.by_alias)
             if key in data and data[key] is None:
                 data.pop(key, None)
+        if info.by_alias and is_key_included("@metadata", info.include, info.exclude):
+            extras = (
+                self.model_extra
+                if self.model_extra is not None
+                else self._preserved_extra
+            )
+            extra_meta = extras.get("@metadata") if extras else None
+            if isinstance(extra_meta, Mapping):
+                serialized_extra = serialize_extra_value(dict(extra_meta), info)
+                existing_meta = data.get("@metadata")
+                if isinstance(existing_meta, dict):
+                    merged = dict(serialized_extra)
+                    merged.update(existing_meta)
+                    data["@metadata"] = merged
+                elif existing_meta is None:
+                    data["@metadata"] = dict(serialized_extra)
         return data
 
     @field_serializer("extensions")
@@ -466,10 +556,11 @@ if TYPE_CHECKING:
     _ArrayFn: TypeAlias = FunctionCall[ArrayReturn]
     NonVoidFunctionCall: TypeAlias = FunctionCall[ValueReturn]
     _AnyFn: TypeAlias = FunctionCall[Any]
+    _DataBinding: TypeAlias = DataBinding
 
 else:
 
-    class FunctionCall(_CoreFunctionCall):
+    class FunctionCall(PreservedExtraMixin, _CoreFunctionCall):
         """A2UI v1.0 builder FunctionCall allowing ``catalog_id=None`` opt-out and rejecting empty ``catalog_id=""``."""
 
         model_config = ConfigDict(validate_assignment=True)
@@ -504,6 +595,7 @@ else:
         @model_validator(mode="after")
         def _sync_catalog_id_fields_set(self) -> Self:
             _validate_non_empty_catalog_id(self.catalog_id)
+            _reject_reserved_at_extras(self, "FunctionCall")
             if self.catalog_id is None:
                 self.model_fields_set.discard("catalog_id")
             return self
@@ -531,7 +623,7 @@ else:
                 key = _catalog_id_dump_key(type(self), info.by_alias)
                 if key in data and data[key] is None:
                     data.pop(key, None)
-            return data
+            return self._append_preserved_extra(data, info)
 
     class _TypedFunctionCall(FunctionCall):
         """Runtime base supporting declarative ``catalog_id=`` stamping and ``__init__`` Dynamic* arg validation."""
@@ -644,6 +736,16 @@ else:
 
         _declared_return_type: ClassVar[str | None] = "any"
 
+    def _reject_reserved_extra_keys(value: DataBinding) -> DataBinding:
+        _reject_reserved_at_extras(value, "DataBinding")
+        return value
+
+    _DataBinding = Annotated[
+        DataBinding,
+        AfterValidator(_reject_reserved_extra_keys),
+        PRESERVE_MODEL_EXTRA,
+    ]
+
     _StringFn = Annotated[
         FunctionCall, validate_function_return_type(frozenset({"string"}))
     ]
@@ -675,24 +777,24 @@ else:
 
 
 # Canonical Protocol Type Aliases
-DynamicString = StrictStr | DataBinding | _StringFn
-DynamicNumber = StrictInt | StrictFloat | DataBinding | _NumberFn
-DynamicBoolean = StrictBool | DataBinding | _BooleanFn
-DynamicArray = Sequence[Any] | DataBinding | _ArrayFn
-DynamicStringList = Sequence[StrictStr] | DataBinding | _ArrayFn
+DynamicString = StrictStr | _DataBinding | _StringFn
+DynamicNumber = StrictInt | StrictFloat | _DataBinding | _NumberFn
+DynamicBoolean = StrictBool | _DataBinding | _BooleanFn
+DynamicArray = _DataBinding | _ArrayFn | Sequence[Any]
+DynamicStringList = _DataBinding | _ArrayFn | Sequence[StrictStr]
 DynamicValue = (
     StrictStr
     | StrictInt
     | StrictFloat
     | StrictBool
-    | Sequence[Any]
     | LiteralObject
-    | DataBinding
+    | _DataBinding
     | NonVoidFunctionCall
+    | Sequence[Any]
 )
 
 
-class CheckRule(_CoreCheckRule):
+class CheckRule(PreservedExtraMixin, _CoreCheckRule):
     """A single validation check rule applied to an input component.
 
     Enforces that ``condition`` is a ``DataBinding`` or a boolean/validationResult
@@ -700,7 +802,7 @@ class CheckRule(_CoreCheckRule):
     """
 
     model_config = ConfigDict(populate_by_name=True)
-    condition: DataBinding | _BooleanFn = Field(
+    condition: _DataBinding | _BooleanFn = Field(
         ...,
         description=(
             "Path or function call evaluating to a structured validation result"
@@ -714,7 +816,7 @@ class CheckRule(_CoreCheckRule):
         return coerce_core_model(cls, _CoreCheckRule, data)
 
 
-class AccessibilityAttributes(_CoreAccessibilityAttributes):
+class AccessibilityAttributes(PreservedExtraMixin, _CoreAccessibilityAttributes):
     """Attributes to enhance accessibility for assistive technologies or model understanding."""
 
     model_config = ConfigDict(populate_by_name=True)
@@ -728,7 +830,7 @@ class AccessibilityAttributes(_CoreAccessibilityAttributes):
         return coerce_core_model(cls, _CoreAccessibilityAttributes, data)
 
 
-class ActionEvent(_CoreActionEvent):
+class ActionEvent(PreservedExtraMixin, _CoreActionEvent):
     """The event to dispatch to the agent."""
 
     model_config = ConfigDict(populate_by_name=True)

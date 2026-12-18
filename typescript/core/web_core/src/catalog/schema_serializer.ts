@@ -22,7 +22,12 @@ import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
 import {isAgentFunction} from './agent_function_brand.js';
 import {exclusiveUnionOverride} from './exclusive_union.js';
 import {loadedDefinition} from './json_entries.js';
-import {getSpecAnnotation, type JsonSchemaObject} from './spec_annotations.js';
+import {
+  getSpecAnnotation,
+  specUrlContextPostProcess,
+  URL_CONTEXT_KEYWORD,
+  type JsonSchemaObject,
+} from './spec_annotations.js';
 import {
   DEFAULT_COMMON_TYPES_URI,
   isSpecComponentSchema,
@@ -257,6 +262,7 @@ function rewriteRefMarkers(
     const ref = pipeIndex === -1 ? content : content.substring(0, pipeIndex);
     const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
     const savedDefault = node.default;
+    const savedUrlContext = node[URL_CONTEXT_KEYWORD];
     for (const key of Object.keys(node)) delete node[key];
     // The first segment names the definition; a deeper pointer into it, such as
     // `/oneOf/0`, is kept whole.
@@ -269,6 +275,7 @@ function rewriteRefMarkers(
           ? ref
           : `${commonTypesUri}#/$defs/${pointer}`;
     if (savedDefault !== undefined) node.default = savedDefault;
+    if (savedUrlContext !== undefined) node[URL_CONTEXT_KEYWORD] = savedUrlContext;
     if (desc) node.description = desc;
     return;
   }
@@ -296,6 +303,7 @@ function zodToUnbundledJson(
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
     override: exclusiveUnionOverride,
+    postProcess: specUrlContextPostProcess,
   }) as JsonObject;
   delete json.definitions;
   delete json.$defs;

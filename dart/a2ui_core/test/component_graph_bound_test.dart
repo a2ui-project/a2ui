@@ -16,6 +16,7 @@ import 'dart:collection';
 import 'dart:math';
 
 import 'package:a2ui_core/a2ui_core.dart';
+import 'package:a2ui_core/src/core/component_graph_bound.dart';
 import 'package:a2ui_core/src/validation/component_refs.dart';
 import 'package:test/test.dart';
 
@@ -199,6 +200,109 @@ void main() {
         model.refFields,
       ),
       throwsA(isA<A2uiIntegrityError>()),
+    );
+  });
+
+  test('rejects incremental batches that exceed maxExpandedNodes', () {
+    final model = SurfaceComponentsModel(catalog: TestCatalog());
+    final bound = ComponentGraphBound.of({
+      'leaf': ('Text', <String, Object?>{}),
+      'L1': (
+        'Column',
+        <String, Object?>{
+          'children': ['leaf', 'leaf'],
+        },
+      ),
+    }, model.refFields);
+    bool held(String id) => id == 'leaf' || id == 'L1';
+
+    // Adding L2 -> [L1, L1] gives 1 + 2 * 3 = 7 expanded nodes (passes at 7).
+    expect(
+      bound.admits(
+        {
+          'L2': (
+            'Column',
+            <String, Object?>{
+              'children': ['L1', 'L1'],
+            },
+          ),
+        },
+        model.refFields,
+        12,
+        held,
+        maxExpandedNodes: 7,
+      ),
+      isTrue,
+    );
+
+    // Invalid maxExpandedNodes (< 1) returns false for full-check fallback.
+    expect(
+      bound.admits(
+        {'extra': ('Text', <String, Object?>{})},
+        model.refFields,
+        12,
+        (id) => held(id) || id == 'L2',
+        maxExpandedNodes: 0,
+      ),
+      isFalse,
+    );
+
+    // Adding root -> [L2, L2] gives 1 + 2 * 7 = 15 expanded nodes (exceeds 10).
+    expect(
+      bound.admits(
+        {
+          'root': (
+            'Column',
+            <String, Object?>{
+              'children': ['L2', 'L2'],
+            },
+          ),
+        },
+        model.refFields,
+        12,
+        (id) => held(id) || id == 'L2',
+        maxExpandedNodes: 10,
+      ),
+      isFalse,
+    );
+  });
+
+  test('rejects a streamed DAG bomb under deferred ValidationConfig', () {
+    const deferredConfig = ValidationConfig(
+      allowOrphanComponents: true,
+      allowDanglingReferences: true,
+      allowMissingRoot: true,
+      maxDepth: 12,
+      maxExpandedNodes: 50,
+    );
+    final model = SurfaceComponentsModel(catalog: TestCatalog());
+
+    void streamBatch(List<Map<String, Object?>> batch) {
+      model.checkComponentsUpdate(batch, deferredConfig, model.refFields);
+      apply(model, batch);
+    }
+
+    streamBatch([
+      {'id': 'leaf', 'component': 'Text'},
+    ]);
+    streamBatch([
+      column('L1', ['leaf', 'leaf', 'leaf', 'leaf']),
+    ]);
+    streamBatch([
+      column('L2', ['L1', 'L1', 'L1', 'L1']),
+    ]);
+    // L2 has 1 + 4 * 5 = 21 expanded nodes; L3 -> [L2 x 4] has 85 > 50.
+    expect(
+      () => streamBatch([
+        column('L3', ['L2', 'L2', 'L2', 'L2']),
+      ]),
+      throwsA(
+        isA<A2uiRecursionError>().having(
+          (e) => e.message,
+          'message',
+          contains('Expanded component tree limit exceeded'),
+        ),
+      ),
     );
   });
 }

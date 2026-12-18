@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json",
   "protocolVersion": "1.0",
-  "title": "A2UI Foundation Catalog (v1.0.0-alpha.9)",
+  "title": "A2UI Foundation Catalog (v1.0.0-alpha.12)",
   "description": "A foundation A2UI component catalog.",
   "catalogId": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json",
   "components": {
@@ -115,6 +115,10 @@
         "component": {"const": "Image"},
         "url": {
           "description": "The URL of the image to display.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "altText": {
+          "description": "Accessible alternative text describing the image for screen readers. If accessibility.label is also provided, accessibility.label takes precedence over altText. Decorative hiding is controlled solely by accessibility.hidden; an empty altText does not mark the image as decorative.",
           "$ref": "common_types.json#/$defs/DynamicString"
         },
         "containerShape": {
@@ -474,6 +478,16 @@
         "children": {
           "description": "The IDs of child components rendered inside the card body.",
           "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "spacing": {
+          "description": "Optional vertical spacing between the card header and children, and between sibling children. Defaults to 'small' (tighter: 'extra-small', looser: 'medium').",
+          "$ref": "#/$defs/Spacing",
+          "default": "small"
+        },
+        "padding": {
+          "description": "Optional uniform semantic inset inside the card.",
+          "$ref": "#/$defs/ContainerPadding",
+          "default": "compact"
         },
         "action": {
           "description": "Action dispatched if the card itself is clickable.",
@@ -1403,7 +1417,7 @@
     },
     "length": {
       "type": "object",
-      "description": "Checks string length constraints.",
+      "description": "Checks string or array length constraints.",
       "properties": {
         "@call": {
           "const": "length"
@@ -1412,7 +1426,13 @@
           "type": "object",
           "properties": {
             "value": {
-              "$ref": "common_types.json#/$defs/DynamicString"
+              "description": "The string or array whose length to check.",
+              "oneOf": [
+                {"type": "string"},
+                {"type": "array"},
+                {"$ref": "common_types.json#/$defs/DataBinding"},
+                {"$ref": "common_types.json#/$defs/FunctionCall"}
+              ]
             },
             "min": {
               "type": "integer",

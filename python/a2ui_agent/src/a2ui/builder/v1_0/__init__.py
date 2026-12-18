@@ -14,14 +14,21 @@
 
 """A2UI Protocol v1.0 typesafe builder models and wire packaging helpers."""
 
+from __future__ import annotations
+
+from typing import Any
+
 from ..core import (
     OPEN_ENUM,
     OPEN_ENUM_CONTEXT,
     BuilderBaseModel,
+    CatalogRegistryInput,
     Child,
     ComponentRef,
     ComponentTree,
     IdAllocator,
+    UnknownComponent,
+    deserialize_component_tree,
     flatten_component_tree,
 )
 from .models import (
@@ -105,6 +112,37 @@ from .catalogs.basic import (
     Video,
 )
 
+
+def deserialize(
+    payload: Any,
+    catalogs: CatalogRegistryInput,
+    *,
+    root_id: str | None = None,
+    surface_id: str | None = None,
+    catalog_id: str | None = None,
+    strict: bool = False,
+) -> ComponentTree:
+    """Deserializes an A2UI v1.0 wire payload or message envelope(s) into a ``ComponentTree``.
+
+    Pass ``catalogs`` explicitly (e.g., ``basic`` or ``[basic, my_catalog]``
+    for multi-catalog v1.0 payloads). Catalog resolution precedence is
+    component ``"@catalogId"`` > explicit ``catalog_id`` argument >
+    ``createSurface.catalogId``. In lenient mode (``strict=False``), emits a
+    deduplicated ``UserWarning`` whenever falling back to
+    ``UnknownComponent``.
+    """
+    return deserialize_component_tree(
+        payload,
+        catalogs=catalogs,
+        root_id=root_id,
+        surface_id=surface_id,
+        catalog_id=catalog_id,
+        strict=strict,
+        version="1.0",
+        _warning_stacklevel=3,
+    )
+
+
 __all__ = [
     "AccessibilityAttributes",
     "Action",
@@ -118,6 +156,7 @@ __all__ = [
     "Button",
     "ButtonVariant",
     "Card",
+    "CatalogRegistryInput",
     "CheckBox",
     "CheckRule",
     "Child",
@@ -183,11 +222,13 @@ __all__ = [
     "TextField",
     "TextFieldVariant",
     "TextVariant",
+    "UnknownComponent",
     "ValidationResultFunctionCall",
     "Video",
     "VoidFunctionCall",
     "basic",
     "catalogs",
+    "deserialize",
     "flatten_component_tree",
     "set_surface_extensions",
 ]

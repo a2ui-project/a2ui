@@ -48,6 +48,10 @@ public struct ValidationConfig: Sendable, Equatable, Hashable {
   /// The target protocol version (e.g. `"v0.9.1"`), or `nil` when unspecified.
   public var targetVersion: String?
 
+  /// Maximum permitted expanded component tree node count during topology validation, or `nil` to
+  /// use ``GraphTopologyValidator/maxExpandedNodes``.
+  public var maxExpandedNodes: Int?
+
   /// The target protocol version as an `A2UIProtocolVersion` enum, if specified.
   public var protocolVersion: A2UIProtocolVersion? {
     get {
@@ -64,7 +68,8 @@ public struct ValidationConfig: Sendable, Equatable, Hashable {
     allowMissingRoot: Bool = false,
     allowUnknownElements: Bool = false,
     allowCyclicReferences: Bool = false,
-    targetVersion: String? = nil
+    targetVersion: String? = nil,
+    maxExpandedNodes: Int? = nil
   ) {
     self.allowOrphanComponents = allowOrphanComponents
     self.allowDanglingReferences = allowDanglingReferences
@@ -72,6 +77,7 @@ public struct ValidationConfig: Sendable, Equatable, Hashable {
     self.allowUnknownElements = allowUnknownElements
     self.allowCyclicReferences = allowCyclicReferences
     self.targetVersion = targetVersion
+    self.maxExpandedNodes = maxExpandedNodes
   }
 
   /// Creates a validation configuration with a typed `A2UIProtocolVersion`.
@@ -81,7 +87,8 @@ public struct ValidationConfig: Sendable, Equatable, Hashable {
     allowMissingRoot: Bool = false,
     allowUnknownElements: Bool = false,
     allowCyclicReferences: Bool = false,
-    protocolVersion: A2UIProtocolVersion
+    protocolVersion: A2UIProtocolVersion,
+    maxExpandedNodes: Int? = nil
   ) {
     self.init(
       allowOrphanComponents: allowOrphanComponents,
@@ -89,7 +96,8 @@ public struct ValidationConfig: Sendable, Equatable, Hashable {
       allowMissingRoot: allowMissingRoot,
       allowUnknownElements: allowUnknownElements,
       allowCyclicReferences: allowCyclicReferences,
-      targetVersion: protocolVersion.rawValue
+      targetVersion: protocolVersion.rawValue,
+      maxExpandedNodes: maxExpandedNodes
     )
   }
 

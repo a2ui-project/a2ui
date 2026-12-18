@@ -2792,12 +2792,12 @@ describe('MessageProcessor', () => {
           event: {
             name: 'submit',
             context: {item: 1},
-            catalogId: 'cat-v10',
             userMessage: 'Submitted 1.0',
           },
         },
         'btn-10',
         {extensions: {vendor_tag: 'v1'}},
+        'cat-v10-other',
       );
 
       await proc.getSurface('s-09')!.dispatchAction(
@@ -2815,10 +2815,11 @@ describe('MessageProcessor', () => {
           event: {
             name: 'confirm',
             context: {item: 3},
-            catalogId: 'cat-v09',
           },
         },
         'btn-091',
+        undefined,
+        'cat-v09-other',
       );
 
       assert.strictEqual(actionLog.length, 3);
@@ -2830,7 +2831,7 @@ describe('MessageProcessor', () => {
       assert.strictEqual(outboundLog[0].action.sourceComponentId, 'btn-10');
       assert.strictEqual(typeof outboundLog[0].action.timestamp, 'string');
       assert.deepStrictEqual(outboundLog[0].action.context, {item: 1});
-      assert.strictEqual(outboundLog[0].action.catalogId, 'cat-v10');
+      assert.strictEqual(outboundLog[0].action.catalogId, 'cat-v10-other');
       assert.strictEqual(outboundLog[0].action.userMessage, 'Submitted 1.0');
       assert.deepStrictEqual(outboundLog[0].action.metadata, {extensions: {vendor_tag: 'v1'}});
 
@@ -2846,7 +2847,7 @@ describe('MessageProcessor', () => {
       assert.strictEqual(outboundLog[2].action.surfaceId, 's-091');
       assert.strictEqual(outboundLog[2].action.sourceComponentId, 'btn-091');
       assert.deepStrictEqual(outboundLog[2].action.context, {item: 3});
-      assert.strictEqual(outboundLog[2].action.catalogId, 'cat-v09');
+      assert.strictEqual(outboundLog[2].action.catalogId, 'cat-v09-other');
     });
 
     it('uses the fallback wire version when a surface has no protocolVersion', async () => {
@@ -3610,6 +3611,48 @@ describe('MessageProcessor component envelope mixins', () => {
       }
       defaultProc.dispose();
       standaloneProc.dispose();
+    });
+
+    it('rejects a depth-12 high-fanout DAG bomb before NodeResolver allocates any nodes (Issue #4872)', () => {
+      const catId = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+      const cat = new Catalog(catId, '1.0', BASIC_COMPONENTS, BASIC_FUNCTIONS);
+      const proc = new MessageProcessor<ComponentApi>([cat], undefined, {
+        validationConfig: {maxDepth: 12},
+      });
+      let resolver: NodeResolver | undefined;
+      proc.model.onSurfaceCreated.subscribe(surface => {
+        resolver = new NodeResolver(surface, cat);
+      });
+
+      proc.processMessages([{version: '1.0', createSurface: {surfaceId: 's', catalogId: catId}}]);
+
+      const components: Array<Record<string, unknown>> = [
+        {id: 'root', component: 'Column', children: ['L11', 'L11', 'L11', 'L11']},
+      ];
+      for (let i = 11; i >= 2; i--) {
+        const next = `L${String(i - 1).padStart(2, '0')}`;
+        components.push({
+          id: `L${String(i).padStart(2, '0')}`,
+          component: 'Column',
+          children: [next, next, next, next],
+        });
+      }
+      components.push({id: 'L01', component: 'Column', children: ['leaf', 'leaf', 'leaf', 'leaf']});
+      components.push({id: 'leaf', component: 'Text', text: 'x'});
+
+      assert.throws(
+        () =>
+          proc.processMessages([
+            {version: '1.0', updateComponents: {surfaceId: 's', components}},
+          ] as never),
+        (err: unknown) =>
+          err instanceof A2uiRecursionError &&
+          err.message.includes('Expanded component tree limit exceeded'),
+      );
+      assert.strictEqual(resolver?.activeNodeCount, 0);
+
+      resolver?.dispose();
+      proc.dispose();
     });
   });
 });
