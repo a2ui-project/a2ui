@@ -94,7 +94,7 @@ To support A2UI, a transport layer must fulfill the following contract:
 2.  **Message framing**: The transport must clearly delimit individual JSON envelope messages (e.g., using newlines in JSONL, WebSocket frames, or SSE events).
 3.  **Metadata support**: The transport must provide a mechanism to associate metadata with messages. This is critical for:
     - **Data model synchronization**: The `sendDataModel` feature requires the renderer to send the current data model state as metadata alongside user actions.
-    - **Capabilities exchange**: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific mechanisms (like Agent Cards in A2A, or `server/discover`, per-request `_meta`, and session initialization in MCP).
+    - **Capabilities exchange**: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific mechanisms (like Agent Cards in A2A, or per-request `_meta`, `tools/list` metadata, and session initialization in MCP).
 4.  **Bidirectional capability (optional)**: The UI is rendered from messages that flow from the agent to the renderer. Interactive applications also require a return channel (Renderer -> Agent) for `action` and `error` messages, for renderer-initiated function calls (`callAgentFunction`), and for responses to agent-initiated calls (`rendererFunctionResponse`).
 
 ### Transport bindings
