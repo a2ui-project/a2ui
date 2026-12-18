@@ -4,6 +4,16 @@ Standard Web Component implementation of the **A2UI Foundation Catalog (`v1`, `1
 
 Each component extends `HTMLElement` and implements `A2uiWebComponentElement` from `@a2ui/web_core/universal/host`, so the catalog runs in `@a2ui/react`, `@a2ui/lit`, and `@a2ui/angular`. The package ships its own stylesheet (`@a2ui/catalog-foundation/styles.css`) wrapped in `@layer a2ui-foundation` covering all 26 components, with built-in light/dark defaults and namespaced `--a2ui-host-*` tokens for bridging any host design system.
 
+## Supported catalog version
+
+`@a2ui/catalog-foundation` uses its own independent SemVer package version (`0.x` initially) so implementation fixes can ship without changing the catalog schema version. This release implements:
+
+- **Catalog specification:** A2UI Foundation Catalog (`v1.0.0-alpha.12`) — [`catalogs/foundation/v1/catalog.json`](../../../catalogs/foundation/v1/catalog.json)
+- **Catalog ID (`FOUNDATION_V1_CATALOG_ID`):** `https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json`
+- **A2UI protocol version:** `v1.0`
+
+You can also read the bundled catalog title and ID at runtime from `foundationV1Catalog.title` and `foundationV1Catalog.id`.
+
 ## Installation
 
 Install the catalog alongside its peer dependency `@a2ui/web_core` and your A2UI renderer package (`@a2ui/react`, `@a2ui/lit`, or `@a2ui/angular`):
