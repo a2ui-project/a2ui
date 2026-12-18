@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import dataclasses
 import functools
 import re
@@ -27,6 +27,12 @@ from ..exceptions import A2uiExpressionError
 MAX_REGEX_PATTERN_CODE_POINTS = 256
 MAX_REGEX_VALUE_CODE_POINTS = 4096
 _MAX_QUANTIFIER_BOUND = 65535
+_MAX_ZERO_WIDTH_REPEAT = 16
+_UNIT_LITERAL_RUN_CHUNK = 16
+_MAX_ADJACENT_BOUNDED_SPAN = 64
+_MAX_BOUNDED_CHOICES = MAX_REGEX_VALUE_CODE_POINTS
+_UNBOUNDED_BOUNDED_CHOICE_FACTOR = 16
+_MAX_BACKTRACK_WORK = 4 * MAX_REGEX_VALUE_CODE_POINTS * MAX_REGEX_VALUE_CODE_POINTS
 
 AnchorKind = Literal["start", "end", "wordBoundary", "notWordBoundary"]
 RegexRejection = Literal[
@@ -323,6 +329,7 @@ class _Scanner:
     def __init__(self, cps: Sequence[int]) -> None:
         self._cps = cps
         self._pos = 0
+        self.lookahead_depth = 0
 
     def eof(self) -> bool:
         return self._pos >= len(self._cps)
@@ -563,12 +570,22 @@ def _parse_group(s: _Scanner) -> RegexNode:
     modifier = s.peek()
     if modifier not in (0x3A, 0x3D, 0x21):
         raise RegexSyntaxError("Unsupported group extension", True)
+    if modifier == 0x3A:
+        s.next()
+        body = _parse_disjunction(s)
+        if not s.eat(0x29):
+            raise RegexSyntaxError("Unclosed group", False)
+        return GroupNode(capturing=False, child=body)
+    if s.lookahead_depth > 0:
+        raise RegexSyntaxError("Nested lookahead is not supported", True)
     s.next()
-    body = _parse_disjunction(s)
+    s.lookahead_depth += 1
+    try:
+        body = _parse_disjunction(s)
+    finally:
+        s.lookahead_depth -= 1
     if not s.eat(0x29):
         raise RegexSyntaxError("Unclosed group", False)
-    if modifier == 0x3A:
-        return GroupNode(capturing=False, child=body)
     return LookaheadNode(negated=(modifier == 0x21), child=body)
 
 
@@ -695,6 +712,30 @@ def first(node: RegexNode) -> tuple[CodePointRange, ...]:
     return ()
 
 
+def _last_concat(items: Sequence[RegexNode]) -> tuple[CodePointRange, ...]:
+    acc: list[CodePointRange] = []
+    for item in reversed(items):
+        acc.extend(_last(item))
+        if not nullable(item):
+            break
+    return normalize_ranges(acc)
+
+
+def _last(node: RegexNode) -> tuple[CodePointRange, ...]:
+    """Returns the normalized set of code points that can end a non-empty match of `node`."""
+    if isinstance(node, CharSetNode):
+        return node.ranges
+    if isinstance(node, GroupNode):
+        return _last(node.child)
+    if isinstance(node, RepeatNode):
+        return () if node.max == 0 else _last(node.child)
+    if isinstance(node, AltNode):
+        return normalize_ranges([r for b in node.branches for r in _last(b)])
+    if isinstance(node, ConcatNode):
+        return _last_concat(node.items)
+    return ()
+
+
 def _consumed_children(node: RegexNode) -> tuple[RegexNode, ...]:
     if isinstance(node, GroupNode):
         return (node.child,)
@@ -724,16 +765,107 @@ def has_unbounded(node: RegexNode) -> bool:
     return any(has_unbounded(child) for child in _children_of(node))
 
 
-def _is_multi_repeat(node: RegexNode) -> bool:
-    return isinstance(node, RepeatNode) and (node.max is None or node.max > 1)
+def _sat_add(a: int, b: int, limit: int) -> int:
+    total = a + b
+    return limit + 1 if total > limit else total
+
+
+def _sat_mul(a: int, b: int, limit: int) -> int:
+    if a == 0 or b == 0:
+        return 0
+    if a > limit or b > limit:
+        return limit + 1
+    prod = a * b
+    return limit + 1 if prod > limit else prod
+
+
+def _sat_pow(base: int, exp: int, limit: int) -> int:
+    if base <= 1 or exp <= 0:
+        return 1
+    result = 1
+    factor = base
+    power = exp
+    while power > 0:
+        if power & 1:
+            result = _sat_mul(result, factor, limit)
+            if result > limit:
+                return result
+        power >>= 1
+        if power > 0:
+            factor = _sat_mul(factor, factor, limit)
+    return result
+
+
+def _has_nested_lookahead(node: RegexNode, inside_lookahead: bool) -> bool:
+    if isinstance(node, LookaheadNode):
+        if inside_lookahead:
+            return True
+        return _has_nested_lookahead(node.child, True)
+    return any(
+        _has_nested_lookahead(child, inside_lookahead) for child in _children_of(node)
+    )
+
+
+def _concat_has_leading_lookahead(items: Sequence[RegexNode]) -> bool:
+    for item in items:
+        if _has_leading_lookahead(item):
+            return True
+        if not nullable(item):
+            break
+    return False
+
+
+def _has_leading_lookahead(node: RegexNode) -> bool:
+    """Returns True if `node` can execute a lookahead before consuming any non-nullable char."""
+    if isinstance(node, LookaheadNode):
+        return True
+    if isinstance(node, GroupNode):
+        return _has_leading_lookahead(node.child)
+    if isinstance(node, RepeatNode):
+        return node.max != 0 and _has_leading_lookahead(node.child)
+    if isinstance(node, AltNode):
+        return any(_has_leading_lookahead(b) for b in node.branches)
+    if isinstance(node, ConcatNode):
+        return _concat_has_leading_lookahead(node.items)
+    return False
+
+
+def _concat_has_start_anchor(items: Sequence[RegexNode]) -> bool:
+    for item in items:
+        if not isinstance(item, EmptyNode):
+            return _has_start_anchor(item)
+    return False
+
+
+def _has_start_anchor(node: RegexNode) -> bool:
+    """Returns True if every match path of `node` starts with `^` before matching characters."""
+    if isinstance(node, AnchorNode):
+        return node.anchor == "start"
+    if isinstance(node, GroupNode):
+        return _has_start_anchor(node.child)
+    if isinstance(node, RepeatNode):
+        return node.min > 0 and _has_start_anchor(node.child)
+    if isinstance(node, AltNode):
+        return all(_has_start_anchor(b) for b in node.branches)
+    if isinstance(node, ConcatNode):
+        return _concat_has_start_anchor(node.items)
+    return False
+
+
+def _is_unsafe_repeat(node: RepeatNode) -> bool:
+    if node.max is not None and node.max <= 1:
+        return False
+    if has_unbounded(node.child):
+        return True
+    inner = unwrap(node.child)
+    inner_first = first(inner)
+    if nullable(inner) and inner_first:
+        return True
+    return not inner_first and (node.max is None or node.max > _MAX_ZERO_WIDTH_REPEAT)
 
 
 def _has_nested_quantifier(node: RegexNode) -> bool:
-    if (
-        _is_multi_repeat(node)
-        and isinstance(node, RepeatNode)
-        and has_unbounded(node.child)
-    ):
+    if isinstance(node, RepeatNode) and _is_unsafe_repeat(node):
         return True
     return any(_has_nested_quantifier(child) for child in _children_of(node))
 
@@ -747,29 +879,483 @@ def _branches_overlap(branches: Sequence[RegexNode]) -> bool:
     return False
 
 
-def _is_unbounded_overlapping_alt(node: RegexNode) -> bool:
-    if not isinstance(node, RepeatNode) or node.max is not None:
-        return False
-    inner = unwrap(node.child)
-    return isinstance(inner, AltNode) and _branches_overlap(inner.branches)
-
-
-def _has_overlapping_alternation(node: RegexNode) -> bool:
-    if _is_unbounded_overlapping_alt(node):
+def _alt_exceeds_branch_budget(
+    branch_count: int, repeat_multiplier: int | None
+) -> bool:
+    if repeat_multiplier is None:
         return True
-    return any(_has_overlapping_alternation(child) for child in _children_of(node))
+    return (
+        repeat_multiplier > 1
+        and _sat_pow(branch_count, repeat_multiplier, _MAX_BOUNDED_CHOICES)
+        > _MAX_BOUNDED_CHOICES
+    )
 
 
-def _follows_with_overlapping_unbounded(
-    x_chars: Sequence[CodePointRange], tail: Sequence[RegexNode]
+def _has_overlapping_alternation(
+    node: RegexNode, repeat_multiplier: int | None
+) -> bool:
+    if isinstance(node, RepeatNode):
+        if node.max == 0:
+            return False
+        next_mult = (
+            None
+            if (node.max is None or repeat_multiplier is None)
+            else _sat_mul(repeat_multiplier, node.max, _MAX_BOUNDED_CHOICES)
+        )
+        return _has_overlapping_alternation(node.child, next_mult)
+    if isinstance(node, AltNode):
+        if _branches_overlap(node.branches) and _alt_exceeds_branch_budget(
+            len(node.branches), repeat_multiplier
+        ):
+            return True
+    return any(
+        _has_overlapping_alternation(child, repeat_multiplier)
+        for child in _children_of(node)
+    )
+
+
+def _contains_overlapping_alt(node: RegexNode) -> bool:
+    if isinstance(node, AltNode) and _branches_overlap(node.branches):
+        return True
+    return any(_contains_overlapping_alt(child) for child in _children_of(node))
+
+
+_SingleQuantifierRejection = Literal["OVERLAPPING_ALTERNATION", "NESTED_QUANTIFIER"]
+
+
+@dataclasses.dataclass(frozen=True)
+class _WorkEstimate:
+    work: int
+    backtrack: int
+    bounded_choices: int
+    ambiguous_repeat: bool
+    single_quantifier_overflow: _SingleQuantifierRejection | None
+    unit_steps: int | None
+
+
+_UNIT_ESTIMATE = _WorkEstimate(
+    work=1,
+    backtrack=1,
+    bounded_choices=1,
+    ambiguous_repeat=False,
+    single_quantifier_overflow=None,
+    unit_steps=1,
+)
+
+_ZERO_REPEAT_ESTIMATE = _WorkEstimate(
+    work=1,
+    backtrack=1,
+    bounded_choices=1,
+    ambiguous_repeat=False,
+    single_quantifier_overflow=None,
+    unit_steps=0,
+)
+
+
+def _first_overflow(
+    estimates: Sequence[_WorkEstimate],
+) -> _SingleQuantifierRejection | None:
+    for est in estimates:
+        if est.single_quantifier_overflow is not None:
+            return est.single_quantifier_overflow
+    return None
+
+
+def _analyze_alt_ambiguous(
+    estimates: Sequence[_WorkEstimate],
+    ambiguous_repeat: bool,
+    single_overflow: _SingleQuantifierRejection | None,
+) -> _WorkEstimate:
+    work = 0
+    backtrack = 0
+    bounded_choices = 0
+    for est in estimates:
+        work = _sat_add(work, est.work, _MAX_BACKTRACK_WORK)
+        backtrack = _sat_add(backtrack, est.backtrack, _MAX_BACKTRACK_WORK)
+        bounded_choices = _sat_add(
+            bounded_choices, est.bounded_choices, _MAX_BOUNDED_CHOICES
+        )
+    return _WorkEstimate(
+        work=work,
+        backtrack=backtrack,
+        bounded_choices=bounded_choices,
+        ambiguous_repeat=ambiguous_repeat,
+        single_quantifier_overflow=single_overflow,
+        unit_steps=None,
+    )
+
+
+def _analyze_alt_disjoint(
+    estimates: Sequence[_WorkEstimate],
+    ambiguous_repeat: bool,
+    single_overflow: _SingleQuantifierRejection | None,
+) -> _WorkEstimate:
+    work = max((est.work for est in estimates), default=1)
+    backtrack = max((est.backtrack for est in estimates), default=1)
+    bounded_choices = max((est.bounded_choices for est in estimates), default=1)
+    unit_steps: int | None = (
+        sum(est.unit_steps for est in estimates if est.unit_steps is not None)
+        if all(est.unit_steps is not None for est in estimates)
+        else None
+    )
+    return _WorkEstimate(
+        work=max(1, work),
+        backtrack=max(1, backtrack),
+        bounded_choices=max(1, bounded_choices),
+        ambiguous_repeat=ambiguous_repeat,
+        single_quantifier_overflow=single_overflow,
+        unit_steps=unit_steps,
+    )
+
+
+def _analyze_alt_work(
+    node: AltNode,
+    follow: Sequence[CodePointRange],
+    follow_has_lookahead: bool,
+) -> _WorkEstimate:
+    estimates = [_analyze_work(b, follow, follow_has_lookahead) for b in node.branches]
+    nullable_count = sum(1 for b in node.branches if nullable(b))
+    ambiguous_repeat = any(e.ambiguous_repeat for e in estimates)
+    single_overflow = _first_overflow(estimates)
+    ambiguous = (
+        _branches_overlap(node.branches)
+        or nullable_count > 1
+        or (
+            nullable_count > 0
+            and (ranges_overlap(first(node), follow) or follow_has_lookahead)
+        )
+    )
+    if ambiguous:
+        return _analyze_alt_ambiguous(estimates, ambiguous_repeat, single_overflow)
+    return _analyze_alt_disjoint(estimates, ambiguous_repeat, single_overflow)
+
+
+def _compute_concat_follows(
+    items: Sequence[RegexNode],
+    follow: Sequence[CodePointRange],
+    follow_has_lookahead: bool,
+) -> tuple[list[tuple[CodePointRange, ...]], list[bool]]:
+    length = len(items)
+    item_follows: list[tuple[CodePointRange, ...]] = [()] * length
+    item_lookaheads: list[bool] = [False] * length
+    suffix_first: tuple[CodePointRange, ...] = ()
+    suffix_nullable = True
+    suffix_has_lookahead = False
+    for i in range(length - 1, -1, -1):
+        item = items[i]
+        item_follows[i] = (
+            normalize_ranges([*suffix_first, *follow])
+            if suffix_nullable
+            else suffix_first
+        )
+        item_lookaheads[i] = suffix_has_lookahead or (
+            suffix_nullable and follow_has_lookahead
+        )
+        item_look = _has_leading_lookahead(item)
+        if nullable(item):
+            suffix_first = normalize_ranges([*first(item), *suffix_first])
+            suffix_has_lookahead = item_look or suffix_has_lookahead
+        else:
+            suffix_first = first(item)
+            suffix_nullable = False
+            suffix_has_lookahead = item_look
+    return item_follows, item_lookaheads
+
+
+def _unit_run_work(unit_run_len: int, prefix_backtrack: int) -> int:
+    if unit_run_len == 0:
+        return 0
+    chunks = unit_run_len // _UNIT_LITERAL_RUN_CHUNK
+    return _sat_mul(prefix_backtrack, chunks, _MAX_BACKTRACK_WORK) if chunks > 0 else 1
+
+
+def _analyze_concat_work(
+    node: ConcatNode,
+    follow: Sequence[CodePointRange],
+    follow_has_lookahead: bool,
+) -> _WorkEstimate:
+    item_follows, item_lookaheads = _compute_concat_follows(
+        node.items, follow, follow_has_lookahead
+    )
+    total_work = 0
+    prefix_backtrack = 1
+    bounded_choices = 1
+    ambiguous_repeat = False
+    single_overflow: _SingleQuantifierRejection | None = None
+    unit_run_len = 0
+    all_unit = True
+    total_unit_steps = 0
+    for item, item_follow, item_lookahead in zip(
+        node.items, item_follows, item_lookaheads
+    ):
+        est = _analyze_work(item, item_follow, item_lookahead)
+        if est.unit_steps is not None:
+            unit_run_len += est.unit_steps
+            total_unit_steps += est.unit_steps
+            continue
+        all_unit = False
+        total_work = _sat_add(
+            total_work,
+            _unit_run_work(unit_run_len, prefix_backtrack),
+            _MAX_BACKTRACK_WORK,
+        )
+        unit_run_len = 0
+        total_work = _sat_add(
+            total_work,
+            _sat_mul(prefix_backtrack, est.work, _MAX_BACKTRACK_WORK),
+            _MAX_BACKTRACK_WORK,
+        )
+        prefix_backtrack = _sat_mul(
+            prefix_backtrack, est.backtrack, _MAX_BACKTRACK_WORK
+        )
+        bounded_choices = _sat_mul(
+            bounded_choices, est.bounded_choices, _MAX_BOUNDED_CHOICES
+        )
+        ambiguous_repeat = ambiguous_repeat or est.ambiguous_repeat
+        if single_overflow is None:
+            single_overflow = est.single_quantifier_overflow
+    total_work = _sat_add(
+        total_work,
+        _unit_run_work(unit_run_len, prefix_backtrack),
+        _MAX_BACKTRACK_WORK,
+    )
+    return _WorkEstimate(
+        work=max(1, total_work),
+        backtrack=prefix_backtrack,
+        bounded_choices=bounded_choices,
+        ambiguous_repeat=ambiguous_repeat,
+        single_quantifier_overflow=single_overflow,
+        unit_steps=total_unit_steps if all_unit else None,
+    )
+
+
+def _analyze_unbounded_repeat_work(
+    child_est: _WorkEstimate, can_backtrack_to_suffix: bool
+) -> _WorkEstimate:
+    n = MAX_REGEX_VALUE_CODE_POINTS
+    if child_est.backtrack > 1 or child_est.bounded_choices > 1:
+        return _WorkEstimate(
+            work=_MAX_BACKTRACK_WORK + 1,
+            backtrack=_MAX_BACKTRACK_WORK + 1,
+            bounded_choices=_MAX_BOUNDED_CHOICES + 1,
+            ambiguous_repeat=True,
+            single_quantifier_overflow=child_est.single_quantifier_overflow,
+            unit_steps=None,
+        )
+    return _WorkEstimate(
+        work=_sat_mul(n, child_est.work, _MAX_BACKTRACK_WORK),
+        backtrack=n if can_backtrack_to_suffix else 1,
+        bounded_choices=(
+            _UNBOUNDED_BOUNDED_CHOICE_FACTOR if can_backtrack_to_suffix else 1
+        ),
+        ambiguous_repeat=child_est.ambiguous_repeat,
+        single_quantifier_overflow=child_est.single_quantifier_overflow,
+        unit_steps=None,
+    )
+
+
+def _analyze_bounded_repeat_work(
+    node: RepeatNode,
+    max_count: int,
+    child_est: _WorkEstimate,
+    can_backtrack_to_suffix: bool,
+) -> _WorkEstimate:
+    n = MAX_REGEX_VALUE_CODE_POINTS
+    repeats_multiple = max_count > 1
+    body_backtrack = _sat_pow(child_est.backtrack, max_count, _MAX_BACKTRACK_WORK)
+    body_bounded = _sat_pow(child_est.bounded_choices, max_count, _MAX_BOUNDED_CHOICES)
+    body_work = (
+        _sat_mul(body_backtrack, child_est.work, _MAX_BACKTRACK_WORK)
+        if child_est.backtrack > 1
+        else _sat_mul(min(max_count, n), child_est.work, _MAX_BACKTRACK_WORK)
+    )
+    span = min(max_count - node.min + 1, n) if node.min < max_count else 1
+    quant_backtrack = span if can_backtrack_to_suffix else 1
+    backtrack = _sat_mul(body_backtrack, quant_backtrack, _MAX_BACKTRACK_WORK)
+    bounded_choices = _sat_mul(body_bounded, quant_backtrack, _MAX_BOUNDED_CHOICES)
+    self_work = max(body_work, backtrack)
+    self_ambiguous = repeats_multiple and (
+        body_bounded > _MAX_BOUNDED_CHOICES or body_backtrack > _MAX_BACKTRACK_WORK
+    )
+    single_overflow = child_est.single_quantifier_overflow
+    if (
+        single_overflow is None
+        and repeats_multiple
+        and child_est.bounded_choices <= _MAX_BOUNDED_CHOICES
+        and child_est.work <= _MAX_BACKTRACK_WORK
+        and (bounded_choices > _MAX_BOUNDED_CHOICES or self_work > _MAX_BACKTRACK_WORK)
+    ):
+        single_overflow = (
+            "OVERLAPPING_ALTERNATION"
+            if _contains_overlapping_alt(node.child)
+            else "NESTED_QUANTIFIER"
+        )
+    return _WorkEstimate(
+        work=self_work,
+        backtrack=backtrack,
+        bounded_choices=bounded_choices,
+        ambiguous_repeat=child_est.ambiguous_repeat or self_ambiguous,
+        single_quantifier_overflow=single_overflow,
+        unit_steps=(
+            child_est.unit_steps if (node.min == 1 and max_count == 1) else None
+        ),
+    )
+
+
+def _analyze_repeat_work(
+    node: RepeatNode,
+    follow: Sequence[CodePointRange],
+    follow_has_lookahead: bool,
+) -> _WorkEstimate:
+    if node.max == 0:
+        return _ZERO_REPEAT_ESTIMATE
+    repeats_multiple = node.max is None or node.max > 1
+    child_follow = (
+        normalize_ranges([*first(node.child), *follow])
+        if repeats_multiple
+        else tuple(follow)
+    )
+    child_follow_has_lookahead = (
+        repeats_multiple and _has_leading_lookahead(node.child)
+    ) or follow_has_lookahead
+    child_est = _analyze_work(node.child, child_follow, child_follow_has_lookahead)
+    can_backtrack_to_suffix = (
+        ranges_overlap(chars(node.child), follow) or follow_has_lookahead
+    )
+    if node.max is None:
+        return _analyze_unbounded_repeat_work(child_est, can_backtrack_to_suffix)
+    return _analyze_bounded_repeat_work(
+        node, node.max, child_est, can_backtrack_to_suffix
+    )
+
+
+def _analyze_work(
+    node: RegexNode,
+    follow: Sequence[CodePointRange],
+    follow_has_lookahead: bool,
+) -> _WorkEstimate:
+    if isinstance(node, (EmptyNode, AnchorNode, CharSetNode)):
+        return _UNIT_ESTIMATE
+    if isinstance(node, GroupNode):
+        return _analyze_work(node.child, follow, follow_has_lookahead)
+    if isinstance(node, LookaheadNode):
+        inner = _analyze_work(node.child, (), False)
+        return _WorkEstimate(
+            work=inner.work,
+            backtrack=1,
+            bounded_choices=(
+                _MAX_BOUNDED_CHOICES + 1
+                if inner.bounded_choices > _MAX_BOUNDED_CHOICES
+                else 1
+            ),
+            ambiguous_repeat=inner.ambiguous_repeat,
+            single_quantifier_overflow=inner.single_quantifier_overflow,
+            unit_steps=None,
+        )
+    if isinstance(node, AltNode):
+        return _analyze_alt_work(node, follow, follow_has_lookahead)
+    if isinstance(node, ConcatNode):
+        return _analyze_concat_work(node, follow, follow_has_lookahead)
+    return _analyze_repeat_work(node, follow, follow_has_lookahead)
+
+
+_EdgeDirection = Literal["leading", "trailing"]
+_RepeatExtractor = Callable[
+    [int, int | None, RegexNode], tuple[CodePointRange, ...] | None
+]
+
+
+def _concat_edge_quantified_chars(
+    items: Sequence[RegexNode],
+    direction: _EdgeDirection,
+    extract_repeat: _RepeatExtractor,
+) -> tuple[CodePointRange, ...]:
+    ordered = items if direction == "leading" else tuple(reversed(items))
+    acc: list[CodePointRange] = []
+    for item in ordered:
+        acc.extend(_edge_quantified_chars(item, direction, extract_repeat))
+        if not nullable(item):
+            break
+    return normalize_ranges(acc)
+
+
+def _edge_quantified_chars(
+    node: RegexNode,
+    direction: _EdgeDirection,
+    extract_repeat: _RepeatExtractor,
+) -> tuple[CodePointRange, ...]:
+    if isinstance(node, GroupNode):
+        return _edge_quantified_chars(node.child, direction, extract_repeat)
+    if isinstance(node, RepeatNode):
+        if node.max == 0:
+            return ()
+        extracted = extract_repeat(node.min, node.max, node.child)
+        if extracted is not None:
+            return extracted
+        return _edge_quantified_chars(node.child, direction, extract_repeat)
+    if isinstance(node, AltNode):
+        return normalize_ranges([
+            r
+            for branch in node.branches
+            for r in _edge_quantified_chars(branch, direction, extract_repeat)
+        ])
+    if isinstance(node, ConcatNode):
+        return _concat_edge_quantified_chars(node.items, direction, extract_repeat)
+    return ()
+
+
+def _extract_unbounded_chars(
+    _min_count: int, max_count: int | None, child: RegexNode
+) -> tuple[CodePointRange, ...] | None:
+    return chars(child) if max_count is None else None
+
+
+def _extract_leading_large_bounded_chars(
+    min_count: int, max_count: int | None, child: RegexNode
+) -> tuple[CodePointRange, ...] | None:
+    if max_count is None:
+        return ()
+    return first(child) if max_count - min_count > _MAX_ADJACENT_BOUNDED_SPAN else None
+
+
+def _extract_trailing_large_bounded_chars(
+    min_count: int, max_count: int | None, child: RegexNode
+) -> tuple[CodePointRange, ...] | None:
+    if max_count is None:
+        return ()
+    return _last(child) if max_count - min_count > _MAX_ADJACENT_BOUNDED_SPAN else None
+
+
+def _item_overlaps_trailing(
+    x_trail_unbounded: tuple[CodePointRange, ...],
+    x_trail_large_bounded: tuple[CodePointRange, ...],
+    item: RegexNode,
+) -> bool:
+    y_lead_unbounded = _edge_quantified_chars(item, "leading", _extract_unbounded_chars)
+    if x_trail_unbounded:
+        if y_lead_unbounded and ranges_overlap(x_trail_unbounded, y_lead_unbounded):
+            return True
+        y_lead_large_bounded = _edge_quantified_chars(
+            item, "leading", _extract_leading_large_bounded_chars
+        )
+        if y_lead_large_bounded and ranges_overlap(
+            x_trail_unbounded, y_lead_large_bounded
+        ):
+            return True
+    return bool(
+        x_trail_large_bounded
+        and y_lead_unbounded
+        and ranges_overlap(x_trail_large_bounded, y_lead_unbounded)
+    )
+
+
+def _tail_has_adjacent_overlap(
+    x_trail_unbounded: tuple[CodePointRange, ...],
+    x_trail_large_bounded: tuple[CodePointRange, ...],
+    tail: Sequence[RegexNode],
 ) -> bool:
     for item in tail:
-        uy = unwrap(item)
-        if (
-            isinstance(uy, RepeatNode)
-            and uy.max is None
-            and ranges_overlap(x_chars, chars(uy.child))
-        ):
+        if _item_overlaps_trailing(x_trail_unbounded, x_trail_large_bounded, item):
             return True
         if not nullable(item):
             break
@@ -778,10 +1364,17 @@ def _follows_with_overlapping_unbounded(
 
 def _concat_has_adjacent_overlap(items: Sequence[RegexNode]) -> bool:
     for i, item in enumerate(items):
-        ux = unwrap(item)
-        if not isinstance(ux, RepeatNode) or ux.max is not None:
+        x_trail_unbounded = _edge_quantified_chars(
+            item, "trailing", _extract_unbounded_chars
+        )
+        x_trail_large_bounded = _edge_quantified_chars(
+            item, "trailing", _extract_trailing_large_bounded_chars
+        )
+        if not x_trail_unbounded and not x_trail_large_bounded:
             continue
-        if _follows_with_overlapping_unbounded(chars(ux.child), items[i + 1 :]):
+        if _tail_has_adjacent_overlap(
+            x_trail_unbounded, x_trail_large_bounded, items[i + 1 :]
+        ):
             return True
     return False
 
@@ -792,21 +1385,102 @@ def _has_adjacent_overlap(node: RegexNode) -> bool:
     return any(_has_adjacent_overlap(child) for child in _children_of(node))
 
 
+def _has_any_quantifier(node: RegexNode) -> bool:
+    if isinstance(node, RepeatNode):
+        if node.max == 0:
+            return False
+        if node.min == 1 and node.max == 1:
+            return _has_any_quantifier(node.child)
+        return True
+    return any(_has_any_quantifier(child) for child in _children_of(node))
+
+
+def _count_concat_repeats(
+    items: Sequence[RegexNode],
+) -> tuple[int, RepeatNode | None]:
+    total = 0
+    found: RepeatNode | None = None
+    for item in items:
+        sub_count, sub_repeat = _count_top_level_repeats(item)
+        total += sub_count
+        if total > 1:
+            return (2, None)
+        if sub_repeat is not None:
+            found = sub_repeat
+    return (total, found)
+
+
+def _count_alt_repeats(
+    branches: Sequence[RegexNode],
+) -> tuple[int, RepeatNode | None]:
+    max_count = 0
+    candidate: RepeatNode | None = None
+    for branch in branches:
+        sub_count, sub_repeat = _count_top_level_repeats(branch)
+        if sub_count > max_count:
+            max_count = sub_count
+            candidate = sub_repeat
+    return (min(max_count, 2), candidate if max_count == 1 else None)
+
+
+def _count_top_level_repeats(node: RegexNode) -> tuple[int, RepeatNode | None]:
+    if isinstance(node, (GroupNode, LookaheadNode)):
+        return _count_top_level_repeats(node.child)
+    if isinstance(node, RepeatNode):
+        if node.max == 0:
+            return (0, None)
+        if node.min == 1 and node.max == 1:
+            return _count_top_level_repeats(node.child)
+        return (1, node)
+    if isinstance(node, ConcatNode):
+        return _count_concat_repeats(node.items)
+    if isinstance(node, AltNode):
+        return _count_alt_repeats(node.branches)
+    return (0, None)
+
+
+def _single_quantifier_budget_reason(
+    node: RegexNode,
+) -> _SingleQuantifierRejection | None:
+    count, single_repeat = _count_top_level_repeats(node)
+    if count != 1 or single_repeat is None:
+        return None
+    if _contains_overlapping_alt(single_repeat.child):
+        return "OVERLAPPING_ALTERNATION"
+    if _has_any_quantifier(single_repeat.child):
+        return "NESTED_QUANTIFIER"
+    return None
+
+
 def check_regex_safety(pattern: str, tree: RegexNode) -> RegexRejection | None:
-    """Checks the 4 static safety rules on a parsed `RegexNode` AST. Returns `None` if safe."""
+    """Checks the static safety rules on a parsed `RegexNode` AST. Returns `None` if safe."""
     if count_code_points(pattern) > MAX_REGEX_PATTERN_CODE_POINTS:
         return "PATTERN_TOO_LONG"
+    if _has_nested_lookahead(tree, False):
+        return "UNSUPPORTED_SYNTAX"
     if _has_nested_quantifier(tree):
         return "NESTED_QUANTIFIER"
-    if _has_overlapping_alternation(tree):
+    if _has_overlapping_alternation(tree, 1):
         return "OVERLAPPING_ALTERNATION"
+    root_est = _analyze_work(tree, (), False)
+    if root_est.ambiguous_repeat:
+        return "NESTED_QUANTIFIER"
+    if root_est.single_quantifier_overflow is not None:
+        return root_est.single_quantifier_overflow
     if _has_adjacent_overlap(tree):
         return "ADJACENT_OVERLAP"
+    start_factor = 1 if _has_start_anchor(tree) else MAX_REGEX_VALUE_CODE_POINTS
+    total_work = _sat_mul(start_factor, root_est.work, _MAX_BACKTRACK_WORK)
+    if (
+        root_est.bounded_choices > _MAX_BOUNDED_CHOICES
+        or total_work > _MAX_BACKTRACK_WORK
+    ):
+        return _single_quantifier_budget_reason(tree) or "ADJACENT_OVERLAP"
     return None
 
 
 def analyze_regex(pattern: str) -> RegexAnalysisResult:
-    """Parses `pattern` against the A2UI regex subset and evaluates the 4 safety rules."""
+    """Parses `pattern` against the A2UI regex subset and evaluates the static safety rules."""
     if count_code_points(pattern) > MAX_REGEX_PATTERN_CODE_POINTS:
         return RegexAnalysisResult(
             ok=False,
