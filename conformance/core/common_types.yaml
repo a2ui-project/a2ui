@@ -71,7 +71,7 @@
 
 - name: test_v10_component_id_is_unicode_identifier
   features: [F-CORE-07]
-  description: ComponentId accepts Unicode identifiers (UAX 31) and rejects kebab-case, leading digits, spaces, and empty strings.
+  description: ComponentId accepts Unicode identifiers (UAX 31) and rejects kebab-case, leading digits, spaces, trailing newlines, and empty strings.
   action: validate_common_type
   protocolVersion: "1.0"
   definition: ComponentId
@@ -88,6 +88,9 @@
       expectError:
         category: ValidationError
     - value: "has space"
+      expectError:
+        category: ValidationError
+    - value: "root\n"
       expectError:
         category: ValidationError
     - value: ""
