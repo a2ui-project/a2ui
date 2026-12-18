@@ -3738,6 +3738,282 @@ struct NodeResolverTests {
     #expect(recoveredA.children(for: "children").isEmpty)
     #expect(resolver.activeNodeCount == 2)
   }
+
+  @Test func maxNodesRecoversTruncatedSiblingWhenListShrinks() throws {
+    let catalog = try makeCatalog()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "row": ComponentModel(
+        id: "row",
+        type: "Text",
+        properties: ["text": .object(["path": .string("v")])]
+      ),
+      "footer": ComponentModel(
+        id: "footer",
+        type: "Text",
+        properties: ["text": .string("footer")]
+      ),
+      "rows": ComponentModel(
+        id: "rows",
+        type: "Container",
+        properties: [
+          "children": .object([
+            "componentId": .string("row"),
+            "path": .string("/rows"),
+          ])
+        ]
+      ),
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("rows"), .string("footer")])]
+      ),
+    ])
+    let dataModel = DataModel()
+    dataModel.set(
+      "/rows",
+      value: .array((0..<20).map { .object(["v": .string("r\($0)")]) })
+    )
+
+    let resolver = NodeResolver(
+      surfaceID: "s-rows-footer",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel,
+      maxNodes: 8
+    )
+
+    let initialRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 8)
+    #expect(initialRoot.children(for: "children").map(\.id) == ["rows"])
+
+    // Shrink /rows so footer fits again; root must recover parity with a fresh resolver.
+    dataModel.set(
+      "/rows",
+      value: .array((0..<3).map { .object(["v": .string("r\($0)")]) })
+    )
+    let recoveredRoot = try #require(resolver.resolveTree())
+    let fresh = NodeResolver(
+      surfaceID: "s-rows-footer-fresh",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel,
+      maxNodes: 8
+    )
+    let freshRoot = try #require(fresh.resolveTree())
+    #expect(resolver.activeNodeCount == fresh.activeNodeCount)
+    #expect(resolver.activeNodeCount == 6)
+    #expect(recoveredRoot.children(for: "children").map(\.id) == ["rows", "footer"])
+    #expect(
+      recoveredRoot.children(for: "children").map(\.id)
+        == freshRoot.children(for: "children").map(\.id)
+    )
+  }
+
+  @Test func maxNodesRecoversMovedChildBetweenParentsAtCapAndResetsEpisode() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "c1": ComponentModel(id: "c1", type: "Text", properties: ["text": .string("moved")]),
+      "A": ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("c1")])]
+      ),
+      "B": ComponentModel(
+        id: "B",
+        type: "Container",
+        properties: ["children": .array([])]
+      ),
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("A"), .string("B")])]
+      ),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-move-at-cap",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 4
+    )
+
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 4)
+    #expect(genericErrors(handler).isEmpty)
+
+    // Move c1 from A to B with B updated first while at cap=4.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "B",
+        type: "Container",
+        properties: ["children": .array([.string("c1")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([])]
+      )
+    )
+    let recoveredRoot = try #require(resolver.resolveTree())
+
+    let fresh = NodeResolver(
+      surfaceID: "s-move-at-cap-fresh",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      maxNodes: 4
+    )
+    let freshRoot = try #require(fresh.resolveTree())
+    #expect(resolver.activeNodeCount == fresh.activeNodeCount)
+    #expect(resolver.activeNodeCount == 4)
+    let rootChildren = recoveredRoot.children(for: "children")
+    let freshChildren = freshRoot.children(for: "children")
+    #expect(rootChildren.count == 2)
+    #expect(rootChildren[0].children(for: "children").map(\.id) == [])
+    #expect(rootChildren[1].children(for: "children").map(\.id) == ["c1"])
+    #expect(
+      rootChildren[1].children(for: "children").map(\.id)
+        == freshChildren[1].children(for: "children").map(\.id)
+    )
+
+    // Recovery to exact cap (nothing truncated) resets the episode flag so a new overflow reports.
+    let errorsBefore = genericErrors(handler).filter { $0.code == "MAX_NODES_EXCEEDED" }.count
+    componentsModel.addComponent(
+      ComponentModel(id: "c2", type: "Text", properties: ["text": .string("extra")])
+    )
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "A",
+        type: "Container",
+        properties: ["children": .array([.string("c2")])]
+      )
+    )
+    _ = try #require(resolver.resolveTree())
+    let errorsAfter = genericErrors(handler).filter { $0.code == "MAX_NODES_EXCEEDED" }.count
+    #expect(errorsAfter == errorsBefore + 1)
+  }
+
+  @Test func maxNodesReplacesStaleChildrenWithContainerBelowCapWithoutSpuriousError() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "old_a": ComponentModel(id: "old_a", type: "Text", properties: ["text": .string("old a")]),
+      "old_b": ComponentModel(id: "old_b", type: "Text", properties: ["text": .string("old b")]),
+      "x1": ComponentModel(id: "x1", type: "Text", properties: ["text": .string("x1")]),
+      "x2": ComponentModel(id: "x2", type: "Text", properties: ["text": .string("x2")]),
+      "x": ComponentModel(
+        id: "x",
+        type: "Container",
+        properties: ["children": .array([.string("x1"), .string("x2")])]
+      ),
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("old_a"), .string("old_b")])]
+      ),
+    ])
+
+    let resolver = NodeResolver(
+      surfaceID: "s-container-swap",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: DataModel(),
+      actionHandler: handler,
+      maxNodes: 4
+    )
+
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 3)
+    #expect(genericErrors(handler).isEmpty)
+
+    // Replace [old_a, old_b] with [x] where x -> [x1, x2] (final active count == 4 == maxNodes).
+    // Deferred MAX_NODES_EXCEEDED dispatch + post-recovery must avoid any spurious error.
+    componentsModel.addComponent(
+      ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: ["children": .array([.string("x")])]
+      )
+    )
+    let updatedRoot = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 4)
+    let rootChildren = updatedRoot.children(for: "children")
+    #expect(rootChildren.map(\.id) == ["x"])
+    #expect(rootChildren[0].children(for: "children").map(\.id) == ["x1", "x2"])
+    #expect(genericErrors(handler).filter { $0.code == "MAX_NODES_EXCEEDED" }.isEmpty)
+  }
+
+  @Test func maxNodesResetsEpisodeAtExactCapWithoutOmissions() throws {
+    let catalog = try makeCatalog()
+    let handler = ExpressionErrorCaptureHandler()
+    let componentsModel = SurfaceComponentsModel(components: [
+      "row": ComponentModel(
+        id: "row",
+        type: "Text",
+        properties: ["text": .object(["path": .string("v")])]
+      ),
+      "root": ComponentModel(
+        id: "root",
+        type: "Container",
+        properties: [
+          "children": .object([
+            "componentId": .string("row"),
+            "path": .string("/rows"),
+          ])
+        ]
+      ),
+    ])
+    let dataModel = DataModel()
+
+    let resolver = NodeResolver(
+      surfaceID: "s-exact-cap-reset",
+      catalogs: [catalog.id: catalog],
+      defaultCatalogID: catalog.id,
+      componentsModel: componentsModel,
+      dataModel: dataModel,
+      actionHandler: handler,
+      maxNodes: 6
+    )
+
+    for count in [8, 9, 7, 10] {
+      dataModel.set(
+        "/rows",
+        value: .array((0..<count).map { .object(["v": .string("r-\($0)")]) })
+      )
+      _ = try #require(resolver.resolveTree())
+    }
+    #expect(resolver.activeNodeCount == 6)
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED"])
+
+    // Recover to exact cap (root + 5 rows = 6) with nothing omitted -> episode resets.
+    dataModel.set(
+      "/rows",
+      value: .array((0..<5).map { .object(["v": .string("r-\($0)")]) })
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(resolver.activeNodeCount == 6)
+
+    // Exceeding cap again emits a fresh MAX_NODES_EXCEEDED for the new episode.
+    dataModel.set(
+      "/rows",
+      value: .array((0..<8).map { .object(["v": .string("r-\($0)")]) })
+    )
+    _ = try #require(resolver.resolveTree())
+    #expect(genericErrors(handler).map(\.code) == ["MAX_NODES_EXCEEDED", "MAX_NODES_EXCEEDED"])
+  }
 }
 
 @MainActor

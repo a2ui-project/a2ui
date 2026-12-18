@@ -2797,3 +2797,44 @@ def test_node_resolver_defers_stale_edge_planning_below_cap(
 
     resolver.dispose()
     surface.dispose()
+
+
+def test_node_resolver_replaces_stale_children_with_container_below_cap_without_spurious_error() -> (
+    None
+):
+    from a2ui.core import NodeResolver
+
+    cat = BasicCatalog("1.0")
+    surface = SurfaceModel("surf-container-swap", cat)
+    errors: list[str] = []
+    surface.on_error.subscribe(lambda err: errors.append(err.get("code", "")))
+    resolver = NodeResolver(surface, cat, max_nodes=4)
+    cm = surface.components_model
+    cm.add_component(ComponentModel("old_a", "Text", cat, {"text": "old a"}))
+    cm.add_component(ComponentModel("old_b", "Text", cat, {"text": "old b"}))
+    cm.add_component(ComponentModel("x1", "Text", cat, {"text": "x1"}))
+    cm.add_component(ComponentModel("x2", "Text", cat, {"text": "x2"}))
+    cm.add_component(ComponentModel("x", "Column", cat, {"children": ["x1", "x2"]}))
+    cm.add_component(
+        ComponentModel("root", "Column", cat, {"children": ["old_a", "old_b"]})
+    )
+
+    assert resolver.active_node_count == 3
+    assert errors == []
+
+    # Replace [old_a, old_b] with [x] where x -> [x1, x2] (final active count == 4 == max_nodes).
+    # While x materializes before old_a/old_b are cleaned up, it transiently hits max_nodes=4;
+    # post-recovery resolves x1/x2 cleanly and must not emit a spurious MAX_NODES_EXCEEDED error.
+    root_model = cm.get("root")
+    assert root_model is not None
+    root_model.properties = {"children": ["x"]}
+
+    assert resolver.active_node_count == 4
+    assert resolver.root is not None
+    root_children = resolver.root.props["children"]
+    assert [c.component_id for c in root_children] == ["x"]
+    assert [c.component_id for c in root_children[0].props["children"]] == ["x1", "x2"]
+    assert [c for c in errors if c == "MAX_NODES_EXCEEDED"] == []
+
+    resolver.dispose()
+    surface.dispose()
