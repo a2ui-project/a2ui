@@ -609,7 +609,7 @@ See it running in the [Typeahead sample](#typeahead-build-a-screen-while-the-use
 
 ## Run the samples
 
-Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. The recordings below were captured on `gemini-decision-1`. The trace panel on the right of each recording lists every decision call with its question id and probability.
+Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. The recordings below were captured on `gemini-decision-1`. The trace panel on the right of each recording lists every decision call with its question id and probability. To run them yourself, step by step or from one prompt to your coding agent, see the [Decision Models Quickstart](/quickstart/decision-models/).
 
 ### Typeahead: build a screen while the user types
 

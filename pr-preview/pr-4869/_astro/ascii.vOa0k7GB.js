@@ -1,1 +1,0 @@
-import{t as e}from"./canvas.BQSFSrIl.js";import{r as t}from"./draw.UKDln-QG.js";function n(n,r,i){let a=new e(0,0,i.styleCells);return t(a,0,0,r.text),a.ownership?.finish(0,0,[]),a.toString()}export{n as ascii};
