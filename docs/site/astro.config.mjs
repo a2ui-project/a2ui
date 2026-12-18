@@ -17,6 +17,7 @@
 // @ts-check
 import fs from 'node:fs';
 
+import {unified} from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import {defineConfig} from 'astro/config';
 
@@ -127,12 +128,14 @@ export default defineConfig({
     '/ecosystem': `${basePrefix}/ecosystem/renderers/`,
   },
   markdown: {
-    remarkPlugins: [remarkA2uiIncludes],
-    rehypePlugins: [
-      rehypeWrapTables,
-      rehypePreserveJsonHeadingIds,
-      [rehypeLocalDocAssets, {manifest: docAssetsManifest, basePrefix}],
-    ],
+    processor: unified({
+      remarkPlugins: [remarkA2uiIncludes],
+      rehypePlugins: [
+        rehypeWrapTables,
+        rehypePreserveJsonHeadingIds,
+        [rehypeLocalDocAssets, {manifest: docAssetsManifest, basePrefix}],
+      ],
+    }),
   },
   integrations: [
     googleAnalytics('G-YX9TPV8DCC'),
@@ -148,9 +151,13 @@ export default defineConfig({
         replacesTitle: false,
       },
       favicon: '/assets/favicon.svg',
-      social: {
-        github: 'https://github.com/a2ui-project/a2ui',
-      },
+      social: [
+        {
+          icon: 'github',
+          label: 'GitHub',
+          href: 'https://github.com/a2ui-project/a2ui',
+        },
+      ],
       head: [
         {
           tag: 'link',
