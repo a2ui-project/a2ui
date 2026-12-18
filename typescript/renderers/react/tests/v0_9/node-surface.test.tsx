@@ -18,7 +18,14 @@ import {describe, it, expect, beforeEach} from 'vitest';
 import React, {createContext, useContext} from 'react';
 import {render, screen, act, fireEvent, within} from '@testing-library/react';
 import {z} from 'zod';
-import {Catalog, ComponentModel, NodeResolver, SurfaceModel, getValue} from '@a2ui/web_core';
+import {
+  Catalog,
+  ComponentModel,
+  NodeResolver,
+  SurfaceModel,
+  getValue,
+  type ComponentNode,
+} from '@a2ui/web_core';
 import {
   ChildListSchema,
   CommonSchemas,
@@ -436,6 +443,31 @@ describe('A2uiSurface', () => {
     render(<A2uiSurface surface={surface} />);
 
     expect(screen.getByText('child of a render-only parent')).toBeDefined();
+  });
+
+  it('builds children for an implementation that has view but no render', () => {
+    // The shape the deprecation of `render` asks for: `view` alone.
+    const ViewOnly: ReactComponentImplementation = {
+      name: 'ViewOnly',
+      schema: z.object({child: ComponentIdSchema.optional()}),
+      view: ({node, buildChild}) => {
+        const {child} = getValue(node.props) as {child?: ComponentNode<ReactCatalogComponent>};
+        return <div>{child ? buildChild(child) : null}</div>;
+      },
+    };
+    const catalog = new Catalog<ReactComponentImplementation>('view-only', '0.9', [
+      ViewOnly,
+      TextImpl,
+    ]);
+    const surface = new SurfaceModel<ReactComponentImplementation>('surf-view-only', catalog);
+    add(surface, 'root', 'ViewOnly', {child: 'kid'});
+    add(surface, 'kid', 'Text', {text: 'child of a view-only parent'});
+
+    const {container} = render(<A2uiSurface surface={surface} />);
+
+    expect(container.querySelector(`${tagOf(ViewOnly)} > div`)).toHaveTextContent(
+      'child of a view-only parent',
+    );
   });
 
   it('renders children declared as a plain array of component ids', () => {
