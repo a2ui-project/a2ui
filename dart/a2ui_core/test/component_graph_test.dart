@@ -14,6 +14,7 @@
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_core/src/validation/component_graph.dart';
+import 'package:a2ui_core/src/validation/component_refs.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -368,6 +369,70 @@ void main() {
           throwsA(isA<A2uiRecursionError>()),
         );
       });
+    });
+  });
+
+  group('checkComponentGraph', () {
+    test('rejects invalid maxExpandedNodes even on an empty surface', () {
+      for (final bad in [0, -1]) {
+        expect(
+          () => checkComponentGraph(
+            const <String>{},
+            (_) => const [],
+            ValidationConfig(maxExpandedNodes: bad),
+          ),
+          throwsRangeError,
+        );
+      }
+    });
+
+    test('counts a deep 5,000-node leaf-first chain iteratively without '
+        'StackOverflowError', () {
+      const length = 5000;
+      // Leaf is n0000, n0001 -> n0000, ..., n4999 -> n4998. Sorted order
+      // visits n0000 first so detectComponentCycles finishes at depth 0 under
+      // allowMissingRoot: true, exercising the iterative expanded-node walk.
+      final ids = <String>{
+        for (var i = length - 1; i >= 0; i--)
+          'n${i.toString().padLeft(4, '0')}',
+      };
+      final refs = <String, List<ComponentReference>>{
+        'n0000': const [],
+        for (var i = 1; i < length; i++)
+          'n${i.toString().padLeft(4, '0')}': [
+            ComponentReference(
+              'n${(i - 1).toString().padLeft(4, '0')}',
+              'child',
+            ),
+          ],
+      };
+
+      expect(
+        () => checkComponentGraph(
+          ids,
+          (id) => refs[id] ?? const [],
+          const ValidationConfig(allowMissingRoot: true, maxExpandedNodes: 100),
+        ),
+        throwsA(
+          isA<A2uiRecursionError>().having(
+            (e) => e.message,
+            'message',
+            contains('Expanded component tree limit exceeded'),
+          ),
+        ),
+      );
+
+      expect(
+        () => checkComponentGraph(
+          ids,
+          (id) => refs[id] ?? const [],
+          const ValidationConfig(
+            allowMissingRoot: true,
+            maxExpandedNodes: 6000,
+          ),
+        ),
+        returnsNormally,
+      );
     });
   });
 }
