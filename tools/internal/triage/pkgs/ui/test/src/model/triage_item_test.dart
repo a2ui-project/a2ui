@@ -47,7 +47,17 @@ void main() {
     expect(item.linkedItems, [a2ui(13)]);
     expect(item.author, 'author12');
     expect(item.name, 'Issue #12');
+    expect(item.longName, 'author12, #12 Crash');
     expect(item.analysisStatus, AnalysisStatus.none);
+  });
+
+  test('names a deleted account as the author in the long name', () {
+    final TriageItem item = read(
+      itemNode(12, title: 'Crash')..['author'] = null,
+    );
+
+    expect(item.author, isNull);
+    expect(item.longName, 'A deleted account, #12 Crash');
   });
 
   test('reads the description and the comments, without the analysis '
@@ -69,6 +79,12 @@ void main() {
       [for (final c in item.comments) (c.author, c.createdAt, c.body)],
       [('reporter', day(2), 'First'), ('octocat', day(4), 'Second\nline')],
     );
+  });
+
+  test('reads whether the reviewers approved a pull request', () {
+    expect(read(itemNode(13, pr: true, approved: true)).isApproved, isTrue);
+    expect(read(itemNode(13, pr: true)).isApproved, isFalse);
+    expect(read(itemNode(12)).isApproved, isFalse);
   });
 
   test('reads a pull request and the issues it closes', () {
@@ -95,6 +111,8 @@ void main() {
     expect(item.additions, 25);
     expect(item.deletions, 11);
     expect(item.changedFiles, ['lib/a.dart', 'README.md']);
+    expect(item.changes.linesLine, 'Lines: +25 / -11');
+    expect(item.changes.filesLine, 'Files: 1 dart, 1 md');
   });
 
   test('an issue changes no lines and no files', () {
@@ -103,46 +121,6 @@ void main() {
     expect(item.additions, 0);
     expect(item.deletions, 0);
     expect(item.changedFiles, isEmpty);
-  });
-
-  group('changedFilesByExtension', () {
-    Map<String, int> count(List<String> files) =>
-        read(itemNode(13, pr: true, files: files)).changedFilesByExtension;
-
-    test('has the most frequent extension first, and extensions with as '
-        'many files in alphabetical order', () {
-      expect(
-        count([
-          'docs/guide.md',
-          'src/a.ts',
-          'package.json',
-          'src/b.ts',
-          'CHANGELOG.md',
-          'src/c.ts',
-          'pubspec.yaml',
-        ]).entries.map((e) => (e.key, e.value)),
-        [('ts', 3), ('md', 2), ('json', 1), ('yaml', 1)],
-      );
-    });
-
-    test('takes the extension after the last dot of the file name, in lower '
-        'case', () {
-      expect(
-        count(['a.test.ts', 'v1.0/b.d.ts', 'README.MD', '.eslintrc.json']),
-        {'ts': 2, 'md': 1, 'json': 1},
-      );
-    });
-
-    test('counts files without an extension under an empty one', () {
-      expect(count(['LICENSE', '.gitignore', 'v1.0/Makefile', 'a.ts']), {
-        '': 3,
-        'ts': 1,
-      });
-    });
-
-    test('is empty when the pull request changes no files', () {
-      expect(count([]), isEmpty);
-    });
   });
 
   // Regression: a PR in flutter/genui that fixes an issue in a2ui was read
@@ -178,6 +156,17 @@ void main() {
         ItemKind.prWithIssues,
       );
       expect(read(itemNode(13, pr: true)).kind, ItemKind.prWithoutIssues);
+    });
+
+    test('an approved PR is of a kind of its own, with or without issues', () {
+      expect(
+        read(itemNode(13, pr: true, approved: true)).kind,
+        ItemKind.approvedPr,
+      );
+      expect(
+        read(itemNode(13, pr: true, approved: true, linked: [12])).kind,
+        ItemKind.approvedPr,
+      );
     });
 
     test('counts the issues that the analysis of a PR says it targets', () {

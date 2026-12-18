@@ -7,7 +7,9 @@ Dart code for triaging GitHub items in the A2UI repository. The blueprints in
 
 - `shared`: what the other triage packages and the triage bot have in
   common: the labels, the repository, the check for triage bot comments,
-  and the GitHub client with the lookup of the person's token.
+  the GitHub client with the lookup of the person's token, and the two
+  lines that say what a PR changes, which `bin/pr_changes.dart` prints for
+  the triage bot.
 - `triage_bot`: the `TriageAnalysis` A2UI component, which the triage bot
   posts on a GitHub item and the triage UI shows to the triager, and
   `AnalysisPayload`, which reads it from an analysis comment, the experts

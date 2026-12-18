@@ -36,8 +36,7 @@ import 'triage_scope.dart';
 /// 4. The item's description and comments, as GitHub shows them, so that
 ///    the triager can check the analysis without opening GitHub.
 ///
-/// The details show it in their left column, next to the editable
-/// analysis.
+/// The details show it in the item's column, above the editable analysis.
 class ItemInfo extends StatelessWidget {
   const ItemInfo({super.key, required this.item});
 
@@ -63,8 +62,8 @@ class ItemInfo extends StatelessWidget {
             Text('Age: ${age(item.createdAt)}.'),
             Text('Author: ${item.author ?? 'a deleted account'}.'),
             if (item.isPullRequest) ...[
-              Text('Lines: +${item.additions} / -${item.deletions}'),
-              Text('Files: ${_changedFiles(item)}'),
+              Text(item.changes.linesLine),
+              Text(item.changes.filesLine),
             ],
             Wrap(
               spacing: 6,
@@ -138,17 +137,6 @@ class ItemInfo extends StatelessWidget {
       ],
     );
   }
-}
-
-/// How many files of each extension the PR [item] changes, as in
-/// "25 ts, 11 json".
-String _changedFiles(TriageItem item) {
-  final Map<String, int> counts = item.changedFilesByExtension;
-  if (counts.isEmpty) return 'none';
-  return [
-    for (final MapEntry(key: extension, value: count) in counts.entries)
-      '$count ${extension.isEmpty ? 'without extension' : extension}',
-  ].join(', ');
 }
 
 /// The triage bot's TL;DR, summary and suggestion, in a box of their own

@@ -40,8 +40,9 @@ final class ItemHistory {
   /// is unknown.
   final DateTime? waitingSince;
 
-  /// When [assignedForTriageLabel] was last added, or null when that is
-  /// unknown.
+  /// When the triage assignment started: when [assignedForTriageLabel] was
+  /// last added, or when one of the item's assignees was last assigned, if
+  /// that is later. Null when the labeling is unknown.
   final DateTime? assignedForTriageSince;
 
   /// Whether every part of the history loaded. A part that fails to load
@@ -65,20 +66,33 @@ Future<ItemHistory> fetchHistory(
     waitingForAuthorResponseLabel,
     assignedForTriageLabel,
   ].where(item.labels.contains).toList();
-  final (_Contributions read, Map<String, DateTime>? addedAt) = await (
+  final (_Contributions read, _TimedEvents? events) = await (
     _contributions(github, item, errorLog),
     timedLabels.isEmpty
-        ? Future.value(const <String, DateTime>{})
-        : _labelsAddedAt(github, item, timedLabels, log, errorLog),
+        ? Future<_TimedEvents?>.value(const (
+            addedAt: <String, DateTime>{},
+            assignedAt: null,
+          ))
+        : _timedEvents(github, item, timedLabels, log, errorLog),
   ).wait;
   return ItemHistory(
     contributions: read.contributions,
     pings: read.pings,
-    waitingSince: addedAt?[waitingForAuthorResponseLabel],
-    assignedForTriageSince: addedAt?[assignedForTriageLabel],
-    complete: read.complete && addedAt != null,
+    waitingSince: events?.addedAt[waitingForAuthorResponseLabel],
+    assignedForTriageSince: _later(
+      events?.addedAt[assignedForTriageLabel],
+      events?.assignedAt,
+    ),
+    complete: read.complete && events != null,
   );
 }
+
+/// [labeled], or [assigned] if it is later. Null when [labeled] is null: an
+/// assignment alone does not say when the triage assignment started.
+DateTime? _later(DateTime? labeled, DateTime? assigned) =>
+    labeled != null && assigned != null && assigned.isAfter(labeled)
+    ? assigned
+    : labeled;
 
 typedef _Contributions = ({
   List<Contribution> contributions,
@@ -151,8 +165,12 @@ Future<_Contributions> _contributions(
   );
 }
 
-/// When each label in [names] was last added to [item], by label name, or
-/// null if the history fails to load.
+/// When each timed label was last added to an item, by label name, and when
+/// one of the item's assignees was last assigned, or null if nobody was.
+typedef _TimedEvents = ({Map<String, DateTime> addedAt, DateTime? assignedAt});
+
+/// When each label in [names] was last added to [item], and when one of its
+/// assignees was last assigned, or null if the history fails to load.
 ///
 /// A label is missing from the result when the history has no record of it
 /// being added.
@@ -161,7 +179,13 @@ Future<_Contributions> _contributions(
 /// parked again, and each round needs its own answer; the reply to the first
 /// round must not answer the second. Likewise, adding
 /// [assignedForTriageLabel] again starts a new triage assignment.
-Future<Map<String, DateTime>?> _labelsAddedAt(
+///
+/// So does assigning someone: the new assignee gets the whole time to
+/// triage the item, not what the earlier assignee left of it. Only the
+/// assignments of people who are still assigned count, so that assigning
+/// someone and unassigning them again changes nothing. Unassigning someone
+/// starts nothing either: whoever stays assigned had the item all along.
+Future<_TimedEvents?> _timedEvents(
   ItemReader github,
   Item item,
   List<String> names,
@@ -169,8 +193,14 @@ Future<Map<String, DateTime>?> _labelsAddedAt(
   StringSink errorLog,
 ) async {
   final addedAt = <String, DateTime>{};
+  DateTime? assignedAt;
   try {
     for (final IssueEvent event in await github.events(item.number)) {
+      if (event.event == 'assigned' &&
+          item.assignees.contains(event.assignee) &&
+          (assignedAt == null || event.createdAt.isAfter(assignedAt))) {
+        assignedAt = event.createdAt;
+      }
       final String? name = event.label;
       if (event.event != 'labeled' || name == null || !names.contains(name)) {
         continue;
@@ -182,7 +212,7 @@ Future<Map<String, DateTime>?> _labelsAddedAt(
       addedAt[name] = event.createdAt;
     }
   } on Object catch (e) {
-    errorLog.writeln('Failed to fetch label events for #${item.number}: $e');
+    errorLog.writeln('Failed to fetch events for #${item.number}: $e');
     return null;
   }
 
@@ -194,5 +224,5 @@ Future<Map<String, DateTime>?> _labelsAddedAt(
       );
     }
   }
-  return addedAt;
+  return (addedAt: addedAt, assignedAt: assignedAt);
 }
