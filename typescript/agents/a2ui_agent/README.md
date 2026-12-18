@@ -122,6 +122,8 @@ answer.close();
 answer.parts; // text, surfaces and errors, in order
 ```
 
+Both the Express and Direct JSON prompts tell the model it may write conversational text before and after A2UI blocks, and the Express prompt also permits plain-text replies when no UI is needed. `StreamedAnswer` returns that text as `AnswerTextPart` parts, so a chat app does not need to tell the model that prose is allowed; it only states the text format it renders (such as Markdown) in its own system prompt.
+
 ## Loading catalogs
 
 The SDK bundles no catalogs. Load catalog JSON documents with `CatalogConfig.fromPath` or `FileSystemCatalogProvider`, or pass an existing object to `InMemoryCatalogProvider`.
