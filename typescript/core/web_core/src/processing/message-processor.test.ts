@@ -650,6 +650,54 @@ describe('MessageProcessor', () => {
         );
       });
     });
+
+    it('rejects incremental bottom-up chains exceeding maxDepth with allowMissingRoot', () => {
+      const catalog = new Catalog('cat', '1.0', BASIC_COMPONENTS);
+      const create = {
+        version: '1.0' as const,
+        createSurface: {surfaceId: 's', catalogId: 'cat'},
+      };
+      const proc = new MessageProcessor([catalog], undefined, {
+        validationConfig: {
+          allowDanglingReferences: true,
+          allowMissingRoot: true,
+          allowOrphanComponents: true,
+          maxDepth: 12,
+        },
+      });
+      proc.processMessages(create);
+
+      const subChain: Array<Record<string, unknown>> = [
+        {id: 'a_01', component: 'Text', text: 'leaf'},
+      ];
+      for (let i = 2; i <= 13; i++) {
+        subChain.push({
+          id: `a_${String(i).padStart(2, '0')}`,
+          component: 'Column',
+          children: [`a_${String(i - 1).padStart(2, '0')}`],
+        });
+      }
+
+      // Depth 12 (`a_13 -> ... -> a_01`) is within the limit.
+      proc.processMessages({
+        version: '1.0',
+        updateComponents: {surfaceId: 's', components: subChain},
+      });
+
+      // Adding `root -> a_13` makes depth 13 and must be rejected without mutating the surface.
+      assert.throws(
+        () =>
+          proc.processMessages({
+            version: '1.0',
+            updateComponents: {
+              surfaceId: 's',
+              components: [{id: 'root', component: 'Column', children: ['a_13']}],
+            },
+          }),
+        A2uiRecursionError,
+      );
+      assert.strictEqual(proc.model.getSurface('s')?.componentsModel.has('root'), false);
+    });
   });
 
   describe('catalogs', () => {
