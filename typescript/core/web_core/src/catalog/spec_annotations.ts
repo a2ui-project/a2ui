@@ -310,6 +310,15 @@ export function readSpecUrlContext(
     for (const option of rec.options as ReadonlyArray<{_def?: unknown}>) {
       best = mergeUrlContext(best, readSpecUrlContext(option?._def, true, true));
     }
+  } else if (unwrapCollapsedUnions && rec.typeName === 'ZodIntersection') {
+    best = mergeUrlContext(
+      best,
+      readSpecUrlContext((rec.left as {_def?: unknown} | undefined)?._def, true, true),
+    );
+    best = mergeUrlContext(
+      best,
+      readSpecUrlContext((rec.right as {_def?: unknown} | undefined)?._def, true, true),
+    );
   }
   return best;
 }
@@ -336,14 +345,88 @@ function isOptionalAnyOf(schemaObj: Record<string, unknown>, def: unknown): bool
   );
 }
 
+function findInnerRef(def: unknown): string | undefined {
+  const visited = new Set<object>();
+  let current: unknown = def;
+  while (current && typeof current === 'object') {
+    if (visited.has(current)) return undefined;
+    visited.add(current);
+    const d = current as {
+      typeName?: string;
+      description?: unknown;
+      innerType?: {_def?: unknown};
+      schema?: {_def?: unknown};
+    };
+    if (
+      typeof d.description === 'string' &&
+      d.description.startsWith('REF:') &&
+      !hasDescendantWithSameRef(current, d.description)
+    ) {
+      const content = d.description.substring(4);
+      const pipeIndex = content.indexOf('|');
+      return pipeIndex === -1 ? content : content.substring(0, pipeIndex);
+    }
+    if (
+      d.typeName === 'ZodOptional' ||
+      d.typeName === 'ZodDefault' ||
+      d.typeName === 'ZodReadonly' ||
+      d.typeName === 'ZodCatch'
+    ) {
+      current = d.innerType?._def;
+    } else if (d.typeName === 'ZodEffects') {
+      current = d.schema?._def;
+    } else {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function hasDescendantWithSameRef(
+  def: unknown,
+  targetDesc: string,
+  seen = new Set<object>(),
+): boolean {
+  if (!def || typeof def !== 'object' || seen.has(def)) return false;
+  seen.add(def);
+  const d = def as Record<string, unknown>;
+  const checkChild = (child: unknown): boolean => {
+    const childDef = (child as {_def?: unknown} | undefined)?._def;
+    if (!childDef || typeof childDef !== 'object') return false;
+    if ((childDef as {description?: unknown}).description === targetDesc) return true;
+    return hasDescendantWithSameRef(childDef, targetDesc, seen);
+  };
+  if (
+    d.typeName === 'ZodOptional' ||
+    d.typeName === 'ZodNullable' ||
+    d.typeName === 'ZodDefault' ||
+    d.typeName === 'ZodReadonly' ||
+    d.typeName === 'ZodCatch'
+  ) {
+    return checkChild(d.innerType);
+  }
+  if (d.typeName === 'ZodEffects') return checkChild(d.schema);
+  if (d.typeName === 'ZodBranded') return checkChild(d.type);
+  if (d.typeName === 'ZodUnion' && Array.isArray(d.options)) {
+    return (d.options as unknown[]).some(checkChild);
+  }
+  if (d.typeName === 'ZodIntersection') {
+    return checkChild(d.left) || checkChild(d.right);
+  }
+  return false;
+}
+
 /**
  * `zod-to-json-schema` `postProcess` callback that writes `x-a2ui-url-context`
- * from `spec()` / `specDef()` annotations onto the serialized JSON Schema node.
+ * from `spec()` / `specDef()` annotations onto the serialized JSON Schema node,
+ * and preserves an inner `REF:` pointer when a wrapper (such as `.optional()`)
+ * carries a plain prose `.describe(...)`.
  */
 export const specUrlContextPostProcess: PostProcessCallback = (jsonSchema, def) => {
   if (jsonSchema && def) {
     const schemaObj = jsonSchema as Record<string, unknown>;
-    const isCollapsed = !('anyOf' in schemaObj) && !('oneOf' in schemaObj);
+    const isCollapsed =
+      !('anyOf' in schemaObj) && !('oneOf' in schemaObj) && !('allOf' in schemaObj);
     const existing =
       typeof schemaObj[URL_CONTEXT_KEYWORD] === 'string'
         ? (schemaObj[URL_CONTEXT_KEYWORD] as string)
@@ -351,12 +434,48 @@ export const specUrlContextPostProcess: PostProcessCallback = (jsonSchema, def) 
     // Outside an object's properties, an optional schema is written as
     // `anyOf: [{not: {}}, inner]`. The inner node already carries its mark, so
     // only a mark set on the optional schema itself belongs on the `anyOf`.
+    const defTypeName = (def as {typeName?: unknown}).typeName;
+    // Zod v3 `.or()` and `.and()` copy the left branch's `description` (including
+    // `REF:...`) onto the outer combinator (and any wrapper like `.optional()`
+    // around it). When a descendant branch already carries that exact `REF:`
+    // description and the serialized node is an `anyOf`/`allOf` combinator,
+    // strip the copied description so `rewriteRefMarkers` rewrites only the
+    // branch instead of collapsing the whole combinator to a bare `$ref`.
+    const outerDesc = schemaObj.description;
+    if (
+      ('anyOf' in schemaObj || 'allOf' in schemaObj) &&
+      typeof outerDesc === 'string' &&
+      outerDesc.startsWith('REF:') &&
+      hasDescendantWithSameRef(def, outerDesc)
+    ) {
+      delete schemaObj.description;
+    }
+    const isRefFlattenedCombinator =
+      (defTypeName === 'ZodUnion' || defTypeName === 'ZodIntersection') &&
+      typeof schemaObj.description === 'string' &&
+      schemaObj.description.startsWith('REF:');
     const own = isOptionalAnyOf(schemaObj, def)
       ? ownUrlContext(def)
-      : readSpecUrlContext(def, isCollapsed);
+      : readSpecUrlContext(
+          def,
+          isCollapsed || isRefFlattenedCombinator,
+          isCollapsed || isRefFlattenedCombinator,
+        );
     const merged = mergeUrlContext(existing, own);
     if (merged !== undefined) {
       schemaObj[URL_CONTEXT_KEYWORD] = merged;
+    }
+    const desc = schemaObj.description;
+    if (
+      typeof desc === 'string' &&
+      !desc.startsWith('REF:') &&
+      !isOptionalAnyOf(schemaObj, def) &&
+      (def as {typeName?: unknown}).typeName !== 'ZodNullable'
+    ) {
+      const innerRef = findInnerRef(def);
+      if (innerRef !== undefined) {
+        schemaObj.description = `REF:${innerRef}|${desc}`;
+      }
     }
   }
   return jsonSchema;

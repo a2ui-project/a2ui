@@ -25,6 +25,20 @@ import {ActionDispatchOptions} from '../common/metadata.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.js';
 import {effect, getValue, peekValue} from '../reactivity/signals.js';
+import {
+  copyCompactedArraySourceIndices,
+  filterUrls,
+  getCompactedArraySourceIndices,
+  isUrlContext,
+  propertyNameOf,
+  scrapeUrlFilter,
+  setCompactedArraySourceIndices,
+  unwrapLazyUrlFilter,
+  type UrlFilterNode,
+  type UrlSanitizeFn,
+} from '../security/url_filter.js';
+import {type IsUrlString, type ResolveUrlBranches} from '../security/url_schema.js';
+import type {UrlContextAnnotation} from '../security/url_security_policy.js';
 import {type ChildRefKind} from '../types/child-ref-helpers.js';
 import {
   AccessibilityAttributesSchema,
@@ -1190,11 +1204,16 @@ export interface ResolvedChildRef {
 /**
  * Maps raw Zod inferred types to their resolved runtime equivalents.
  *
+ * A property marked as a URL (see `mediaUrl()`) resolves to `string | undefined`,
+ * since the URL security policy may block its value.
+ *
  * For example, an `Action` object becomes a callable `() => Promise<void>` function. The
  * binder walks lists and objects, so an action, binding or child list inside them resolves
  * too, as at the top level.
  */
-export type ResolveA2uiProp<T> = 0 extends 1 & T
+export type ResolveA2uiProp<T> = ResolveUrlBranches<ResolveNonUrlProp<T>>;
+
+type ResolveNonUrlProp<T> = 0 extends 1 & T
   ? T
   : unknown extends T
     ? unknown
@@ -1217,17 +1236,23 @@ export type ResolveA2uiProp<T> = 0 extends 1 & T
  * and so is an object with a string index signature, which carries data. A value bound to
  * the data model is not walked either: the binder hands on the value the model holds.
  */
+type UnbrandUrlElement<E> = E extends unknown ? (IsUrlString<E> extends true ? string : E) : never;
+
+type ResolveArrayItem<Item> = UnbrandUrlElement<ResolveNonUrlProp<Item>>;
+
 type ResolveNested<T> = T extends CheckRule | V1CheckRule | readonly (CheckRule | V1CheckRule)[]
   ? T
-  : T extends readonly (infer Item)[]
-    ? ResolveA2uiProp<Item>[]
-    : T extends (...args: never[]) => unknown
-      ? T
-      : T extends object
-        ? HasStringIndex<T> extends true
-          ? T
-          : {[K in keyof T]: ResolveA2uiProp<T[K]>} & GenerateSetters<T>
-        : T;
+  : T extends string
+    ? T
+    : T extends readonly (infer Item)[]
+      ? ResolveArrayItem<Item>[]
+      : T extends (...args: never[]) => unknown
+        ? T
+        : T extends object
+          ? HasStringIndex<T> extends true
+            ? T
+            : {[K in keyof T]: ResolveA2uiProp<T[K]>} & GenerateSetters<T>
+          : T;
 
 /**
  * Generates two-way binding setters for dynamic properties.
@@ -1338,6 +1363,9 @@ export class GenericBinder<T> {
 
   private context: ComponentContext;
   private behaviorTree: BehaviorNode;
+  private readonly urlFilter: UrlFilterNode | undefined;
+  private readonly sanitizeUrlFn: UrlSanitizeFn = (url, context, propertyName) =>
+    this.context.sanitizeUrl(url, context, {propertyName});
   /**
    * Whether `@accessibility` is mirrored onto `accessibility`. Decided by the
    * schema, not the payload, so that a custom `accessibility` property the
@@ -1373,13 +1401,14 @@ export class GenericBinder<T> {
           context.dataContext?.surface?.defaultCatalog?.protocolVersion,
       );
     this.behaviorTree = scrapeComponentBehavior(schema, resolvedOptions);
+    this.urlFilter = scrapeUrlFilter(schema);
     this.mirrorsAccessibility = !componentMixinLayout(schema).customKeys.has('accessibility');
     this.resolveInitialProps();
   }
 
   private resolveInitialProps() {
     const props = this.context.componentModel.properties;
-    const resolved = this.resolveAndBind(props, this.behaviorTree, [], true);
+    const resolved = this.resolveAndBind(props, this.behaviorTree, this.urlFilter, [], true);
     this.currentProps = finalizeResolvedProps(resolved, this.mirrorsAccessibility) as Partial<T>;
   }
 
@@ -1406,7 +1435,7 @@ export class GenericBinder<T> {
     this.actionClosures = new Map();
     let resolved: unknown;
     try {
-      resolved = this.resolveAndBind(props, this.behaviorTree, [], false);
+      resolved = this.resolveAndBind(props, this.behaviorTree, this.urlFilter, [], false);
     } finally {
       this.prevActionClosures = undefined;
     }
@@ -1421,14 +1450,16 @@ export class GenericBinder<T> {
     isSync: boolean,
     isBoolean?: boolean,
     isString?: boolean,
+    urlFilter?: UrlFilterNode,
   ): unknown {
     const coerce = isBoolean
       ? coerceDynamicBoolean
-      : isString
+      : isString && !isUrlContext(urlFilter?.scalar)
         ? coerceDynamicString
         : (v: unknown) => v;
+    const filter = (val: unknown) => filterUrls(val, urlFilter, path, this.sanitizeUrlFn);
     const bound = this.context.dataContext.subscribeDynamicValue(value, newVal => {
-      this.updateDeepValue(path, coerce(newVal));
+      this.updateDeepValue(path, filter(coerce(newVal)));
       this.notify();
     });
 
@@ -1437,7 +1468,7 @@ export class GenericBinder<T> {
     } else {
       bound.unsubscribe();
     }
-    return coerce(bound.value);
+    return filter(coerce(bound.value));
   }
 
   /**
@@ -1795,6 +1826,7 @@ export class GenericBinder<T> {
   private bindObject(
     valObj: Record<string, unknown>,
     shape: Record<string, BehaviorNode>,
+    objFilter: UrlFilterNode['object'],
     path: string[],
     isSync: boolean,
     catchall?: BehaviorNode,
@@ -1804,7 +1836,12 @@ export class GenericBinder<T> {
     // 1. Resolve all provided properties
     for (const [k, v] of Object.entries(valObj)) {
       const childBehavior = Object.hasOwn(shape, k) ? shape[k] : (catchall ?? {type: 'STATIC'});
-      result[k] = this.resolveAndBind(v, childBehavior, [...path, k], isSync, result);
+      const childFilter = objFilter
+        ? Object.hasOwn(objFilter.shape, k)
+          ? objFilter.shape[k]
+          : objFilter.catchall
+        : undefined;
+      result[k] = this.resolveAndBind(v, childBehavior, childFilter, [...path, k], isSync, result);
     }
 
     // 2. Ensure all dynamic setters exist, even if the property wasn't provided in the payload
@@ -1843,6 +1880,7 @@ export class GenericBinder<T> {
   private resolveAndBind(
     value: unknown,
     behavior: BehaviorNode,
+    urlFilter: UrlFilterNode | undefined,
     path: string[],
     isSync: boolean,
     parentTarget?: Record<string, unknown>,
@@ -1854,39 +1892,162 @@ export class GenericBinder<T> {
       return value;
     }
 
+    const resolvedFilter = unwrapLazyUrlFilter(urlFilter);
+
     switch (behavior.type) {
       case 'DYNAMIC':
-        return this.bindDynamicValue(value, path, isSync, behavior.isBoolean, behavior.isString);
-
-      case 'ACTION':
-        if (typeof value !== 'object' || Array.isArray(value)) return value;
-        return this.bindAction(value, path);
-
-      case 'STRUCTURAL':
-        return this.bindStructuralTemplate(value, path, isSync);
-
-      case 'CHECKABLE':
-        if (!Array.isArray(value)) return value;
-        return this.bindCheckable(value, path, isSync, parentTarget);
-
-      case 'STATIC':
-        return value;
-
-      case 'ARRAY':
-        if (!Array.isArray(value)) {
-          return behavior.templateFallback
-            ? this.bindStructuralTemplate(value, path, isSync)
-            : value;
-        }
-        return value.map((item, index) =>
-          this.resolveAndBind(item, behavior.element, [...path, index.toString()], isSync),
+        return this.bindDynamicValue(
+          value,
+          path,
+          isSync,
+          behavior.isBoolean,
+          behavior.isString,
+          resolvedFilter,
         );
 
+      case 'ACTION':
+        if (typeof value !== 'object' || Array.isArray(value)) {
+          return filterUrls(value, resolvedFilter, path, this.sanitizeUrlFn);
+        }
+        return this.bindAction(value, path);
+
+      case 'STRUCTURAL': {
+        const rec =
+          typeof value === 'object' && value !== null && !Array.isArray(value)
+            ? (value as Record<string, unknown>)
+            : undefined;
+        if (rec && typeof rec.path === 'string' && typeof rec.componentId === 'string') {
+          return this.bindStructuralTemplate(value, path, isSync);
+        }
+        return filterUrls(value, resolvedFilter, path, this.sanitizeUrlFn);
+      }
+
+      case 'CHECKABLE': {
+        if (!Array.isArray(value)) {
+          return filterUrls(value, resolvedFilter, path, this.sanitizeUrlFn);
+        }
+        const bound = this.bindCheckable(value, path, isSync, parentTarget);
+        return resolvedFilter?.arrayElement
+          ? filterUrls(bound, resolvedFilter, path, this.sanitizeUrlFn)
+          : bound;
+      }
+
+      case 'STATIC':
+        return filterUrls(value, resolvedFilter, path, this.sanitizeUrlFn);
+
+      case 'ARRAY': {
+        if (!Array.isArray(value)) {
+          if (behavior.templateFallback && typeof value === 'object' && value !== null) {
+            return this.bindStructuralTemplate(value, path, isSync);
+          }
+          return filterUrls(value, resolvedFilter, path, this.sanitizeUrlFn);
+        }
+        const elemFilter = unwrapLazyUrlFilter(resolvedFilter?.arrayElement);
+        if (behavior.element.type === 'DYNAMIC' && elemFilter && isUrlContext(elemFilter.scalar)) {
+          const scalarCtx = elemFilter.scalar;
+          const coerce = behavior.element.isBoolean ? coerceDynamicBoolean : (v: unknown) => v;
+          const slots: Array<{include: boolean; value: unknown}> = new Array(value.length);
+          const compact = (): unknown[] => {
+            const out: unknown[] = [];
+            const sourceIndices: number[] = [];
+            for (let i = 0; i < slots.length; i++) {
+              const slot = slots[i];
+              if (slot.include) {
+                out.push(slot.value);
+                sourceIndices.push(i);
+              }
+            }
+            if (sourceIndices.length !== slots.length) {
+              setCompactedArraySourceIndices(out, sourceIndices);
+            }
+            return out;
+          };
+          const evalItem = (raw: unknown, index: number): {include: boolean; value: unknown} => {
+            const itemPath = [...path, index.toString()];
+            if (typeof raw === 'string') {
+              const allowed = this.sanitizeUrlFn(raw, scalarCtx, propertyNameOf(itemPath));
+              return allowed === undefined
+                ? {include: false, value: undefined}
+                : {include: true, value: allowed};
+            }
+            return {
+              include: true,
+              value: filterUrls(raw, elemFilter, itemPath, this.sanitizeUrlFn),
+            };
+          };
+          for (let index = 0; index < value.length; index++) {
+            const item = value[index];
+            if (item === undefined || (item === null && !behavior.element.isBoolean)) {
+              slots[index] = {include: true, value: item};
+              continue;
+            }
+            const bound = this.context.dataContext.subscribeDynamicValue(item, newVal => {
+              slots[index] = evalItem(coerce(newVal), index);
+              this.updateDeepValue(path, compact());
+              this.notify();
+            });
+            if (!isSync) {
+              this.dataListeners.push(() => bound.unsubscribe());
+            } else {
+              bound.unsubscribe();
+            }
+            slots[index] = evalItem(coerce(bound.value), index);
+          }
+          return compact();
+        }
+        if (elemFilter && isUrlContext(elemFilter.scalar)) {
+          const scalarCtx = elemFilter.scalar;
+          const filtered: unknown[] = [];
+          const sourceIndices: number[] = [];
+          for (let index = 0; index < value.length; index++) {
+            const item = value[index];
+            if (typeof item === 'string') {
+              const allowed = this.sanitizeUrlFn(
+                item,
+                scalarCtx,
+                propertyNameOf([...path, index.toString()]),
+              );
+              if (allowed !== undefined) {
+                filtered.push(allowed);
+                sourceIndices.push(index);
+              }
+            } else {
+              filtered.push(
+                this.resolveAndBind(
+                  item,
+                  behavior.element,
+                  elemFilter,
+                  [...path, filtered.length.toString()],
+                  isSync,
+                ),
+              );
+              sourceIndices.push(index);
+            }
+          }
+          if (sourceIndices.length !== value.length) {
+            setCompactedArraySourceIndices(filtered, sourceIndices);
+          }
+          return filtered;
+        }
+        return value.map((item, index) =>
+          this.resolveAndBind(
+            item,
+            behavior.element,
+            elemFilter,
+            [...path, index.toString()],
+            isSync,
+          ),
+        );
+      }
+
       case 'OBJECT':
-        if (typeof value !== 'object' || Array.isArray(value)) return value;
+        if (typeof value !== 'object' || Array.isArray(value)) {
+          return filterUrls(value, resolvedFilter, path, this.sanitizeUrlFn);
+        }
         return this.bindObject(
           value as Record<string, unknown>,
           behavior.shape,
+          resolvedFilter?.object,
           path,
           isSync,
           behavior.catchall,
@@ -1911,6 +2072,7 @@ export class GenericBinder<T> {
 
     if (Array.isArray(obj)) {
       const newArr = [...obj];
+      copyCompactedArraySourceIndices(obj, newArr);
       newArr[Number(key)] = this.cloneAndUpdate(newArr[Number(key)], rest, newValue);
       return newArr;
     } else {
@@ -1970,6 +2132,48 @@ export class GenericBinder<T> {
   get snapshot() {
     return this.currentProps as T;
   }
+}
+
+export {
+  copyCompactedArraySourceIndices,
+  getCompactedArraySourceIndices,
+  setCompactedArraySourceIndices,
+};
+
+/**
+ * Returns the effective URL context annotation (`'media'`, `'navigation'`,
+ * `'embed'`, `'none'`, or `undefined`) that the binder applies to a top-level
+ * property of `schema`. Package-internal.
+ */
+export function resolvedUrlContextForSchema(
+  schema: z.ZodTypeAny | undefined,
+  propertyName: string,
+): UrlContextAnnotation | undefined {
+  if (!schema) return undefined;
+  const scraped = unwrapLazyUrlFilter(scrapeUrlFilter(schema));
+  const obj = scraped?.object;
+  if (!obj) return undefined;
+  const rawProp = Object.hasOwn(obj.shape, propertyName) ? obj.shape[propertyName] : obj.catchall;
+  const prop = unwrapLazyUrlFilter(rawProp);
+  if (!prop) return undefined;
+  return prop.scalar;
+}
+
+/**
+ * Returns the effective URL context annotation (`'media'`, `'navigation'`,
+ * `'embed'`, `'none'`, or `undefined`) that the binder applies to a top-level
+ * component property. Package-internal: used by universal basic elements to
+ * tell whether the binder already ran the surface policy on a prop.
+ */
+export function resolvedUrlContextForProperty(
+  context: ComponentContext,
+  propertyName: string,
+): UrlContextAnnotation | undefined {
+  const model = context.componentModel;
+  const surface = context.dataContext.surface;
+  const catalog = model.catalog ?? surface?.defaultCatalog ?? surface?.catalog;
+  const api = catalog?.components.get(model.type);
+  return resolvedUrlContextForSchema(api?.schema, propertyName);
 }
 
 /**

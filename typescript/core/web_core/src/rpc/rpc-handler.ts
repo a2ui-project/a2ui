@@ -23,7 +23,8 @@ import {
   withAgentCaller,
 } from '../resolution/data-context-internal.js';
 import {isSignal, getValue} from '../reactivity/signals.js';
-import {SurfaceModel} from '../state/surface-model.js';
+import {SurfaceModel, type SurfaceModelOptions} from '../state/surface-model.js';
+import {assertValidUrlSecurityPolicy} from '../security/url_security_policy.js';
 import {FunctionCall} from '../v1_0/schema/common-types.js';
 import {
   CallRendererFunctionMessage,
@@ -75,6 +76,11 @@ export interface RpcHandlerOptions {
   outboundListener?: OutboundMessageListener;
   /** Default timeout in milliseconds for callAgentFunction requests (default: 30000ms). */
   defaultTimeoutMs?: number;
+  /**
+   * Options of the stand-in surface created for a call that arrives without a
+   * surface of its own, such as the processor's URL security policy.
+   */
+  surfaceOptions?: SurfaceModelOptions;
 }
 
 /**
@@ -115,6 +121,7 @@ export class RpcHandler {
   private readonly catalogs: Catalog<any>[];
   private outboundListener?: OutboundMessageListener;
   private readonly defaultTimeoutMs: number;
+  private readonly surfaceOptions?: SurfaceModelOptions;
   private readonly pendingAgentCalls = new Map<string, PendingAgentCall>();
   private isDisposed = false;
 
@@ -144,6 +151,10 @@ export class RpcHandler {
       this.catalogs = options.catalogs ?? [];
       this.outboundListener = options.outboundListener;
       this.defaultTimeoutMs = options.defaultTimeoutMs ?? 30000;
+      if (options.surfaceOptions?.urlSecurityPolicy !== undefined) {
+        assertValidUrlSecurityPolicy(options.surfaceOptions.urlSecurityPolicy);
+      }
+      this.surfaceOptions = options.surfaceOptions ? {...options.surfaceOptions} : undefined;
     }
   }
 
@@ -553,6 +564,14 @@ export class RpcHandler {
       `_rpc_fallback_${functionCallId || 'default'}`,
       catalog,
       availableCatalogs,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      this.surfaceOptions,
     );
     return new DataContext(fallbackSurface, '/');
   }
@@ -577,7 +596,7 @@ export class RpcHandler {
     let expressionError: string | undefined;
     let errorCode: RpcErrorCode = RpcErrorCode.EXECUTION_ERROR;
     const errorSub = context.surface?.onError.subscribe(err => {
-      if (!expressionError && err?.code === 'EXPRESSION_ERROR') {
+      if (!expressionError && (err?.code === 'EXPRESSION_ERROR' || err?.code === 'URL_BLOCKED')) {
         expressionError = err.message || 'An error occurred during function execution.';
       }
     });

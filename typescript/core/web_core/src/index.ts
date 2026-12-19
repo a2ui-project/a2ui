@@ -66,6 +66,7 @@ export {
   type AgentFunctionCallOptions,
   type AgentFunctionCaller,
   SurfaceModel,
+  type SurfaceModelOptions,
   SurfaceGroupModel,
   SurfaceComponentsModel,
   ComponentModel,
@@ -120,6 +121,7 @@ export {
   A2uiCatalogError,
   A2uiIntegrityError,
   A2uiRecursionError,
+  A2uiUrlBlockedError,
 } from './processing/index.js';
 export {
   PLACEHOLDER_TYPE,
@@ -210,6 +212,31 @@ export {
   EventEmitter,
 } from './common/events.js';
 export {sanitizeMediaUrl} from './common/sanitize_media_url.js';
+export {
+  AllowlistUrlSecurityPolicy,
+  type AllowlistUrlSecurityPolicyOptions,
+  applyUrlSecurityPolicy,
+  PermissiveUrlSecurityPolicy,
+  redactUrl,
+  URL_CONTEXT_KEYWORD,
+  URL_CONTEXTS,
+  type UrlCheckInfo,
+  type UrlContext,
+  type UrlContextAnnotation,
+  type UrlRewriteHook,
+  type UrlSecurityPolicy,
+  type UrlSecurityPolicyOptions,
+} from './security/index.js';
+export {
+  embedUrl,
+  mediaUrl,
+  navigationUrl,
+  nonUrl,
+  type UrlSchema,
+  type UrlSchemaOptions,
+  type UrlString,
+  type UrlValue,
+} from './security/url_schema.js';
 export {
   validateMetadata,
   cloneMetadata,
