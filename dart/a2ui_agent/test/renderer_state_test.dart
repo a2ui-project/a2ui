@@ -994,8 +994,8 @@ void main() {
           {'id': 'y', 'component': 'Box', 'catalogId': 'urn:c', 'link': 'x'},
         ],
       );
-      expect(() => make().apply([cycle]), throwsA(isA<A2uiIntegrityError>()));
-      expect(() => state.apply([cycle]), throwsA(isA<A2uiIntegrityError>()));
+      expect(() => make().apply([cycle]), throwsA(isA<A2uiRecursionError>()));
+      expect(() => state.apply([cycle]), throwsA(isA<A2uiRecursionError>()));
     });
 
     test('an undo that fails does not stop the rest of the rollback', () {
