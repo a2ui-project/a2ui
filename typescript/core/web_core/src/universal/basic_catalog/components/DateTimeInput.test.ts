@@ -262,7 +262,7 @@ describe('DateTimeInput Component', () => {
     assert.strictEqual(surface.dataModel.get('/appointment'), '2025-01-20T15:30:00');
   });
 
-  for (const offset of ['Z', '+09:00']) {
+  for (const offset of ['Z', 'z', '+09:00', '-0500']) {
     it(`keeps the UTC offset ${offset} of the bound value when editing in datetime mode`, async () => {
       processor.processMessages([
         {
