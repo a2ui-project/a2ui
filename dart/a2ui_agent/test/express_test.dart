@@ -1424,6 +1424,203 @@ surface("s1")
         isEmpty,
       );
     });
+
+    test('restores v0.9 healed component without v1.0 envelope keys and syncs '
+        'remote RendererState', () {
+      final state = RendererState([basic]);
+      final client = RendererState([basic]);
+      void send(List<StreamPart> parts) {
+        for (final part in parts) {
+          if (part is A2uiPart) {
+            client.apply(part.a2ui);
+          }
+        }
+      }
+
+      final ResponseStream seed = parser.openStream(state: state);
+      send(
+        seed.feed(
+          '<a2ui>\nsurface("s1")\nroot = Column([greeting])\n'
+          'greeting = Text("Hello")\n</a2ui>',
+        ),
+      );
+      send(seed.close());
+
+      final ContinuingResponseStream stream = parser.openContinuingStream(
+        state: state,
+      );
+      send(
+        stream.feed(
+          '<a2ui>\nsurface("s1", update=true)\ngreeting = Text("Partial',
+        ),
+      );
+      expect(
+        client
+            .getSurface('s1')
+            ?.componentsModel
+            .get('greeting')
+            ?.properties['text'],
+        'Partial',
+      );
+
+      final List<StreamPart> rejected = stream.feed(
+        ' text", "invalidVariant")\n</a2ui>',
+      );
+      expect(rejected, hasLength(2));
+      expect(rejected[0], isA<A2uiPart>());
+      expect(rejected[1], isA<ErrorPart>());
+      final restoreMsg =
+          (rejected[0] as A2uiPart).a2ui.single as UpdateComponentsMessage;
+      expect(restoreMsg.version, 'v0.9');
+      expect(restoreMsg.components, [
+        {'id': 'greeting', 'component': 'Text', 'text': 'Hello'},
+      ]);
+      expect(restoreMsg.components.single.containsKey('@catalogId'), isFalse);
+      expect(restoreMsg.components.single.containsKey('@metadata'), isFalse);
+
+      send(rejected);
+      expect(
+        state
+            .getSurface('s1')
+            ?.componentsModel
+            .get('greeting')
+            ?.properties['text'],
+        'Hello',
+      );
+      expect(
+        client
+            .getSurface('s1')
+            ?.componentsModel
+            .get('greeting')
+            ?.properties['text'],
+        'Hello',
+      );
+    });
+
+    test('restores v1.0 healed component preserving @metadata and non-default '
+        '@catalogId', () {
+      final CatalogApi v1Basic = BasicCatalog.v1_0();
+      final CatalogApi extra = Catalog.fromJson({
+        'catalogId': 'https://example.com/extra/v1',
+        'protocolVersion': '1.0',
+        'components': {
+          'Badge': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Badge'},
+              'text': {'type': 'string'},
+              'tone': {
+                'type': 'string',
+                'enum': ['info', 'warn'],
+              },
+            },
+            'required': ['component', 'text'],
+          },
+        },
+      });
+      final catalogs = [v1Basic, extra];
+      final v1Parser = ExpressParser(catalogs);
+      final state = RendererState(catalogs);
+      final client = RendererState(catalogs);
+      void send(List<StreamPart> parts) {
+        for (final part in parts) {
+          if (part is A2uiPart) {
+            client.apply(part.a2ui);
+          }
+        }
+      }
+
+      final ExpressResponseStream seed = v1Parser.openStream(state: state);
+      send(
+        seed.feed(
+          '<a2ui>\nsurface("s1")\nroot = Column([badge])\n'
+          'badge = Badge("Initial", extensions={tag: "orig"})\n</a2ui>',
+        ),
+      );
+      send(seed.close());
+
+      final ExpressContinuingResponseStream stream = v1Parser
+          .openContinuingStream(state: state);
+      send(
+        stream.feed(
+          '<a2ui>\nsurface("s1", update=true)\nbadge = Badge("Specul',
+        ),
+      );
+      expect(
+        client
+            .getSurface('s1')
+            ?.componentsModel
+            .get('badge')
+            ?.properties['text'],
+        'Specul',
+      );
+
+      final List<StreamPart> rejected = stream.feed(
+        'ative", "badTone")\n</a2ui>',
+      );
+      expect(rejected, hasLength(2));
+      expect(rejected[0], isA<A2uiPart>());
+      expect(rejected[1], isA<ErrorPart>());
+      final restoreMsg =
+          (rejected[0] as A2uiPart).a2ui.single as UpdateComponentsMessage;
+      expect(restoreMsg.version, '1.0');
+      expect(restoreMsg.components, [
+        {
+          'id': 'badge',
+          'component': 'Badge',
+          'text': 'Initial',
+          '@catalogId': 'https://example.com/extra/v1',
+          '@metadata': {
+            'extensions': {'tag': 'orig'},
+          },
+        },
+      ]);
+
+      send(rejected);
+      final ComponentModel? restored = client
+          .getSurface('s1')
+          ?.componentsModel
+          .get('badge');
+      expect(restored?.properties['text'], 'Initial');
+      expect(restored?.catalog, 'https://example.com/extra/v1');
+      expect(restored?.metadata, {
+        'extensions': {'tag': 'orig'},
+      });
+    });
+
+    test('does not emit a restore update for a brand-new component added by a '
+        'rejected healed block', () {
+      final CatalogApi v1Basic = BasicCatalog.v1_0();
+      final v1Parser = ExpressParser([v1Basic]);
+      final state = RendererState([v1Basic]);
+
+      final ExpressResponseStream seed = v1Parser.openStream(state: state);
+      seed.feed(
+        '<a2ui>\nsurface("s1")\nroot = Column([greeting])\n'
+        'greeting = Text("Hello")\n</a2ui>',
+      );
+      seed.close();
+
+      final ExpressContinuingResponseStream stream = v1Parser
+          .openContinuingStream(state: state);
+      final List<StreamPart> healed1 = stream.feed(
+        '<a2ui>\nsurface("s1", update=true)\nfresh = Text("Brand',
+      );
+      expect(healed1, [isA<A2uiPart>()]);
+      final List<StreamPart> healed2 = stream.feed(' new');
+      expect(healed2, [isA<A2uiPart>()]);
+
+      final List<StreamPart> rejected = stream.feed('", "h1")\n</a2ui>');
+      expect(rejected, [isA<ErrorPart>()]);
+      expect(
+        state
+            .getSurface('s1')
+            ?.componentsModel
+            .get('fresh')
+            ?.properties['text'],
+        'Brand new',
+      );
+    });
   });
 
   group('public API', () {

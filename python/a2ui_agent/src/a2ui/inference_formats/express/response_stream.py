@@ -17,12 +17,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Set
+import copy
 import dataclasses
 import re
 from typing import Any, Generic, Literal, TYPE_CHECKING, TypeVar, cast
 
 from a2ui.constants import A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG
-from a2ui.core import A2uiError, A2uiParseError
+from a2ui.core import A2uiError, A2uiParseError, ComponentModel, SurfaceModel
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.inference_formats._shared import CatalogSchemaHelper, to_message_models
 from a2ui.parser import (
@@ -583,8 +584,44 @@ def _try_merge_component_update(prev: dict[str, Any], msg: dict[str, Any]) -> bo
     return True
 
 
+@dataclasses.dataclass(frozen=True)
+class _HealedComponentBaseline:
+    surface_id: str
+    version: str
+    component: dict[str, Any]
+
+
+def _serialize_component_model(
+    surface: SurfaceModel, comp: ComponentModel, version: str
+) -> dict[str, Any]:
+    wire: dict[str, Any] = {
+        **copy.deepcopy(comp.properties),
+        "id": comp.id,
+        "component": comp.type,
+    }
+    if not version.lstrip("v").startswith("0."):
+        comp_catalog_id = comp.catalog.catalog_id if comp.catalog is not None else None
+        default_catalog_id = (
+            surface.default_catalog.catalog_id
+            if surface.default_catalog is not None
+            else None
+        )
+        if comp_catalog_id and comp_catalog_id != default_catalog_id:
+            wire["@catalogId"] = comp_catalog_id
+        if comp.metadata is not None:
+            wire["@metadata"] = copy.deepcopy(comp.metadata)
+    return wire
+
+
 class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
-    """Reads a streamed A2UI Express response chunk by chunk."""
+    """Reads a streamed A2UI Express response chunk by chunk.
+
+    Complete statements emitted before a block is rejected stay in the state.
+    Any pre-existing component whose last emitted update came only from
+    speculative progressive healing is reverted via an ``updateComponents``
+    message (before ``ErrorPart`` in ``continue`` mode, or in
+    ``error.partial_results`` in ``end`` mode).
+    """
 
     def __init__(
         self,
@@ -616,6 +653,13 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
         self._scan_pos = 0
         self._last_compiled_prefix = ""
         self._touched: dict[str, None] = {}
+        # Pre-healing wire snapshots keyed by (surface_id, component_id).
+        # None marks a component that did not exist before its first healed
+        # write so subsequent healed chunks do not capture an earlier healed
+        # fragment as its baseline. Cleared whenever complete_prefix advances.
+        self._healed_baselines: dict[
+            tuple[str, str], _HealedComponentBaseline | None
+        ] = {}
         self._initial_surfaces: frozenset[str] = frozenset(self._state.surface_ids)
         self._session = self._new_session()
 
@@ -632,6 +676,7 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
         self._rejected = False
         self._last_compiled_prefix = ""
         self._touched = {}
+        self._healed_baselines.clear()
         self._initial_surfaces = frozenset(self._state.surface_ids)
         self._session = self._new_session()
 
@@ -697,6 +742,8 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
 
     def _fail(self, error: BaseException, parts: list[StreamPart]) -> None:
         self._closed = True
+        if isinstance(error, A2uiError):
+            self._restore_healed_components(parts)
         self._state.mark_checked(self._touched)
         if isinstance(error, A2uiError):
             setattr(
@@ -711,6 +758,7 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
         except A2uiError as e:
             if not self._continues:
                 raise
+            self._restore_healed_components(parts)
             parts.append(ErrorPart(error=e))
             self._state.mark_checked(self._touched)
             self._rejected = True
@@ -816,6 +864,7 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
                     if prefix_messages:
                         self._apply(prefix_messages)
                 self._last_compiled_prefix = complete_prefix
+                self._healed_baselines.clear()
             except BaseException:
                 self._session.restore(snap)
                 self._touched = saved_touched
@@ -843,16 +892,112 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
         combined = f"{complete_prefix}\n{healed}" if complete_prefix.strip() else healed
         snap = self._session.snapshot()
         saved_touched = dict(self._touched)
+        captured: dict[tuple[str, str], _HealedComponentBaseline | None] = {}
         try:
             with self._state.transaction():
                 msgs = self._compile_step(combined, is_final=False, cache_prefix=False)
                 if msgs:
+                    self._capture_healed_baselines(msgs, captured)
                     self._apply(msgs)
-                return msgs
+            for key, baseline in captured.items():
+                self._healed_baselines.setdefault(key, baseline)
+            return msgs
         except A2uiError:
             self._session.restore(snap)
             self._touched = saved_touched
             return []
+
+    def _capture_healed_baselines(
+        self,
+        messages: Iterable[Mapping[str, Any]],
+        out: dict[tuple[str, str], _HealedComponentBaseline | None],
+    ) -> None:
+        """Snapshots pre-existing components (or None for brand-new ones) before applying a healed batch."""
+        for msg in messages:
+            version = msg.get("version")
+            if not isinstance(version, str):
+                continue
+            create = msg.get("createSurface")
+            if isinstance(create, Mapping):
+                surface_id = create.get("surfaceId")
+                components = create.get("components")
+                if isinstance(surface_id, str) and isinstance(components, list):
+                    for comp in components:
+                        if not isinstance(comp, Mapping):
+                            continue
+                        comp_id = comp.get("id")
+                        if not isinstance(comp_id, str):
+                            continue
+                        key = (surface_id, comp_id)
+                        if key not in self._healed_baselines and key not in out:
+                            out[key] = None
+                continue
+            upd = msg.get("updateComponents")
+            if not isinstance(upd, Mapping):
+                continue
+            surface_id = upd.get("surfaceId")
+            components = upd.get("components")
+            if not isinstance(surface_id, str) or not isinstance(components, list):
+                continue
+            surface = self._state.get_surface(surface_id)
+            for comp in components:
+                if not isinstance(comp, Mapping):
+                    continue
+                comp_id = comp.get("id")
+                if not isinstance(comp_id, str):
+                    continue
+                key = (surface_id, comp_id)
+                if key in self._healed_baselines or key in out:
+                    continue
+                existing = (
+                    surface.components_model.get(comp_id)
+                    if surface is not None
+                    else None
+                )
+                out[key] = (
+                    _HealedComponentBaseline(
+                        surface_id=surface_id,
+                        version=version,
+                        component=_serialize_component_model(
+                            surface, existing, version
+                        ),
+                    )
+                    if existing is not None and surface is not None
+                    else None
+                )
+
+    def _restore_healed_components(self, parts: list[StreamPart]) -> None:
+        if not self._healed_baselines:
+            return
+        pending = list(self._healed_baselines.values())
+        self._healed_baselines.clear()
+        grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for entry in pending:
+            if entry is None or self._state.get_surface(entry.surface_id) is None:
+                continue
+            grouped.setdefault((entry.surface_id, entry.version), []).append(
+                entry.component
+            )
+        if not grouped:
+            return
+        restore_msgs: list[dict[str, Any]] = [
+            {
+                "version": version,
+                "updateComponents": {
+                    "surfaceId": surface_id,
+                    "components": components,
+                },
+            }
+            for (surface_id, version), components in grouped.items()
+        ]
+        try:
+            models = to_message_models(restore_msgs)
+            touched = self._state.apply(models)
+            self._touched.update(dict.fromkeys(touched))
+            parts.append(A2uiPart(a2ui=models))
+        except A2uiError:
+            # Never mask the original rejection error if restoring fails.
+            pass
 
     def _finish_block(self, parts: list[StreamPart], end: int) -> None:
         payload = clean_express_payload(self._block, end) or ""
@@ -872,6 +1017,7 @@ class ExpressResponseStream(ResponseStream[PartT], Generic[PartT]):
                     self._apply(messages)
                 models = to_message_models(messages)
             self._state.check_topology(self._touched)
+        self._healed_baselines.clear()
         if models:
             parts.append(A2uiPart(a2ui=models))
 
