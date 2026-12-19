@@ -180,12 +180,12 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
     const handleTimeChange = (event: Event) => {
       const time = (event.target as HTMLInputElement).value;
       if (enableDate) {
-        const date = rawValue.includes('T')
-          ? rawValue.split('T')[0]
-          : rawValue.includes('-')
-            ? rawValue
-            : getLocalIsoDate();
-        props.setValue?.(`${date}T${time}:00`);
+        const [datePart, timePart] = rawValue.split('T');
+        const date =
+          timePart !== undefined ? datePart : rawValue.includes('-') ? rawValue : getLocalIsoDate();
+        // Keep the UTC offset of the bound value, as handleDateChange keeps its time part.
+        const offset = timePart?.match(/(?:Z|[+-]\d{2}(?::?\d{2})?)$/i)?.[0] ?? '';
+        props.setValue?.(`${date}T${time}:00${offset}`);
       } else {
         props.setValue?.(time);
       }

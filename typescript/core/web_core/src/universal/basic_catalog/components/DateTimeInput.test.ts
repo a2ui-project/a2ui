@@ -262,6 +262,57 @@ describe('DateTimeInput Component', () => {
     assert.strictEqual(surface.dataModel.get('/appointment'), '2025-01-20T15:30:00');
   });
 
+  for (const offset of ['Z', '+09:00']) {
+    it(`keeps the UTC offset ${offset} of the bound value when editing in datetime mode`, async () => {
+      processor.processMessages([
+        {
+          version: 'v0.9',
+          updateDataModel: {
+            surfaceId: 'test-surface',
+            path: '/appointment',
+            value: `2026-10-03T03:30:00${offset}`,
+          },
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'test-surface',
+            components: [
+              {
+                id: 'dt_offset',
+                component: 'DateTimeInput',
+                value: {path: '/appointment'},
+                enableDate: true,
+                enableTime: true,
+              },
+            ],
+          },
+        },
+      ]);
+
+      const el = document.createElement('a2ui-datetimeinput') as A2uiWebComponentElement;
+      element = el;
+      document.body.appendChild(el);
+      await asyncUpdate(el, e => {
+        e.context = new ComponentContext(surface, 'dt_offset');
+      });
+
+      const dateInput = el.querySelector('input[type="date"]') as HTMLInputElement;
+      const timeInput = el.querySelector('input[type="time"]') as HTMLInputElement;
+      assert.strictEqual(timeInput.value, '03:30');
+
+      timeInput.value = '04:00';
+      timeInput.dispatchEvent(new Event('change'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.strictEqual(surface.dataModel.get('/appointment'), `2026-10-03T04:00:00${offset}`);
+
+      dateInput.value = '2026-10-04';
+      dateInput.dispatchEvent(new Event('change'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.strictEqual(surface.dataModel.get('/appointment'), `2026-10-04T04:00:00${offset}`);
+    });
+  }
+
   it('should fallback to local calendar date when choosing time first in datetime mode', async () => {
     processor.processMessages([
       {
