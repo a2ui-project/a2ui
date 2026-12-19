@@ -51,13 +51,13 @@ export const appConfig: ApplicationConfig = {
 };
 ```
 
-`provideA2UI` provides the `A2UI_RENDERER_CONFIG` injection token, which you can also provide yourself. `A2uiRendererService` is provided in root, so it needs no provider entry.
+`provideA2UI` provides the `A2UI_RENDERER_CONFIG` injection token. It also registers an environment initializer that switches `@a2ui/web_core` to Angular signals before any `MessageProcessor` or `NodeResolver` is created, so use `provideA2UI` rather than providing `A2UI_RENDERER_CONFIG` yourself. `A2uiRendererService` is provided in root, so it needs no provider entry.
 
 The v1.0 basic catalog's components are universal Web Components, which the renderer mounts as Custom Elements.
 
 ### Custom components
 
-A v1.0 custom component is an Angular component that extends `CatalogComponent`, paired with its API through `createComponentImplementation`. Add it to the basic catalog with `extraComponents`:
+A v1.0 custom component is an Angular component that extends `CatalogComponent`, paired with its API through `createComponentImplementation`. Add it to the basic catalog with `extraComponents`, and give the extended catalog its own `id`. Without one it keeps the standard basic catalog ID, so agents that negotiate `supportedCatalogIds` cannot tell it apart from `new BasicCatalog()`, and registering both collides on the same ID:
 
 ```typescript
 import {Component} from '@angular/core';
@@ -86,6 +86,7 @@ export class BadgeComponent extends CatalogComponent<typeof BadgeApi> {}
 export const a2uiProviders = provideA2UI({
   catalogs: [
     new BasicCatalogBase({
+      id: 'https://example.com/catalogs/basic-with-badge.json',
       extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)],
     }),
   ],
@@ -101,7 +102,10 @@ import {BASIC_CATALOG_OPTIONS, BasicCatalog, provideA2UI} from '@a2ui/angular';
 export const a2uiProviders = [
   {
     provide: BASIC_CATALOG_OPTIONS,
-    useValue: {extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)]},
+    useValue: {
+      id: 'https://example.com/catalogs/basic-with-badge.json',
+      extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)],
+    },
   },
   provideA2UI(() => ({catalogs: [inject(BasicCatalog)]})),
 ];
