@@ -200,7 +200,7 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
           timePart !== undefined ? datePart : rawValue.includes('-') ? rawValue : getLocalIsoDate();
         props.setValue?.(`${date}T${time}:00${offset}`);
       } else {
-        props.setValue?.(offset ? `${time}:00${offset}` : time);
+        props.setValue?.(offset && time ? `${time}:00${offset}` : time);
       }
     };
 

@@ -349,6 +349,12 @@ describe('DateTimeInput Component', () => {
     timeInput.dispatchEvent(new Event('change'));
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.strictEqual(surface.dataModel.get('/timeVal'), '04:00:00Z');
+
+    // Clearing the time clears the value instead of leaving the offset behind.
+    timeInput.value = '';
+    timeInput.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.strictEqual(surface.dataModel.get('/timeVal'), '');
   });
 
   it('should fallback to local calendar date when choosing time first in datetime mode', async () => {
