@@ -147,12 +147,18 @@ struct BasicCatalogVersioningTests {
       ])
     }
 
+    #expect(list.canReduceStaticStringChildren(.array([.string("first"), .string("_item_2")])))
+    #expect(!list.canReduceStaticStringChildren(.array([])))
+    #expect(!list.canReduceStaticStringChildren(.array([.string("first"), .string("bad-id")])))
+    #expect(!list.canReduceStaticStringChildren(.array([.string("αβγ_1")])))
+    #expect(!list.canReduceStaticStringChildren(.array([.string("_\u{0301}")])))
+    #expect(!originalAPI.canReduceStaticStringChildren(.array([.string("first")])))
+
     let malformed: [[String: JSONValue]] = [
       ["children": .array([.string("first"), .integer(2)])],
       ["children": .array([.string("first"), .string("bad-id")])],
       ["children": .array([.string("first"), .string("123")])],
       ["children": .array([.string("")])],
-      ["children": .array([.string("_\u{0301}")])],
       ["children": .object(["componentId": .string("template")])],
       ["children": .array([.string("first")]), "direction": .string("diagonal")],
       ["children": .array([.string("first")]), "unchecked": .boolean(true)],
