@@ -17,8 +17,10 @@
 import Default from '@astrojs/starlight/components/Head.astro';
 import config from 'virtual:starlight/user-config';
 
+import {getPageLastmodMap} from '../lib/page-lastmod.mjs';
 import {
   buildBreadcrumbJsonLd,
+  buildDocJsonLd,
   DEFAULT_OG_IMAGE_PATH,
   DEFAULT_SITE_ORIGIN,
   GOOGLE_FONTS_URL,
@@ -42,6 +44,22 @@ const breadcrumbJsonLd =
     ? buildBreadcrumbJsonLd({
         title: data.title,
         url: canonicalHref,
+        siteOrigin: siteUrl,
+      })
+    : undefined;
+const dateModified =
+  data.lastUpdated instanceof Date
+    ? data.lastUpdated
+    : canonicalHref
+      ? getPageLastmodMap({siteOrigin: siteUrl}).get(canonicalHref)
+      : undefined;
+const techArticleJsonLd =
+  !shouldNoindex && canonicalHref && dateModified
+    ? buildDocJsonLd({
+        title: data.title,
+        description,
+        url: canonicalHref,
+        dateModified,
         siteOrigin: siteUrl,
       })
     : undefined;
@@ -107,6 +125,14 @@ const filteredNoindexHeadEntries = userHeadEntries.filter(item => {
       <meta name="twitter:title" content={data.title} />
       {description && <meta name="twitter:description" content={description} />}
       {!hasCustomTwitterImage && <meta name="twitter:image" content={ogImageHref} />}
+      {
+        techArticleJsonLd && (
+          <script
+            type="application/ld+json"
+            set:html={JSON.stringify(techArticleJsonLd).replace(/</g, '\\u003c')}
+          />
+        )
+      }
       {
         breadcrumbJsonLd && (
           <script
