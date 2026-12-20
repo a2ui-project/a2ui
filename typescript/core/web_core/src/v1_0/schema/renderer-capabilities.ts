@@ -24,7 +24,7 @@ export const V10RendererCapabilitiesSchema = z
     'supportedCatalogIds': z
       .array(z.string())
       .describe(
-        'An array of string identifiers for each of the component and function catalogs supported by the renderer. Multiple catalogs can be mixed in a single surface.',
+        'An array of string identifiers for each of the component and function catalogs supported by the renderer, ordered by renderer preference (preferred first). Multiple catalogs can be mixed in a single surface.',
       ),
     'inlineCatalogs': z
       .array(z.record(z.string(), z.any()))
@@ -33,5 +33,6 @@ export const V10RendererCapabilitiesSchema = z
       )
       .optional(),
   })
+  .strict()
   .describe('The capabilities structure for version 1.0 of the A2UI protocol.');
 export type V10RendererCapabilities = z.infer<typeof V10RendererCapabilitiesSchema>;

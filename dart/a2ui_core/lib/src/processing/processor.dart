@@ -31,6 +31,7 @@ import '../primitives/errors.dart';
 import '../primitives/protocol_version.dart';
 import '../primitives/reactivity.dart';
 import '../primitives/semver.dart';
+import '../primitives/uax31.dart';
 import '../resolution/data_context.dart';
 import '../rpc/rpc_handler.dart';
 import '../validation/component_graph.dart';
@@ -300,9 +301,9 @@ class MessageProcessor<T extends ComponentApi> {
 
   /// Adds [catalog] to the ones this processor holds.
   ///
-  /// `createSurface` messages, renderer function calls and
-  /// [getRendererCapabilities] see the catalog from this call on. Surfaces
-  /// created before the call keep the catalogs they were created with.
+  /// Existing active surfaces whose protocol version is compatible with
+  /// [catalog], future `createSurface` messages, renderer function calls, and
+  /// [getRendererCapabilities] see the catalog from this call on.
   ///
   /// Throws [A2uiCatalogError] when this processor already holds a catalog
   /// with the same id.
@@ -313,8 +314,30 @@ class MessageProcessor<T extends ComponentApi> {
         catalogId: catalog.id,
       );
     }
+    final compatibleSurfaces = <SurfaceModel<T>>[];
+    for (final SurfaceModel<T> surface in model.allSurfaces) {
+      if (surface.protocolVersion != null &&
+          isCatalogVersionCompatible(
+            catalog.protocolVersion?.jsonValue,
+            surface.protocolVersion!,
+          )) {
+        final Catalog<T, FunctionImplementation>? existing =
+            surface.availableCatalogs[catalog.id];
+        if (existing != null && !identical(existing, catalog)) {
+          throw A2uiCatalogError(
+            "Surface '${surface.id}' was given two catalogs with id "
+            "'${catalog.id}'.",
+            catalogId: catalog.id,
+          );
+        }
+        compatibleSurfaces.add(surface);
+      }
+    }
     // The RPC handler holds a view of this same list, so it sees the catalog.
     _catalogs.add(catalog);
+    for (final surface in compatibleSurfaces) {
+      surface.addCatalog(catalog);
+    }
   }
 
   /// The validator for [catalog].
@@ -463,14 +486,17 @@ class MessageProcessor<T extends ComponentApi> {
       }
       for (var i = 0; i < items.length; i++) {
         final Object? item = items[i];
+        Map<String, Object?>? routedJson;
         try {
           final _RoutedMessage routed = _route(item);
+          routedJson = routed.json;
           for (final Future<void>? work in _apply(routed, isUserActivated)) {
             if (work != null) unawaited(work);
           }
         } on A2uiError catch (error) {
-          final A2uiError enriched = _enrichEnvelopeError(error, item, i);
-          errors.add(_emitAndForwardError(enriched, rawMessage: item));
+          final Object? rawMessage = routedJson ?? item;
+          final A2uiError enriched = _enrichEnvelopeError(error, rawMessage, i);
+          errors.add(_emitAndForwardError(enriched, rawMessage: rawMessage));
         }
       }
       return errors;
@@ -501,11 +527,10 @@ class MessageProcessor<T extends ComponentApi> {
       );
       return;
     }
-    final List<Object?> items = _unwrapItems(payload);
-    final List<_RoutedMessage> routed = _withConfig(
-      validationConfig,
-      () => [for (var i = 0; i < items.length; i++) _routeAt(items[i], i)],
-    );
+    final List<_RoutedMessage> routed = _withConfig(validationConfig, () {
+      final List<Object?> items = _unwrapItems(payload);
+      return [for (var i = 0; i < items.length; i++) _routeAt(items[i], i)];
+    });
     for (final message in routed) {
       final List<Future<void>?> started = _withConfig(
         validationConfig,
@@ -697,7 +722,7 @@ class MessageProcessor<T extends ComponentApi> {
 
   String _fallbackWireVersion() {
     final String? explicit =
-        defaultVersion?.jsonValue ?? validationConfig?.targetVersion?.jsonValue;
+        defaultVersion?.jsonValue ?? _config?.targetVersion?.jsonValue;
     if (explicit != null) return explicit;
     final bool allV1 =
         catalogs.isNotEmpty &&
@@ -886,7 +911,7 @@ class MessageProcessor<T extends ComponentApi> {
       case UpdateDataModelOp():
         final SurfaceModel<T> surface = _surfaceFor(operation.surfaceId);
         final String? opPath = operation.path;
-        if (validationConfig != null &&
+        if (_config != null &&
             opPath != null &&
             opPath.isNotEmpty &&
             !opPath.startsWith('/')) {
@@ -916,7 +941,7 @@ class MessageProcessor<T extends ComponentApi> {
           _checkRendererFunctionCall(operation, isUserActivated);
           return null;
         }
-        if (validationConfig != null) {
+        if (_config != null) {
           _checkRendererFunctionCall(operation, isUserActivated);
         }
         return _callRendererFunction(operation, isUserActivated);
@@ -1400,6 +1425,29 @@ class MessageProcessor<T extends ComponentApi> {
     A2uiProtocolVersion version,
   ) {
     final SurfaceComponentsModel model = surface.componentsModel;
+    if (version.isAtLeast(A2uiProtocolVersion.v1_0)) {
+      for (var i = 0; i < components.length; i++) {
+        final Object? id = components[i]['id'];
+        if (id is String && !isValidUax31Identifier(id)) {
+          final msg = "Component id '$id' must be a valid UAX #31 identifier";
+          throw _rebaseComponentError(
+            A2uiValidationError(
+              msg,
+              path: '/id',
+              errors: [
+                A2uiErrorDetail(
+                  path: '/id',
+                  code: 'invalid_value',
+                  message: msg,
+                ),
+              ],
+            ),
+            i,
+            surface.id,
+          );
+        }
+      }
+    }
     final List<Map<String, Object?>> resolved = [
       for (var i = 0; i < components.length; i++)
         _resolveComponentAt(components[i], i, surface, version),

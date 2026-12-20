@@ -10,63 +10,70 @@ Release cadence: every 1-2 weeks.
 
 ### Pub.dev publishing steps
 
-Between releases, each Dart package in this repository collects the notes of
-merged pull requests under `## Unreleased` at the top of its `CHANGELOG.md`.
-`version:` in its `pubspec.yaml` stays at the last released version, and only a
-release pull request changes it.
+Between releases, feature pull requests do not edit package `CHANGELOG.md`
+files or `version:` in `pubspec.yaml`. Release notes and version bumps happen
+together in a dedicated release pull request before publishing from `main`.
 
-**1. Find the packages to release**
+**1. Generate release notes and pick packages to release**
 
-A package has something to release when its `CHANGELOG.md` has notes under
-`## Unreleased`:
+Run [`a2ui-release-notes`](../../../.agents/skills/a2ui-release-notes/SKILL.md)
+in dependency order across `dart-a2ui_core`, `dart-a2ui_agent`,
+`dart-a2ui_flutter`, and `a2ui_cli` (starting with
+`python3 .github/scripts/release_notes.py context --package <id> --until HEAD --carry-unreleased`).
+A package needs a release when consumer-facing changes landed since its latest
+`dart/<pkg>/v*` (or `cli-v*`) tag, or when an upstream `a2ui_core` bump widens
+its dependency constraint.
 
-- [a2ui_core CHANGELOG.md](../../../dart/a2ui_core/CHANGELOG.md)
-- [a2ui_agent CHANGELOG.md](../../../dart/a2ui_agent/CHANGELOG.md)
-- [a2ui_flutter CHANGELOG.md](../../../dart/a2ui_flutter/CHANGELOG.md)
-- [a2ui_cli CHANGELOG.md](../../../dart/a2ui_cli/CHANGELOG.md)
-
-When `a2ui_core` has a breaking change, every package that depends on it has
-something to release, even without notes. Otherwise its version on pub.dev
-still requires the old `a2ui_core`, and an app cannot use the two together.
-
-A non-breaking `a2ui_core` release leaves the other packages alone unless they
-have notes of their own. Their `^` constraints already accept it.
+When `a2ui_core` has a breaking change, release every dependent package even if
+its own diff has no consumer-facing changes. Otherwise the published package on
+pub.dev still requires the older `a2ui_core` major or breaking minor range, and
+applications cannot depend on both. A non-breaking `a2ui_core` release leaves
+dependents alone unless they have their own changes or require the newer
+`a2ui_core` API.
 
 **2. Open a release pull request**
 
-In one pull request, for each package to release:
+In one `release(dart):` pull request, for each package to release:
 
 - Choose the next version, as described in
-  [Versioning](pub-dev.md#versioning). A package whose constraint is raised for
-  a breaking `a2ui_core` change takes a breaking version change too, because
-  its API exposes `a2ui_core` types.
-- Rename `## Unreleased` in `CHANGELOG.md` to `## <version>`. If there is no
-  `## Unreleased`, add `## <version>` above the newest version. Then add an
-  empty `## Unreleased` above it for the next changes.
+  [Versioning](pub-dev.md#versioning) (and verify it with
+  `release_notes.py check-notes`). A package whose `a2ui_core` constraint is
+  raised for a breaking `a2ui_core` change takes a breaking version change too,
+  because its public API exposes `a2ui_core` types.
+- Write the `## X.Y.Z` changelog heading at the top of `CHANGELOG.md` using
+  `release_notes.py write-section` (folding any legacy `## Unreleased` entries
+  carried from prior releases and deleting the carried-notes marker so
+  `verify-release` reports no warnings; do not add a new `## Unreleased`
+  section).
 - Set `version:` in `pubspec.yaml` to the same version.
 - Set the `a2ui_core` constraint to `^<new a2ui_core version>` if `a2ui_core`
-  has a breaking change or the package's notes say it needs the new
-  `a2ui_core`, and note the new constraint under `## <version>`.
+  has a breaking change or the package requires the new `a2ui_core`, and note
+  the raised constraint under `## X.Y.Z`.
 - For `a2ui_cli`, also set `_defaultPackageVersion` in `lib/src/cli.dart` and
   the `--version` output expected by `test/cli_test.dart` to the same version.
 
-Change nothing else, and merge the pull request.
+Verify each changelog with `python3 .github/scripts/release_notes.py verify-release --package <id> --version <ver>`, change nothing else, and merge the pull request to `main`.
 
 **3. Publish the packages**
 
-Publish each package that the release pull request released, starting with
+Publish each package that the release pull request updated, starting with
 `a2ui_core` if it is one of them. Wait until the new `a2ui_core` version shows
 on pub.dev before publishing the packages that depend on it. For each package:
 
-- Check out the commit that merged the release pull request, not the latest
-  `main`, which may already have unreleased changes.
+- Check out the commit on `main` that merged the release pull request, not a
+  later commit that may already contain unreleased changes.
 - Run `flutter pub publish` in the package directory, making sure the console
   shows no warnings.
 - Verify that the correct version was uploaded to pub.dev.
 
-After publishing `a2ui_cli`, push the tag `cli-v<version>` on the same commit.
-The [Release CLI Binaries](../../../.github/workflows/release-cli-binaries.yml)
-workflow then builds the CLI binaries and attaches them to a GitHub release.
+Once pub.dev serves a published version, the scheduled
+[tag_releases.yml](../../../.github/workflows/tag_releases.yml) workflow
+automatically tags the commit that introduced its `## X.Y.Z` heading as
+`dart/<pkg>/vX.Y.Z`. For `a2ui_cli` (`"auto_tag": false` in
+[release_packages.json](../../../.github/release_packages.json)), push the tag
+`cli-v<version>` manually on that commit so
+[release-cli-binaries.yml](../../../.github/workflows/release-cli-binaries.yml)
+builds the CLI binaries and attaches them to a GitHub release.
 
 If any step fails, file a GitHub issue and inform the team.
 
@@ -206,10 +213,12 @@ To test access and artifact staging without publishing anything, run the
 The Swift package is defined by [Package.swift](../../../Package.swift) at the
 repository root. Its four libraries, `A2UISwiftCore`, `A2UISwiftUI`,
 `BasicCatalog` and `BasicCatalogSwiftUI`, are released together under one
-version, following [Semver](https://semver.org/). Before 1.0.0, a breaking
-change bumps the minor version. Between releases, merged pull requests record
-public API and behavioral changes under `## Unreleased` at the top of
-[swift/CHANGELOG.md](../../../swift/CHANGELOG.md).
+version, following [Semver](https://semver.org/). Before `1.0.0`, a breaking
+change bumps the minor version. Between releases, feature pull requests do not
+edit [swift/CHANGELOG.md](../../../swift/CHANGELOG.md); instead, describe
+consumer-facing changes in the PR description and mark breaking changes with
+`!` in the PR title paired with the `breaking-change` label or a
+`BREAKING CHANGE:` footer.
 
 Swift has no package registry. Swift Package Manager installs a package from
 its git repository and takes versions from its tags, so users depend on this
@@ -240,25 +249,27 @@ the package. This has two consequences:
   must therefore be higher than 0.9.0.
 - No other release process in this repository may push tags of that form.
 
-**1. Update the changelog**
+**1. Generate and merge the changelog release PR**
 
-Check the notes under `## Unreleased` in
-[swift/CHANGELOG.md](../../../swift/CHANGELOG.md) and choose the next version:
-breaking changes are listed at the top of `## Unreleased` with a
-`**BREAKING CHANGE**:` prefix. Before `1.0.0`, bump the minor version if any
-`**BREAKING CHANGE**:` entry is present and the patch version otherwise; from
-`1.0.0` onward, bump major for `**BREAKING CHANGE**:` entries, minor for new
-non-breaking features, and patch for fixes only. Open a pull request that
-replaces `## Unreleased` with an empty `## Unreleased` section above
-`## <version>`, and merge it to `main`.
+Run [`a2ui-release-notes`](../../../.agents/skills/a2ui-release-notes/SKILL.md)
+on package `swift` (`release_notes.py context --package swift --until HEAD --carry-unreleased`)
+to choose the next version and generate the undated `## <version>` section
+in [swift/CHANGELOG.md](../../../swift/CHANGELOG.md): before `1.0.0`, bump the
+minor version when breaking changes are present and patch otherwise; from
+`1.0.0` onward, bump major for breaking changes, minor for features, and patch
+for fixes only. Fold any legacy `## Unreleased` entries carried by
+`--carry-unreleased` without adding a new `## Unreleased` heading, verify with
+`python3 .github/scripts/release_notes.py verify-release --package swift --version <version>`,
+open a `release(swift):` pull request, and merge it to `main`.
 
 **2. Choose the commit**
 
-Use the commit on `main` that merged the changelog pull request, after checking
-that the latest [Swift Core (iOS)](../../../.github/workflows/swift_build_and_test.yml)
-run on `main` passed (a changelog-only commit does not trigger that workflow).
-Its `test` job runs `swift test`, and its `ios-build` job builds the libraries
-and the sample app for the iOS Simulator.
+Use the commit on `main` that merged the `release(swift):` pull request, after
+checking that the latest
+[Swift Core (iOS)](../../../.github/workflows/swift_build_and_test.yml) run on
+`main` passed (a changelog-only commit does not trigger that workflow). Its
+`test` job runs `swift test`, and its `ios-build` job builds the libraries and
+the sample app for the iOS Simulator.
 
 **3. Tag the commit**
 
@@ -267,8 +278,11 @@ git tag v<version>+swift <commit>
 git push origin v<version>+swift
 ```
 
-Create a GitHub release for `v<version>+swift` using the `## <version>` notes
-from [swift/CHANGELOG.md](../../../swift/CHANGELOG.md).
+(`swift` sets `"auto_tag": false` in
+[release_packages.json](../../../.github/release_packages.json), so it is tagged
+manually.) Create a GitHub release for `v<version>+swift` using the
+`## <version>` notes from
+[swift/CHANGELOG.md](../../../swift/CHANGELOG.md).
 
 **4. Check the release**
 

@@ -55,10 +55,11 @@ def spec(**overrides) -> rn.PackageSpec:
 class FakeGit:
     """Answers `git tag --list` and records every other call."""
 
-    def __init__(self, tags=(), ancestors=(), later=""):
+    def __init__(self, tags=(), ancestors=(), later="", repo_root=None):
         self.tags = list(tags)
         self.ancestors = set(ancestors)
         self.later = later
+        self.repo_root = repo_root
         self.calls = []
 
     def run(self, args):
@@ -856,6 +857,39 @@ class VerifyReleaseTest(unittest.TestCase):
         self.assertIn("already exists", joined)
         self.assertIn("not an ancestor", joined)
 
+    def test_pubspec_version_parity(self):
+        dart_spec = spec(
+            id="dart-a2ui_core",
+            ecosystem="pub",
+            name="a2ui_core",
+            paths=("dart/a2ui_core/",),
+            changelog="dart/a2ui_core/CHANGELOG.md",
+            tag="dart/a2ui_core/v{version}",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            git = FakeGit(ancestors={"u"}, repo_root=tmpdir)
+            pkg_dir = Path(tmpdir) / "dart" / "a2ui_core"
+            pkg_dir.mkdir(parents=True)
+            pubspec = pkg_dir / "pubspec.yaml"
+
+            errors, _ = rn.verify_release(dart_spec, "0.16.0", self.GOOD, git)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("not found", errors[0])
+
+            pubspec.write_text("name: a2ui_core\nversion: 0.16.0\n", encoding="utf-8")
+            errors, _ = rn.verify_release(dart_spec, "0.16.0", self.GOOD, git)
+            self.assertEqual(errors, [])
+
+            pubspec.write_text("name: a2ui_core\nversion: 0.15.0\n", encoding="utf-8")
+            errors, _ = rn.verify_release(dart_spec, "0.16.0", self.GOOD, git)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("does not match target version '0.16.0'", errors[0])
+
+            pubspec.write_text("name: a2ui_core\n", encoding="utf-8")
+            errors, _ = rn.verify_release(dart_spec, "0.16.0", self.GOOD, git)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("no 'version:' field", errors[0])
+
 
 class _Response(io.BytesIO):
 
@@ -1050,6 +1084,69 @@ class CheckPrTest(unittest.TestCase):
         too_long = fits + "y"
         violations = rn.check_pr(too_long, "", (), self.PKG, self.SPECS)
         self.assertEqual([(v.rule, v.level) for v in violations], [("L1", "error")])
+
+    def test_pubspec_changelog_parity_in_check_pr(self):
+        dart_spec = spec(
+            id="dart-a2ui_core",
+            ecosystem="pub",
+            name="a2ui_core",
+            paths=("dart/a2ui_core/",),
+            changelog="dart/a2ui_core/CHANGELOG.md",
+            tag="dart/a2ui_core/v{version}",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pkg_dir = Path(tmpdir) / "dart" / "a2ui_core"
+            pkg_dir.mkdir(parents=True)
+            pubspec = pkg_dir / "pubspec.yaml"
+            changelog = pkg_dir / "CHANGELOG.md"
+            pubspec.write_text("name: a2ui_core\nversion: 0.10.0\n", encoding="utf-8")
+            changelog.write_text("## 0.10.0\n\n- Initial.\n", encoding="utf-8")
+
+            # Feature PR adding a dependency without bumping version passes.
+            self.assertEqual(
+                rn.check_pr(
+                    "chore(dart): add dep",
+                    "",
+                    (),
+                    ["dart/a2ui_core/pubspec.yaml"],
+                    [dart_spec],
+                    repo_root=tmpdir,
+                ),
+                [],
+            )
+
+            # Release PR with matching pubspec.yaml and CHANGELOG.md passes.
+            pubspec.write_text("name: a2ui_core\nversion: 0.11.0\n", encoding="utf-8")
+            changelog.write_text(
+                "## 0.11.0\n\n- Added X.\n\n## 0.10.0\n\n- Initial.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                rn.check_pr(
+                    "release(dart): a2ui_core 0.11.0",
+                    "",
+                    (),
+                    ["dart/a2ui_core/CHANGELOG.md", "dart/a2ui_core/pubspec.yaml"],
+                    [dart_spec],
+                    repo_root=tmpdir,
+                ),
+                [],
+            )
+
+            # Mismatched pubspec.yaml and CHANGELOG.md fails L6.
+            pubspec.write_text("name: a2ui_core\nversion: 0.10.0\n", encoding="utf-8")
+            violations = rn.check_pr(
+                "release(dart): a2ui_core 0.11.0",
+                "",
+                (),
+                ["dart/a2ui_core/CHANGELOG.md"],
+                [dart_spec],
+                repo_root=tmpdir,
+            )
+            self.assertEqual([(v.rule, v.level) for v in violations], [("L6", "error")])
+            self.assertIn(
+                "does not match target version '0.11.0'", violations[0].message
+            )
 
 
 class GoldenRepoTest(unittest.TestCase):

@@ -1,6 +1,9 @@
-## Unreleased
+## 0.17.1
 
-- Import Web Component host and Markdown registration helpers from `@a2ui/web_core/universal/host` so importing `@a2ui/react` or `@a2ui/react/v0_9` no longer loads Lit when the Basic Catalog is not imported ([#4488](https://github.com/a2ui-project/a2ui/issues/4488), [#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
+<!-- release-notes: react 0.17.1 range npm/react/v0.17.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
+
+- Fix `@a2ui/react` and `@a2ui/react/v0_9` to import Web Component host and Markdown registration helpers from `@a2ui/web_core/universal/host` so importing React entry points no longer loads Lit when the Basic Catalog is not imported ([#4502](https://github.com/a2ui-project/a2ui/pull/4502)).
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.18.0` and `@a2ui/markdown-it: ^0.2.6`.
 
 ## 0.17.0
 

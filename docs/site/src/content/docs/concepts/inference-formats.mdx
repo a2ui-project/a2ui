@@ -30,6 +30,8 @@ Inference formats separate what is best for the model to generate from what is b
 
 Not every A2UI agent uses free-form model generation. Regulated or deterministic workflows can also construct wire messages directly in server code (driven by a classifier, state machine, or [macro](../../guides/macros/)) and send the resulting JSON to the renderer without an LLM compilation step.
 
+An extension package can add a format of its own. `DecisionFormat` in the experimental `a2ui-agent-experimental` package is one: the model writes a compact block that says what to show, and a decision model picks the layout. See [How to Use Decision Models with A2UI](../../guides/decision-models/).
+
 ## Express vs. wire JSON
 
 In Express, the model calls component constructors with positional or keyword arguments, writes [data model](../data-binding/) values with `$/path = value`, and nests child components inline instead of inventing string IDs by hand.
@@ -289,7 +291,7 @@ Express covers v0.9, v0.9.1, and v1.0 generation with lower token cost, while Di
 
 ## Token and latency benchmarks
 
-The A2UI evaluation suite (`eval/`) benchmarks each format on the 54-sample `core_v1_0` suite using `gemini-3.8-flash` (`temperature=0.0`). For earlier benchmark background, see [Fast, reliable A2UI, with swappable inference formats](https://developers.googleblog.com/fast-reliable-a2ui/). Whether thinking is disabled (`thinking_budget=0`) or left unbounded (default), Express reduces both prompt tokens and generated code tokens while matching Direct JSON on accuracy:
+The table below shows historical benchmarks from the retired 54-sample `core_v1_0` suite (since replaced in `eval/` by the `cuj_v1_0` and `protocol_v1_0` tracks) using `gemini-3.8-flash` (`temperature=0.0`). For earlier benchmark background, see [Fast, reliable A2UI, with swappable inference formats](https://developers.googleblog.com/fast-reliable-a2ui/). Whether thinking is disabled (`thinking_budget=0`) or left unbounded (default), Express reduces both prompt tokens and generated code tokens while matching Direct JSON on accuracy:
 
 | Format and thinking mode           | Median input tokens | Median code tokens | Median thinking tokens | Median total output (`code + thinking`) | Pass@1 / Pass@2       | Judge quality |
 | :--------------------------------- | :------------------ | :----------------- | :--------------------- | :-------------------------------------- | :-------------------- | :------------ |

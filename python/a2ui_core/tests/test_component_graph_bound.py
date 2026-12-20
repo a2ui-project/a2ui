@@ -604,3 +604,171 @@ def test_v08_reference_matches_whole_surface_check(
         expected = _outcome(whole, message)
         assert _outcome(incremental, message) == expected, (order, index)
         assert _components(incremental) == _components(whole), (order, index)
+
+
+def test_component_graph_bound_admits_enforces_max_expanded_nodes() -> None:
+    from a2ui.core.state.component_graph_bound import ComponentGraphBound
+    from a2ui.core.state.component_model import ComponentModel
+
+    leaf = ComponentModel("leaf", "Box", CATALOG, {"children": []})
+    l1 = ComponentModel("L1", "Box", CATALOG, {"children": ["leaf", "leaf"]})
+    bound = ComponentGraphBound.of({"leaf": leaf, "L1": l1})
+
+    # Adding L2 -> [L1, L1] gives 1 + 2 * 3 = 7 expanded nodes (passes at limit 7).
+    l2 = ComponentModel("L2", "Box", CATALOG, {"children": ["L1", "L1"]})
+    assert (
+        bound.admits(
+            {"L2": l2},
+            12,
+            lambda cid: cid in {"leaf", "L1", "L2"},
+            max_expanded_nodes=7,
+        )
+        is True
+    )
+
+    # Adding root -> [L2, L2] gives 1 + 2 * 7 = 15 expanded nodes (exceeds limit 10).
+    root = ComponentModel("root", "Box", CATALOG, {"children": ["L2", "L2"]})
+    assert (
+        bound.admits(
+            {"root": root},
+            12,
+            lambda cid: cid in {"leaf", "L1", "L2", "root"},
+            max_expanded_nodes=10,
+        )
+        is False
+    )
+
+    # Invalid max_expanded_nodes values return False so caller falls back to full validation.
+    for bad in (0, -1, True):
+        fresh = ComponentGraphBound.of({"leaf": leaf})
+        assert (
+            fresh.admits(
+                {"L1": l1},
+                12,
+                lambda cid: cid in {"leaf", "L1"},
+                max_expanded_nodes=bad,  # type: ignore[arg-type]
+            )
+            is False
+        )
+
+
+def test_streamed_dag_bomb_rejected_under_deferred_config() -> None:
+    config = ValidationConfig(
+        allow_dangling_references=True,
+        allow_missing_root=True,
+        allow_orphan_components=True,
+        max_depth=12,
+        max_expanded_nodes=50,
+    )
+    processor = _processor(config)
+
+    # Stream leaf and levels one batch at a time so ComponentGraphBound.admits runs each time.
+    processor.process_messages([_message([{"id": "leaf", "component": "Box"}])])
+    processor.process_messages([
+        _message([{
+            "id": "L1",
+            "component": "Box",
+            "children": ["leaf", "leaf", "leaf", "leaf"],
+        }])
+    ])
+    processor.process_messages([
+        _message(
+            [{"id": "L2", "component": "Box", "children": ["L1", "L1", "L1", "L1"]}]
+        )
+    ])
+    # L2 has 1 + 4 * 5 = 21 expanded nodes; L3 -> [L2 x 4] has 1 + 4 * 21 = 85 > 50.
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        processor.process_messages([
+            _message(
+                [{"id": "L3", "component": "Box", "children": ["L2", "L2", "L2", "L2"]}]
+            )
+        ])
+    assert "L3" not in processor.model.get_surface("s1").components_model
+
+
+def test_component_graph_bound_incremental_top_down_growth_and_dangling() -> None:
+    config = ValidationConfig(
+        allow_dangling_references=True,
+        allow_missing_root=True,
+        allow_orphan_components=True,
+        max_expanded_nodes=10,
+    )
+
+    # 1. Top-down: root -> [A, A, A], then A -> [l, l, l] expands to 1 + 3 * 4 = 13 > 10.
+    top_down = _processor(config)
+    top_down.process_messages(
+        [_message([{"id": "root", "component": "Box", "children": ["A", "A", "A"]}])]
+    )
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        top_down.process_messages(
+            [_message([{"id": "A", "component": "Box", "children": ["l", "l", "l"]}])]
+        )
+    assert "A" not in top_down.model.get_surface("s1").components_model
+
+    # 2. In-place growth: A -> [], root -> [A, A], then A grows to 5 children (1 + 2 * 6 = 13 > 10).
+    in_place = _processor(config)
+    in_place.process_messages([_message([{"id": "A", "component": "Box"}])])
+    in_place.process_messages(
+        [_message([{"id": "root", "component": "Box", "children": ["A", "A"]}])]
+    )
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        in_place.process_messages([
+            _message([{
+                "id": "A",
+                "component": "Box",
+                "children": ["l1", "l2", "l3", "l4", "l5"],
+            }])
+        ])
+    assert in_place.model.get_surface("s1").components_model.get("A").properties == {}
+
+    # 3. Dangling references each count as 1: root + 10 dangling ids = 11 > 10.
+    dangling = _processor(config)
+    dangling.process_messages([_message([{"id": "seed", "component": "Box"}])])
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        dangling.process_messages([
+            _message([{
+                "id": "root",
+                "component": "Box",
+                "children": [f"missing_{i}" for i in range(10)],
+            }])
+        ])
+    assert "root" not in dangling.model.get_surface("s1").components_model
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_matches_whole_surface_check_with_multi_refs_and_expanded_limit(
+    seed: int,
+) -> None:
+    """Fuzzes incremental vs whole-surface checks with repeated child refs and a small node cap."""
+    config = ValidationConfig(
+        allow_dangling_references=True,
+        allow_missing_root=True,
+        allow_orphan_components=True,
+        max_expanded_nodes=12,
+    )
+    rng = random.Random(seed)
+    incremental = _processor(config)
+    whole = _whole_surface_processor(config)
+    for step in range(30):
+        components: dict[str, dict[str, Any]] = {}
+        for _ in range(rng.randint(1, 3)):
+            comp_id = rng.choice(IDS)
+            comp_type = rng.choice(["Box", "Card", "Item"])
+            comp: dict[str, Any] = {"id": comp_id, "component": comp_type}
+            if comp_type == "Box":
+                comp["children"] = rng.choices(IDS, k=rng.randint(0, 3))
+            elif comp_type == "Card":
+                comp["child"] = rng.choice(IDS)
+            components[comp_id] = comp
+        message = _message(list(components.values()))
+        expected = _outcome(whole, message)
+        assert _outcome(incremental, message) == expected, (seed, step, message)
+        assert _components(incremental) == _components(whole), (seed, step)
