@@ -13,8 +13,9 @@
 // limitations under the License.
 
 import A2UIJSON
+import OrderedJSON
 
-/// Marks a generated schema whose static children rule accepts every array of strings.
+/// Marks a generated schema whose static children rule accepts arrays of `ComponentId` strings.
 package protocol StaticStringChildrenValidation: ComponentAPI {
   var validatesStaticStringChildren: Bool { get }
 }
@@ -22,6 +23,26 @@ package protocol StaticStringChildrenValidation: ComponentAPI {
 extension ComponentAPI {
   package var usesStaticStringChildrenValidation: Bool {
     (self as? any StaticStringChildrenValidation)?.validatesStaticStringChildren ?? false
+  }
+
+  /// Returns whether `children` is a non-empty array of ASCII `ComponentId` values that can be
+  /// reduced to `[]` while validating the rest of the component schema.
+  ///
+  /// Every ASCII identifier (`[A-Za-z_][A-Za-z0-9_]*`) is guaranteed to satisfy the bundled v1.0
+  /// `ComponentId` pattern (`^[\p{XID_Start}_][\p{XID_Continue}]*$`). Non-ASCII and invalid
+  /// entries return `false` so they fall back to full schema validation.
+  package func canReduceStaticStringChildren(_ children: JSONValue?) -> Bool {
+    guard
+      usesStaticStringChildrenValidation,
+      case .array(let childIDs)? = children,
+      !childIDs.isEmpty
+    else {
+      return false
+    }
+    return childIDs.allSatisfy { value in
+      guard let id = value.string else { return false }
+      return AnyComponentAPI.isASCIIIdentifier(id)
+    }
   }
 }
 
@@ -32,7 +53,8 @@ extension AnyComponentAPI {
   private static let allowedChildrenKeys: Set<String> = ["$ref", "description"]
   private static let allowedChildListKeys: Set<String> = ["oneOf", "description"]
   private static let allowedArrayBranchKeys: Set<String> = ["type", "items", "description"]
-  private static let allowedComponentIDKeys: Set<String> = ["type", "description"]
+  private static let allowedComponentIDKeys: Set<String> = ["type", "pattern", "description"]
+  private static let expectedComponentIDPattern = #"^[\p{XID_Start}_][\p{XID_Continue}]*$"#
 
   /// Enable only while building the Basic Catalog against the bundled common schemas.
   package func enablingStaticStringChildrenValidation() -> Self {
@@ -54,7 +76,8 @@ extension AnyComponentAPI {
       branches.contains(where: { $0.object?["type"]?.string == "object" }),
       let componentID = definitions["ComponentId"]?.object,
       componentID.keys.allSatisfy(Self.allowedComponentIDKeys.contains),
-      componentID["type"]?.string == "string"
+      componentID["type"]?.string == "string",
+      componentID["pattern"]?.string == Self.expectedComponentIDPattern
     else {
       assertionFailure("Expected bundled v1.0 ChildList schema for '\(name)'.")
       return self
@@ -63,5 +86,26 @@ extension AnyComponentAPI {
     var component = self
     component.validatesStaticStringChildren = true
     return component
+  }
+
+  fileprivate static func isASCIIIdentifier(_ string: String) -> Bool {
+    var bytes = string.utf8.makeIterator()
+    guard let first = bytes.next(), isASCIIIdentifierStart(first) else {
+      return false
+    }
+    while let byte = bytes.next() {
+      guard isASCIIIdentifierContinue(byte) else { return false }
+    }
+    return true
+  }
+
+  private static func isASCIIIdentifierStart(_ byte: UInt8) -> Bool {
+    (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z"))
+      || (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z"))
+      || byte == UInt8(ascii: "_")
+  }
+
+  private static func isASCIIIdentifierContinue(_ byte: UInt8) -> Bool {
+    isASCIIIdentifierStart(byte) || (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9"))
   }
 }

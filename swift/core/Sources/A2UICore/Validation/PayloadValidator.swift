@@ -323,13 +323,9 @@ public final class PayloadValidator: Sendable {
 
     var validationTarget = schemaTargetDict
     var usedReducedStaticChildren = false
-    if componentAPI.usesStaticStringChildrenValidation,
-      case .array(let childIDs)? = schemaTargetDict["children"],
-      !childIDs.isEmpty,
-      childIDs.allSatisfy({ $0.string != nil })
-    {
-      // The generated schema accepts every string array here. The empty array
-      // keeps the property present while validating the rest of the component.
+    if componentAPI.canReduceStaticStringChildren(schemaTargetDict["children"]) {
+      // The generated v1.0 `ComponentId` pattern accepts every ASCII identifier.
+      // The empty array keeps the property present while validating the rest of the component.
       validationTarget["children"] = .array([])
       usedReducedStaticChildren = true
     }

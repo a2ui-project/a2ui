@@ -98,6 +98,7 @@ struct BasicCatalogVersioningTests {
     let validChildren: [JSONValue] = [
       .array([]),
       .array([.string("first"), .string("first"), .string("third")]),
+      .array([.string("αβγ_1"), .string("组件_2")]),
       .array((0..<5000).map { .string("message_\($0)") }),
       .object(["componentId": .string("template"), "path": .string("/items")]),
     ]
@@ -148,6 +149,10 @@ struct BasicCatalogVersioningTests {
 
     let malformed: [[String: JSONValue]] = [
       ["children": .array([.string("first"), .integer(2)])],
+      ["children": .array([.string("first"), .string("bad-id")])],
+      ["children": .array([.string("first"), .string("123")])],
+      ["children": .array([.string("")])],
+      ["children": .array([.string("_\u{0301}")])],
       ["children": .object(["componentId": .string("template")])],
       ["children": .array([.string("first")]), "direction": .string("diagonal")],
       ["children": .array([.string("first")]), "unchecked": .boolean(true)],
