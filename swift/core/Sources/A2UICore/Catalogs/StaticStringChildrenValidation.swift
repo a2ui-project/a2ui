@@ -19,30 +19,46 @@ package protocol StaticStringChildrenValidation: ComponentAPI {
   var validatesStaticStringChildren: Bool { get }
 }
 
+extension ComponentAPI {
+  package var usesStaticStringChildrenValidation: Bool {
+    (self as? any StaticStringChildrenValidation)?.validatesStaticStringChildren ?? false
+  }
+}
+
 extension AnyComponentAPI {
+  private static let allowedRootKeys: Set<String> = [
+    "type", "properties", "required", "unevaluatedProperties", "description",
+  ]
+  private static let allowedChildrenKeys: Set<String> = ["$ref", "description"]
+  private static let allowedChildListKeys: Set<String> = ["oneOf", "description"]
+  private static let allowedArrayBranchKeys: Set<String> = ["type", "items", "description"]
+  private static let allowedComponentIDKeys: Set<String> = ["type", "description"]
+
   /// Enable only while building the Basic Catalog against the bundled common schemas.
   package func enablingStaticStringChildrenValidation() -> Self {
     guard
-      let root = schema.jsonValue.dictionaryValue,
-      Set(root.keys).isSubset(of: [
-        "type", "properties", "required", "unevaluatedProperties", "description",
-      ]),
-      let children = root["properties"]?.object?["children"]?.dictionaryValue,
-      Set(children.keys).isSubset(of: ["$ref", "description"]),
+      let root = schema.jsonValue.object,
+      root.keys.allSatisfy(Self.allowedRootKeys.contains),
+      root["type"]?.string == "object",
+      let children = root["properties"]?.object?["children"]?.object,
+      children.keys.allSatisfy(Self.allowedChildrenKeys.contains),
       children["$ref"]?.string == A2UICommonSchema.v10URI(for: "ChildList"),
       let definitions = A2UICommonSchema.v10Document.object?["$defs"]?.object,
-      let childList = definitions["ChildList"]?.dictionaryValue,
-      Set(childList.keys).isSubset(of: ["oneOf", "description"]),
-      let branches = childList["oneOf"]?.array, branches.count == 2,
-      let array = branches[0].dictionaryValue,
-      Set(array.keys).isSubset(of: ["type", "items", "description"]),
-      array["type"]?.string == "array",
-      array["items"] == .object(["$ref": .string("#/$defs/ComponentId")]),
-      branches[1].object?["type"]?.string == "object",
-      let id = definitions["ComponentId"]?.dictionaryValue,
-      Set(id.keys).isSubset(of: ["type", "description"]),
-      id["type"]?.string == "string"
-    else { return self }
+      let childList = definitions["ChildList"]?.object,
+      childList.keys.allSatisfy(Self.allowedChildListKeys.contains),
+      let branches = childList["oneOf"]?.array,
+      branches.count == 2,
+      let arrayBranch = branches.first(where: { $0.object?["type"]?.string == "array" })?.object,
+      arrayBranch.keys.allSatisfy(Self.allowedArrayBranchKeys.contains),
+      arrayBranch["items"] == .object(["$ref": .string("#/$defs/ComponentId")]),
+      branches.contains(where: { $0.object?["type"]?.string == "object" }),
+      let componentID = definitions["ComponentId"]?.object,
+      componentID.keys.allSatisfy(Self.allowedComponentIDKeys.contains),
+      componentID["type"]?.string == "string"
+    else {
+      assertionFailure("Expected bundled v1.0 ChildList schema for '\(name)'.")
+      return self
+    }
 
     var component = self
     component.validatesStaticStringChildren = true

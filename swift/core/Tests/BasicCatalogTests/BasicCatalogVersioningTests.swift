@@ -74,12 +74,27 @@ struct BasicCatalogVersioningTests {
 
   @Test func v10StaticListValidationPreservesSchemaResults() throws {
     let list = V10BasicCatalogComponents.list
-    let optimized = PayloadValidator(catalog: V10BasicCatalog.catalog)
     let originalAPI = AnyComponentAPI(name: list.name, schema: list.schema)
-    let original = PayloadValidator(
-      catalog: Catalog(
-        id: V10BasicCatalog.catalogURI, protocolVersion: .v10,
-        components: [originalAPI]))
+    #expect(list.validatesStaticStringChildren)
+    #expect(V10BasicCatalogComponents.row.validatesStaticStringChildren)
+    #expect(V10BasicCatalogComponents.column.validatesStaticStringChildren)
+    #expect(!V10BasicCatalogComponents.text.validatesStaticStringChildren)
+    #expect(!originalAPI.validatesStaticStringChildren)
+    #expect(list == originalAPI)
+
+    let erased = V10BasicCatalog.catalog.eraseToAnyCatalog()
+    #expect(erased.components["List"]?.validatesStaticStringChildren == true)
+    #expect(erased.components["Row"]?.validatesStaticStringChildren == true)
+    #expect(erased.components["Column"]?.validatesStaticStringChildren == true)
+    #expect(erased.components["Text"]?.validatesStaticStringChildren == false)
+
+    let optimized = PayloadValidator(catalog: V10BasicCatalog.catalog)
+    let originalCatalog = Catalog(
+      id: V10BasicCatalog.catalogURI,
+      protocolVersion: .v10,
+      components: [originalAPI]
+    )
+    let original = PayloadValidator(catalog: originalCatalog)
     let validChildren: [JSONValue] = [
       .array([]),
       .array([.string("first"), .string("first"), .string("third")]),
@@ -94,6 +109,43 @@ struct BasicCatalogVersioningTests {
       try optimized.validateComponent(input)
     }
 
+    let allowUnknownConfig = ValidationConfig(allowUnknownElements: true, protocolVersion: .v10)
+    let lenientOriginal = PayloadValidator(catalog: originalCatalog, config: allowUnknownConfig)
+    let lenientOptimized = PayloadValidator(
+      catalog: V10BasicCatalog.catalog,
+      config: allowUnknownConfig
+    )
+    let withUnknownProperty: [String: JSONValue] = [
+      "id": .string("root"),
+      "component": .string("List"),
+      "children": .array([.string("first"), .string("second")]),
+      "unchecked": .boolean(true),
+    ]
+    try lenientOriginal.validateComponent(withUnknownProperty)
+    try lenientOptimized.validateComponent(withUnknownProperty)
+
+    let legacyValidator = PayloadValidator(
+      catalog: Catalog(
+        id: V10BasicCatalog.catalogURI,
+        protocolVersion: .v09,
+        components: [list]
+      )
+    )
+    try legacyValidator.validateComponent([
+      "id": .string("root"),
+      "component": .string("List"),
+      "children": .array([.string("first")]),
+      "accessibility": .object(["label": .string("Items")]),
+    ])
+    #expect(throws: A2UIValidationError.self) {
+      try legacyValidator.validateComponent([
+        "id": .string("root"),
+        "component": .string("List"),
+        "children": .array([.string("first")]),
+        "accessibility": .object(["label": .integer(123)]),
+      ])
+    }
+
     let malformed: [[String: JSONValue]] = [
       ["children": .array([.string("first"), .integer(2)])],
       ["children": .object(["componentId": .string("template")])],
@@ -105,16 +157,23 @@ struct BasicCatalogVersioningTests {
       let input = properties.merging(["id": .string("root"), "component": .string("List")]) {
         existing, _ in existing
       }
-      let expectedError = try validationError(from: original, input: input)
-      let actualError = try validationError(from: optimized, input: input)
-      let expected = try #require(expectedError)
-      let actual = try #require(actualError)
+      let expected = try #require(
+        #expect(throws: A2UIValidationError.self) {
+          try original.validateComponent(input)
+        }
+      )
+      let actual = try #require(
+        #expect(throws: A2UIValidationError.self) {
+          try optimized.validateComponent(input)
+        }
+      )
       #expect(actual.details == expected.details)
     }
   }
 
   @Test func replacingBuiltInListSchemaChecksCustomChildrenConstraints() throws {
     var list = V10BasicCatalogComponents.list
+    #expect(list.validatesStaticStringChildren)
     list.schema = try Schema(
       instance: """
         {
@@ -126,6 +185,7 @@ struct BasicCatalogVersioningTests {
         }
         """
     )
+    #expect(!list.validatesStaticStringChildren)
     let validator = PayloadValidator(
       catalog: Catalog(id: V10BasicCatalog.catalogURI, protocolVersion: .v10, components: [list]))
     let valid: [String: JSONValue] = [
@@ -136,17 +196,5 @@ struct BasicCatalogVersioningTests {
     var invalid = valid
     invalid["children"] = .array([.string("other")])
     #expect(throws: A2UIValidationError.self) { try validator.validateComponent(invalid) }
-  }
-
-  private func validationError(
-    from validator: PayloadValidator,
-    input: [String: JSONValue]
-  ) throws -> A2UIValidationError? {
-    do {
-      try validator.validateComponent(input)
-      return nil
-    } catch let error as A2UIValidationError {
-      return error
-    }
   }
 }

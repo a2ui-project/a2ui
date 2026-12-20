@@ -52,6 +52,7 @@ public struct AnyComponentAPI: ComponentAPI, Sendable, Equatable {
   /// The compiled JSON Schema used for validation and capability
   /// generation.
   public var schema: Schema {
+    // Reset unconditionally: `Schema.==` ignores `remoteSchemas`, which can redefine `ChildList`.
     didSet { validatesStaticStringChildren = false }
   }
 
@@ -81,10 +82,13 @@ public struct AnyComponentAPI: ComponentAPI, Sendable, Equatable {
   }
 }
 
-extension AnyComponentAPI: StaticStringChildrenValidation {
+extension AnyComponentAPI {
+  // Defined manually so the internal `validatesStaticStringChildren` flag does not affect equality.
   public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.name == rhs.name && lhs.schema == rhs.schema
       && lhs.allowedParents == rhs.allowedParents && lhs.allowedChildren == rhs.allowedChildren
       && lhs.metadata == rhs.metadata
   }
 }
+
+extension AnyComponentAPI: StaticStringChildrenValidation {}

@@ -143,8 +143,7 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
           allowedChildren: $0.allowedChildren,
           metadata: $0.metadata
         )
-        component.validatesStaticStringChildren =
-          ($0 as? any StaticStringChildrenValidation)?.validatesStaticStringChildren ?? false
+        component.validatesStaticStringChildren = $0.usesStaticStringChildrenValidation
         return component
       },
       functions: Array(functions.values),

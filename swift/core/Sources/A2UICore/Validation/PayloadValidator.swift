@@ -321,19 +321,20 @@ public final class PayloadValidator: Sendable {
       }
     }
 
-    if (componentAPI as? any StaticStringChildrenValidation)?.validatesStaticStringChildren == true,
-      case .array(let ids)? = schemaTargetDict["children"], !ids.isEmpty,
-      ids.allSatisfy({ $0.string != nil })
+    var validationTarget = schemaTargetDict
+    var usedReducedStaticChildren = false
+    if componentAPI.usesStaticStringChildrenValidation,
+      case .array(let childIDs)? = schemaTargetDict["children"],
+      !childIDs.isEmpty,
+      childIDs.allSatisfy({ $0.string != nil })
     {
       // The generated schema accepts every string array here. The empty array
       // keeps the property present while validating the rest of the component.
-      var reduced = schemaTargetDict
-      reduced["children"] = .array([])
-      let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: reduced))
-      if componentAPI.schema.validate(instance).isValid { return }
+      validationTarget["children"] = .array([])
+      usedReducedStaticChildren = true
     }
 
-    let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: schemaTargetDict))
+    let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: validationTarget))
     var validationResult = componentAPI.schema.validate(instance)
     if unresolvedLegacyAccessibility != nil, !validationResult.isValid {
       let classification = Self.classifyAccessibilityErrors(
@@ -345,16 +346,17 @@ public final class PayloadValidator: Sendable {
         !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
       {
         schemaTargetDict.removeValue(forKey: "accessibility")
+        validationTarget.removeValue(forKey: "accessibility")
         let fallbackInstance: JSONValue = .object(
-          OrderedDictionary(uniqueKeysWithValues: schemaTargetDict)
+          OrderedDictionary(uniqueKeysWithValues: validationTarget)
         )
         validationResult = componentAPI.schema.validate(fallbackInstance)
       }
     }
 
-    let leafErrors = collectComponentLeafErrors(
+    var leafErrors = collectComponentLeafErrors(
       from: validationResult.errors ?? [],
-      componentSchema: componentAPI.schema.jsonValue
+      componentSchema: schemaJSON
     )
     let onlyUnknownProperties =
       config.allowUnknownElements && !(validationResult.errors ?? []).isEmpty && leafErrors.isEmpty
@@ -365,6 +367,17 @@ public final class PayloadValidator: Sendable {
         try validateAccessibility(accessibility)
       }
       return
+    }
+
+    if usedReducedStaticChildren {
+      let fullInstance: JSONValue = .object(
+        OrderedDictionary(uniqueKeysWithValues: schemaTargetDict)
+      )
+      validationResult = componentAPI.schema.validate(fullInstance)
+      leafErrors = collectComponentLeafErrors(
+        from: validationResult.errors ?? [],
+        componentSchema: schemaJSON
+      )
     }
 
     let errorDetails = buildComponentErrorDetails(

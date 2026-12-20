@@ -85,16 +85,8 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
     api: any ComponentAPI,
     builder: @escaping @MainActor (Node) -> Content
   ) {
-    self.init(
-      name: api.name,
-      schema: api.schema,
-      allowedParents: api.allowedParents,
-      allowedChildren: api.allowedChildren,
-      metadata: api.metadata,
-      builder: builder
-    )
-    self.validatesStaticStringChildren =
-      (api as? any StaticStringChildrenValidation)?.validatesStaticStringChildren ?? false
+    let erasedBuilder: ComponentViewBuilder = { node in AnyView(builder(node)) }
+    self.init(api: api, builder: erasedBuilder)
   }
 
   /// Creates a new component implementation from an existing API definition and erased view builder.
@@ -111,8 +103,7 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
     self.allowedParents = api.allowedParents
     self.allowedChildren = api.allowedChildren
     self.metadata = api.metadata
-    self.validatesStaticStringChildren =
-      (api as? any StaticStringChildrenValidation)?.validatesStaticStringChildren ?? false
+    self.validatesStaticStringChildren = api.usesStaticStringChildrenValidation
     self.builder = builder
   }
 }
