@@ -21,16 +21,20 @@ import path from 'node:path';
 import {DEFAULT_SITE_ORIGIN} from './seo.mjs';
 import {findRepoRoot} from './spec-schemas.mjs';
 
-function walkDocSources(dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
-    const abs = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      walkDocSources(abs, out);
-    } else if (entry.isFile() && /\.(?:md|mdx)$/.test(entry.name)) {
-      out.push(abs);
+function walkDocSources(dir) {
+  const out = [];
+  function walk(currentDir) {
+    if (!fs.existsSync(currentDir)) return;
+    for (const entry of fs.readdirSync(currentDir, {withFileTypes: true})) {
+      const abs = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        walk(abs);
+      } else if (entry.isFile() && /\.(?:md|mdx)$/.test(entry.name)) {
+        out.push(abs);
+      }
     }
   }
+  walk(dir);
   return out.sort();
 }
 
