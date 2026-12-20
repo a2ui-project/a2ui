@@ -313,6 +313,44 @@ describe('DateTimeInput Component', () => {
     });
   }
 
+  it('keeps the UTC offset of the bound value when editing in time-only mode', async () => {
+    processor.processMessages([
+      {
+        version: 'v0.9',
+        updateDataModel: {surfaceId: 'test-surface', path: '/timeVal', value: '03:30:00Z'},
+      },
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 'test-surface',
+          components: [
+            {
+              id: 'dt_time_offset',
+              component: 'DateTimeInput',
+              value: {path: '/timeVal'},
+              enableTime: true,
+            },
+          ],
+        },
+      },
+    ]);
+
+    const el = document.createElement('a2ui-datetimeinput') as A2uiWebComponentElement;
+    element = el;
+    document.body.appendChild(el);
+    await asyncUpdate(el, e => {
+      e.context = new ComponentContext(surface, 'dt_time_offset');
+    });
+
+    const timeInput = el.querySelector('input[type="time"]') as HTMLInputElement;
+    assert.strictEqual(timeInput.value, '03:30');
+
+    timeInput.value = '04:00';
+    timeInput.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.strictEqual(surface.dataModel.get('/timeVal'), '04:00:00Z');
+  });
+
   it('should fallback to local calendar date when choosing time first in datetime mode', async () => {
     processor.processMessages([
       {

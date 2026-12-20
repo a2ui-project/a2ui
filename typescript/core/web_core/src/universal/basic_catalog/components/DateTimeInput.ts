@@ -70,6 +70,19 @@ function normalizeDateTimeValue(value: string | null | undefined, type: string):
   return '';
 }
 
+/**
+ * Returns the UTC offset (`Z`, `±HH`, `±HHMM` or `±HH:MM`) at the end of the time part of an ISO
+ * date-time or time value, or an empty string when it has none.
+ */
+function getUtcOffset(value: string): string {
+  const timePart = value.includes('T')
+    ? value.split('T')[1]
+    : /^\d{2}:\d{2}/.test(value)
+      ? value
+      : undefined;
+  return timePart?.match(/(?:Z|[+-]\d{2}(?::?\d{2})?)$/i)?.[0] ?? '';
+}
+
 export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTimeInputSupportedApis> {
   /** @nocollapse */
   static readonly tagName = 'a2ui-datetimeinput';
@@ -179,15 +192,15 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
 
     const handleTimeChange = (event: Event) => {
       const time = (event.target as HTMLInputElement).value;
+      // Keep the UTC offset of the bound value, as handleDateChange keeps its time part.
+      const offset = getUtcOffset(rawValue);
       if (enableDate) {
         const [datePart, timePart] = rawValue.split('T');
         const date =
           timePart !== undefined ? datePart : rawValue.includes('-') ? rawValue : getLocalIsoDate();
-        // Keep the UTC offset of the bound value, as handleDateChange keeps its time part.
-        const offset = timePart?.match(/(?:Z|[+-]\d{2}(?::?\d{2})?)$/i)?.[0] ?? '';
         props.setValue?.(`${date}T${time}:00${offset}`);
       } else {
-        props.setValue?.(time);
+        props.setValue?.(offset ? `${time}:00${offset}` : time);
       }
     };
 
