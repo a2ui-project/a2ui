@@ -67,8 +67,8 @@ graph TD
 
 #### 7. Bidirectional RPC (`src/a2ui/core/rpc`)
 
-- **`RpcHandler`**: Coordinates v1.0 bidirectional function execution between the renderer and server agent, handling inbound `callRendererFunction` and `agentFunctionResponse` messages alongside outbound `callAgentFunction` and `rendererFunctionResponse` envelopes (exported from `a2ui.core`). `MessageProcessor` creates one as its `rpc` attribute, routes inbound RPC messages to it, and forwards `MessageProcessor.call_agent_function` to it.
-- **`CallOptions`**: Configures per-call options such as `function_call_id`, `timeout_ms`, and `version` for outbound `call_agent_function` requests (exported from `a2ui.core`).
+- **`RpcHandler`** (exported from `a2ui.core`): Coordinates v1.0 bidirectional function execution between the renderer and server agent, handling inbound `callRendererFunction` and `agentFunctionResponse` messages alongside outbound `callAgentFunction` and `rendererFunctionResponse` envelopes. `MessageProcessor` creates one as its `rpc` attribute, routes inbound RPC messages to it, and forwards `MessageProcessor.call_agent_function` to it.
+- **`CallOptions`** (exported from `a2ui.core`): Configures per-call options such as `function_call_id`, `timeout_ms`, and `version` for outbound `call_agent_function` requests.
 
 ## Development & Testing
 
