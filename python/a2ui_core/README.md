@@ -6,14 +6,14 @@ It provides the logic-neutral, visual-agnostic layer used by python-based server
 
 ## Features
 
-- **Protocol Handling**: Symmetrical processing and validation of A2UI specification envelope messages (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`, `callRendererFunction`, and `agentFunctionResponse`).
+- **Protocol Handling**: Symmetrical processing and validation of agent-to-renderer A2UI specification envelope messages (`createSurface`, `updateComponents`, `updateDataModel`, and `deleteSurface`). For v1.0, `RpcHandler` adds bidirectional function calls: it runs inbound `callRendererFunction` requests and answers them with `rendererFunctionResponse`, and it sends `callAgentFunction` requests and settles them from inbound `agentFunctionResponse` messages.
 - **State Management**: Reactive state tracking driven by a high-performance custom `Signal` implementation and decoupled hierarchical models (`SurfaceGroupModel`, `SurfaceModel`, and `SurfaceComponentsModel`).
 - **DataContext**: Advanced data binding and function execution environment with support for dynamic path resolution and automatic dependency updates.
 - **Catalog System**: Extensible catalog registry supporting compiled object models (`ModelCatalog`) and raw text-based schemas (`JsonCatalog`) for LLM prompt integration.
 - **Validation & Integrity**: Strict validation engine combining **Pydantic** (compiled envelopes) and **JSON Schema Draft 2020-12** (dynamic catalogs) with advanced topological and integrity checks (cyclic layout detection, reachability analysis, orphan tracking, and recursive reference verification).
 
 > [!IMPORTANT]
-> **Specification Support**: `a2ui_core` supports A2UI protocol **v1.0**, **v0.9.1** (accepting v0.9 wire envelopes and catalog IDs), and legacy **v0.8** (via `V0Point8Adapter` and `a2ui.core.basic_catalog.v0_8`). For new projects, use v1.0; v0.8 is deprecated.
+> **Specification Support**: `a2ui_core` supports A2UI protocol **v1.0**, **v0.9.1** (accepting v0.9 wire envelopes and catalog IDs), and legacy **v0.8** (automatically translating `beginRendering`, `surfaceUpdate`, `dataModelUpdate`, and `deleteSurface` envelopes via `MessageProcessor`'s internal `V0Point8Adapter`, paired with `BasicCatalog("0.8")` from `a2ui.core.basic_catalog`). For new projects, use v1.0; v0.8 is deprecated.
 
 ## Architecture
 
@@ -64,6 +64,11 @@ graph TD
 
 - **Pydantic Message Wrappers**: Compiled Pydantic models representing `A2uiMessage`, envelopes, and capabilities configuration structures.
 - **`constants`**: Spec constants defining default reachability links and single/list component reference parameters.
+
+#### 7. Bidirectional RPC (`src/a2ui/core/rpc`)
+
+- **`RpcHandler`**: Coordinates v1.0 bidirectional function execution between the renderer and server agent, handling inbound `callRendererFunction` and `agentFunctionResponse` messages alongside outbound `callAgentFunction` and `rendererFunctionResponse` envelopes (exported from `a2ui.core`). `MessageProcessor` creates one as its `rpc` attribute, routes inbound RPC messages to it, and forwards `MessageProcessor.call_agent_function` to it.
+- **`CallOptions`**: Configures per-call options such as `function_call_id`, `timeout_ms`, and `version` for outbound `call_agent_function` requests (exported from `a2ui.core`).
 
 ## Development & Testing
 
