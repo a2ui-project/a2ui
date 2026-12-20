@@ -35,7 +35,6 @@ export {
   type ComponentTemplate,
   type ExtendedProps,
 } from './core/types';
-export {getNormalizedPath} from './core/utils';
 export {DefaultMarkdownRenderer, MarkdownRenderer, provideMarkdownRenderer} from './core/markdown';
 
 // Catalog Types and Web Component utilities
@@ -44,7 +43,6 @@ export {
   type AngularCatalogComponent,
   type AngularComponentImplementation,
   type AngularWebComponentImplementation,
-  type AnyDuringSchemaAlignment,
   type OnElementConnectedCallback,
   createComponentImplementation,
 } from './catalog/types';
