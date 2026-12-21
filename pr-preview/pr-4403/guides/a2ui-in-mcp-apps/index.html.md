@@ -13,7 +13,7 @@ How MCP Apps (SEP-1865) roles map to A2UI v1.0 concepts:
   model, connects as an MCP client, and renders the View inside a sandboxed
   container (an iframe on web/desktop, or a WebView on native mobile).
 - **MCP App View**: The single-file `ui://` HTML bundle built by
-  `a2ui-embed build`, which runs the A2UI
+  `@a2ui/embed/build`, which runs the A2UI
   [renderer](/concepts/glossary/#renderer).
 - **MCP server**: Your server process (`@a2ui/embed/mcp/server`), which serves
   the View bundle, compiles and validates A2UI messages, and handles inbound
@@ -22,7 +22,10 @@ How MCP Apps (SEP-1865) roles map to A2UI v1.0 concepts:
 
 ## Choose an authoring mode
 
-Both modes build on the same `@a2ui/embed` MCP App View runtime, `a2ui-embed build` CLI, and `structuredContent.a2ui` contract. They differ in whether the outer host model or a backend agent authors the [A2UI Express](/concepts/inference-formats/) layout:
+Both modes build on the same `@a2ui/embed` MCP App View runtime,
+`@a2ui/embed/build` API, and `structuredContent.a2ui` contract. They differ in
+whether the outer host model or a backend agent authors the
+[A2UI Express](/concepts/inference-formats/) layout:
 
 | Mode                                                                | Packages                                 | Who authors A2UI  | Server LLM needed | Best fit                                                                                                                                                  |
 | :------------------------------------------------------------------ | :--------------------------------------- | :---------------- | :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -100,13 +103,25 @@ export default defineConfig({
 });
 ```
 
-Run the builder before starting your server:
+Add a small script that calls `build()` from `@a2ui/embed/build`:
 
-```bash
-npx a2ui-embed build
+```javascript
+// scripts/build-app.mjs
+import {build} from '@a2ui/embed/build';
+
+const result = await build();
+for (const warning of result.warnings) {
+  console.warn(warning);
+}
 ```
 
-The command writes two files relative to `a2ui-embed.config.ts`:
+Run it before starting your server:
+
+```bash
+node scripts/build-app.mjs
+```
+
+The build writes two files relative to `a2ui-embed.config.ts`:
 
 - `dist/a2ui-app.html`, a self-contained HTML file with the Lit renderer, your catalog, and optional `@a2ui/markdown-it` support inlined so the app makes no network requests under the default MCP Apps Content Security Policy.
 - `dist/a2ui-app.catalog.json`, the JSON Schemas, `protocolVersion`, and
@@ -115,10 +130,14 @@ The command writes two files relative to `a2ui-embed.config.ts`:
   Express-to-JSON compilation in Node.js without importing browser component
   code.
 
-Keep two rules in mind when building catalogs with `a2ui-embed build`:
+Keep two rules in mind when building catalogs with `@a2ui/embed/build`:
 
 - Component `id` values, function names, and function argument names in A2UI v1.0 must be valid Unicode UAX #31 identifiers (`flight_option_card`, not `flight-option-card`), whereas browser custom element tag names require a hyphen (`flights-option-card`).
-- `a2ui-embed build` evaluates `a2ui-embed.config.ts` in Node.js to emit `dist/a2ui-app.catalog.json` and bundles the same module graph for the browser. Keep DOM globals (`document`, `window`) inside component lifecycle or `render()` methods, and keep Node-only imports (`node:fs`) out of config and catalog modules.
+- `build()` evaluates `a2ui-embed.config.ts` in Node.js to emit
+  `dist/a2ui-app.catalog.json` and bundles the same module graph for the
+  browser. Keep DOM globals (`document`, `window`) inside component lifecycle or
+  `render()` methods, and keep Node-only imports (`node:fs`) out of config and
+  catalog modules.
 
 ### Step 3: Serve the kit with `app.registerExpressTools`
 
@@ -289,7 +308,10 @@ const server = createFlightsKitServer();
 await server.connect(new StdioServerTransport());
 ```
 
-Add `"build": "a2ui-embed build && tsc"` to `package.json`, run `npm run build`, and register the server locally in your MCP Apps host (or package it for end users as a self-contained `.mcpb` Desktop Extension, Antigravity plugin, or host-specific bundle):
+Add `"build": "node scripts/build-app.mjs && tsc"` to `package.json`, run
+`npm run build`, and register the server locally in your MCP Apps host (or
+package it for end users as a self-contained `.mcpb` Desktop Extension,
+Antigravity plugin, or host-specific bundle):
 
 ```json
 {
@@ -474,7 +496,13 @@ model never receives truncated JSON.
 
 ### Serve the app bundle from Python or other languages
 
-Any MCP server in Python, Go, Rust, or Java can serve an HTML file built by `a2ui-embed build` by following the [server and app contract](#server-and-app-contract-reference). Run `npx a2ui-embed build` during your build step to produce `dist/a2ui-app.html` and `dist/a2ui-app.catalog.json`, pair it with the matching [Agent SDK](/concepts/sdks/#agent-sdk) (`a2ui-agent-sdk` in Python), and implement three MCP wire rules:
+Any MCP server in Python, Go, Rust, or Java can serve an HTML file built with
+`@a2ui/embed/build` by following the
+[server and app contract](#server-and-app-contract-reference). Run
+`node scripts/build-app.mjs` during your build step to produce
+`dist/a2ui-app.html` and `dist/a2ui-app.catalog.json`, pair it with the matching
+[Agent SDK](/concepts/sdks/#agent-sdk) (`a2ui-agent-sdk` in Python), and
+implement three MCP wire rules:
 
 1. Register `ui://a2ui/app.html` as an MCP resource with MIME type `text/html;profile=mcp-app`, returning the contents of `dist/a2ui-app.html`.
 2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"messages": [...]}}` in `structuredContent`.
@@ -523,13 +551,13 @@ MCP App Views run inside a sandboxed container (an iframe on web/desktop hosts, 
 - **Known domain CDN (`csp.resourceDomains`)**: For MCP servers backed by a
   predictable image host, allowlist those explicit origins on `createA2uiApp`.
   This applies only to URLs loaded at runtime (such as image URLs in tool
-  results). `a2ui-embed build` rejects static external references in the bundle
+  results). `@a2ui/embed/build` rejects static external references in the bundle
   (`<link href>`, `@import`, and `url()` with external URLs), so static
   external font stylesheets fail the build; bundle local font files or use
   inline SVG icons instead.
 - **Bundled static assets**: Import images (`.webp`, `.png`, `.jpg`, `.svg`) or
   fonts (`.woff`, `.woff2`, `.ttf`) inside your custom catalog components and
-  let `a2ui-embed build` inline them as `data:` URIs in `dist/a2ui-app.html`
+  let `@a2ui/embed/build` inline them as `data:` URIs in `dist/a2ui-app.html`
   with zero network requests and zero CSP changes.
 - **Server-side `data:` URI hydration (`transformMessages`)**: When your MCP server hydrates partner image hosts across varying origins, pass a `transformMessages` hook to `app.registerExpressTools` that fetches and downscales **only server-owned or allowlisted URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
 
@@ -639,7 +667,12 @@ sequenceDiagram
 
 ### Community editor sample
 
-The [`samples/community/mcp/a2ui-in-mcpapps`](https://github.com/a2ui-project/a2ui/tree/main/samples/community/mcp/a2ui-in-mcpapps) directory contains an earlier standalone prototype with a Python MCP server, Angular micro-apps (`v0.8`), and a local double-iframe test host for contextual text editing.
+The `a2ui-in-mcpapps` sample has been removed from the A2UI repository, and you
+can still read
+[its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/).
+It was an earlier standalone prototype with a Python MCP server, Angular
+micro-apps (`v0.8`), and a local double-iframe test host for contextual text
+editing.
 
 <details>
 <summary>Preview the community editor sample</summary>

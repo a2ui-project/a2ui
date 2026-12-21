@@ -34,6 +34,8 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 - [Quickstart](https://a2ui.org/quickstart/) ([Markdown](https://a2ui.org/quickstart.md)): run Travel A2UI, a Python agent server with React and Flutter clients from A2UI Labs, from one prompt to a coding agent
 - [Step-by-Step Walkthrough](https://a2ui.org/quickstart/step-by-step/) ([Markdown](https://a2ui.org/quickstart/step-by-step.md)): the same, by hand, then how A2UI works from what is on screen
 - Quickstart agent guides, for coding agents asked to give someone the quickstart: [web and mobile apps](https://a2ui.org/quickstart/agent.md) (the default), [web app only](https://a2ui.org/quickstart/agent/web.md), [mobile app only](https://a2ui.org/quickstart/agent/mobile.md)
+- [Decision Models Quickstart](https://a2ui.org/quickstart/decision-models/) ([Markdown](https://a2ui.org/quickstart/decision-models.md)): run the A2UI Labs decision model samples with no API key: Card Dealer, where a decision model picks the card for a text-only chat agent, then a full tour of Typeahead, where decision models build a meeting card while the user types
+- Decision models quickstart agent guides, for coding agents asked to give someone that quickstart: [Card Dealer](https://a2ui.org/quickstart/decision-models/agent/card-dealer.md) (the default), [Typeahead](https://a2ui.org/quickstart/decision-models/agent/typeahead.md)
 - [Overview: How A2UI Works](https://a2ui.org/concepts/overview/) ([Markdown](https://a2ui.org/concepts/overview.md))
 - [Messages](https://a2ui.org/concepts/messages/) ([Markdown](https://a2ui.org/concepts/messages.md))
 - [Catalogs](https://a2ui.org/concepts/catalogs/) ([Markdown](https://a2ui.org/concepts/catalogs.md))
@@ -135,6 +137,229 @@ To try A2UI without cloning anything:
 - **Agent skills**: run `npx skills add a2ui-project/a2ui` in your project to give your coding agent A2UI's protocol rules, SDK integration guides and catalog authoring workflows (see [Get Help](/get-help/)).
 - **[A2UI Composer](https://a2ui-editor.ag-ui.com)** ([source](https://github.com/a2ui-project/a2ui/tree/main/tools/composer)): a visual workspace for prompting an assistant, inspecting streamed messages and `dataModel` updates, and editing surfaces side by side.
 - **[A2UI Playground](https://go.copilotkit.ai/a2ui-playground)**: a browser sandbox for trying A2UI prompts and component catalogs with no local setup.
+
+---
+
+# Decision Models Quickstart
+
+> Run the A2UI Labs decision model samples with no API key, from one prompt to your coding agent or by hand. Card Dealer adds cards to a text-only chat agent in minutes; Typeahead is a full tour of every decision behind a screen that forms as the user types.
+
+Canonical URL: https://a2ui.org/quickstart/decision-models/
+
+A [decision model](/guides/decision-models/) answers many small typed
+questions in one pass, each with a probability: does this reply need a card,
+which card, which value goes in each slot. This quickstart runs two samples
+where those answers shape the screen, first with no API key, then on
+`gemini-decision-2`.
+
+Pick a sample in the menu, then paste the prompt into your coding agent:
+
+- **Card Dealer** (the default, about two minutes) adds cards to a chat agent
+  that only answers in text, without changing its prompt.
+- **Typeahead** (a full tour) builds a meeting card while the user types, and
+  explains each decision the screen depends on.
+
+To run them by hand instead, start with [Card Dealer](#quick-start-card-dealer)
+below, then take the [Typeahead tour](#full-tour-typeahead).
+
+Paste one of these prompts into your coding agent:
+
+- **Card Dealer (quick):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/card-dealer.md to run the A2UI decision models quickstart with the Card Dealer sample and explain it to me.`
+- **Typeahead (full tour):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/typeahead.md to run the A2UI decision models quickstart with the Typeahead sample and explain it to me.`
+
+> **Note**
+  Card Dealer and Typeahead live in A2UI Labs, at
+  [samples/card-dealer](https://github.com/a2ui-project/labs/tree/main/samples/card-dealer) and
+  [samples/typeahead](https://github.com/a2ui-project/labs/tree/main/samples/typeahead). They use
+  the experimental [`a2ui-agent-experimental`](https://pypi.org/project/a2ui-agent-experimental/)
+  Python package from PyPI and are not meant for production use.
+
+## Quick start: Card Dealer
+
+You need **Python 3.11+**, [uv](https://docs.astral.sh/uv/) and **Node 22+**.
+No API key is needed: without one, the sample runs on `RuleStandIn`, a
+labelled keyword-rule stand-in for a decision model.
+
+1. Get the code and start the sample:
+
+   ```bash
+   corepack enable
+   git clone https://github.com/a2ui-project/labs
+   cd labs/samples/card-dealer
+   ./run.sh
+   ```
+
+   `corepack enable` lets the client use the Yarn version it pins. The script
+   builds the client and starts the server on port 8010. Leave it running.
+
+2. Open http://127.0.0.1:8010. Without a key, the page opens in **Direct
+   Prose** mode: an agent reply in a text box, an order card under it, and the
+   **Decision calls** panel on the right.
+
+3. Read the panel. After the reply, one batch asked two questions:
+   `gate:has_structured_content` (does the reply hold a record?) and
+   `select:template` (which card?). Both answers are above their thresholds,
+   so the `order_details` card appears. Open **Extracted fields**: each value
+   has a `source_span`, the words in the reply it came from.
+
+4. Change the reply and watch the result update as you type:
+   - _Order ORD-5521 for $64.00 shipped via Parcel Pro and should arrive
+     Friday._ gets an order card with those values.
+   - _Order ORD-5521 is on its way._ stays text, with the reason
+     `missing field '/status'`: the card can only show what the reply says.
+   - Click **Linux advice**. The gate answers no, so the panel shows
+     `Abstained` and the reply stays text.
+
+The recording shows the same flow with a Gemini API key: in **Live Chat**, an
+unmodified Gemini chat agent answers, and cards appear under the replies that
+hold a record.
+
+### Run Card Dealer on Gemini Decision 2
+
+Stop the server, then start it with a [Gemini API
+key](https://aistudio.google.com/apikey) and the decision model set:
+
+```bash
+export GEMINI_API_KEY=...
+DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh
+```
+
+The page names the real model in place of the stand-in, the panel shows real
+latencies, and **Live Chat** turns on. The chat agent's system prompt is shown
+on the page, with no UI or JSON instructions in it. Try _"Where is my order
+ORD-8492?"_, then _"How should I debug high CPU on Linux?"_.
+
+## Full tour: Typeahead
+
+Card Dealer delegates two decisions: whether to show a card, and which one.
+Typeahead delegates the layout decisions one at a time while the user types,
+and shows every question it asks beside a meeting card: the gate, the
+template, each slot, the optional parts and a check on what the user typed,
+with an Express fallback when no template fits. Run it, then read each lesson
+with it open: each one starts from something on screen.
+
+### Run Typeahead
+
+You need **Python 3.12+**, [uv](https://docs.astral.sh/uv/) and **Node 22+**
+with npm. No API key is needed: without one, the sample runs on
+`RuleStandIn`, a labelled keyword-rule stand-in for a decision model.
+
+1. Stop Card Dealer if it is still running on port 8010, then get the code
+   and start Typeahead (skip `git clone` if you already cloned `labs` above):
+
+   ```bash
+   git clone https://github.com/a2ui-project/labs
+   cd labs/samples/typeahead
+   ./run.sh --no-extract
+   ```
+
+   The script installs the server, builds the client and starts the server on
+   port 8010. Leave it running. `--no-extract` finds the values in what you
+   type with regular expressions. Plain `./run.sh` uses a small local model
+   for that instead, and downloads PyTorch and a model checkpoint on first run.
+
+2. Open http://127.0.0.1:8010. The request box is at the top, the card appears
+   on the left, and the **Decision calls** panel on the right lists every
+   question, its answer and its probability.
+
+Type each input below into the request box, in order. **Play example** types
+the meeting sentence and both agendas for you; type the last two inputs, the
+baggage fee and the dinner bill, by hand.
+
+### The gate: does this need a screen?
+
+Type `Sched`. The panel shows one batch of 21 questions. `gate:needs_ui`
+answers no and `route:template` answers `none`, so the page says plain text is
+enough. Now type `Schedule a meeting`: the gate answers yes, `route:template`
+picks the `meeting` template, and an empty meeting card appears.
+
+This batch comes from `DecisionCascadeRouter`, created in
+[`server/pipeline.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/pipeline.py)
+with the sample's templates and the thresholds in a `CascadeConfig`. It makes
+the first two decisions, whether to show a screen and which components to
+use, before any LLM is called. See [Route turns with
+DecisionCascadeRouter](/guides/decision-models/#route-turns-with-decisioncascaderouter).
+
+### Binding: where does each value go?
+
+Finish the sentence:
+`Schedule a meeting with Priya Tuesday at 3pm for 30 min on video`. The card
+fills in as you type, and the panel says **router skipped** with 6 questions:
+once the template is locked, later keystrokes go straight to the slots. Each
+**Binding** row, such as `bind:…:MeetingCard:who` answering `Priya`, is the
+decision model choosing the value for one slot.
+
+The binder is `ToolPointerBinder`, also in `server/pipeline.py`. The card is a
+server-side `@macro` called `MeetingCard`, defined in
+[`server/surfaces.py`](https://github.com/a2ui-project/labs/blob/main/samples/typeahead/server/surfaces.py),
+and the binder fills its arguments. The LLM does not write the card or its
+values.
+
+### Gated parts: which optional sections show?
+
+Look at the **Video** row on the card and the **Gated part** row in the panel.
+`gate:video_row` answers yes because you typed _on video_. While you were
+typing `Schedule a meeting`, the same question answered no and the row was
+hidden.
+
+The evaluator is `GatedTemplateEvaluator`. The template, a `GatedTemplateSpec`
+built in `server/surfaces.py`, marks the video row as optional, and one
+question decides it. The rest of the layout is fixed by the template, so it
+cannot drift from your design.
+
+### A check on what the user typed
+
+Type `Team offsite ideas` into the card's **Agenda** field. The field says
+Priya is only taking launch topics this week, **Send invite** stays disabled,
+and the panel shows `predicate:agenda_on_topic` answering no. Now type
+`Launch checklist review`: the check passes and **Send invite** is enabled.
+
+The field's check calls a function on the server, built with
+`build_predicate_agent_functions`. The question about the agenda lives only in
+`server/surfaces.py`. The browser sends the text and gets back yes or no, so
+users cannot see or change the rule. See [Check form input with a decision
+predicate](/guides/decision-models/#check-form-input-with-a-decision-predicate).
+
+### When no screen is needed, or no template fits
+
+Type `What is the baggage fee?`. The gate answers no and the card is removed:
+a question like this wants a sentence, not a screen.
+
+Then type `Split the dinner bill with Sam`. The gate answers yes, but no
+template fits. The `prune:*` questions keep 8 of the 18 components in the Basic
+catalog. With a Gemini API key, after a short pause, an LLM writes this screen
+in [A2UI Express](/concepts/inference-formats/) using only those 8
+components. Without one, the page says the fallback needs a key.
+
+### Probabilities and thresholds
+
+Every answer in the panel has a probability, and the **threshold 0.70** chip
+shows the bar it must clear. Below it, the sample takes the safe path: no card,
+a hidden row or the Express fallback. Set `DECISION_THRESHOLD` to change it.
+The header counts LLM calls: it stays at 0 while a template fits.
+
+### Run Typeahead on Gemini Decision 2
+
+Stop the server, then start it with a [Gemini API
+key](https://aistudio.google.com/apikey) and the decision model set:
+
+```bash
+export GEMINI_API_KEY=...
+DECISION_BACKEND=gemini GEMINI_DECISION_MODEL=gemini-decision-2 ./run.sh --no-extract
+```
+
+The page names the real model in place of the stand-in, and the panel shows
+its probabilities and the latency of each batch. Type the inputs again, or
+click **Play example** for the meeting sentence and agendas, and watch the
+card keep pace with the typing.
+`Split the dinner bill with Sam` now gets a screen from the Express fallback.
+
+## Next steps
+
+- [How to Use Decision Models with A2UI](/guides/decision-models/) covers
+  each strategy, with setup code for your own agent.
+- [Run the samples](/guides/decision-models/#run-the-samples) describes
+  what each recording shows, step by step.
 
 ---
 
@@ -3681,7 +3906,7 @@ How MCP Apps (SEP-1865) roles map to A2UI v1.0 concepts:
   model, connects as an MCP client, and renders the View inside a sandboxed
   container (an iframe on web/desktop, or a WebView on native mobile).
 - **MCP App View**: The single-file `ui://` HTML bundle built by
-  `a2ui-embed build`, which runs the A2UI
+  `@a2ui/embed/build`, which runs the A2UI
   [renderer](/concepts/glossary/#renderer).
 - **MCP server**: Your server process (`@a2ui/embed/mcp/server`), which serves
   the View bundle, compiles and validates A2UI messages, and handles inbound
@@ -3690,7 +3915,10 @@ How MCP Apps (SEP-1865) roles map to A2UI v1.0 concepts:
 
 ## Choose an authoring mode
 
-Both modes build on the same `@a2ui/embed` MCP App View runtime, `a2ui-embed build` CLI, and `structuredContent.a2ui` contract. They differ in whether the outer host model or a backend agent authors the [A2UI Express](/concepts/inference-formats/) layout:
+Both modes build on the same `@a2ui/embed` MCP App View runtime,
+`@a2ui/embed/build` API, and `structuredContent.a2ui` contract. They differ in
+whether the outer host model or a backend agent authors the
+[A2UI Express](/concepts/inference-formats/) layout:
 
 | Mode                                                                | Packages                                 | Who authors A2UI  | Server LLM needed | Best fit                                                                                                                                                  |
 | :------------------------------------------------------------------ | :--------------------------------------- | :---------------- | :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3768,13 +3996,25 @@ export default defineConfig({
 });
 ```
 
-Run the builder before starting your server:
+Add a small script that calls `build()` from `@a2ui/embed/build`:
 
-```bash
-npx a2ui-embed build
+```javascript
+// scripts/build-app.mjs
+import {build} from '@a2ui/embed/build';
+
+const result = await build();
+for (const warning of result.warnings) {
+  console.warn(warning);
+}
 ```
 
-The command writes two files relative to `a2ui-embed.config.ts`:
+Run it before starting your server:
+
+```bash
+node scripts/build-app.mjs
+```
+
+The build writes two files relative to `a2ui-embed.config.ts`:
 
 - `dist/a2ui-app.html`, a self-contained HTML file with the Lit renderer, your catalog, and optional `@a2ui/markdown-it` support inlined so the app makes no network requests under the default MCP Apps Content Security Policy.
 - `dist/a2ui-app.catalog.json`, the JSON Schemas, `protocolVersion`, and
@@ -3783,10 +4023,14 @@ The command writes two files relative to `a2ui-embed.config.ts`:
   Express-to-JSON compilation in Node.js without importing browser component
   code.
 
-Keep two rules in mind when building catalogs with `a2ui-embed build`:
+Keep two rules in mind when building catalogs with `@a2ui/embed/build`:
 
 - Component `id` values, function names, and function argument names in A2UI v1.0 must be valid Unicode UAX #31 identifiers (`flight_option_card`, not `flight-option-card`), whereas browser custom element tag names require a hyphen (`flights-option-card`).
-- `a2ui-embed build` evaluates `a2ui-embed.config.ts` in Node.js to emit `dist/a2ui-app.catalog.json` and bundles the same module graph for the browser. Keep DOM globals (`document`, `window`) inside component lifecycle or `render()` methods, and keep Node-only imports (`node:fs`) out of config and catalog modules.
+- `build()` evaluates `a2ui-embed.config.ts` in Node.js to emit
+  `dist/a2ui-app.catalog.json` and bundles the same module graph for the
+  browser. Keep DOM globals (`document`, `window`) inside component lifecycle or
+  `render()` methods, and keep Node-only imports (`node:fs`) out of config and
+  catalog modules.
 
 ### Step 3: Serve the kit with `app.registerExpressTools`
 
@@ -3957,7 +4201,10 @@ const server = createFlightsKitServer();
 await server.connect(new StdioServerTransport());
 ```
 
-Add `"build": "a2ui-embed build && tsc"` to `package.json`, run `npm run build`, and register the server locally in your MCP Apps host (or package it for end users as a self-contained `.mcpb` Desktop Extension, Antigravity plugin, or host-specific bundle):
+Add `"build": "node scripts/build-app.mjs && tsc"` to `package.json`, run
+`npm run build`, and register the server locally in your MCP Apps host (or
+package it for end users as a self-contained `.mcpb` Desktop Extension,
+Antigravity plugin, or host-specific bundle):
 
 ```json
 {
@@ -4142,7 +4389,13 @@ model never receives truncated JSON.
 
 ### Serve the app bundle from Python or other languages
 
-Any MCP server in Python, Go, Rust, or Java can serve an HTML file built by `a2ui-embed build` by following the [server and app contract](#server-and-app-contract-reference). Run `npx a2ui-embed build` during your build step to produce `dist/a2ui-app.html` and `dist/a2ui-app.catalog.json`, pair it with the matching [Agent SDK](/concepts/sdks/#agent-sdk) (`a2ui-agent-sdk` in Python), and implement three MCP wire rules:
+Any MCP server in Python, Go, Rust, or Java can serve an HTML file built with
+`@a2ui/embed/build` by following the
+[server and app contract](#server-and-app-contract-reference). Run
+`node scripts/build-app.mjs` during your build step to produce
+`dist/a2ui-app.html` and `dist/a2ui-app.catalog.json`, pair it with the matching
+[Agent SDK](/concepts/sdks/#agent-sdk) (`a2ui-agent-sdk` in Python), and
+implement three MCP wire rules:
 
 1. Register `ui://a2ui/app.html` as an MCP resource with MIME type `text/html;profile=mcp-app`, returning the contents of `dist/a2ui-app.html`.
 2. Attach `_meta: {"ui": {"resourceUri": "ui://a2ui/app.html"}}` to model-facing UI tools, and return a text summary in `content` plus `{"a2ui": {"messages": [...]}}` in `structuredContent`.
@@ -4191,13 +4444,13 @@ MCP App Views run inside a sandboxed container (an iframe on web/desktop hosts, 
 - **Known domain CDN (`csp.resourceDomains`)**: For MCP servers backed by a
   predictable image host, allowlist those explicit origins on `createA2uiApp`.
   This applies only to URLs loaded at runtime (such as image URLs in tool
-  results). `a2ui-embed build` rejects static external references in the bundle
+  results). `@a2ui/embed/build` rejects static external references in the bundle
   (`<link href>`, `@import`, and `url()` with external URLs), so static
   external font stylesheets fail the build; bundle local font files or use
   inline SVG icons instead.
 - **Bundled static assets**: Import images (`.webp`, `.png`, `.jpg`, `.svg`) or
   fonts (`.woff`, `.woff2`, `.ttf`) inside your custom catalog components and
-  let `a2ui-embed build` inline them as `data:` URIs in `dist/a2ui-app.html`
+  let `@a2ui/embed/build` inline them as `data:` URIs in `dist/a2ui-app.html`
   with zero network requests and zero CSP changes.
 - **Server-side `data:` URI hydration (`transformMessages`)**: When your MCP server hydrates partner image hosts across varying origins, pass a `transformMessages` hook to `app.registerExpressTools` that fetches and downscales **only server-owned or allowlisted URLs** with SSRF checks and inlines `data:` URIs into **component props** rather than `dataModel` so `sendDataModel` context stays below its 16 KiB limit.
 
@@ -4307,7 +4560,12 @@ sequenceDiagram
 
 ### Community editor sample
 
-The [`samples/community/mcp/a2ui-in-mcpapps`](https://github.com/a2ui-project/a2ui/tree/main/samples/community/mcp/a2ui-in-mcpapps) directory contains an earlier standalone prototype with a Python MCP server, Angular micro-apps (`v0.8`), and a local double-iframe test host for contextual text editing.
+The `a2ui-in-mcpapps` sample has been removed from the A2UI repository, and you
+can still read
+[its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/).
+It was an earlier standalone prototype with a Python MCP server, Angular
+micro-apps (`v0.8`), and a local double-iframe test host for contextual text
+editing.
 
 <details>
 <summary>Preview the community editor sample</summary>
@@ -4371,69 +4629,41 @@ Instead of repeating the component tree on every tool invocation, the server sen
 
 ---
 
-## Quick start: run the recipe sample
+## Quick start: run the filesystem sample
 
-The repository includes an end-to-end recipe studio sample ([`samples/community/mcp/a2ui-over-mcp-recipe/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-over-mcp-recipe/README.md)) with a Python MCP server and a Lit web client. The recipe sample emits A2UI `v0.9` messages; for a client-side A2UI `v1.0` sample built on `basicCatalog` and `mcpCatalog`, see [`samples/community/mcp/a2ui-over-mcp-filesystem/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-over-mcp-filesystem/README.md).
+The filesystem browser sample ([`samples/a2ui-over-mcp-filesystem/`](https://github.com/a2ui-project/labs/tree/main/samples/a2ui-over-mcp-filesystem) in [A2UI Labs](https://github.com/a2ui-project/labs)) renders an A2UI `v1.0` surface whose buttons call the tools of the reference [filesystem MCP server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) through `callMcpTool`. It shows the client side of this guide: a web renderer with `basicCatalog` and `mcpCatalog` that calls MCP tools and writes their results into the data model.
+
+The filesystem server is a standard MCP server, so it publishes no `a2ui://` templates. The steps below build a server that does. The recipe sample, removed from the A2UI repository, implemented that server with Python and A2UI `v0.9` messages, and you can still read [its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-over-mcp-recipe/).
 
 ### Prerequisites
 
-Install these tools before running the sample from a clone of the A2UI repository:
+Install Node.js 22.12 or later with Corepack enabled (`corepack enable`), so `yarn` uses the version the sample pins. The sample installs the published `@a2ui/*` packages, so you don't need to build the A2UI repository first.
 
-1. Python 3.10 or later for the MCP server.
-2. [`uv`](https://docs.astral.sh/uv/) to install Python dependencies and run the server.
-3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) for the MCP Inspector and the web client.
+### Start the sample
 
-### Start the MCP server
-
-Start the recipe MCP server on `http://127.0.0.1:8000/sse` using Server-Sent Events (SSE):
+From the root of a clone of the A2UI Labs repository, install the dependencies and start the sample:
 
 ```bash
-cd samples/community/mcp/a2ui-over-mcp-recipe
-uv run .
+cd samples/a2ui-over-mcp-filesystem
+yarn install
+yarn dev
 ```
+
+`yarn dev` starts two processes. `mcp-proxy` runs the filesystem MCP server over the sample's `sample-files` folder and relays it over Streamable HTTP on `127.0.0.1:8787`. Vite serves the page on `http://localhost:5174` and proxies `/mcp` to the relay, so the page and the MCP server share one origin.
 
 > **Note**
-  The sample points at the local Agent SDK package in the monorepo. In standalone Python projects,
-  install `a2ui-agent-sdk` from PyPI (`pip install a2ui-agent-sdk` or `uv add a2ui-agent-sdk`).
+  While the sample runs, the page can call every filesystem tool, including `write_file`,
+  `edit_file`, and `move_file`. The only boundary of the filesystem server is the folder it serves,
+  which is `sample-files` unless you set `A2UI_FS_ROOT` to another folder. Stop the sample when you
+  are done with it.
 
-### Inspect with the MCP Inspector
+### Things to try in the browser
 
-In a second terminal, open the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) against the running SSE endpoint:
+Open `http://localhost:5174`. The page opens on the `sample-files` folder:
 
-```bash
-npx @modelcontextprotocol/inspector@latest --web --transport sse --server-url http://localhost:8000/sse
-```
-
-Open `http://localhost:6274` in your browser to inspect the templates and tool outputs directly:
-
-1. Select **List Resources** to view `a2ui://recipe-form` and `a2ui://recipe-card`.
-2. Read either resource to inspect the static A2UI template (`createSurface` and `updateComponents`) and its data-binding paths.
-3. Select **List Tools** to view `get_recipe_form_a2ui` and `get_recipe_a2ui`, each carrying a `_meta.ui.resourceUri` pointer to its template resource.
-4. Run `get_recipe_form_a2ui` to inspect the initial form selection values wrapped in an `updateDataModel` message.
-5. Run `get_recipe_a2ui` with `cookingStyle` and `protein` arguments to inspect the generated recipe fields returned as an `updateDataModel` message.
-
-### Run the web client
-
-In a separate terminal starting from the repository root, build the local TypeScript packages used by the sample, install the `samples/community` workspace dependencies, and start Vite:
-
-```bash
-yarn install
-yarn workspace @a2ui/catalog-mcp run build
-yarn workspace @a2ui/lit run build
-
-cd samples/community
-yarn install
-yarn workspace a2ui-over-mcp-recipe-client run dev
-```
-
-Open `http://localhost:5173`. On startup, the client connects to the MCP server over SSE and calls `get_recipe_form_a2ui`. It reads `_meta.ui.resourceUri` to fetch and cache `a2ui://recipe-form`, creates the form surface, and applies the returned `updateDataModel` (`Grilled` and `Chicken`). Selecting new preferences and clicking **Get Recipe** invokes `get_recipe_a2ui`, fetches `a2ui://recipe-card` on first use, and populates the recipe card on the right.
-
-<img
-  src={`${baseUrl}/assets/recipe_sample.gif`}
-  alt="Recipe Studio sample showing preference pickers on the left and a generated recipe card on the right"
-/>
-
-Browse additional MCP integrations in [`samples/community/mcp/`](https://github.com/a2ui-project/a2ui/tree/main/samples/community/mcp).
+1. Click a folder row. The button calls `list_directory_with_sizes`, and the catalog functions `split`, `regexCapture`, `transformData`, and `updateDataModel` turn the plain-text answer of the server into rows in the data model.
+2. Click a file row. The button calls `read_text_file` and writes the result to `/currentFile` through `targetDataPath`, and the viewer on the right renders its text.
+3. Enter a glob such as `**/*.md` in **Search in directory (glob)** and click **Search in directory**. The button calls `search_files` below the current folder.
 
 ---
 
@@ -5329,7 +5559,7 @@ Pass an `errorHandler` in `MessageProcessorOptions` (or call `processor.processM
 1. Configure `@a2ui/catalog-mcp`, `callMcpTool`, and client-side data functions (`transformData`, `split`, `regexCapture`) in [Call MCP Tools from A2UI](/guides/mcp-catalog/).
 2. Embed sandboxed HTML MCP Apps (`ui://`) inside A2UI surfaces in [Embed MCP Apps in A2UI Surfaces](/guides/mcp-apps-in-a2ui/).
 3. Render A2UI surfaces inside a standalone MCP App iframe in [Render A2UI Inside an MCP App](/guides/a2ui-in-mcp-apps/).
-4. Explore runnable MCP servers and clients in [`samples/community/mcp/`](https://github.com/a2ui-project/a2ui/tree/main/samples/community/mcp).
+4. Explore runnable MCP samples in [A2UI Labs](https://github.com/a2ui-project/labs/tree/main/samples).
 
 ---
 
@@ -7264,7 +7494,7 @@ export const appConfig: ApplicationConfig = {
 export class AppComponent {}
 ```
 
-If your app targets v0.9.1, pass `'0.9'` as the catalog version and import from `'@a2ui/lit/v0_9'`, `'@a2ui/react/v0_9'`, `'@a2ui/web_core/v0_9'`, `'@a2ui/web_core/v0_9/basic_catalog'`, or `provideA2Ui({useUniversalComponents: true, ...})` from `'@a2ui/angular/v0_9'`. For agent transport setup, see [How to Integrate A2UI into a Client](/guides/client-integration/).
+If your app targets v0.9.1, pass `'0.9'` as the catalog version and import from `'@a2ui/lit/v0_9'`, `'@a2ui/react/v0_9'`, `'@a2ui/web_core/v0_9'`, `'@a2ui/web_core/v0_9/basic_catalog'`, or `provideA2Ui(...)` from `'@a2ui/angular/v0_9'`. For agent transport setup, see [How to Integrate A2UI into a Client](/guides/client-integration/).
 
 When your agent streams surface creation, data model, and component messages, the host renderer mounts `<a2ui-stat-card>` with the resolved properties:
 
@@ -9198,7 +9428,9 @@ card: ('order_details', 0.3333333333333333)
 
 The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`. Pass `my_decision_model` anywhere this page passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question.
 
-The A2UI repository has HTTP adapters for Google's `gemini-decision-1` and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service.
+The A2UI repository has HTTP adapters for the Gemini Decisions API from Google and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service. The Gemini adapter takes the model ID as an argument or from `GEMINI_DECISION_MODEL`, such as `gemini-decision-2`.
+
+The adapters scale each probability with a calibration profile fitted for one model, keyed by backend and model ID, such as `gemini/gemini-decision-2`. Thresholds tuned for one model do not carry over to another, so when you change models, check `gate_threshold`, `min_template_confidence` and the `DecisionFormatConfig` thresholds against labelled turns from your own traffic.
 
 #### TypeScript
 
@@ -9591,7 +9823,7 @@ See it running in the [Typeahead sample](#typeahead-build-a-screen-while-the-use
 
 ## Run the samples
 
-Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. The recordings below were captured on `gemini-decision-1`. The trace panel on the right of each recording lists every decision call with its question id and probability.
+Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. With `DECISION_BACKEND=gemini`, set `GEMINI_DECISION_MODEL=gemini-decision-2` to run on Gemini Decision 2. The recordings below were captured on `gemini-decision-2`. The trace panel on the right of each recording lists every decision call with its question id and probability. To run them yourself, step by step or from one prompt to your coding agent, see the [Decision Models Quickstart](/quickstart/decision-models/).
 
 ### Typeahead: build a screen while the user types
 
@@ -9636,20 +9868,18 @@ Where each part is in the code:
 
 Each sample's README lists its prerequisites, the `./run.sh` launcher and the inputs used in the recording.
 
-### Decision playground
-
-The [decision playground](https://github.com/a2ui-project/a2ui/tree/main/samples/agent/adk/decision_playground) in the A2UI repository runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
-
 ## Latency and evaluation
 
-The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of five questions, over 30 batches per model:
+The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of six questions, over 30 batches per model:
 
 | Decision model      | Median | 95th percentile |
 | :------------------ | -----: | --------------: |
-| Jev (`jev-1.14.0`)  | 113 ms |          221 ms |
-| `gemini-decision-1` | 428 ms |          803 ms |
+| Jev (`jev-1.14.0`)  | 117 ms |          211 ms |
+| `gemini-decision-2` | 289 ms |          461 ms |
 
-These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network.
+Jev is faster on this benchmark for simple workloads. For larger catalogs and requests that include media, `gemini-decision-2` is preferred because it accepts up to 262k tokens per request, compared to 64k for Jev, and also supports images, audio, video and PDFs.
+
+These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network. To reproduce the Gemini row, run the sample's `scripts/benchmark.py` with `DECISION_BACKEND=gemini` and `GEMINI_DECISION_MODEL=gemini-decision-2`.
 
 The [A2UI evaluation framework](https://github.com/a2ui-project/a2ui/tree/main/eval) also has a `decision` strategy that runs `DecisionFormat` on the project's datasets next to Express, for maintainers comparing the two formats.
 
@@ -12464,7 +12694,7 @@ When multiple registered v1.0 catalogs define a component with the same name, sp
 ### Related resources
 
 - [Macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md) for full `@macro` and `MacroExpander` API details.
-- [Macros community sample](https://github.com/a2ui-project/a2ui/tree/main/samples/community/macros) for a runnable FastAPI agent and React client using server-side macros.
+- [Macros sample](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/macros), removed from the repository (the link shows its last version), for a FastAPI agent and React client using server-side macros.
 - [Inference Formats](/concepts/inference-formats/) for details on Express and Direct JSON.
 
 ---
@@ -12613,34 +12843,35 @@ a2ui-mcp-app {
 
 ## Quick start: run the Kanban showcase
 
-The fastest way to see an MCP App working inside an A2UI v1.0 surface is to run the Kanban board showcase ([`samples/community/mcp/a2ui-kanban/`](https://github.com/a2ui-project/a2ui/blob/main/samples/community/mcp/a2ui-kanban/README.md)). It connects three local processes: an MCP server that provides a drag-and-drop board widget (`ui://kanban/board`), a Python agent, and a Lit chat app built with `basicCatalog` and `mcpCatalog`.
+The fastest way to see an MCP App working inside an A2UI v1.0 surface is to run the Kanban board showcase ([`samples/a2ui-kanban/`](https://github.com/a2ui-project/labs/tree/main/samples/a2ui-kanban) in [A2UI Labs](https://github.com/a2ui-project/labs)). It connects three local processes: an MCP server that provides a drag-and-drop board widget (`ui://kanban/board`), a Python agent, and a Lit chat app built with `basicCatalog` and `mcpCatalog`.
 
 ### Prerequisites
 
-Install these tools before running the sample from a clone of the A2UI repository:
+Install these tools before running the sample from a clone of the [A2UI Labs repository](https://github.com/a2ui-project/labs):
 
 1. Python 3.10 or later for the agent backend.
 2. [`uv`](https://docs.astral.sh/uv/) to install Python dependencies and start the agent.
-3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) so `yarn` uses the repository's configured workspace manager.
+3. Node.js 22.12 or later with Corepack enabled (`corepack enable`) so `yarn` uses the version each project pins.
 4. A `GEMINI_API_KEY` from [Google AI Studio](https://aistudio.google.com/apikey), or `KANBAN_AGENT=scripted` to try the guided walkthrough without an API key.
 
 ### Start the three services
 
-Open three terminals starting from the root of the A2UI repository.
-
-#### Build the packages and start the MCP server
-
-In the first terminal, build `@a2ui/catalog-mcp` and `@a2ui/lit`, install the `samples/community` dependencies, and start the Kanban MCP server on `http://localhost:8788/mcp`:
+The MCP server and the chat app are separate Yarn projects that install the published `@a2ui/*` packages. From the root of the A2UI Labs repository, install the dependencies of each:
 
 ```bash
-yarn install
-yarn workspace @a2ui/catalog-mcp run build
-yarn workspace @a2ui/lit run build
+cd samples/a2ui-kanban
+(cd mcp-server && yarn install)
+(cd client && yarn install)
+```
 
-cd samples/community
-yarn install
+Then open three terminals starting from the root of the A2UI Labs repository.
 
-cd mcp/a2ui-kanban/mcp-server
+#### Start the MCP server
+
+In the first terminal, build the server and the board widget, and start the Kanban MCP server on `http://localhost:8788/mcp`:
+
+```bash
+cd samples/a2ui-kanban/mcp-server
 yarn build
 yarn start
 ```
@@ -12650,9 +12881,9 @@ yarn start
 In the second terminal, start the Python A2A agent on `http://localhost:10007`:
 
 ```bash
-cd samples/community/mcp/a2ui-kanban/agent
+cd samples/a2ui-kanban/agent
 export GEMINI_API_KEY="your-api-key"  # or: export KANBAN_AGENT=scripted
-uv run .
+uv run python .
 ```
 
 #### Start the chat app
@@ -12660,7 +12891,7 @@ uv run .
 In the third terminal, start the Vite dev server on `http://localhost:5173`:
 
 ```bash
-cd samples/community/mcp/a2ui-kanban/client
+cd samples/a2ui-kanban/client
 yarn dev
 ```
 
@@ -12674,82 +12905,18 @@ Open `http://localhost:5173/` and try these interactions to see the widget, the 
 4. Click a card to select it, then ask the agent in chat to split or move that card using the selection context shared by the widget.
 5. Open the **Protocol Debug Inspector** drawer on the right side of the page to inspect the live A2UI messages, `postMessage` frames, and MCP tool calls behind each action.
 
-<details>
-<summary>Pre-1.0 sample (Calculator and Pong)</summary>
-
-This earlier sample predates A2UI v1.0 and `@a2ui/catalog-mcp` (using protocol v0.9) and defines its own sample-local custom component rather than importing `McpApp` from `@a2ui/catalog-mcp`.
-
-#### Calculator and Pong (Angular v0.9 + proxy agent + MCP server)
-
-This sample runs an SSE Calculator MCP server, a Python ADK proxy agent, and an Angular client hosting calculator and Pong widgets in separate sandboxed iframes:
-
-1. Start the Calculator MCP server on `http://localhost:8000` (pass `--port 8001` if port `8000` is in use):
-
-   ```bash
-   cd samples/community/mcp/mcp-apps-calculator/
-   uv run .
-   ```
-
-2. In a second terminal, start the MCP proxy agent on `http://localhost:10006`:
-
-   ```bash
-   cd samples/community/agent/adk/mcp_app_proxy/
-   export GEMINI_API_KEY="your-api-key"
-   uv run .
-   ```
-
-3. Build the monorepo renderer packages at the repository root, then install and start the Angular client on `http://localhost:4200`:
-
-   ```bash
-   yarn build:all
-   cd samples/community/client/angular/
-   yarn install
-   yarn start mcp_calculator
-   ```
-
-4. Open `http://localhost:4200/?disable_security_self_test=true` in your browser. Because this pre-v1.0 sample serves its proxy iframe on the same `localhost` origin without `@a2ui/catalog-mcp`'s automatic origin check, pass `?disable_security_self_test=true` in the URL to skip the cross-origin self-test during local development:
-
-   <table>
-     <thead>
-       <tr>
-         <th>Calculator App</th>
-         <th>Pong App</th>
-       </tr>
-     </thead>
-     <tbody>
-       <tr>
-         <td>
-           <img
-             src={`${baseUrl}/assets/calculator_demo.gif`}
-             alt="Animated GIF of the calculator app performing multiplications."
-           />
-         </td>
-         <td>
-           <img
-             src={`${baseUrl}/assets/pong_demo.gif`}
-             alt="Animated GIF of the Pong app updating a sibling A2UI scoreboard."
-           />
-         </td>
-       </tr>
-     </tbody>
-   </table>
-
-</details>
+An earlier v0.9 sample, with Calculator and Pong widgets in an Angular client, has been removed from the repository. Its last version is in the history: the [Calculator MCP server](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/mcp-apps-calculator), the [proxy agent](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/agent/adk/mcp_app_proxy) and the [Angular client](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/client/angular).
 
 <details>
-<summary>Troubleshooting the samples</summary>
+<summary>Troubleshooting the Kanban showcase</summary>
 
-If a sample fails to build or load, check these common issues:
+If the sample fails to build or load, check these common issues:
 
-| Symptom                                                           | Fix                                                                                                                                              |
-| :---------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GEMINI_API_KEY environment variable not set`                     | Export `GEMINI_API_KEY` in that terminal, add a `.env` file in the agent directory, or set `KANBAN_AGENT=scripted` for the Kanban agent.         |
-| Kanban client fails to compile `@a2ui/catalog-mcp` or `@a2ui/lit` | Run `yarn install`, `yarn workspace @a2ui/catalog-mcp run build`, and `yarn workspace @a2ui/lit run build` at the repository root first.         |
-| Port `8788` or `10007` is already in use on Kanban                | Start the service on another port and pass `?mcp_url=http://localhost:<port>/mcp&agent_url=http://localhost:<port>` to `http://localhost:5173/`. |
-| Angular client shows a blank page or missing renderer imports     | Run `yarn build:all` at the repository root before running `yarn start mcp_calculator` in `samples/community/client/angular/`.                   |
-| `ng serve` not found in the Angular sample                        | Run `yarn install` inside `samples/community/client/angular/` to install `@angular/cli`.                                                         |
-| `"URL with hostname not allowed"` in Angular                      | Open `http://localhost:4200/` rather than `0.0.0.0` (Angular's dev server restricts allowed hosts by default).                                   |
-| Security self-test error in the pre-1.0 Angular sample            | Append `?disable_security_self_test=true` to `http://localhost:4200/`.                                                                           |
+| Symptom                                       | Fix                                                                                                                                              |
+| :-------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GEMINI_API_KEY environment variable not set` | Export `GEMINI_API_KEY` in that terminal, add a `.env` file in the agent directory, or set `KANBAN_AGENT=scripted`.                              |
+| Port `8788` or `10007` is already in use      | Start the service on another port and pass `?mcp_url=http://localhost:<port>/mcp&agent_url=http://localhost:<port>` to `http://localhost:5173/`. |
+| The agent or MCP server answers `403`         | Open the chat app at `http://localhost:5173` or `http://127.0.0.1:5173`, or list your origin in `KANBAN_ALLOWED_ORIGINS`.                        |
 
 </details>
 
@@ -13325,8 +13492,8 @@ A Specification for a JSON-Based, Streaming UI Protocol.
 
 **Version:** 1.0
 **Status:** Current
-**Created:** Nov 20, 2025
-**Last Updated:** Jun 8, 2026
+**Created:** Jun 8, 2026
+**Last Updated:** Dec 15, 2026
 
 A Specification for a JSON-Based, Streaming UI Protocol
 
@@ -13334,12 +13501,16 @@ A Specification for a JSON-Based, Streaming UI Protocol
 
 The A2UI Protocol is designed for dynamically rendering user interfaces from a stream of JSON objects sent from an agent. Its core philosophy emphasizes a clean separation of UI structure and application data, enabling progressive rendering as the renderer processes each message.
 
-Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines four message types:
+Communication occurs via a stream of JSON objects. The renderer parses each object as a distinct message and incrementally builds or updates the UI. The agent-to-renderer protocol defines six message types:
 
 - `createSurface`: Signals the renderer to create a new surface and begin rendering it.
 - `updateComponents`: Provides a list of component definitions to be added to or updated in a specific surface.
 - `updateDataModel`: Provides new data to be inserted into or to replace a surface's data model.
 - `deleteSurface`: Explicitly removes a surface and its contents from the UI.
+- `callRendererFunction`: Asks the renderer to execute a function from its catalog. The renderer answers with a `rendererFunctionResponse`.
+- `agentFunctionResponse`: Returns the result or error of a function that the renderer called with `callAgentFunction`.
+
+The renderer-to-agent protocol defines four message types: `action`, `callAgentFunction`, `rendererFunctionResponse`, and `error`.
 
 End of agent turn is signaled by [transport layer](/docs/site/src/content/docs/concepts/messages.mdx).
 
@@ -13357,7 +13528,7 @@ See [the evolution guide](evolution_guide.md) for a detailed explanation of the 
 
 ## Protocol overview & data flow
 
-The A2UI protocol uses a unidirectional stream of JSON messages from the agent to the renderer to describe and update the UI. The renderer consumes this stream, builds the UI, and renders it. User interactions are handled separately, typically by sending events to a different endpoint, which may in turn trigger new messages on the UI stream.
+The agent describes and updates the UI with a stream of JSON messages to the renderer. The renderer consumes this stream, builds the UI, and renders it. Messages also flow from the renderer to the agent: user interactions (`action`), function calls the renderer makes (`callAgentFunction`), its responses to the agent's calls (`rendererFunctionResponse`), and errors (`error`). These may in turn trigger new messages on the UI stream.
 
 Here is an example sequence of events (which don't have to be in exactly this order):
 
@@ -13404,15 +13575,15 @@ To support A2UI, a transport layer must fulfill the following contract:
 3.  **Metadata support**: The transport must provide a mechanism to associate metadata with messages. This is critical for:
     - **Data model synchronization**: The `sendDataModel` feature requires the renderer to send the current data model state as metadata alongside user actions.
     - **Capabilities exchange**: Renderer capabilities (supported catalogs, custom components) and Agent capabilities are exchanged via metadata or transport-specific mechanisms (like Agent Cards in A2A, or `server/discover`, per-request `_meta`, and session initialization in MCP).
-4.  **Bidirectional capability (optional)**: While the rendering stream is unidirectional (Agent -> Renderer), interactive applications require a return channel for `action` messages (Renderer -> Agent).
+4.  **Bidirectional capability (optional)**: The UI is rendered from messages that flow from the agent to the renderer. Interactive applications also require a return channel (Renderer -> Agent) for `action` and `error` messages, for renderer-initiated function calls (`callAgentFunction`), and for responses to agent-initiated calls (`rendererFunctionResponse`).
 
 ### Transport bindings
 
 While A2UI is transport agnostic, it is most commonly used with the following transports.
 
-#### AG-UI (Agent-to-User Interface) binding
+#### AG-UI (Agent–User Interaction) binding
 
-**[AG-UI](https://docs.ag-ui.com/introduction)** is the standard transport binding for Agent-to-User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.
+**[AG-UI](https://docs.ag-ui.com/introduction)** is the standard transport binding for Agent–User Interaction. It provides convenient integrations into many agent frameworks and frontends, offering low-latency and shared-state message passing between frontends and agentic backends.
 
 #### A2A (Agent-to-Agent) binding
 
@@ -13872,6 +14043,8 @@ To ensure complete cross-language compatibility across renderer SDKs, parsers, a
 ```regex
 ^[\p{XID_Start}_][\p{XID_Continue}]*$
 ```
+
+Because `common_types.json` embeds this ECMA-262 Unicode property-escape pattern on `ComponentId` and `Extensions`, JSON Schema validators evaluating the published schemas must support `\p{XID_Start}` and `\p{XID_Continue}` (for example Ajv, or Python's `regex` package rather than the standard-library `re` module used by stock `jsonschema.Draft202012Validator`).
 
 ##### Examples
 
@@ -14664,26 +14837,32 @@ The `regex` validation function evaluates a regular expression pattern in the **
 The dialect is a portable subset of ECMAScript `Pattern` syntax, evaluated in Unicode mode (`u`) with no other flags:
 
 1. **Matching semantics**: Matching is case-sensitive. `.` matches any code point except U+000A, U+000D, U+2028, and U+2029. `^` and `$` match only at the start and end of the value (no multiline mode, and `$` does not match before a trailing newline). `\d`, `\w`, and `\b` are ASCII-only. `\s` is the ECMAScript WhiteSpace and LineTerminator set. The function uses search semantics: it returns valid when the pattern matches anywhere in the value, like `RegExp.prototype.test`.
-2. **Allowed syntax**: Literals, `.`, character classes with ranges and negation, the class escapes `\d \D \w \W \s \S`, `\b \B`, control escapes `\t \n \v \f \r`, `\0` not followed by a digit, `\xHH`, `\uHHHH`, `\u{H...}`, identity escapes of syntax characters, capturing groups `( )`, non-capturing groups `(?: )`, lookahead `(?= )` and `(?! )`, alternation, and the quantifiers `* + ? {n} {n,} {n,m}` with optional lazy `?`.
-3. **Not allowed**: Backreferences (`\1`-`\9`, `\k<name>`), lookbehind (`(?<=`, `(?<!`), named groups (`(?<name>`), `\p{...}`/`\P{...}`, `\cX`, legacy octal escapes, and inline flags. A pattern that does not parse in this dialect, or uses a construct that is not allowed, fails with `code: "EXPRESSION_ERROR"`.
+2. **Allowed syntax**: Literals, `.`, character classes with ranges and negation, the class escapes `\d \D \w \W \s \S`, `\b \B`, control escapes `\t \n \v \f \r`, `\0` not followed by a digit, `\xHH`, `\uHHHH`, `\u{H...}`, identity escapes of syntax characters, capturing groups `( )`, non-capturing groups `(?: )`, non-nested lookahead `(?= )` and `(?! )`, alternation, and the quantifiers `* + ? {n} {n,} {n,m}` with optional lazy `?`.
+3. **Not allowed**: Backreferences (`\1`-`\9`, `\k<name>`), lookbehind (`(?<=`, `(?<!`), nested lookahead (`(?=a(?=b))`), named groups (`(?<name>`), `\p{...}`/`\P{...}`, `\cX`, legacy octal escapes, and inline flags. A pattern that does not parse in this dialect, or uses a construct that is not allowed, fails with `code: "EXPRESSION_ERROR"`.
 
 #### `regex` safety check
 
 Before any matching, the renderer applies a static safety check and rejects the pattern with `code: "EXPRESSION_ERROR"` when:
 
 1. It is longer than 256 code points.
-2. A quantifier whose upper bound is above 1 applies to a subexpression that contains an unbounded quantifier (`*`, `+`, `{n,}`).
-3. An unbounded quantifier applies to an alternation where two branches can start with the same character.
-4. Two unbounded-quantified atoms with overlapping character sets are adjacent in one concatenation, where only zero-width assertions or items that can match the empty string lie between them.
+2. A quantifier whose upper bound is above 1 applies to a subexpression that:
+   - contains an unbounded quantifier (`*`, `+`, `{n,}`),
+   - is nullable and can consume characters (such as `(a?){1000}` or `(a?)+`),
+   - is zero-width and repeated unboundedly or more than 16 times (such as `(?:)+` or `(?:){65535}`), or
+   - has internal backtracking ambiguity that amplifies across iterations past the bounded choice budget of 4,096 (such as `(a{1,2})+` or `(a{1,2}){30}`).
+3. An alternation where two branches can start with the same character appears inside an unbounded quantifier, or inside a bounded quantifier whose cumulative branch factor exceeds 4,096. The cumulative branch factor multiplies all branches of the alternation across enclosing repeat bounds (for example, `^(?:a|ab|c){8}$` evaluates `3^8 = 6,561` and is rejected), and also multiplies by the quantifier's span (`max - min + 1`) when the repeated body's character set overlaps what can follow it or a lookahead (so `^(?:a|ab){11,12}c$` passes while `^(?:a|ab){11,12}a$` fails). Short bounded alternations such as `(?:foo|bar|baz){1,5}` remain accepted.
+4. Adjacent or chained quantifiers can backtrack past the safety budget:
+   - two unbounded quantifiers with overlapping character sets, or an unbounded quantifier and a variable bounded quantifier with span `max - min > 64` (so `^a+a{1,65}b$` passes while `^a+a{0,65}b$` fails) whose facing edge character set (`first` when following, `last` when preceding) overlaps the unbounded quantifier's character set, separated only by zero-width assertions or nullable items in one concatenation; or
+   - a pattern whose worst-case backtracking estimate over a 4,096-code-point value (accounting for unanchored start-offset retries, chained quantifiers, and lookaheads after backtracking prefixes) exceeds 4,096 bounded choices or an implementation-defined work budget (for example, rejecting unanchored `.*a.*b` and chained `^.*a.*a.*a.*b$` while accepting anchored two-wildcard patterns such as `^.*foo.*bar$`).
 
-`?` and `{0,1}` count as upper bound 1. Counted bounds such as `{1,1000}` are bounded. A group whose only content is one quantified atom counts as that atom. Rule 3 compares the first-character sets of the branches after unwrapping groups.
+`?` and `{0,1}` count as upper bound 1. A group whose only content is one quantified atom counts as that atom. Rule 3 compares the first-character sets of the branches after unwrapping groups.
 
 A value longer than 4,096 code points does not match; `regex` returns `{"valid": false}` and reports no error.
 
 #### `regex` examples
 
-- **Accepted**: `^[a-z]+@[a-z]+\.com$`, `^(?=.*\d).{8,}$`, `\w+\s+\w+`.
-- **Rejected**: `(a+)+$` (rule 2), `(a|ab)*c` (rule 3), `\d+\s*\d+` (rule 4), `(\w)\1` (backreference).
+- **Accepted**: `^[a-z]+@[a-z]+\.com$`, `^(?=.*\d).{8,}$`, `\w+\s+\w+`, `^(?:foo|bar|baz){1,5}$`.
+- **Rejected**: `(a+)+$`, `(a?){1000}a{1000}`, `(a{1,2})+` (rule 2), `(a|ab)*c`, `(a|ab){13}` (rule 3), `\d+\s*\d+`, `.*a.*b` (rule 4), `(?=a(?=b))` (nested lookahead), `(\w)\1` (backreference).
 
 ### The `@index` function
 
@@ -16496,7 +16675,7 @@ Our goal is for your agent to know when and how to use each component.
 3. [Inference formats](/concepts/inference-formats/), such as Express and Direct JSON, compile model output into standard A2UI messages without client changes.
 4. The Agent SDKs [validate output against live surface state](/concepts/overview/#compile-and-validate-the-output), so errors go back to the model before anything reaches the client.
 5. Integrations exist for Google ADK and the A2A protocol, and [How to Integrate A2UI into an Agent](/guides/agent-integration/) covers other agent servers.
-6. Experimental: the Python package `a2ui-agent-experimental` hands the layout decisions an LLM makes while writing a screen to a decision model, such as `gemini-decision-1` from Google or [Jev](https://docs.typesafe.ai/) from TypeSafe, one decision at a time or all together through the `DecisionFormat` inference format. See [How to Use Decision Models with A2UI](/guides/decision-models/). [Fast, reliable A2UI](https://developers.googleblog.com/fast-reliable-a2ui/) describes the approach, and [jev2ui](https://github.com/dglazkov/jev2ui) is an open-source example (hosted as [Apparite](https://apparite.cnfg.ai/)).
+6. Experimental: the Python package `a2ui-agent-experimental` hands the layout decisions an LLM makes while writing a screen to a decision model, such as `gemini-decision-2` from Google or [Jev](https://docs.typesafe.ai/) from TypeSafe, one decision at a time or all together through the `DecisionFormat` inference format. See [How to Use Decision Models with A2UI](/guides/decision-models/). [Fast, reliable A2UI](https://developers.googleblog.com/fast-reliable-a2ui/) describes the approach, and [jev2ui](https://github.com/dglazkov/jev2ui) is an open-source example (hosted as [Apparite](https://apparite.cnfg.ai/)).
 
 **On the roadmap**
 
