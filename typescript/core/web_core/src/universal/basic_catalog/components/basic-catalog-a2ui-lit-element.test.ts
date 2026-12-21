@@ -16,6 +16,7 @@
 
 import * as assert from 'node:assert';
 import {describe, it, before, beforeEach, after, afterEach} from 'node:test';
+import {JSDOM} from 'jsdom';
 import {setupTestDom, teardownTestDom, asyncUpdate} from '../../../test/dom-setup.js';
 import {z} from 'zod';
 import {
@@ -33,11 +34,14 @@ import type {ComponentNode} from '../../../resolution/component-node.js';
 
 describe('BasicCatalogA2uiLitElement', () => {
   let customCatalog: Catalog<ComponentApi>;
+  let injectBasicCatalogStyles: (targetRoot?: Document | ShadowRoot) => void;
 
   before(async () => {
     setupTestDom();
 
     const {BasicCatalogA2uiLitElement} = await import('./basic-catalog-a2ui-lit-element.js');
+    const {injectBasicCatalogStyles: injectStyles} = await import('../styles/default.js');
+    injectBasicCatalogStyles = injectStyles;
     const {renderValidationErrors} = await import('./accessibility.js');
 
     const {css, html} = await import('lit');
@@ -159,6 +163,164 @@ describe('BasicCatalogA2uiLitElement', () => {
       assert.notStrictEqual(styleEl, null);
       assert.ok(styleEl?.textContent?.includes('a2ui-test-basic-element'));
     }
+  });
+
+  it('adopts basic catalog styles only into shadow root when connected inside a shadow root', () => {
+    document.adoptedStyleSheets = [];
+    const host = document.createElement('div');
+    const shadowRoot = host.attachShadow({mode: 'open'});
+    document.body.appendChild(host);
+
+    const shadowElement = document.createElement('a2ui-test-basic-element');
+    shadowRoot.appendChild(shadowElement);
+
+    const sheetsAfterConnect = shadowRoot.adoptedStyleSheets.length;
+    assert.ok(sheetsAfterConnect > 0);
+    // Re-running is a no-op only if connectedCallback already adopted the sheet,
+    // which the component's own `static styles` cannot account for.
+    injectBasicCatalogStyles(shadowRoot);
+    assert.strictEqual(shadowRoot.adoptedStyleSheets.length, sheetsAfterConnect);
+    assert.strictEqual(document.adoptedStyleSheets.length, 0);
+
+    host.remove();
+  });
+
+  it('injectBasicCatalogStyles adopts into targetRoot when provided without polluting document', () => {
+    document.adoptedStyleSheets = [];
+    const host = document.createElement('div');
+    const shadowRoot = host.attachShadow({mode: 'open'});
+    document.body.appendChild(host);
+
+    const existingSheet = new CSSStyleSheet();
+    shadowRoot.adoptedStyleSheets = [existingSheet];
+
+    injectBasicCatalogStyles(shadowRoot);
+
+    // The default sheet goes first, so the host component's own rules win.
+    assert.strictEqual(shadowRoot.adoptedStyleSheets.length, 2);
+    assert.strictEqual(shadowRoot.adoptedStyleSheets[1], existingSheet);
+    assert.strictEqual(document.adoptedStyleSheets.length, 0);
+
+    host.remove();
+  });
+
+  it('injectBasicCatalogStyles falls back to a style tag when a shadow root rejects adoption', () => {
+    const host = document.createElement('div');
+    const shadowRoot = host.attachShadow({mode: 'open'});
+    shadowRoot.appendChild(document.createElement('style'));
+    Object.defineProperty(shadowRoot, 'adoptedStyleSheets', {
+      get: () => [],
+      set: () => {
+        throw new Error('adoption is not supported');
+      },
+    });
+
+    injectBasicCatalogStyles(shadowRoot);
+
+    assert.ok(shadowRoot.querySelector('style[data-a2ui-basic-catalog]') !== null);
+    // The style goes first, so the host component's own rules win.
+    assert.ok(shadowRoot.firstElementChild?.matches('style[data-a2ui-basic-catalog]'));
+    assert.strictEqual(document.head.querySelector('style[data-a2ui-basic-catalog]'), null);
+  });
+
+  it('injectBasicCatalogStyles falls back to a style tag in the document head when adoption is unavailable', () => {
+    const original = document.adoptedStyleSheets;
+    Object.defineProperty(document, 'adoptedStyleSheets', {
+      value: undefined,
+      writable: true,
+      configurable: true,
+    });
+    try {
+      injectBasicCatalogStyles(document);
+      injectBasicCatalogStyles(document);
+
+      const styleEls = document.head.querySelectorAll('style[data-a2ui-basic-catalog]');
+      assert.strictEqual(styleEls.length, 1);
+    } finally {
+      document.head.querySelector('style[data-a2ui-basic-catalog]')?.remove();
+      Object.defineProperty(document, 'adoptedStyleSheets', {
+        value: original,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
+
+  it('injectBasicCatalogStyles falls back to style tag injection when adoptedStyleSheets is absent', () => {
+    const mockRoot = document.createElement('div') as any;
+    // mockRoot has no adoptedStyleSheets property
+    injectBasicCatalogStyles(mockRoot);
+
+    const styleEl = mockRoot.querySelector('style[data-a2ui-basic-catalog]');
+    assert.ok(styleEl !== null);
+    assert.ok(styleEl.textContent?.includes('--a2ui-color-primary'));
+
+    // Re-injecting does not duplicate the style tag
+    injectBasicCatalogStyles(mockRoot);
+    const styleEls = mockRoot.querySelectorAll('style[data-a2ui-basic-catalog]');
+    assert.strictEqual(styleEls.length, 1);
+  });
+
+  it('injectBasicCatalogStyles without arguments adopts into the global document once', () => {
+    const existingSheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [existingSheet];
+
+    injectBasicCatalogStyles();
+    injectBasicCatalogStyles();
+
+    // The default sheet goes after the sheets a document already adopted.
+    assert.strictEqual(document.adoptedStyleSheets.length, 2);
+    assert.strictEqual(document.adoptedStyleSheets[0], existingSheet);
+    // Passing the global document explicitly finds that same sheet.
+    injectBasicCatalogStyles(document);
+    assert.strictEqual(document.adoptedStyleSheets.length, 2);
+  });
+
+  it('injectBasicCatalogStyles creates and caches one stylesheet per document', () => {
+    document.adoptedStyleSheets = [];
+    injectBasicCatalogStyles();
+    const [mainSheet] = document.adoptedStyleSheets;
+
+    const otherDom = new JSDOM('<!DOCTYPE html><body></body>');
+    const otherDocument = otherDom.window.document;
+    // This realm needs its own stand-ins for constructable stylesheet support.
+    otherDom.window.CSSStyleSheet.prototype.replaceSync = () => {};
+    otherDocument.adoptedStyleSheets = [];
+
+    injectBasicCatalogStyles(otherDocument);
+    assert.strictEqual(otherDocument.adoptedStyleSheets.length, 1);
+    const [otherSheet] = otherDocument.adoptedStyleSheets;
+    // A document can only adopt a sheet constructed in its own realm.
+    assert.notStrictEqual(otherSheet, mainSheet);
+    assert.ok(otherSheet instanceof otherDom.window.CSSStyleSheet);
+
+    // A shadow root of that document reuses the cached sheet.
+    const shadowRoot = otherDocument.createElement('div').attachShadow({mode: 'open'});
+    shadowRoot.adoptedStyleSheets = [];
+    injectBasicCatalogStyles(shadowRoot);
+    assert.strictEqual(shadowRoot.adoptedStyleSheets.length, 1);
+    assert.strictEqual(shadowRoot.adoptedStyleSheets[0], otherSheet);
+
+    // The global document still gets its own cached sheet.
+    document.adoptedStyleSheets = [];
+    injectBasicCatalogStyles();
+    assert.strictEqual(document.adoptedStyleSheets[0], mainSheet);
+
+    otherDom.window.close();
+  });
+
+  it('skips basic catalog styles when connectedCallback runs while disconnected', () => {
+    document.adoptedStyleSheets = [];
+    injectBasicCatalogStyles();
+    const [catalogSheet] = document.adoptedStyleSheets;
+    document.adoptedStyleSheets = [];
+
+    element = document.createElement('a2ui-test-basic-element');
+    assert.strictEqual(element.isConnected, false);
+    element.connectedCallback();
+
+    assert.ok(!document.adoptedStyleSheets.includes(catalogSheet));
+    assert.strictEqual(element.querySelector('style[data-a2ui-basic-catalog]'), null);
   });
 
   it('applies flex weight when props.weight is provided and removes when undefined', async () => {

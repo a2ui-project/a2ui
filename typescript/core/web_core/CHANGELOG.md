@@ -1,3 +1,7 @@
+## Unreleased
+
+- **BREAKING CHANGE**: Adopt basic catalog styles into the enclosing `ShadowRoot` when a component connects inside a shadow tree, and scope `injectBasicCatalogStyles(targetRoot)` exclusively to `targetRoot` instead of also adopting into `document`. Recommended migration: move `--a2ui-*` overrides and `.a2ui-dark` / `.a2ui-light` classes from `:root` / `<html>` onto the shadow host element for shadow-mounted surfaces, and call `injectBasicCatalogStyles()` without arguments if light-DOM surfaces also need `document` styles ([#4279](https://github.com/a2ui-project/a2ui/issues/4279), [#4286](https://github.com/a2ui-project/a2ui/pull/4286)).
+
 ## 0.18.0
 
 <!-- release-notes: web_core 0.18.0 range npm/web_core/v0.17.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
