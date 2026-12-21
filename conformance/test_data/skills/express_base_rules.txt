@@ -9,8 +9,8 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 ## Grammar Rules
 
 1. Component constructors can be assigned to variables or nested inline inside parent component arguments:
-   header = ComponentA(prop1="val1")
    root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
+   header = ComponentA(prop1="val1")
 
    Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported. Use `_` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass `null` as a placeholder.
 
@@ -68,6 +68,8 @@ The host compiler will compile your A2UI Express output into the correct JSON en
     # Update an existing surface:
     surface("dashboard-surface-1", update=true)
     root = ...
+
+16. Statement order: define `root` before the components it contains, and each component after the one that contains it. Data assignments can come before `root`. A component can be referenced before it is defined. This order lets the interface render while you write it.
 
 ## System Functions
 

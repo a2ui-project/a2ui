@@ -829,6 +829,52 @@ surface("s1")
       expect(delete, isNot(contains('surface(surfaceId)')));
     });
 
+    test(
+      'teaches top-down statement order and filters it by allowedMessages',
+      () {
+        const fullRule =
+            'Statement order: define `root` before the components it contains, '
+            'and each component after the one that contains it. Data '
+            'assignments can come before `root`. A component can be referenced '
+            'before it is defined. This order lets the interface render while '
+            'you write it.';
+        const noDataRule =
+            'Statement order: define `root` before the components it contains, '
+            'and each component after the one that contains it. A component '
+            'can be referenced before it is defined. This order lets the '
+            'interface render while you write it.';
+        const topDownExample =
+            '   root = ComponentB([header, ComponentC("Click", '
+            'action=Event("submit"))])\n'
+            '   header = ComponentA(prop1="val1")';
+
+        for (final cat in [basic, v1Basic]) {
+          final String snippet = processor([cat]).promptSnippet;
+          expect(snippet, contains(topDownExample));
+          expect(snippet, contains('16. $fullRule'));
+        }
+
+        String allowedSnippet(List<String> allowed) =>
+            ExpressFormatFactory(allowedMessages: allowed)
+                .createFormat([v1Basic])
+                .promptGenerator
+                .generate();
+
+        final String createOnly = allowedSnippet(['createSurface']);
+        expect(createOnly, contains(noDataRule));
+        expect(createOnly, isNot(contains('Data assignments can come before')));
+
+        for (final allowed in const [
+          ['updateComponents'],
+          ['updateComponents', 'updateDataModel'],
+          ['updateDataModel'],
+          ['deleteSurface'],
+        ]) {
+          expect(allowedSnippet(allowed), isNot(contains('Statement order:')));
+        }
+      },
+    );
+
     test('rejects an allowed message v0.9 does not have', () {
       expect(
         () =>

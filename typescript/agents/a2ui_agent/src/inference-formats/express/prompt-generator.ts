@@ -54,8 +54,8 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 ## Grammar Rules
 
 1. Component constructors can be assigned to variables or nested inline inside parent component arguments:
-   header = ComponentA(prop1="val1")
    root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
+   header = ComponentA(prop1="val1")
 
    Keyword arguments (\`param=value\`) and positional arguments with \`_\` placeholders are supported. Use \`_\` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass \`null\` as a placeholder.
 
@@ -85,9 +85,9 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 
 7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use \`_\` to skip optional positional arguments before the message (never pass \`null\`).`;
 
-// Rule 15 when both surface creation and component updates are allowed. It is
-// the last rule of `EXPRESS_RULES_SUFFIX`, and `generateBaseRules` swaps it for
-// one of the narrower variants below when `allowedMessages` restricts either.
+// Rule 15 when both surface creation and component updates are allowed.
+// `generateBaseRules` swaps it for one of the narrower variants below when
+// `allowedMessages` restricts either.
 const SURFACE_RULE_CREATE_AND_UPDATE =
   '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:\n' +
   '    surface("dashboard-surface-1")\n' +
@@ -95,6 +95,12 @@ const SURFACE_RULE_CREATE_AND_UPDATE =
   '    # Update an existing surface:\n' +
   '    surface("dashboard-surface-1", update=true)\n' +
   '    root = ...';
+
+const STATEMENT_ORDER_RULE =
+  '\n\n16. Statement order: define `root` before the components it contains, and each component after the one that contains it. Data assignments can come before `root`. A component can be referenced before it is defined. This order lets the interface render while you write it.';
+
+const STATEMENT_ORDER_RULE_NO_DATA =
+  '\n\n16. Statement order: define `root` before the components it contains, and each component after the one that contains it. A component can be referenced before it is defined. This order lets the interface render while you write it.';
 
 const EXPRESS_RULES_SUFFIX = `9. Nested functions: call client functions directly using catalog signatures, for example myFunction("value").
 
@@ -110,7 +116,7 @@ const EXPRESS_RULES_SUFFIX = `9. Nested functions: call client functions directl
 
 13. Static properties: Arguments annotated with '(static)' in the signatures below MUST be defined as literal values or arrays inline. You CANNOT use a dynamic data binding path (prefixed by $) for these arguments.
 
-14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.${SURFACE_RULE_CREATE_AND_UPDATE}`;
+14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.${SURFACE_RULE_CREATE_AND_UPDATE}${STATEMENT_ORDER_RULE}`;
 
 const SURFACE_RULE_CREATE_ONLY =
   '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface:\n' +
@@ -606,9 +612,9 @@ export class ExpressPromptGenerator extends PromptGenerator {
       'Several component catalogs are active. Each is identified by its catalog ID, and the signatures below are grouped by catalog:',
       listing,
       '',
-      '16. A surface has no catalog of its own: do not name a catalog on a `surface` line. Each component and function call, including checks, actions, nested function calls and inline child components, is found by its name in whichever catalog defines it.',
+      '17. A surface has no catalog of its own: do not name a catalog on a `surface` line. Each component and function call, including checks, actions, nested function calls and inline child components, is found by its name in whichever catalog defines it.',
       '',
-      '17. When several catalogs define the same component or function name, you MUST say which one you mean: add a `catalogId` keyword argument to the component or function call, or a `{catalogId: ...}` argument to a check. Do not add `catalogId` to any other name:',
+      '18. When several catalogs define the same component or function name, you MUST say which one you mean: add a `catalogId` keyword argument to the component or function call, or a `{catalogId: ...}` argument to a check. Do not add `catalogId` to any other name:',
       `    widget = ComponentName(..., catalogId="${exampleId}")`,
       `    action = functionName(..., catalogId="${exampleId}")`,
       `    ?checkName(..., {catalogId: "${exampleId}"})`,
@@ -709,6 +715,11 @@ export class ExpressPromptGenerator extends PromptGenerator {
           /\n\n2\. The interface tree must have a single entry point assigned to the reserved variable 'root'\./,
           '',
         );
+        // Rule 16 tells the model to define `root` first, so it goes when rule 2 does.
+        rules = rules.replace(STATEMENT_ORDER_RULE, '');
+      } else if (!writesData) {
+        // Rule 16 mentions data assignments only when `updateDataModel` is allowed.
+        rules = rules.replace(STATEMENT_ORDER_RULE, STATEMENT_ORDER_RULE_NO_DATA);
       }
       const surfaceRuleReplacement = selectSurfaceRuleReplacement(creates, updates, writesData);
       if (surfaceRuleReplacement !== undefined) {
