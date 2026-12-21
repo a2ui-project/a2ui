@@ -1,3 +1,9 @@
+## 0.2.1
+
+<!-- release-notes: a2ui-agent-experimental 0.2.1 range python/a2ui-agent-experimental/v0.2.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Fix `form` in `a2ui.experimental.decision.presets.basic.blocks` to wrap non-`DataBinding` numeric values in `FormatNumber(value=...)` for compatibility with `a2ui-agent-sdk` `0.15.0`'s return-typed `FunctionCall` enforcement ([#4565](https://github.com/a2ui-project/a2ui/pull/4565)).
+
 ## 0.2.0
 
 <!-- release-notes: a2ui-agent-experimental 0.2.0 range python/a2ui-agent-experimental/v0.1.0..ac188cda530814754cd65fe45de01e31933431a7 -->

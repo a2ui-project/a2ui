@@ -1,5 +1,19 @@
 # [a2ui_core](https://pub.dev/packages/a2ui_core) Changelog
 
+## 0.12.0
+
+<!-- release-notes: dart-a2ui_core 0.12.0 range dart/a2ui_core/v0.11.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Breaking: `MessageProcessor.addCatalog` now propagates newly registered catalogs to existing protocol-compatible surfaces. Migration: do not rely on active surfaces remaining isolated from compatible catalogs added later via `addCatalog`. ([#4801](https://github.com/a2ui-project/a2ui/pull/4801))
+- Breaking: `ExpressionParser` now parses the `null` keyword literal as `null` instead of `''`, so expressions and function-call arguments such as `${f(x: null)}` pass `null`. Migration: handle `null` in custom functions invoked with `null` arguments (`val == ''` -> `val == null`). ([#4801](https://github.com/a2ui-project/a2ui/pull/4801))
+- Emit optional `catalogId` on outbound event action payloads in `SurfaceModel.dispatchAction` (accepting an optional `sourceCatalogId` parameter) when the originating component's catalog differs from the surface's default catalog (or on defaultless surfaces). ([#4802](https://github.com/a2ui-project/a2ui/pull/4802))
+- Add `Catalog.metadata`, validate v1.0+ catalog-root and component `metadata` (throwing `A2uiCatalogError` on invalid metadata), and omit `theme` from v1.0+ catalogs. ([#4803](https://github.com/a2ui-project/a2ui/pull/4803))
+- Add `maxExpandedComponentNodes` (default `10000`), `ValidationConfig.maxExpandedNodes`, and optional `maxNodes` on `NodeResolver` to cap expanded component node counts during topology validation and node resolution, using iterative traversal, overflow-safe bounds, and deterministic truncated-parent recovery. ([#4879](https://github.com/a2ui-project/a2ui/pull/4879), [#4885](https://github.com/a2ui-project/a2ui/pull/4885))
+- (v1_0) Align embedded v1.0 wire, common-types, and basic catalog schemas with the settled v1.0 specification and enforce the UAX #31 identifier pattern on v1.0 component IDs in `MessageProcessor` and `PayloadValidator`. ([#4798](https://github.com/a2ui-project/a2ui/pull/4798), [#4840](https://github.com/a2ui-project/a2ui/pull/4840))
+- (v0_9, v1_0) Preserve `x-a2ui-url-context` annotations in `Catalog` and built-in basic catalog media URL fields (`Image.url`, `Video.url`, `Video.posterUrl`, `AudioPlayer.url`, and v0.9 theme URL schemas). ([#4102](https://github.com/a2ui-project/a2ui/pull/4102))
+- Fix `GenericBinder` to coerce resolved primitive `bool` and `num` values (and JSON-encode `Map`/`List` values) bound to `DynamicString` component properties to strings. ([#4804](https://github.com/a2ui-project/a2ui/pull/4804))
+- Fix numeric formatting helpers in `basic_catalog` to preserve digits of whole numbers outside the signed 64-bit integer range (`[-2^63, 2^63)`) on the Dart VM and Wasm instead of clamping to 64-bit integer limits. ([#4196](https://github.com/a2ui-project/a2ui/pull/4196))
+
 ## 0.11.0
 
 <!-- release-notes: dart-a2ui_core 0.11.0 range dart/a2ui_core/v0.10.0..f247affbfb1aaa5e2adb3f57c8fa5102fbfa8701 -->
