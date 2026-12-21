@@ -29,8 +29,14 @@ public final class SurfaceViewModel: ObservableObject {
   // MARK: - Properties
 
   public let surfaceID: String
-  public let catalogs: [String: AnyCatalog]
+  public private(set) var catalogs: [String: AnyCatalog]
   public let defaultCatalogID: String?
+
+  /// Adds a version-compatible catalog to this surface and its node resolver.
+  package func addCatalog(_ catalog: AnyCatalog) {
+    catalogs[catalog.id] = catalog
+    nodeResolver.addCatalog(catalog)
+  }
 
   /// The default catalog of this surface, or an empty catalog when it has none.
   ///
@@ -136,7 +142,8 @@ public final class SurfaceViewModel: ObservableObject {
     metadata: [String: JSONValue]? = nil,
     actionHandler: (any ActionHandling)? = nil,
     sendDataModel: Bool = false,
-    protocolVersion: A2UIProtocolVersion? = nil
+    protocolVersion: A2UIProtocolVersion? = nil,
+    maxNodes: Int = GraphTopologyValidator.maxExpandedNodes
   ) {
     self.surfaceID = surfaceID
     let compatibleCatalogs = catalogs.filterCompatible(with: protocolVersion)
@@ -164,7 +171,8 @@ public final class SurfaceViewModel: ObservableObject {
       componentsModel: self.componentsModel,
       dataModel: self.dataModel,
       actionHandler: actionHandler,
-      protocolVersion: explicitVersion
+      protocolVersion: explicitVersion,
+      maxNodes: maxNodes
     )
 
     setUpSubscriptions()
@@ -178,7 +186,8 @@ public final class SurfaceViewModel: ObservableObject {
     metadata: [String: JSONValue]? = nil,
     actionHandler: (any ActionHandling)? = nil,
     sendDataModel: Bool = false,
-    protocolVersion: A2UIProtocolVersion? = nil
+    protocolVersion: A2UIProtocolVersion? = nil,
+    maxNodes: Int = GraphTopologyValidator.maxExpandedNodes
   ) {
     let anyCatalogs = catalogs.map { $0.eraseToAnyCatalog() }
     let dict = Dictionary(anyCatalogs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -190,7 +199,8 @@ public final class SurfaceViewModel: ObservableObject {
       metadata: metadata,
       actionHandler: actionHandler,
       sendDataModel: sendDataModel,
-      protocolVersion: protocolVersion
+      protocolVersion: protocolVersion,
+      maxNodes: maxNodes
     )
   }
 
@@ -201,7 +211,8 @@ public final class SurfaceViewModel: ObservableObject {
     metadata: [String: JSONValue]? = nil,
     actionHandler: (any ActionHandling)? = nil,
     sendDataModel: Bool = false,
-    protocolVersion: A2UIProtocolVersion? = nil
+    protocolVersion: A2UIProtocolVersion? = nil,
+    maxNodes: Int = GraphTopologyValidator.maxExpandedNodes
   ) {
     let anyCatalog = catalog.eraseToAnyCatalog()
     self.init(
@@ -212,7 +223,8 @@ public final class SurfaceViewModel: ObservableObject {
       metadata: metadata,
       actionHandler: actionHandler,
       sendDataModel: sendDataModel,
-      protocolVersion: protocolVersion
+      protocolVersion: protocolVersion,
+      maxNodes: maxNodes
     )
   }
 

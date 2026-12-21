@@ -40,14 +40,16 @@ export const ActionMessageSchema = z
             "An optional human-readable string describing the action performed by the user, taken from the component's action.event.userMessage property after resolving bindings.",
           )
           .optional(),
-        'surfaceId': z
-          .string()
-          .describe(
-            "The id of the surface where the event originated. It must be globally unique for the renderer's lifetime.",
-          ),
+        'surfaceId': z.string().describe('The id of the surface where the event originated.'),
         'sourceComponentId': z
           .string()
           .describe('The id of the component that triggered the event.'),
+        'catalogId': z
+          .string()
+          .describe(
+            'Optional identifier of the catalog that owns the source component, included when it differs from the surface default catalog.',
+          )
+          .optional(),
         'timestamp': z
           .string()
           .datetime({offset: true})
@@ -63,6 +65,7 @@ export const ActionMessageSchema = z
           .describe('Optional renderer-side metadata to send back to the agent with the action.')
           .optional(),
       })
+      .strict()
       .describe('Reports a user-initiated action from a component.'),
   })
   .strict();
@@ -75,7 +78,19 @@ export const CallAgentFunctionMessageSchema = z
       .object({
         'surfaceId': z.string().describe('The surface ID where the call originated.'),
         'functionCallId': CallIdSchema,
-        'callFunction': FunctionCallSchema,
+        'callFunction': z
+          .intersection(
+            FunctionCallSchema,
+            z.object({
+              '@call': z
+                .string()
+                .regex(new RegExp('^[^@]'))
+                .describe('The name of the function to invoke on the agent.'),
+            }),
+          )
+          .describe(
+            'The resolved agent function invocation. Reserved @-prefixed system functions MUST NOT be routed to the agent, and renderers MUST set catalogId to the resolved catalog.',
+          ),
       })
       .strict()
       .describe('Signals the agent to execute a function remotely on behalf of the renderer.'),
@@ -96,11 +111,7 @@ export const ErrorMessageSchema = z
         z
           .object({
             'code': z.enum(['VALIDATION_FAILED', 'UNALLOWED_PARENT', 'UNALLOWED_CHILD']),
-            'surfaceId': z
-              .string()
-              .describe(
-                "The id of the surface where the error occurred. It must be globally unique for the renderer's lifetime.",
-              ),
+            'surfaceId': z.string().describe('The id of the surface where the error occurred.'),
             'path': z
               .string()
               .describe(
@@ -127,9 +138,7 @@ export const ErrorMessageSchema = z
               .describe('A short one or two sentence description of why the error occurred.'),
             'surfaceId': z
               .string()
-              .describe(
-                "The id of the surface where the error occurred. It must be globally unique for the renderer's lifetime.",
-              )
+              .describe('The id of the surface where the error occurred.')
               .optional(),
             'functionCallId': CallIdSchema.optional(),
           })

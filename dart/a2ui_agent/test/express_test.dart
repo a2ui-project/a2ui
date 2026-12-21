@@ -1990,6 +1990,48 @@ surface("s1")
       expect(root['shortcuts'], {'help': wrappedOpenUrl});
     });
 
+    test('finds an action declared next to additionalProperties', () {
+      final CatalogApi menu = Catalog.fromJson({
+        'catalogId': 'https://example.com/menu.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'Menu': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Menu'},
+              'entries': {
+                'type': 'array',
+                'items': {
+                  'type': 'object',
+                  'allOf': [
+                    {
+                      'properties': {
+                        'label': {'type': 'string'},
+                        'action': {r'$ref': r'common_types.json#/$defs/Action'},
+                      },
+                    },
+                  ],
+                  // Covers only the fields the allOf member does not declare.
+                  'additionalProperties': {'description': 'Passed as written.'},
+                },
+              },
+            },
+            'required': ['component', 'entries'],
+          },
+        },
+        'functions': {'openUrl': openUrlFunction},
+      });
+      expect(
+        rootOf(
+          menu,
+          'root = Menu([{label: "Docs", action: openUrl("https://a2ui.org")}])',
+        )['entries'],
+        [
+          {'label': 'Docs', 'action': wrappedOpenUrl},
+        ],
+      );
+    });
+
     test('follows a definition that refers to itself without looping', () {
       final CatalogApi tree = Catalog.fromJson({
         'catalogId': 'https://example.com/tree.json',

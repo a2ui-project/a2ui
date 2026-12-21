@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable, Mapping
 from ..exceptions import A2uiValidationError
 from .component_model import ComponentModel
 from .validation_helpers import (
+    MAX_EXPANDED_NODES,
     check_allowed_children,
     check_allowed_parents,
     composition_api,
@@ -114,6 +115,8 @@ class ComponentGraphBound:
         # the components that may reference each id.
         self._children: dict[str, list[str]] = {}
         self._parents: dict[str, set[str]] = {}
+        # Reference multiplicity from each parent to each child id.
+        self._parent_multiplicity: dict[str, dict[str, int]] = {}
         # The same for the references the composition check reads.
         self._declared: dict[str, list[str]] = {}
         self._declared_parents: dict[str, set[str]] = {}
@@ -121,6 +124,9 @@ class ComponentGraphBound:
         # longest chain below it, and at least the largest of these.
         self._heights: dict[str, int] = {}
         self._max_height: float = 0
+        # For each component, an upper bound on its expanded subtree node count.
+        self._expanded_sizes: dict[str, int] = {}
+        self._max_expanded_size: int = 0
 
     @classmethod
     def of(cls, components: Mapping[str, ComponentModel]) -> ComponentGraphBound:
@@ -138,15 +144,25 @@ class ComponentGraphBound:
         return bound
 
     def _set_children(self, comp_id: str, children: list[str]) -> None:
+        for child in self._children.get(comp_id, ()):
+            counts = self._parent_multiplicity.get(child)
+            if counts is not None:
+                counts.pop(comp_id, None)
+                if not counts:
+                    del self._parent_multiplicity[child]
+        for child in children:
+            counts = self._parent_multiplicity.setdefault(child, {})
+            counts[comp_id] = counts.get(comp_id, 0) + 1
         _set_edges(self._children, self._parents, comp_id, children)
 
     def _set_declared(self, comp_id: str, children: list[str]) -> None:
         _set_edges(self._declared, self._declared_parents, comp_id, children)
 
     def _compute_heights(self, ids: Iterable[str]) -> None:
-        """Sets each height to the longest chain below it, children first."""
+        """Sets each height and expanded subtree size, children first."""
         held = self._children.keys()
         heights = self._heights
+        expanded_sizes = self._expanded_sizes
         for start in ids:
             if start in heights:
                 continue
@@ -167,17 +183,22 @@ class ComponentGraphBound:
                 else:
                     stack.pop()
                     on_stack.discard(comp_id)
-                    height = max(
-                        (
-                            heights[child] + 1
-                            for child in self._children[comp_id]
-                            if child in held
-                        ),
-                        default=0,
-                    )
+                    height = 0
+                    expanded_size = 1
+                    for child in self._children[comp_id]:
+                        if child not in held:
+                            expanded_size += 1
+                            continue
+                        below = heights[child]
+                        if below >= height:
+                            height = below + 1
+                        expanded_size += expanded_sizes[child]
                     heights[comp_id] = height
                     if height > self._max_height:
                         self._max_height = height
+                    expanded_sizes[comp_id] = expanded_size
+                    if expanded_size > self._max_expanded_size:
+                        self._max_expanded_size = expanded_size
 
     def composition_holds(
         self,
@@ -263,15 +284,17 @@ class ComponentGraphBound:
         batch: Mapping[str, ComponentModel],
         limit: int,
         held: Callable[[str], bool],
+        max_expanded_nodes: int = MAX_EXPANDED_NODES,
     ) -> bool:
         """Whether this bound shows the graph with the batch passes the topology check.
 
-        The graph passes when it has no self-reference, no cycle and no chain
-        of more than `limit` references, which the bound shows when it holds
-        after the batch. `held` tells whether the graph holds an id after the
-        batch. On True the bound describes the graph with the batch. False
-        means the bound cannot show that the graph passes, not that it fails,
-        and leaves the bound unusable.
+        The graph passes when it has no self-reference, no cycle, no chain
+        of more than `limit` references, and no expanded subtree larger than
+        `max_expanded_nodes`, which the bound shows when it holds after the
+        batch. `held` tells whether the graph holds an id after the batch. On
+        True the bound describes the graph with the batch. False means the
+        bound cannot show that the graph passes, not that it fails, and leaves
+        the bound unusable.
         """
         if self._max_height > limit:
             return False
@@ -303,6 +326,74 @@ class ComponentGraphBound:
                 if heights.get(parent, 0) <= height:
                     heights[parent] = height + 1
                     rising.append(parent)
+        return self._admits_expanded_sizes(batch, held, max_expanded_nodes)
+
+    def _admits_expanded_sizes(
+        self,
+        batch: Mapping[str, ComponentModel],
+        held: Callable[[str], bool],
+        max_expanded_nodes: int,
+    ) -> bool:
+        """Updates expanded subtree size upper bounds and propagates positive deltas upward."""
+        if (
+            isinstance(max_expanded_nodes, bool)
+            or not isinstance(max_expanded_nodes, int)
+            or max_expanded_nodes < 1
+        ):
+            return False
+        if self._max_expanded_size > max_expanded_nodes:
+            return False
+
+        heights = self._heights
+        expanded_sizes = self._expanded_sizes
+        batch_ordered = sorted(batch.keys(), key=lambda cid: heights.get(cid, 0))
+        pending_delta: dict[str, int] = {}
+
+        for comp_id in batch_ordered:
+            prev = expanded_sizes.get(comp_id, 1)
+            size = 1
+            for child in self._children.get(comp_id, ()):
+                size += expanded_sizes.get(child, 1) if held(child) else 1
+                if size > max_expanded_nodes:
+                    return False
+            expanded_sizes[comp_id] = size
+            if size > self._max_expanded_size:
+                self._max_expanded_size = size
+
+            delta = size - prev
+            if delta > 0:
+                for parent, mult in self._parent_multiplicity.get(comp_id, {}).items():
+                    if parent not in batch:
+                        pending_delta[parent] = (
+                            pending_delta.get(parent, 0) + delta * mult
+                        )
+
+        if not pending_delta:
+            return True
+
+        affected: set[str] = set(pending_delta.keys())
+        queue: deque[str] = deque(pending_delta.keys())
+        while queue:
+            curr = queue.popleft()
+            for parent in self._parents.get(curr, ()):
+                if parent not in affected:
+                    affected.add(parent)
+                    queue.append(parent)
+
+        ordered = sorted(affected, key=lambda cid: heights.get(cid, 0))
+        for comp_id in ordered:
+            delta = pending_delta.get(comp_id, 0)
+            if delta <= 0:
+                continue
+            updated = expanded_sizes.get(comp_id, 1) + delta
+            if updated > max_expanded_nodes:
+                return False
+            expanded_sizes[comp_id] = updated
+            if updated > self._max_expanded_size:
+                self._max_expanded_size = updated
+            for parent, mult in self._parent_multiplicity.get(comp_id, {}).items():
+                pending_delta[parent] = pending_delta.get(parent, 0) + delta * mult
+
         return True
 
     def record_batch(self, batch: Mapping[str, ComponentModel]) -> None:
