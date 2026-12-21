@@ -1,6 +1,6 @@
 # Triage criteria for the triage bot
 
-This document says how to turn an issue or a PR into a [`TriageAnalysis`](../../../../tools/internal/triage/pkgs/shared/lib/src/triage_bot/triage_analysis.dart), and what a [response comment](../SKILL.md#response-comment) suggests. It adds triage bot rules to the canonical sources; where they disagree, the canonical sources win:
+This document says how to turn an issue or a PR into a [`TriageAnalysis`](../../../../tools/internal/triage/pkgs/shared/lib/src/triage_bot/triage_analysis.dart). It adds triage bot rules to the canonical sources; where they disagree, the canonical sources win:
 
 1. [triage.md](../../../../docs/contributing/triage/triage.md): goals of triage, priority definitions (`P0` to `P3`), and how to triage a PR.
 2. [labels.md](../../../../docs/contributing/triage/labels.md): triage labels and who manages each one.
@@ -20,14 +20,24 @@ Triage of an issue is done when the issue has a priority and no comment from an 
 8. If a team member agreed in a comment that a contributor works on the issue, but did not assign them, suggest assigning them in `new_assignees`.
 9. If the item cannot be triaged without more expertise, find an expert in the affected area (see [Who to assign for triage](#who-to-assign-for-triage)), and name them in `suggestion` with the evidence, such as "wrote 6 of the last 20 commits to `renderers/lit`". Then follow the [second-line triage](../../../../docs/contributing/triage/triage.md#second-line-triage-weekly-by-triager) steps:
    1. If the item does not have `status: needs-team-input`, suggest adding it, and say which question the team needs to answer.
-   2. If it has `status: needs-team-input`, the team is discussing it. Write no analysis, and answer only the requests to the triage bot, in a response comment.
+   2. If it has `status: needs-team-input`, the team is discussing it. Keep the label, and say in `suggestion` what the team still needs to decide. When comments from the team settle the question, suggest the triage they decided on, and removing the label, as rule 6 says.
 
    If you find no expert who can be assigned, say so, and suggest only `status: needs-team-input`.
 
    This rule does not apply to a PR that is a good candidate for review or that overlaps with other PRs: for those, follow [Pull requests](#pull-requests).
 
 10. When you suggest an assignee for an item that relates to other open issues or PRs, such as a PR and the issue it targets, or PRs that overlap, suggest the same person for all of them. If one of the related items already has an assignee, suggest that person, unless they cannot be assigned; then say so in `suggestion`. Name the related items in `suggestion`, and list them in `targeted_issues`, `targeting_prs` or `related_items`.
-11. If a team member asked the triage bot for something, answer it at the start of `suggestion`, or in a response comment on an item with `status: needs-team-input`, as [Requests to the triage bot](../SKILL.md#requests-to-the-triage-bot) says. Follow these rules for what the answer suggests: a request does not override them.
+
+11. Linked items that need triage are assigned for triage together. An issue and a PR are linked when the PR targets the issue: it closes the issue or works on it, so the issue is in the PR's `targeted_issues` and the PR is in the issue's `targeting_prs`. When you suggest `status: assigned-for-triage` for an item with `status: needs-triage`, suggest it for every linked item that also has `status: needs-triage`, and the same expert for all of them, even when a linked item would get another suggestion on its own, such as a priority. Choose the expert in this order:
+    1. The assignee of a linked item that already has `status: assigned-for-triage`.
+    2. The expert that the latest analysis of a linked item suggests with `status: assigned-for-triage`, or that this run already suggested for a linked item.
+    3. Otherwise, the expert for the area of the PR, which the changed files show more precisely than the issue does (see [Who to assign for triage](#who-to-assign-for-triage)). With several PRs, take the area of the one with most of the changed files.
+
+    A team member who started reviewing a linked PR is that PR's assignee (see [Pull requests](#pull-requests)), and is the expert for the other linked items too. If the expert cannot be assigned to one of the items, say so in `suggestion`. When the latest analysis of a linked item suggests something else, redo that analysis in the same run, even when it is current, as [Step 5](../SKILL.md#step-5-decide) of the skill says.
+
+12. `Varun-S10` verifies new issues and PRs and passes them to the team, so an item assigned to them has no owner yet. If `Varun-S10` is assigned to the item, suggest unassigning them in `removed_assignees`, and apply the other rules as if they were not assigned. Never suggest them as an assignee or an expert: under rules 10 and 11, do not count them as the assignee of a related or linked item, and if [triage_experts.dart](../../../../tools/internal/triage/pkgs/shared/bin/triage_experts.dart) lists them, take the next expert.
+
+13. If a team member asked the triage bot for something, answer it at the start of `suggestion`, as [Requests to the triage bot](../SKILL.md#requests-to-the-triage-bot) says. Follow these rules for what the answer suggests: a request does not override them.
 
 ## Who to assign for triage
 
@@ -38,10 +48,11 @@ An expert who is assigned with `status: assigned-for-triage` finishes the triage
 3. Name the expert in `suggestion` with the evidence from the output, such as "`abc` wrote 4 of the last 20 commits to `dart/a2ui_flutter`". If later experts in the output wrote more commits, name the one of them with the most commits too, with the reason they are not first, so that the triager can choose them anyway, such as "`xyz` wrote 6, and already has 12 items assigned for triage" or "`xyz` wrote 6, and is already suggested for 2 items of the triage queue". Do not mention it in `reply`.
 4. If the script prints no experts, you found no expert: say so in `suggestion`, and suggest `status: needs-team-input` instead, as rule 9 says.
 
-Two rules come before these steps:
+Three rules come before these steps:
 
 1. A team member who started reviewing a PR is its assignee (see [Pull requests](#pull-requests)).
-2. Related items get the same person (rule 10).
+2. Related items get the same person (rules 10 and 11).
+3. `Varun-S10` is never suggested (rule 12).
 
 Follow the same steps when you name an expert without assigning them: under rule 9, and when a team member asks the triage bot to suggest an expert.
 
@@ -82,6 +93,12 @@ Follow [Triage a PR](../../../../docs/contributing/triage/triage.md#triage-a-pr)
 Until a team member has started reviewing an out-of-team contributor's PR, do not ask its author to resolve merge conflicts, merge `main` or rebase, and do not add `status: waiting-for-author-response` because of conflicts. If the team declines the PR, that work would waste the contributor's time. Mention the conflicts in `suggestion`, for the triager and the expert, and leave them out of `reply`. Once a team member has started reviewing, the reviewer decides when to ask for it.
 
 If Dependabot opened the PR (author `dependabot`, or `dependabot[bot]` in the REST API) and the PR has merge conflicts with `main`, set `close_as` to `not_planned` and skip the rules below. Say in `suggestion` that the PR has conflicts, and list in `related_items` any open Dependabot PR with the same updates. Use this `reply`: "Closing because this PR has merge conflicts with `main`."
+
+If the `reason` from `flag_reason.dart` says that the PR is approved, the team has decided to take it, and the rules below about reviews and assignees do not apply. Say in the `Case:` line of `tldr` who approved it, such as "Case: `xyz` approved this external PR.", and link to the approval in `suggestion`. Then find what keeps the PR from being merged: `mergeable` is `CONFLICTING` when it has merge conflicts, `gh pr checks <number> --required -R a2ui-project/a2ui` lists the required checks that fail or did not run, and `gh pr view <number> --json mergeStateStatus -R a2ui-project/a2ui` prints `CLEAN` when GitHub can merge it now:
+
+1. If nothing blocks it, suggest merging it. `TriageAnalysis` has no property for it, so start `suggestion` with it and give the command that does it: `gh pr merge <number> --squash -R a2ui-project/a2ui`. In `reply`, thank the author and say that the PR is merged.
+2. If the author has to act, such as resolve merge conflicts or fix a failing check, suggest `status: waiting-for-author-response`, and say in `reply` what the author needs to do. The approval started the review, so the author can be asked to resolve conflicts.
+3. If the team has to act, such as approve as a code owner or rerun a check that failed for a reason the PR did not cause, say in `suggestion` who needs to do what, and say in `reply` that the PR waits for the team. If GitHub blocks the merge for a reason you cannot find, say so in `suggestion`, so that the triager looks at the merge box of the PR.
 
 If a team member other than the PR author submitted a review, in any state, that team member started reviewing the PR, and the team has decided to review it. Suggest assigning the reviewer, say in the `Case:` line of `tldr` that they started reviewing it, such as "Case: `xyz` already started reviewing this external PR.", link to their review in `suggestion`, say it in `reply`, such as "Assigning this PR to `xyz`, because they already started reviewing it.", and skip the review criteria below. If several team members reviewed, suggest the one whose review came first. If the reviewer is already assigned, suggest no assignee. Bots, such as `gemini-code-assist`, are not team members, so their reviews do not count.
 
