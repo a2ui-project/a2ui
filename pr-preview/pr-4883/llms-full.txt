@@ -15795,8 +15795,8 @@ Canonical URL: https://a2ui.org/specification/v1.0-mcp-extension-specification/
 
 ## Overview
 
-This specification defines the **A2UI MCP Extension** (`org.a2ui/ui`), a
-third-party
+This specification defines the **A2UI MCP Extension** (`org.a2ui/ui`) v1.0
+**Stateless Core Profile**, a third-party
 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/extensions/overview)
 extension for carrying declarative [A2UI v1.0](/docs/a2ui_protocol.md)
 user interfaces over
@@ -15805,8 +15805,12 @@ legacy compatibility rules for MCP `2025-11-25`).
 
 A2UI payloads stay transport-agnostic: an MCP server emits standard A2UI v1.0
 messages inline inside tool results, and the MCP host handles capability
-negotiation, context isolation, surface lifecycle, and translating user
-`action.event` interactions into MCP tool calls or host chat turns.
+negotiation, context isolation, surface lifecycle, and translating
+user-initiated `action.event` interactions into MCP tool calls or host chat
+turns. Base-profile limits are capability-gated so richer native profiles
+(persistent multi-turn co-editing, gated async hydration, server-pushed updates,
+and multi-surface slots) can layer on additively under
+`extensions["org.a2ui/ui"]` without minting a breaking `org.a2ui/ui-v2`.
 
 1. **Dual-era capability negotiation (`org.a2ui/ui`):** On MCP `2026-07-28`+,
    hosts advertise A2UI renderer capabilities on every request via
@@ -15892,6 +15896,45 @@ and A2UI specifications:
 | **[A2UI MCP Catalog](/catalogs/mcp/v1/catalog.json)**      | `https://a2ui.org/specification/v1_0/catalogs/mcp/catalog.json`     | Defines client-side MCP helpers (`callMcpTool`) and the `McpApp` iframe component for A2UI apps acting as MCP clients. Not required by this extension. |
 | **[A2UI A2A Extension](/a2a/docs/a2ui_extension_specification.md)** | `https://a2ui.org/a2a-extension/a2ui/v1.0`, `application/a2ui+json` | Carries A2UI v1.0 message lists inside Agent-to-Agent (`DataPart`) envelopes and message metadata.                                                     |
 
+### Stateless Core Profile and deferred additive capabilities
+
+`org.a2ui/ui` v1.0 intentionally scopes its baseline to a **Stateless Core
+Profile** (one isolated surface per tool call, inline request-response payloads,
+and user-initiated callbacks) so v1 host implementations stay minimal and work
+behind stateless MCP `2026-07-28` gateways. Tier 2 MCP Apps
+(`io.modelcontextprotocol/ui`) handles catalog mismatches and custom HTML/JS app
+shells rather than acting as a permanent cap on native Tier 1.
+
+The following capabilities are intentionally left out of the v1.0 baseline and
+are capability-gated so hosts and servers can adopt them additively under
+`extensions["org.a2ui/ui"]` without a breaking wire change (`org.a2ui/ui-v2`):
+
+- **Multi-turn persistent surface co-editing:** Allowing a subsequent model turn
+  to patch an already-open side panel or canvas in place without overwriting
+  unsaved manual user edits requires host-owned slot targeting, debounced
+  model-context diff sync, concurrent dirty-field conflict filtering, and
+  cross-turn PII/provenance rules.
+- **Mount-time `onLoad` non-gesture `tools/call` callbacks:** Silent
+  background calls fired automatically when a surface mounts (for skeleton or
+  deferred hydration) require a dedicated `readOnlyHint`-only, rate-limit, and
+  catalog lifecycle contract to prevent tracking beacons, history-scroll DoS
+  fan-out, and silent data egress.
+- **Passive async `FunctionCall` validators inside `@checks`:** `@checks`
+  evaluates passively on render and every data-model change
+  (`requiresUserActivation: false`). Routing passive checks to untrusted remote
+  MCP servers breaks v1.0's passive-execution safety boundary; v1.0 servers can
+  return field errors via `updateDataModel` on submit or on a catalog's
+  user-initiated debounced input `action.event`.
+- **Server-pushed progress, live reload, and resource-backed `a2ui://`
+  delivery:** Stateful `resources/subscribe` notifications, `a2ui://`
+  `resources/read` template caching, and A2UI v1.0 bidirectional RPC envelopes
+  (`callAgentFunction`, `callRendererFunction`, `agentFunctionResponse`,
+  `rendererFunctionResponse`) are deferred from the stateless request-response
+  baseline.
+- **Multi-surface tool results (`> 1 createSurface` per tool call):** Companion
+  modals, drawers, or footer surfaces returned from one tool call are deferred
+  for hosts that negotiate multi-surface slot support.
+
 ## Identifiers, URI scheme, and media type
 
 This extension reserves the following protocol identifiers following
@@ -15910,8 +15953,11 @@ reverse-DNS conventions:
 Every inline A2UI `EmbeddedResource.resource.uri` MUST conform to
 [RFC 3986](https://datatracker.ietf.org/doc/html/rfc3986) and use the `a2ui://`
 scheme (for example, `a2ui://loans/offers` or `a2ui://billing/invoice`).
-`a2ui://` URIs are logical resource identifiers, not network endpoints, and
-hosts MUST NOT fetch them via external HTTP requests or MCP `resources/read`.
+`a2ui://` URIs are logical resource identifiers, not network endpoints: hosts
+MUST NOT fetch them via external HTTP requests, and in the base stateless
+profile MUST NOT dereference them via MCP `resources/read` unless a
+resource-backed delivery capability is explicitly negotiated in
+`extensions["org.a2ui/ui"]`.
 
 ### Media type matching
 
@@ -16116,8 +16162,9 @@ Additional `CallToolResult` rules:
 
 - **No `resources` capability required:** `org.a2ui/ui` servers need not
   advertise the MCP `resources` capability solely to return inline `a2ui://`
-  `EmbeddedResource` items, and hosts MUST NOT dereference `a2ui://` URIs via
-  `resources/read`.
+  `EmbeddedResource` items. In the base stateless profile, hosts MUST NOT
+  dereference `a2ui://` URIs via `resources/read` unless a resource-backed
+  delivery capability is explicitly negotiated in `extensions["org.a2ui/ui"]`.
 - **Single vs. multiple `EmbeddedResource` blocks:** Servers SHOULD emit at
   most one `application/a2ui+json` `EmbeddedResource` per single-surface tool
   result. If multiple appear, hosts process them in array order against the
@@ -16183,13 +16230,14 @@ To keep declarative UI JSON out of language model prompts:
 
 ### Envelope processing rules
 
-1. **Allowed messages:** Tool results in this v1.0 binding carry only the four
-   declarative surface messages (`createSurface`, `updateComponents`,
+1. **Allowed messages:** Tool results in the base stateless profile carry only
+   the four declarative surface messages (`createSurface`, `updateComponents`,
    `updateDataModel`, `deleteSurface`), each with `"version": "1.0"`. A2UI
    v1.0's bidirectional RPC envelopes (`callAgentFunction`,
    `callRendererFunction`, `agentFunctionResponse`, `rendererFunctionResponse`)
-   are unsupported in this request-response MCP binding and MUST be rejected by
-   hosts.
+   are out of scope for the base stateless profile; hosts that have not
+   negotiated a bidirectional RPC capability in `extensions["org.a2ui/ui"]` MUST
+   reject them.
 2. **Sequential execution:** A message array is not a transactional unit;
    atomicity applies per individual message. Renderers MUST process messages in
    array order so earlier mutations take effect before later ones.
@@ -16216,7 +16264,8 @@ turns or multiplexed conversations.
 
 ### Surface ownership and isolation
 
-Each UI-producing tool call owns a single isolated surface scoped by the host to
+In the base stateless profile, each UI-producing tool call owns a single
+isolated surface scoped by the host to
 `(UI session, server, tool call instance)`:
 
 1. Hosts managing multiple conversations, tabs, or servers MUST isolate surface
@@ -16224,17 +16273,24 @@ Each UI-producing tool call owns a single isolated surface scoped by the host to
    or by internally namespacing `surfaceId` per
    `(UI session, server, tool call instance)`).
 2. Two servers, or two tool calls to the same server, using the same static
-   UAX #31 `surfaceId` (such as `"main"`) MUST NOT collide.
-3. A callback response from one surface MUST NOT mutate or delete a surface
-   owned by a different surface, session, or server.
+   UAX #31 `surfaceId` (such as `"main"`) MUST NOT collide in the base profile.
+3. Cross-server and cross-session surface mutations are unconditionally
+   forbidden: a response from one server or session MUST NOT mutate or delete a
+   surface owned by a different server or session. Within the same
+   `(UI session, owning server)`, a callback or subsequent tool call MUST NOT
+   mutate a surface from another tool call unless an additive persistent-slot or
+   co-editing capability is explicitly negotiated in
+   `extensions["org.a2ui/ui"]`.
 
 ### In-place updates and atomic screen replacement
 
 Servers do not need to manage cross-turn surface IDs:
 
 1. **Initial render:** The tool call returns a message array initializing one
-   surface (starting with `createSurface`). Hosts MUST reject responses that
-   emit more than one `createSurface` for a single tool call.
+   surface (starting with `createSurface`). In the base single-surface profile,
+   hosts MUST reject responses that emit more than one `createSurface` for a
+   single tool call unless a multi-surface slot capability is explicitly
+   negotiated in `extensions["org.a2ui/ui"]`.
 2. **In-place incremental update:** During an interactive callback from an
    active surface, a server MAY return `updateDataModel` and/or
    `updateComponents` targeting the active surface (matching the incoming
@@ -16263,7 +16319,11 @@ Servers do not need to manage cross-turn surface IDs:
 2. **Double-submit prevention:** For callbacks targeting tools where
    `ToolAnnotations.readOnlyHint` is absent or `false`, hosts SHOULD enforce
    single-flight serialization (or disable the surface with busy feedback while
-   in flight) to prevent duplicate mutations.
+   in flight) to prevent duplicate mutations. Servers that multiplex many
+   backend operations behind `"app"` tools SHOULD split read operations
+   (`*_read` with `readOnlyHint: true`) from write operations (`*_write` with
+   `readOnlyHint: false`) so parallel reads do not trigger single-flight UI
+   locks.
 3. **No automatic retries on non-idempotent callbacks:** Hosts and gateways MUST
    NOT automatically retry UI-originated `tools/call` callbacks on transient
    transport errors unless `ToolAnnotations.readOnlyHint` or
@@ -16278,10 +16338,14 @@ Servers do not need to manage cross-turn surface IDs:
 
 To keep A2UI payloads transport-agnostic, interactive components use standard
 A2UI v1.0 `action.event` (`{ name, context, userMessage? }`) with no
-MCP-specific functions or catalog IDs inside component JSON. Standard catalog
-`action.functionCall` actions (such as `setValue`, `toggleValue`, or `openUrl`)
-execute purely inside the renderer (enforcing `requiresUserActivation`) and do
-not route to MCP `tools/call`.
+MCP-specific functions or catalog IDs inside component JSON. Basic Catalog (and
+similar local UI catalogs) `action.functionCall` actions (such as `setValue`,
+`toggleValue`, or `openUrl`) execute purely inside the renderer (enforcing
+`requiresUserActivation`) and do not route to MCP `tools/call`. Catalog-specific
+function behavior is governed by its catalog: if a host and server explicitly
+negotiate an MCP-aware extension catalog (such as `@a2ui/catalog-mcp`), that
+catalog defines its own call behavior under explicit `"app"` visibility and host
+security policy, while remaining unrequired by `org.a2ui/ui`.
 
 Example component button (Basic Catalog v1 syntax using `"child"`; other
 catalogs such as Foundation use their own component properties):
@@ -16426,10 +16490,12 @@ aliasing:
 
 ### Deterministic routing rules
 
-When a user triggers `action.event` on an active surface, the renderer resolves
-all dynamic bindings in `context` (omitting unresolved optional properties
-cleanly) and optional `userMessage`, and the host executes the following steps
-in order:
+When any user-initiated component event emits `action.event` on an active
+surface (including button clicks, or debounced input change/blur events when
+defined by a negotiated catalog component, but not passive mount-time hooks),
+the renderer resolves all dynamic bindings in `context` (omitting unresolved
+optional properties cleanly) and optional `userMessage`, and the host executes
+the following steps in order:
 
 1. **Check for routing collisions (fail closed):** Verify that `event.name`
    (exact, case-sensitive) does not collide across multiple `"app"`-callable
@@ -16630,7 +16696,10 @@ An MCP server MAY support both native A2UI (`org.a2ui/ui`) and
 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)
 (`io.modelcontextprotocol/ui`) from the same tool so one server can render
 natively in A2UI hosts, render via a bundled MCP App (such as an embedded A2UI
-renderer) in MCP-Apps-only hosts, and degrade to plain text elsewhere.
+renderer or custom HTML/JS app shell) when catalogs do not match or in
+MCP-Apps-only hosts, and degrade to plain text elsewhere. Tier 2 serves catalog
+mismatches and custom HTML/JS app shells rather than acting as a permanent cap
+on native Tier 1.
 
 ### Three-tier negotiation and precedence
 
@@ -16691,6 +16760,12 @@ renderer) in MCP-Apps-only hosts, and degrade to plain text elsewhere.
    `org.a2ui/ui`, changes are strictly additive. Hosts and servers MUST ignore
    unrecognized fields inside `_meta["org.a2ui/ui"]` (across Tool, Request, and
    Result objects) and inside `extensions["org.a2ui/ui"]` capability settings.
+   Capability-gating the base stateless profile lets richer native profiles
+   (multi-turn co-editing, gated async hydration, server-pushed updates, and
+   multi-surface slots; see
+   [Stateless Core Profile and deferred additive capabilities](#stateless-core-profile-and-deferred-additive-capabilities))
+   opt in additively under `extensions["org.a2ui/ui"]` without minting
+   `org.a2ui/ui-v2`.
 2. **Independent extension, payload, and MCP versioning:**
    - Breaking changes to this extension's MCP wire contract use MCP SEP-3392
      versioning (`revision` setting during experimental/beta phases, or a new
@@ -16711,10 +16786,13 @@ renderer) in MCP-Apps-only hosts, and degrade to plain text elsewhere.
    or raw HTML. Hosts retain sole authority over rendering, theming, catalog
    allowlists, external link and image domain policies, and write-action
    confirmations regardless of server hints.
-2. **Strict surface, session, and server isolation:** Hosts MUST scope surfaces,
+2. **Strict surface, session, and server isolation:** Cross-server and
+   cross-session surface mutations are unconditionally forbidden, and
+   surface-originated `tools/call` requests MUST route only to the surface's
+   owning server. In the base stateless profile, hosts MUST scope surfaces,
    `handlesEvents` routing, and `rendererDataModel` snapshots to
-   `(UI session, server, tool call instance)`. Surface-originated `tools/call`
-   requests MUST route only to the surface's owning server.
+   `(UI session, server, tool call instance)` unless an additive same-server
+   persistent-slot capability is negotiated.
 3. **Fail-closed tool opt-in and visibility enforcement:** Hosts MUST hide
    `"app"`-only tools from language models, MUST block UI calls to tools without
    explicit `"app"` opt-in, and MUST fail closed on colliding `handlesEvents`.
