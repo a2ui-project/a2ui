@@ -160,9 +160,14 @@ echo
 # Before building, so that a missing secret fails fast.
 if [[ "${keep_secrets}" -eq 1 ]]; then
   # Check the names only, so that the values are not read.
-  deployed_env="$("${gcloud_bin}" run services describe "${service}" \
-    --project="${project}" --region="${region}" \
-    --format='value(spec.template.spec.containers[0].env[].name)' 2>/dev/null || true)"
+  # gcloud prints its own error, such as a missing login or service.
+  if ! deployed_env="$("${gcloud_bin}" run services describe "${service}" \
+      --project="${project}" --region="${region}" \
+      --format='value(spec.template.spec.containers[0].env[].name)')"; then
+    echo "Cannot read ${service} to keep its secrets. If it is not deployed" \
+      "yet, set SESSION_SECRET in ${env_file}. See HOSTING.md, step 3." >&2
+    exit 1
+  fi
   if [[ ! "${deployed_env}" =~ (^|[^A-Z_])SESSION_SECRET([^A-Z_]|$) ]]; then
     echo "${service} has no SESSION_SECRET to keep, so set one in ${env_file}." \
       "See HOSTING.md, step 3." >&2
