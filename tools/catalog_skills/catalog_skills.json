@@ -3,7 +3,11 @@
     {
       "name": "a2ui-foundation",
       "catalog": "catalogs/foundation/v1/catalog.json",
-      "description": "Author new A2UI v1.0 JSON payloads for the A2UI Foundation Catalog and adapt or migrate existing A2UI payloads from older protocol versions or other catalogs at development time. Use when writing, editing, converting, or validating Foundation Catalog A2UI JSON."
+      "description": "Author new A2UI v1.0 JSON payloads for the A2UI Foundation Catalog and adapt or migrate existing A2UI payloads from older protocol versions or other catalogs at development time. Use when writing, editing, converting, or validating Foundation Catalog A2UI JSON.",
+      "examples": [
+        "catalogs/foundation/v1/examples/validated-form-and-selection.json",
+        "catalogs/foundation/v1/examples/filter-chips-and-list.json"
+      ]
     }
   ]
 }

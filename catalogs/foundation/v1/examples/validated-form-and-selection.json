@@ -1,0 +1,194 @@
+{
+  "name": "Validated Form and Selection",
+  "description": "Demonstrates Foundation form validation with areComponentsValid gating Button.disabled, always-array selectedValues on OptionSelector and SegmentedButton, toggle IconButton with CustomColor hex values versus a non-toggle submit Button.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "access_request",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json",
+        "components": [
+          {
+            "id": "root",
+            "component": "Card",
+            "title": "Workspace Access Request",
+            "subtitle": "Complete required fields before submitting",
+            "variant": "outlined",
+            "spacing": "medium",
+            "padding": "roomy",
+            "children": ["form_col"]
+          },
+          {
+            "id": "form_col",
+            "component": "Column",
+            "spacing": "medium",
+            "children": [
+              "greeting_text",
+              "email_field",
+              "team_select",
+              "priority_select",
+              "actions_row"
+            ]
+          },
+          {
+            "id": "greeting_text",
+            "component": "Text",
+            "text": {
+              "@call": "formatString",
+              "args": {
+                "value": "Requesting access for ${/user/name}"
+              }
+            },
+            "textStyle": "sys-typescale-title"
+          },
+          {
+            "id": "email_field",
+            "component": "TextField",
+            "label": "Work email",
+            "type": "email",
+            "showRequiredIndicator": true,
+            "placeholder": "ada@example.com",
+            "value": {
+              "@path": "/form/email"
+            },
+            "@checks": [
+              {
+                "condition": {
+                  "@call": "required",
+                  "args": {
+                    "value": {
+                      "@path": "/form/email"
+                    }
+                  }
+                },
+                "message": "Work email is required."
+              },
+              {
+                "condition": {
+                  "@call": "email",
+                  "args": {
+                    "value": {
+                      "@path": "/form/email"
+                    }
+                  }
+                },
+                "message": "Enter a valid email address."
+              }
+            ]
+          },
+          {
+            "id": "team_select",
+            "component": "OptionSelector",
+            "label": "Department",
+            "options": [
+              {
+                "label": "Engineering",
+                "value": "eng"
+              },
+              {
+                "label": "Design",
+                "value": "design"
+              },
+              {
+                "label": "Product",
+                "value": "pm"
+              }
+            ],
+            "selectedValues": {
+              "@path": "/form/team"
+            }
+          },
+          {
+            "id": "priority_select",
+            "component": "SegmentedButton",
+            "options": [
+              {
+                "value": "normal",
+                "labelText": "Normal",
+                "icon": "sys-icon-clock"
+              },
+              {
+                "value": "urgent",
+                "labelText": "Urgent",
+                "icon": "sys-icon-warning"
+              }
+            ],
+            "selectedValues": {
+              "@path": "/form/priority"
+            }
+          },
+          {
+            "id": "actions_row",
+            "component": "Row",
+            "justify": "end",
+            "align": "center",
+            "spacing": "small",
+            "children": ["bookmark_toggle", "submit_btn"]
+          },
+          {
+            "id": "bookmark_toggle",
+            "component": "IconButton",
+            "icon": "sys-icon-bookmark",
+            "variant": "outlined",
+            "tooltip": "Bookmark draft",
+            "selected": {
+              "@path": "/ui/bookmarked"
+            },
+            "color": {
+              "lightMode": "#1A73E8",
+              "darkMode": "#8AB4F8"
+            }
+          },
+          {
+            "id": "submit_btn",
+            "component": "Button",
+            "labelText": "Submit request",
+            "leadingIcon": "sys-icon-send",
+            "variant": "filled",
+            "color": "sys-color-brand",
+            "disabled": {
+              "@call": "not",
+              "args": {
+                "value": {
+                  "@call": "areComponentsValid",
+                  "args": {
+                    "componentIds": ["email_field"]
+                  }
+                }
+              }
+            },
+            "action": {
+              "event": {
+                "name": "submit_access_request",
+                "context": {
+                  "email": {
+                    "@path": "/form/email"
+                  },
+                  "team": {
+                    "@path": "/form/team"
+                  },
+                  "priority": {
+                    "@path": "/form/priority"
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "dataModel": {
+          "user": {
+            "name": "Ada"
+          },
+          "form": {
+            "email": "",
+            "team": ["eng"],
+            "priority": ["normal"]
+          },
+          "ui": {
+            "bookmarked": false
+          }
+        }
+      }
+    }
+  ]
+}

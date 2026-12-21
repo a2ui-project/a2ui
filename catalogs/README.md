@@ -31,7 +31,9 @@ catalogs/
 ├── foundation/             # Foundation catalog
 │   ├── README.md
 │   └── v1/                 # Foundation catalog, major version 1 (protocol v1.0)
-│       └── catalog.json
+│       ├── catalog.json
+│       ├── examples/
+│       └── skills/
 ├── mcp/                    # MCP catalog
 │   ├── catalog.json        # Pre-1.0 MCP catalog, protocol v0.9
 │   └── v1/                 # MCP catalog, major version 1 (protocol v1.0)

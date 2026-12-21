@@ -77,6 +77,9 @@ class GenerateCatalogSkillsTest(unittest.TestCase):
         )
         self.assertIn("nested `${...}` wrappers are valid", markdown)
 
+        # Verify catalog instructions are emitted under Catalog guidelines.
+        self.assertIn("### Catalog guidelines", markdown)
+
         # Verify validationResult note is emitted for catalogs with validationResult functions.
         self.assertIn("**Note (`validationResult`):**", markdown)
         self.assertIn("catalog_definition.json", markdown)
@@ -591,6 +594,171 @@ class GenerateCatalogSkillsTest(unittest.TestCase):
         errors = gen.validate_strict_properties(catalog, payload)
         self.assertEqual(len(errors), 1)
         self.assertIn("variant", errors[0])
+
+    def test_foundation_manifest_skill_embeds_curated_examples_and_guidelines(
+        self,
+    ) -> None:
+        specs = gen.load_manifest(gen.DEFAULT_MANIFEST_PATH)
+        foundation_spec = next((s for s in specs if s.name == "a2ui-foundation"), None)
+        self.assertIsNotNone(foundation_spec)
+        assert foundation_spec is not None
+        self.assertGreaterEqual(len(foundation_spec.example_paths), 2)
+
+        markdown = gen.generate_catalog_skill(foundation_spec).to_markdown()
+        self.assertIn("### Catalog guidelines", markdown)
+        guidelines_section = markdown.split("### Catalog guidelines", 1)[1].split(
+            "### Components", 1
+        )[0]
+        for anchor in (
+            "areComponentsValid",
+            "selectedValues",
+            "leadingAvatar",
+            "lightMode",
+        ):
+            self.assertIn(
+                anchor,
+                guidelines_section,
+                f"Expected {anchor!r} in Catalog guidelines section",
+            )
+        self.assertIn("#### Example 1: Validated form and selection", markdown)
+        self.assertIn("#### Example 2: Filter chips and list", markdown)
+
+        # Slice strictly to the examples section so assertions cannot be satisfied by
+        # the Components table or inlined catalog schema.
+        examples_section = markdown.split("### Validated JSON examples", 1)[1].split(
+            "## Dev-time validation", 1
+        )[0]
+        json_blocks = re.findall(
+            r"```json\n(.*?)\n```", examples_section, flags=re.DOTALL
+        )
+        self.assertEqual(len(json_blocks), len(foundation_spec.example_paths))
+
+        all_messages = [msg for block in json_blocks for msg in json.loads(block)]
+        all_components = [
+            comp
+            for msg in all_messages
+            for key in ("createSurface", "updateComponents")
+            for comp in (msg.get(key) or {}).get("components") or []
+        ]
+
+        # 1. Button gated by not(areComponentsValid(...)) and omitting `selected`.
+        self.assertTrue(
+            any(
+                c.get("component") == "Button"
+                and "selected" not in c
+                and isinstance(c.get("disabled"), dict)
+                and c["disabled"].get("@call") == "not"
+                and ((c["disabled"].get("args") or {}).get("value") or {}).get("@call")
+                == "areComponentsValid"
+                for c in all_components
+            )
+        )
+
+        def _resolve_pointer(data_model: dict, pointer: str):
+            cur = data_model
+            for seg in pointer.lstrip("/").split("/"):
+                if not seg:
+                    continue
+                if isinstance(cur, dict) and seg in cur:
+                    cur = cur[seg]
+                else:
+                    return None
+            return cur
+
+        # 2. OptionSelector and SegmentedButton with bound selectedValues resolving to list[str].
+        surface_models = {
+            msg["createSurface"]["surfaceId"]: (
+                msg["createSurface"].get("dataModel") or {}
+            )
+            for msg in all_messages
+            if "createSurface" in msg
+        }
+        surface_components = [
+            (
+                msg[key]["surfaceId"],
+                comp,
+            )
+            for msg in all_messages
+            for key in ("createSurface", "updateComponents")
+            if key in msg
+            for comp in msg[key].get("components") or []
+        ]
+        for comp_name in ("OptionSelector", "SegmentedButton"):
+            matches = [
+                (sid, c)
+                for sid, c in surface_components
+                if c.get("component") == comp_name
+                and isinstance(c.get("selectedValues"), dict)
+                and isinstance(c["selectedValues"].get("@path"), str)
+            ]
+            self.assertTrue(
+                matches,
+                f"Expected {comp_name} with bound selectedValues in curated examples",
+            )
+            for sid, comp in matches:
+                resolved = _resolve_pointer(
+                    surface_models.get(sid, {}), comp["selectedValues"]["@path"]
+                )
+                self.assertIsInstance(
+                    resolved,
+                    list,
+                    f"Expected {comp_name}.selectedValues dataModel entry to be a list",
+                )
+                self.assertTrue(all(isinstance(item, str) for item in resolved))
+        # 3. Presence-based toggle `selected` on both Button and IconButton.
+        for comp_name in ("Button", "IconButton"):
+            self.assertTrue(
+                any(
+                    c.get("component") == comp_name
+                    and isinstance(c.get("selected"), dict)
+                    and "@path" in c["selected"]
+                    for c in all_components
+                ),
+                f"Expected toggle {comp_name} with bound selected in curated examples",
+            )
+        # 4. Chips covering both filter-single (top-level value) and filter-multiple (option selected).
+        self.assertTrue(
+            any(
+                c.get("component") == "Chips"
+                and c.get("variant") == "filter-single"
+                and isinstance(c.get("value"), dict)
+                and "@path" in c["value"]
+                for c in all_components
+            )
+        )
+        self.assertTrue(
+            any(
+                c.get("component") == "Chips"
+                and c.get("variant") == "filter-multiple"
+                and "value" not in c
+                and any(
+                    isinstance(opt.get("selected"), dict) and "@path" in opt["selected"]
+                    for opt in c.get("options") or []
+                )
+                for c in all_components
+            )
+        )
+        # 5. List with literal items and leadingAvatar.
+        self.assertTrue(
+            any(
+                c.get("component") == "List"
+                and isinstance(c.get("items"), list)
+                and any("leadingAvatar" in item for item in c["items"])
+                for c in all_components
+            )
+        )
+        # 6. CustomColor hex object on a component color property.
+        self.assertTrue(
+            any(
+                isinstance(val, dict)
+                and isinstance(val.get("lightMode"), str)
+                and val["lightMode"].startswith("#")
+                for c in all_components
+                for val in c.values()
+            )
+        )
+        # 7. Incremental updateDataModel message retained in curated examples.
+        self.assertTrue(any("updateDataModel" in msg for msg in all_messages))
 
     def test_checked_in_manifest_skills_are_in_sync(self) -> None:
         specs = gen.load_manifest(gen.DEFAULT_MANIFEST_PATH)
