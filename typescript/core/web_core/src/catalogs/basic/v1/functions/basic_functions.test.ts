@@ -505,6 +505,21 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
       );
     });
 
+    it('reads a number as milliseconds since the Unix epoch', () => {
+      assert.strictEqual(
+        invoke('formatDate', {value: 1784116800000, format: 'yyyy-MM-dd'}),
+        '2026-07-15',
+      );
+      assert.strictEqual(
+        invoke('formatDate', {value: 1769904000000, format: 'dd/MM/yyyy'}),
+        '01/02/2026',
+      );
+      assert.strictEqual(
+        invoke('formatDate', {value: 1784116800000, format: 'ISO'}),
+        '2026-07-15T12:00:00.000Z',
+      );
+    });
+
     it('returns an empty string for an unparseable value', () => {
       assert.strictEqual(invoke('formatDate', {value: 'invalid-date', format: 'yyyy'}), '');
     });

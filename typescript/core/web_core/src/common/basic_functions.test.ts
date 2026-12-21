@@ -189,6 +189,36 @@ describe('Common Basic Functions', () => {
       assert.strictEqual(executeFormatDate('invalid-date'), '');
     });
 
+    it('executeFormatDate reads a number as milliseconds since the Unix epoch', () => {
+      const noon = Date.UTC(2026, 6, 15, 12, 0, 0);
+      assert.strictEqual(executeFormatDate(noon, 'yyyy-MM-dd', 'en-US'), '2026-07-15');
+      assert.strictEqual(executeFormatDate(noon, 'ISO', 'en-US'), '2026-07-15T12:00:00.000Z');
+      assert.strictEqual(
+        executeFormatDate(Date.UTC(2026, 1, 1), 'dd/MM/yyyy', 'en-US'),
+        '01/02/2026',
+      );
+      assert.strictEqual(executeFormatDate(-86_400_000, 'yyyy-MM-dd', 'en-US'), '1969-12-31');
+    });
+
+    it('executeFormatDate formats an epoch number in UTC', () => {
+      // A host-local reading would move 23:30 UTC to the next day east of UTC,
+      // and 00:30 UTC to the previous day west of it.
+      assert.strictEqual(
+        executeFormatDate(Date.UTC(2026, 6, 15, 23, 30, 0), 'yyyy-MM-dd HH:mm', 'en-US'),
+        '2026-07-15 23:30',
+      );
+      assert.strictEqual(
+        executeFormatDate(Date.UTC(2026, 6, 15, 0, 30, 0), 'yyyy-MM-dd HH:mm', 'en-US'),
+        '2026-07-15 00:30',
+      );
+    });
+
+    it('executeFormatDate returns an empty string for a number no Date can hold', () => {
+      assert.strictEqual(executeFormatDate(Number.NaN, 'yyyy-MM-dd', 'en-US'), '');
+      assert.strictEqual(executeFormatDate(Number.POSITIVE_INFINITY, 'yyyy-MM-dd', 'en-US'), '');
+      assert.strictEqual(executeFormatDate(8.64e15 + 1, 'yyyy-MM-dd', 'en-US'), '');
+    });
+
     it('parseTimestamp', () => {
       const parsed = parseTimestamp('2025-01-01T12:00:00+02:00');
       assert.ok(parsed);

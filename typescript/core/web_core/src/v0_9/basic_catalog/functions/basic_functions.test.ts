@@ -453,6 +453,21 @@ describe('BASIC_FUNCTIONS', () => {
       assert.strictEqual(resultISO, '2025-01-01T12:00:00.000Z');
     });
 
+    it('formatDate reads a number as milliseconds since the Unix epoch', () => {
+      assert.strictEqual(
+        invoke('formatDate', {value: 1784116800000, format: 'yyyy-MM-dd'}, context),
+        '2026-07-15',
+      );
+      assert.strictEqual(
+        invoke('formatDate', {value: 1769904000000, format: 'dd/MM/yyyy'}, context),
+        '01/02/2026',
+      );
+      assert.strictEqual(
+        invoke('formatDate', {value: 1784116800000, format: 'ISO'}, context),
+        '2026-07-15T12:00:00.000Z',
+      );
+    });
+
     it('formatDate handles invalid dates', () => {
       const result = invoke('formatDate', {value: 'invalid-date', format: 'yyyy'}, context);
       assert.strictEqual(result, '');
