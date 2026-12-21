@@ -1,3 +1,9 @@
+## 0.17.2
+
+<!-- release-notes: lit 0.17.2 range npm/lit/v0.17.1..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0` and `@a2ui/markdown-it: ^0.2.7`.
+
 ## 0.17.1
 
 <!-- release-notes: lit 0.17.1 range npm/lit/v0.17.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->

@@ -1,3 +1,9 @@
+## 0.3.1
+
+<!-- release-notes: catalog-mcp 0.3.1 range npm/catalog-mcp/v0.3.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0` and `@a2ui/sandbox: ^0.1.1`.
+
 ## 0.3.0
 
 <!-- release-notes: catalog-mcp 0.3.0 range npm/catalog-mcp/v0.2.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
