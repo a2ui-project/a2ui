@@ -24,8 +24,8 @@
 #   --region <region>   The Cloud Run region (default: us-west1).
 #   --service <name>    The Cloud Run service (default: a2ui-triage).
 #   --env-file <path>   The secrets (default: ~/.config/a2ui-triage/deploy.env).
-#                       Without the file, or without SESSION_SECRET in it, the
-#                       deployed service keeps its secrets.
+#                       Without the default file, or without SESSION_SECRET in
+#                       the file, the deployed service keeps its secrets.
 #   --skip-build        Deploy the image of the current commit, built before.
 #   --skip-setup        Skip the one-time setup: the APIs, the image repository,
 #                       the Cloud Build bucket, their roles and the service's
@@ -40,6 +40,7 @@ project="${CORPRUN_PROJECT_ID:-}"
 region="us-west1"
 service="a2ui-triage"
 env_file="${HOME}/.config/a2ui-triage/deploy.env"
+env_file_set=0
 skip_build=0
 skip_setup=0
 dry_run=0
@@ -51,7 +52,7 @@ while [[ $# -gt 0 ]]; do
     --project) project="$2"; shift 2 ;;
     --region) region="$2"; shift 2 ;;
     --service) service="$2"; shift 2 ;;
-    --env-file) env_file="$2"; shift 2 ;;
+    --env-file) env_file="$2"; env_file_set=1; shift 2 ;;
     --skip-build) skip_build=1; shift ;;
     --skip-setup) skip_setup=1; shift ;;
     --dry-run) dry_run=1; shift ;;
@@ -89,6 +90,12 @@ else
   exit 1
 fi
 
+# A missing file passed with --env-file is a mistake, not a request to keep
+# the deployed secrets: deploying the old secrets could undo a rotation.
+if [[ "${env_file_set}" -eq 1 && ! -f "${env_file}" ]]; then
+  echo "Missing ${env_file}." >&2
+  exit 1
+fi
 if [[ -f "${env_file}" ]]; then
   # Read the secrets without printing them.
   set -a
@@ -168,7 +175,8 @@ if [[ "${keep_secrets}" -eq 1 ]]; then
       "yet, set SESSION_SECRET in ${env_file}. See HOSTING.md, step 3." >&2
     exit 1
   fi
-  if [[ ! "${deployed_env}" =~ (^|[^A-Z_])SESSION_SECRET([^A-Z_]|$) ]]; then
+  # gcloud separates the names with ";".
+  if [[ ";${deployed_env};" != *";SESSION_SECRET;"* ]]; then
     echo "${service} has no SESSION_SECRET to keep, so set one in ${env_file}." \
       "See HOSTING.md, step 3." >&2
     exit 1
