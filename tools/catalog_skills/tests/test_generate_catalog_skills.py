@@ -654,8 +654,8 @@ class GenerateCatalogSkillsTest(unittest.TestCase):
             )
         )
 
-        def _resolve_pointer(data_model: dict, pointer: str):
-            cur = data_model
+        def _resolve_pointer(data_model: dict[str, object], pointer: str) -> object:
+            cur: object = data_model
             for seg in pointer.lstrip("/").split("/"):
                 if not seg:
                     continue
@@ -704,6 +704,7 @@ class GenerateCatalogSkillsTest(unittest.TestCase):
                     list,
                     f"Expected {comp_name}.selectedValues dataModel entry to be a list",
                 )
+                assert isinstance(resolved, list)
                 self.assertTrue(all(isinstance(item, str) for item in resolved))
         # 3. Presence-based toggle `selected` on both Button and IconButton.
         for comp_name in ("Button", "IconButton"):
