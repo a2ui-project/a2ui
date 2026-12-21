@@ -94,7 +94,10 @@ def _append_manifest_record(
     if not manifest_dir:
         return
     os.makedirs(manifest_dir, exist_ok=True)
-    manifest_path = Path(manifest_dir) / f"python-agent-{os.getpid()}.jsonl"
+    # One file per process: pytest-xdist workers each write their own, and
+    # check_executed_cases.py combines records for a case across files.
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    manifest_path = Path(manifest_dir) / f"python-agent-{worker}-{os.getpid()}.jsonl"
     case_outcomes = _MANIFEST_RECORDS.setdefault((suite, case_name), {})
     case_outcomes[version_key] = (status, reason)
     lines: list[str] = []
@@ -181,7 +184,7 @@ def pytest_runtest_makereport(
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Applies version-qualified `KNOWN_GAPS` markers (`<case>::<version>`)."""
-    from .test_conformance import KNOWN_GAPS
+    from .format_harness import KNOWN_GAPS
 
     if not KNOWN_GAPS:
         return

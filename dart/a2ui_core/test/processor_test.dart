@@ -214,6 +214,31 @@ void main() {
         'late',
       ]);
     });
+
+    test('propagates a version-compatible catalog to active surfaces '
+        'and skips incompatible ones', () {
+      createSurface('cat1');
+      final SurfaceModel<ComponentApi> surface = processor.model.getSurface(
+        's1',
+      )!;
+
+      final lateV10 = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'late',
+        protocolVersion: A2uiProtocolVersion.v1_0,
+        components: const [],
+      );
+      final oldV09 = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'old_v09',
+        protocolVersion: A2uiProtocolVersion.v0_9,
+        components: const [],
+      );
+
+      processor.addCatalog(lateV10);
+      processor.addCatalog(oldV09);
+
+      expect(surface.availableCatalogs.containsKey('late'), isTrue);
+      expect(surface.availableCatalogs.containsKey('old_v09'), isFalse);
+    });
   });
 
   group('MessageProcessor', () {
@@ -1859,6 +1884,62 @@ void main() {
       );
       expect(processor.model.allSurfaces, isEmpty);
     });
+
+    group('v1.0 createSurface theme', () {
+      Map<String, Object?> withTheme(String surfaceId) => {
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': surfaceId,
+          'catalogId': 'v10',
+          'theme': {'primaryColor': '#FF00AA'},
+        },
+      };
+
+      test('is rejected under strict validation', () {
+        final processor = MessageProcessor<ComponentApi>(
+          catalogs: [v10Catalog()],
+          validationConfig: ValidationConfig.strict,
+        );
+        addTearDown(processor.dispose);
+        expect(
+          () => processor.processMessages(withTheme('s')),
+          throwsA(isA<A2uiValidationError>()),
+        );
+        expect(processor.model.getSurface('s'), isNull);
+      });
+
+      test('is dropped under relaxed validation and without a config', () {
+        for (final ValidationConfig? config in [
+          ValidationConfig.relaxed,
+          null,
+        ]) {
+          final processor = MessageProcessor<ComponentApi>(
+            catalogs: [v10Catalog()],
+            validationConfig: config,
+          );
+          addTearDown(processor.dispose);
+          processor.processMessages(withTheme('s'));
+          expect(
+            processor.model.getSurface('s')!.theme,
+            isEmpty,
+            reason: '$config',
+          );
+        }
+      });
+
+      test('is dropped under a per-call relaxed config', () {
+        final processor = MessageProcessor<ComponentApi>(
+          catalogs: [v10Catalog()],
+          validationConfig: ValidationConfig.strict,
+        );
+        addTearDown(processor.dispose);
+        processor.processMessages(
+          withTheme('s'),
+          validationConfig: ValidationConfig.relaxed,
+        );
+        expect(processor.model.getSurface('s')!.theme, isEmpty);
+      });
+    });
   });
 
   group('MessageProcessor per-call validation config', () {
@@ -1957,6 +2038,157 @@ void main() {
         throwsA(isA<A2uiValidationError>()),
       );
     });
+
+    test('rejects updateDataModel path without leading slash under '
+        'per-call config', () async {
+      final processor = MessageProcessor<ComponentApi>(
+        catalogs: [TestCatalog()],
+      )..processMessages([create]);
+      final relativePathUpdate = UpdateDataModelMessage(
+        version: 'v0.9',
+        surfaceId: 's',
+        path: 'user/name',
+        value: 'Ada',
+      );
+
+      expect(
+        () => processor.processMessages([
+          relativePathUpdate,
+        ], validationConfig: ValidationConfig.strict),
+        throwsA(
+          isA<A2uiValidationError>().having(
+            (e) => e.message,
+            'message',
+            contains("Invalid path syntax: 'user/name'"),
+          ),
+        ),
+      );
+      await expectLater(
+        processor.processMessagesAsync([
+          relativePathUpdate,
+        ], validationConfig: ValidationConfig.strict),
+        throwsA(isA<A2uiValidationError>()),
+      );
+      expect(
+        processor.model.getSurface('s')!.dataModel.get('/user/name'),
+        isNull,
+      );
+
+      // Next call without per-call config restores permissive behavior.
+      processor.processMessages([relativePathUpdate]);
+      expect(
+        processor.model.getSurface('s')!.dataModel.get('/user/name'),
+        'Ada',
+      );
+    });
+
+    test('pre-checks callRendererFunction under per-call config', () async {
+      final v1Catalog = Catalog<ComponentApi, FunctionImplementation>(
+        id: 'https://example.com/v1_catalog.json',
+        protocolVersion: A2uiProtocolVersion.v1_0,
+        components: const [],
+      );
+      final sent = <RendererToAgentMessage>[];
+      final processor = MessageProcessor<ComponentApi>(
+        catalogs: [v1Catalog],
+        outboundListener: sent.add,
+      );
+      final callOnMissingSurface = CallRendererFunctionMessage(
+        version: '1.0',
+        functionCallId: 'call-1',
+        surfaceId: 'missing',
+        callFunction: {'@call': 'ping', 'catalogId': v1Catalog.id},
+      );
+
+      expect(
+        () => processor.processMessages([
+          callOnMissingSurface,
+        ], validationConfig: ValidationConfig.strict),
+        throwsA(
+          isA<A2uiValidationError>().having(
+            (e) => e.message,
+            'message',
+            contains("names surface 'missing', which does not exist"),
+          ),
+        ),
+      );
+      await expectLater(
+        processor.processMessagesAsync([
+          callOnMissingSurface,
+        ], validationConfig: ValidationConfig.strict),
+        throwsA(isA<A2uiValidationError>()),
+      );
+      expect(sent.whereType<RendererFunctionResponseMessage>(), isEmpty);
+
+      // Next call without per-call config restores permissive RPC handling.
+      await processor.processMessagesAsync([callOnMissingSurface]);
+      expect(sent.whereType<RendererFunctionResponseMessage>(), hasLength(1));
+    });
+
+    test(
+      'uses per-call targetVersion for fallback error wire version',
+      () async {
+        const perCallV091 = ValidationConfig(
+          targetVersion: A2uiProtocolVersion.v0_9_1,
+        );
+        final sent = <RendererToAgentMessage>[];
+        final processor = MessageProcessor<ComponentApi>(
+          catalogs: [TestCatalog()],
+          outboundListener: sent.add,
+        );
+
+        // Top-level shape error exercises _unwrapItems inside _withConfig.
+        expect(
+          () => processor.processMessages(42, validationConfig: perCallV091),
+          throwsA(isA<A2uiValidationError>()),
+        );
+        await expectLater(
+          processor.processMessagesAsync(42, validationConfig: perCallV091),
+          throwsA(isA<A2uiValidationError>()),
+        );
+        final List<ErrorMessage> withErrors = processor
+            .processMessagesWithErrors(42, validationConfig: perCallV091);
+
+        // Versionless invalid envelope exercises _route inside _withConfig.
+        final List<ErrorMessage> envelopeErrors = processor
+            .processMessagesWithErrors({
+              'updateComponents': <String, Object?>{},
+            }, validationConfig: perCallV091);
+
+        final List<ErrorMessage> emitted = sent
+            .whereType<ErrorMessage>()
+            .toList();
+        expect(emitted, hasLength(4));
+        for (final error in emitted) {
+          expect(error.version, 'v0.9.1');
+        }
+        expect(withErrors.single.version, 'v0.9.1');
+        expect(envelopeErrors.single.version, 'v0.9.1');
+      },
+    );
+
+    test(
+      'does not leak processor targetVersion when per-call config omits it',
+      () {
+        final processor = MessageProcessor<ComponentApi>(
+          catalogs: [TestCatalog()],
+          validationConfig: const ValidationConfig(
+            targetVersion: A2uiProtocolVersion.v0_9_1,
+          ),
+        );
+
+        final List<ErrorMessage> perCallErrors = processor
+            .processMessagesWithErrors(
+              42,
+              validationConfig: ValidationConfig.strict,
+            );
+        expect(perCallErrors.single.version, 'v0.9');
+
+        final List<ErrorMessage> restoredErrors = processor
+            .processMessagesWithErrors(42);
+        expect(restoredErrors.single.version, 'v0.9.1');
+      },
+    );
   });
 
   group('MessageProcessor.catalogs', () {
@@ -2139,24 +2371,29 @@ void main() {
                 'name': 'submit',
                 'context': {'count': 1},
                 'userMessage': 'Submitted form',
-                'catalogId': v10Catalog.id,
               },
             },
             'btn-10',
             metadata: {
               'extensions': {'traceId': 't-1'},
             },
+            sourceCatalogId: 'cat-v10-other',
           );
       await processor.model.getSurface('s-09')!.dispatchAction({
         'event': {'name': 'cancel', 'context': <String, Object?>{}},
       }, 'btn-09');
-      await processor.model.getSurface('s-091')!.dispatchAction({
-        'event': {
-          'name': 'retry',
-          'context': {'attempt': 2},
-          'catalogId': v09Catalog.id,
-        },
-      }, 'btn-091');
+      await processor.model
+          .getSurface('s-091')!
+          .dispatchAction(
+            {
+              'event': {
+                'name': 'retry',
+                'context': {'attempt': 2},
+              },
+            },
+            'btn-091',
+            sourceCatalogId: 'cat-v09-other',
+          );
 
       expect(onActionCalls, hasLength(3));
       expect(modelActionCalls, hasLength(3));
@@ -2174,7 +2411,7 @@ void main() {
           'timestamp': first.action.timestamp.toUtc().toIso8601String(),
           'context': {'count': 1},
           'userMessage': 'Submitted form',
-          'catalogId': v10Catalog.id,
+          'catalogId': 'cat-v10-other',
           'metadata': {
             'extensions': {'traceId': 't-1'},
           },
@@ -2206,7 +2443,7 @@ void main() {
           'sourceComponentId': 'btn-091',
           'timestamp': third.action.timestamp.toUtc().toIso8601String(),
           'context': {'attempt': 2},
-          'catalogId': v09Catalog.id,
+          'catalogId': 'cat-v09-other',
         },
       });
     });

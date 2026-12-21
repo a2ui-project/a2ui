@@ -530,6 +530,72 @@ void main() {
   });
 
   group('formatString coercion', () {
+    final largeNumbers = <String, (double, String, String)>{
+      'below 2^63': (
+        9223372036854774784.0,
+        '9223372036854774784',
+        '9223372036854774784',
+      ),
+      '2^63': (
+        9223372036854775808.0,
+        '9223372036854776000',
+        '9223372036854776000.0',
+      ),
+      '1e20': (1e20, '100000000000000000000', '100000000000000000000.0'),
+      'below 1e21': (
+        1e21 - 131072,
+        '999999999999999900000',
+        '999999999999999900000.0',
+      ),
+      '1e21': (1e21, '1e+21', '1e+21'),
+      '-2^63': (
+        -9223372036854775808.0,
+        '-9223372036854775808',
+        '-9223372036854775808',
+      ),
+      'below -2^63': (
+        -9223372036854775808.0 - 2048,
+        '-9223372036854778000',
+        '-9223372036854778000.0',
+      ),
+      '-1e20': (-1e20, '-100000000000000000000', '-100000000000000000000.0'),
+      'above -1e21': (
+        -1e21 + 131072,
+        '-999999999999999900000',
+        '-999999999999999900000.0',
+      ),
+      '-1e21': (-1e21, '-1e+21', '-1e+21'),
+      '1e300': (1e300, '1e+300', '1e+300'),
+      '-1e300': (-1e300, '-1e+300', '-1e+300'),
+    };
+    for (final MapEntry<String, (double, String, String)> entry
+        in largeNumbers.entries) {
+      final (double number, String text, String json) = entry.value;
+      final shapes = <String, (Object, String)>{
+        'bare': (number, text),
+        'list': ([number], '[$json]'),
+        'object': ({'total': number}, '{"total":$json}'),
+      };
+      for (final MapEntry<String, (Object, String)> shape in shapes.entries) {
+        test('interpolates ${entry.key} ${shape.key}', () {
+          final dataModel = DataModel();
+          dataModel.set('/v', shape.value.$1);
+          final DataContext context = _contextFor(
+            v10,
+            protocolVersion: A2uiProtocolVersion.v1_0,
+            dataModel: dataModel,
+          );
+          expect(
+            context.resolveDynamicValue({
+              '@call': 'formatString',
+              'args': {'value': r'${/v}'},
+            }),
+            shape.value.$2,
+          );
+        });
+      }
+    }
+
     final cases = <String, (Object?, String)>{
       'integral double': (3.0, '3'),
       'fractional double': (2.5, '2.5'),
@@ -651,8 +717,119 @@ void main() {
         _call(v10, 'numeric', {'value': -5, 'min': 0}),
         const ValidationResult(valid: false, message: 'Minimum value is 0.'),
       );
+      expect(
+        _call(v10, 'numeric', {'value': '', 'min': 0, 'max': 10}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '   ', 'min': 0, 'max': 10}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': 'Infinity', 'min': 0}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '0x10', 'min': 0, 'max': 100}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': '1_000', 'min': 0, 'max': 2000}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(
+        _call(v10, 'numeric', {'value': 'NaN', 'min': 0}),
+        const ValidationResult(
+          valid: false,
+          message: 'Value must be a valid number.',
+        ),
+      );
+      expect(_call(v10, 'formatNumber', {'value': 'Infinity'}), '');
+      expect(
+        _call(v10, 'formatCurrency', {'value': '-Infinity', 'currency': 'USD'}),
+        '',
+      );
       expect(_call(v09, 'numeric', {'value': '42.5', 'max': 100}), isTrue);
+      expect(
+        _call(v09, 'numeric', {'value': '', 'min': 0, 'max': 10}),
+        isFalse,
+      );
     });
+
+    test(
+      'invoke accepts numeric strings on value without widening decimals',
+      () {
+        final ctx10 = DataContext(
+          DataModel(),
+          v10.invoke,
+          '/',
+          protocolVersion: A2uiProtocolVersion.v1_0,
+        );
+        final ctx09 = DataContext(
+          DataModel(),
+          v09.invoke,
+          '/',
+          protocolVersion: A2uiProtocolVersion.v0_9,
+        );
+        expect(
+          v10.invoke('numeric', {'value': '3', 'min': 1, 'max': 10}, ctx10),
+          const ValidationResult(valid: true),
+        );
+        expect(
+          v10.invoke('numeric', {'value': '', 'min': 0, 'max': 10}, ctx10),
+          const ValidationResult(
+            valid: false,
+            message: 'Value must be a valid number.',
+          ),
+        );
+        expect(
+          v10.invoke('pluralize', {
+            'value': '1',
+            'one': 'item',
+            'other': 'items',
+          }, ctx10),
+          'item',
+        );
+        expect(
+          v10.invoke('formatNumber', {'value': '1234.5', 'decimals': 2}, ctx10),
+          '1,234.50',
+        );
+        expect(
+          v10.invoke('formatCurrency', {
+            'value': '1234.5',
+            'currency': 'USD',
+            'decimals': 2,
+          }, ctx10),
+          r'$1,234.50',
+        );
+        expect(
+          v09.invoke('numeric', {'value': '3', 'min': 1, 'max': 10}, ctx09),
+          isTrue,
+        );
+        expect(
+          () => v10.invoke('formatNumber', {
+            'value': '1234.5',
+            'decimals': '2',
+          }, ctx10),
+          throwsA(isA<A2uiExpressionError>()),
+        );
+      },
+    );
 
     test('email validates address syntax', () {
       expect(_call(v09, 'email', {'value': 'user@example.com'}), isTrue);
@@ -663,7 +840,10 @@ void main() {
         _call(v10, 'email', {'value': 'nope'}),
         const ValidationResult(
           valid: false,
-          message: 'Must be a valid email address.',
+          code: 'INVALID_EMAIL',
+          message:
+              'Please enter a valid email address (e.g. user@example.com).',
+          severity: 'error',
         ),
       );
       expect(
@@ -963,6 +1143,54 @@ void main() {
       expect(result, isA<Future<void>>());
       await (result! as Future<void>);
       expect(done, isTrue);
+    });
+  });
+
+  group('length array validation', () {
+    test('v1.0 length accepts List values and checks min/max bounds', () {
+      final DataContext context = _contextFor(
+        v10,
+        protocolVersion: A2uiProtocolVersion.v1_0,
+      );
+      expect(
+        v10.invoke('length', {
+          'value': <String>['A', 'B'],
+          'min': 2,
+          'max': 3,
+        }, context),
+        equals(const ValidationResult(valid: true)),
+      );
+      expect(
+        v10.invoke('length', {
+          'value': <String>[],
+          'min': 2,
+          'max': 3,
+        }, context),
+        equals(
+          const ValidationResult(valid: false, message: 'Minimum length is 2.'),
+        ),
+      );
+      expect(
+        v10.invoke('length', {
+          'value': <String>['A', 'B', 'C', 'D'],
+          'min': 2,
+          'max': 3,
+        }, context),
+        equals(
+          const ValidationResult(valid: false, message: 'Maximum length is 3.'),
+        ),
+      );
+    });
+
+    test('v1.0 length rejects non-string, non-list values', () {
+      final DataContext context = _contextFor(
+        v10,
+        protocolVersion: A2uiProtocolVersion.v1_0,
+      );
+      expect(
+        () => v10.invoke('length', {'value': 42, 'min': 1}, context),
+        throwsA(isA<A2uiExpressionError>()),
+      );
     });
   });
 }

@@ -45,17 +45,8 @@ struct MessageProcessorConformanceTests {
     )
   ]
 
-  /// Cases of the optional agent_renderer_app feature
-  /// (blueprints/features/agent_renderer_app.blueprint.md), which passes a validation config to
-  /// one call. This SDK has no agent, so it does not implement the feature.
-  static let skippedCases: [String: String] = [
-    "test_v10_call_validation_config_relaxes_strict_processor":
-      "per-call validationConfig is part of the optional agent_renderer_app feature",
-    "test_v10_call_validation_config_tightens_permissive_processor":
-      "per-call validationConfig is part of the optional agent_renderer_app feature",
-    "test_v10_call_validation_config_leaves_out_rules_as_strict":
-      "per-call validationConfig is part of the optional agent_renderer_app feature",
-  ]
+  /// Cases this SDK does not run, with the reason.
+  static let skippedCases: [String: String] = [:]
 
   private static let knownCaseKeys: Set<String> = [
     "action",
@@ -82,6 +73,7 @@ struct MessageProcessorConformanceTests {
 
   private static let knownExpectErrorKeys: Set<String> = [
     "category",
+    "code",
     "message",
     "rendererError",
     "surfaceId",
@@ -305,18 +297,40 @@ struct MessageProcessorConformanceTests {
     }
   }
 
-  /// Adds `catalogs` to `processor`, then processes the step's messages, if it has any.
+  /// Adds `catalogs` to `processor`, then processes the step's messages, if it has any, under
+  /// `validationConfig` when it is set.
   private func runStep(
     _ step: [String: Any],
     adding catalogs: [AnyCatalog],
+    validationConfig: ValidationConfig?,
     on processor: MessageProcessor
   ) throws {
     for catalog in catalogs {
       try processor.addCatalog(catalog)
     }
     if let messages = step["messages"] {
-      try processor.processMessages(ConformanceTestHelper.toJSONValue(messages))
+      try processor.processMessages(
+        ConformanceTestHelper.toJSONValue(messages),
+        validationConfig: validationConfig
+      )
     }
+  }
+
+  /// The validation config a step of `steps` passes to its call (its `validationConfig`), or nil
+  /// when it has none.
+  private func stepValidationConfig(
+    _ step: [String: Any],
+    name: String
+  ) throws -> ValidationConfig? {
+    guard let rawFlags = step["validationConfig"] else { return nil }
+    guard let flags = rawFlags as? [String: Bool],
+      let config = ConformanceTestHelper.validationConfig(from: flags)
+    else {
+      throw UnknownConformanceKeyError(
+        "[\(name)] Unknown step validationConfig \(rawFlags)"
+      )
+    }
+    return config
   }
 
   private func inferPathCatalogVersion(
@@ -541,9 +555,13 @@ struct MessageProcessorConformanceTests {
     let steps = explicitSteps ?? [testCase]
 
     for (index, step) in steps.enumerated() {
+      // Only an explicit step passes a config to its call; a case's own config built the
+      // processor.
+      let callConfig = explicitSteps == nil ? nil : try stepValidationConfig(step, name: name)
       try executeProcessMessagesStep(
         step,
         testCase: testCase,
+        callConfig: callConfig,
         isFinalStep: index == steps.count - 1,
         defaultVersion: defaultVersion,
         processor: processor,
@@ -557,6 +575,7 @@ struct MessageProcessorConformanceTests {
   private func executeProcessMessagesStep(
     _ step: [String: Any],
     testCase: [String: Any],
+    callConfig: ValidationConfig?,
     isFinalStep: Bool,
     defaultVersion: String,
     processor: MessageProcessor,
@@ -580,7 +599,9 @@ struct MessageProcessorConformanceTests {
       try assertStepError(
         step: step,
         adding: addedCatalogs,
+        callConfig: callConfig,
         expectError: expectError,
+        defaultVersion: defaultVersion,
         processor: processor,
         handler: handler,
         name: name
@@ -588,7 +609,7 @@ struct MessageProcessorConformanceTests {
       return
     }
 
-    try runStep(step, adding: addedCatalogs, on: processor)
+    try runStep(step, adding: addedCatalogs, validationConfig: callConfig, on: processor)
     assertStepRuntimeErrors(
       capturedErrors: handler.capturedErrors,
       expected: expectedRuntimeError,
@@ -617,16 +638,25 @@ struct MessageProcessorConformanceTests {
   private func assertStepError(
     step: [String: Any],
     adding addedCatalogs: [AnyCatalog],
+    callConfig: ValidationConfig?,
     expectError: [String: Any],
+    defaultVersion: String,
     processor: MessageProcessor,
     handler: ConformanceActionCaptureHandler,
     name: String
   ) throws {
     do {
-      try runStep(step, adding: addedCatalogs, on: processor)
+      try runStep(step, adding: addedCatalogs, validationConfig: callConfig, on: processor)
       Issue.record("[\(name)] Expected error to be thrown for invalid message")
     } catch {
       try assertProcessErrorCategory(error: error, expectError: expectError, name: name)
+      assertErrorCode(
+        error: error,
+        emitted: handler.capturedErrors.last,
+        expectError: expectError,
+        version: A2UIProtocolVersion(lenientRawValue: defaultVersion) ?? .v10,
+        name: name
+      )
       if let expectedMessage = expectError["message"] as? String, !expectedMessage.isEmpty {
         let description = (error as? (any A2UIError))?.message ?? error.localizedDescription
         #expect(
@@ -642,6 +672,27 @@ struct MessageProcessorConformanceTests {
         )
       }
     }
+  }
+
+  /// Checks `expectError.code` against the codes `error` matches: the emitted
+  /// renderer error's code (or the code the error maps to) and its details' codes.
+  private func assertErrorCode(
+    error: Error,
+    emitted: RendererError?,
+    expectError: [String: Any],
+    version: A2UIProtocolVersion,
+    name: String
+  ) {
+    guard let expectedCode = expectError["code"] as? String else { return }
+    let codes = ConformanceTestHelper.errorCodes(
+      of: error,
+      emitted: emitted,
+      version: version
+    )
+    #expect(
+      codes.contains(expectedCode),
+      "[\(name)] Expected error code '\(expectedCode)', got \(codes): \(error)"
+    )
   }
 
   private func assertProcessErrorCategory(
@@ -1082,6 +1133,13 @@ struct MessageProcessorConformanceTests {
         Issue.record("[\(name)] Expected getRendererCapabilities to throw")
       } catch {
         try assertProcessErrorCategory(error: error, expectError: expectError, name: name)
+        assertErrorCode(
+          error: error,
+          emitted: nil,
+          expectError: expectError,
+          version: A2UIProtocolVersion(lenientRawValue: defaultVersion) ?? .v10,
+          name: name
+        )
       }
       return
     }

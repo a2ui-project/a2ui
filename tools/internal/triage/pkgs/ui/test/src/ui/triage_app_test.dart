@@ -836,6 +836,53 @@ void main() {
     expect(icon.semanticLabel, 'Open issue');
   });
 
+  testWidgets('shows the lines and the files that a PR changes, below its '
+      'author', (tester) async {
+    github
+      ..items[20] = itemNode(
+        20,
+        pr: true,
+        createdAt: day(2),
+        additions: 25,
+        deletions: 11,
+        files: [
+          'lib/row.dart',
+          'test/row_test.dart',
+          'CHANGELOG.md',
+          'LICENSE',
+        ],
+      )
+      ..items[21] = itemNode(21, pr: true, createdAt: day(2));
+    await pumpApp(tester, selectFirst: false);
+
+    controller.select(a2ui(20));
+    await tester.pumpAndSettle();
+    final List<double> tops = [
+      for (final text in [
+        'Author: author20.',
+        'Lines: +25 / -11',
+        'Files: 2 dart, 1 without extension, 1 md',
+        'Labels:',
+      ])
+        tester.getTopLeft(find.text(text)).dy,
+    ];
+    // Each on a line of its own, in this order from the top.
+    expect(tops, {...tops}.toList()..sort());
+
+    // A PR that changes nothing.
+    controller.select(a2ui(21));
+    await tester.pumpAndSettle();
+    expect(find.text('Lines: +0 / -0'), findsOneWidget);
+    expect(find.text('Files: none'), findsOneWidget);
+
+    // An issue has no lines or files.
+    controller.select(a2ui(11));
+    await tester.pumpAndSettle();
+    expect(find.text('Author: author11.'), findsOneWidget);
+    expect(find.textContaining('Lines:'), findsNothing);
+    expect(find.textContaining('Files:'), findsNothing);
+  });
+
   testWidgets('copies links with the button to their right', (tester) async {
     await pumpApp(tester);
 

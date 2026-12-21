@@ -19,6 +19,7 @@ import {SurfaceModel, ActionListener, type ActionPayload} from '../state/surface
 import {Catalog, ComponentApi} from '../catalog/types.js';
 import {exclusiveUnionOverride} from '../catalog/exclusive_union.js';
 import {cleanSchemaNode} from '../catalog/schema_generator.js';
+import {specUrlContextPostProcess} from '../catalog/spec_annotations.js';
 import {SurfaceGroupModel} from '../state/surface-group-model.js';
 import {ComponentModel} from '../state/component-model.js';
 import {SurfaceComponentsModel} from '../state/surface-components-model.js';
@@ -311,9 +312,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   /**
    * Adds a catalog to the ones this processor holds.
    *
-   * `createSurface` messages, renderer function calls and
-   * `getRendererCapabilities` see the catalog from this call on. Surfaces
-   * created before the call keep the catalogs they were created with.
+   * Existing active surfaces whose protocol version is compatible with the
+   * added catalog, future `createSurface` messages, renderer function calls,
+   * and `getRendererCapabilities` see the catalog from this call on.
    *
    * @param catalog The catalog to add.
    * @throws {A2uiCatalogError} If the processor already holds a catalog with
@@ -323,8 +324,23 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
     if (this.registeredCatalogs.some(c => c.id === catalog.id)) {
       throw new A2uiCatalogError(`Catalog already registered: ${catalog.id}`);
     }
+    const compatibleSurfaces: Array<SurfaceModel<any>> = [];
+    for (const surface of this.model.surfacesMap.values()) {
+      if (isCatalogVersionCompatible(catalog.protocolVersion, surface.protocolVersion)) {
+        const existing = surface.availableCatalogs.get(catalog.id);
+        if (existing !== undefined && existing !== catalog) {
+          throw new A2uiCatalogError(
+            `Surface '${surface.id}' already has a different catalog with id '${catalog.id}'.`,
+          );
+        }
+        compatibleSurfaces.push(surface);
+      }
+    }
     // The RPC handler holds this same array, so it is updated in place.
     this.registeredCatalogs.push(catalog);
+    for (const surface of compatibleSurfaces) {
+      surface.addCatalog(catalog);
+    }
   }
 
   /**
@@ -449,6 +465,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
           target: 'jsonSchema2019-09',
           $refStrategy: 'none',
           override: exclusiveUnionOverride,
+          postProcess: specUrlContextPostProcess,
         }) as Record<string, unknown>;
         cleanSchemaNode(rawZod, undefined, {stripAdditionalProperties: true});
         props = (rawZod.properties as Record<string, unknown>) || {};
@@ -479,6 +496,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
           target: 'jsonSchema2019-09',
           $refStrategy: 'none',
           override: exclusiveUnionOverride,
+          postProcess: specUrlContextPostProcess,
         }) as Record<string, unknown>;
         cleanSchemaNode(rawZod, undefined, {stripAdditionalProperties: true});
         paramSchema = rawZod;
@@ -497,6 +515,7 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         target: 'jsonSchema2019-09',
         $refStrategy: 'none',
         override: exclusiveUnionOverride,
+        postProcess: specUrlContextPostProcess,
       }) as Record<string, unknown>;
       cleanSchemaNode(rawTheme, undefined, {stripAdditionalProperties: true});
       theme = (rawTheme.properties as Record<string, unknown>) || undefined;
@@ -1867,8 +1886,11 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
 
     const path = op.path || '/';
     const value = op.value;
+    const preserveNull = Boolean(
+      surface.protocolVersion && !isAtLeastVersion(surface.protocolVersion, '1.0'),
+    );
     try {
-      surface.dataModel.set(path, value);
+      surface.dataModel.set(path, value, preserveNull);
     } catch (err: unknown) {
       if (err instanceof A2uiDataError && !err.surfaceId) {
         err.surfaceId = op.surfaceId;

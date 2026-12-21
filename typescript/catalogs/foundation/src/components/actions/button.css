@@ -1,0 +1,143 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+a2ui-foundation-button {
+  display: inline-flex;
+}
+
+.a2ui-f-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4375rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border-radius: var(--a2ui-btn-radius, var(--a2ui-sys-shape-medium));
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.a2ui-f-btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.a2ui-f-btn:focus-visible {
+  outline: 2px solid var(--a2ui-focus-color, var(--a2ui-sys-color-primary));
+  outline-offset: 2px;
+}
+
+.a2ui-f-btn[data-variant='filled'] {
+  background: var(--a2ui-btn-color, var(--a2ui-sys-color-primary));
+  color: var(--a2ui-btn-fg, var(--a2ui-sys-color-primary-foreground));
+}
+
+.a2ui-f-btn[data-variant='elevated'] {
+  background: var(--a2ui-sys-color-surface);
+  color: var(--a2ui-btn-color, var(--a2ui-sys-color-primary));
+  border-color: var(--a2ui-sys-color-outline);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.a2ui-f-btn[data-variant='tonal'] {
+  background: var(--a2ui-sys-color-surface-muted);
+  color: var(--a2ui-btn-color, var(--a2ui-sys-color-foreground));
+}
+
+.a2ui-f-btn[data-variant='outlined'] {
+  background: transparent;
+  color: var(--a2ui-btn-color, var(--a2ui-sys-color-foreground));
+  border-color: var(--a2ui-sys-color-outline);
+}
+
+.a2ui-f-btn[data-variant='text'],
+.a2ui-f-btn[data-variant='standard'] {
+  background: transparent;
+  color: var(--a2ui-btn-color, var(--a2ui-sys-color-foreground));
+}
+
+.a2ui-f-btn[data-variant='filled']:not(:disabled):hover {
+  background: color-mix(
+    in oklab,
+    var(--a2ui-btn-color, var(--a2ui-sys-color-primary)) 88%,
+    var(--a2ui-btn-fg, var(--a2ui-sys-color-primary-foreground))
+  );
+}
+
+.a2ui-f-btn[data-variant='elevated']:not([data-selected='true']):not(:disabled):hover {
+  background: var(--a2ui-sys-color-surface-muted);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+}
+
+.a2ui-f-btn[data-variant='tonal']:not([data-selected='true']):not(:disabled):hover {
+  background: color-mix(
+    in oklab,
+    var(--a2ui-sys-color-surface-muted) 86%,
+    var(--a2ui-sys-color-foreground)
+  );
+}
+
+.a2ui-f-btn[data-variant='text']:not([data-selected='true']):not(:disabled):hover,
+.a2ui-f-btn[data-variant='standard']:not([data-selected='true']):not(:disabled):hover,
+.a2ui-f-btn[data-variant='outlined']:not([data-selected='true']):not(:disabled):hover {
+  background: var(--a2ui-sys-color-surface-muted);
+}
+
+.a2ui-f-btn[data-selected='true'] {
+  background: var(--a2ui-btn-color, var(--a2ui-sys-color-primary));
+  color: var(--a2ui-btn-fg, var(--a2ui-sys-color-primary-foreground));
+  border-color: var(--a2ui-btn-color, var(--a2ui-sys-color-primary));
+}
+
+.a2ui-f-btn[data-selected='true']:hover {
+  opacity: 0.92;
+}
+
+.a2ui-f-btn[data-f-size='extra-small'] {
+  height: 1.75rem;
+  padding-inline: 0.625rem;
+  font-size: 0.75rem;
+}
+
+.a2ui-f-btn[data-f-size='small'] {
+  height: 2rem;
+  padding-inline: 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.a2ui-f-btn[data-f-size='medium'] {
+  height: 2.25rem;
+  padding-inline: 1rem;
+  font-size: 0.875rem;
+}
+
+.a2ui-f-btn[data-f-size='large'] {
+  height: 2.75rem;
+  padding-inline: 1.25rem;
+  font-size: 0.9375rem;
+}
+
+.a2ui-f-btn[data-f-size='extra-large'] {
+  height: 3.25rem;
+  padding-inline: 1.5rem;
+  font-size: 1rem;
+}

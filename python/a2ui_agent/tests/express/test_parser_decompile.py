@@ -16,7 +16,7 @@
 
 Data-driven input/output decompilation behavior is comprehensively covered by
 the platform-agnostic conformance suite in `conformance/agent/express/decompiler.yaml`
-(run via `tests/conformance/test_conformance.py`).
+(run via `tests/conformance/test_express_conformance.py`).
 
 These unit tests specifically cover Python language-specific aspects that
 conformance suites leave to the SDK implementation:

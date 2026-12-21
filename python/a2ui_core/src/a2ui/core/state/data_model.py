@@ -14,20 +14,82 @@
 
 import copy
 import re
+import sys
 from typing import Any, Callable, Final
 from ..common.events import Subscription, batch
 from ..exceptions import A2uiDataError
 
 # Regex to check if path segment is numeric (representing array index)
-NUMERIC_PATTERN = re.compile(r"^(?:0|[1-9][0-9]*)$")
+NUMERIC_PATTERN = re.compile(r"^(?:0|[1-9][0-9]*)\Z")
 
 # Maximum supported array index during path traversal and setting to prevent OOM/DoS.
 MAX_ARRAY_INDEX: Final[int] = 10_000
+
+# Upper bound on decimal digits for any valid in-memory Python list index.
+_MAX_LIST_INDEX_DIGITS: Final[int] = len(str(sys.maxsize))
 
 # Keys forbidden in path resolution to prevent prototype pollution vulnerabilities.
 FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
     {"__proto__", "constructor", "prototype"}
 )
+
+
+def _try_parse_list_index(token: str, list_len: int) -> int | None:
+    """Parses a numeric array index within ``[0, list_len)``, or returns None."""
+    if len(token) > _MAX_LIST_INDEX_DIGITS or not NUMERIC_PATTERN.fullmatch(token):
+        return None
+    idx = int(token)
+    return idx if idx < list_len else None
+
+
+def _parse_array_index(token: str, path: str) -> int:
+    if not NUMERIC_PATTERN.fullmatch(token):
+        raise A2uiDataError(
+            f"Cannot use non-numeric segment '{token}' on an array in path '{path}'.",
+            path=path,
+        )
+    # A canonical index (no leading zeros) with more digits than MAX_ARRAY_INDEX
+    # is out of range. Skipping int() avoids CPython's int_max_str_digits ValueError.
+    index = (
+        MAX_ARRAY_INDEX + 1 if len(token) > len(str(MAX_ARRAY_INDEX)) else int(token)
+    )
+    if index > MAX_ARRAY_INDEX:
+        raise A2uiDataError(
+            f"Cannot set path '{path}': array index '{token}' exceeds"
+            f" maximum supported index ({MAX_ARRAY_INDEX}).",
+            path=path,
+        )
+    return index
+
+
+def _validate_set_path(root: Any, tokens: list[str], path: str) -> None:
+    """Validates every segment of a non-empty set path before mutating state."""
+    current: Any = {} if root is None else root
+    if not isinstance(current, (dict, list)):
+        raise A2uiDataError(
+            f"Cannot set path '{path}': the data model root is a primitive value.",
+            path=path,
+        )
+
+    for i, token in enumerate(tokens):
+        if isinstance(current, list):
+            index = _parse_array_index(token, path)
+            next_value = current[index] if index < len(current) else None
+        else:
+            next_value = current.get(token)
+
+        if i == len(tokens) - 1:
+            return
+
+        if next_value is None:
+            current = [] if NUMERIC_PATTERN.fullmatch(tokens[i + 1]) else {}
+        elif isinstance(next_value, (dict, list)):
+            current = next_value
+        else:
+            raise A2uiDataError(
+                f"Cannot set path '{path}': segment '{token}' is a primitive value.",
+                path=path,
+            )
 
 
 class DataModel:
@@ -102,9 +164,9 @@ class DataModel:
         for token in tokens:
             if isinstance(current, dict) and token in current:
                 current = current[token]
-            elif isinstance(current, list) and NUMERIC_PATTERN.match(token):
-                idx = int(token)
-                if 0 <= idx < len(current):
+            elif isinstance(current, list):
+                idx = _try_parse_list_index(token, len(current))
+                if idx is not None:
                     current = current[idx]
                 else:
                     return None
@@ -132,9 +194,9 @@ class DataModel:
         for token in tokens:
             if isinstance(current, dict) and token in current:
                 current = current[token]
-            elif isinstance(current, list) and NUMERIC_PATTERN.match(token):
-                idx = int(token)
-                if 0 <= idx < len(current):
+            elif isinstance(current, list):
+                idx = _try_parse_list_index(token, len(current))
+                if idx is not None:
                     current = current[idx]
                 else:
                     return False
@@ -173,66 +235,28 @@ class DataModel:
             self._trigger_cascade(tokens, old_values)
             return self
 
+        _validate_set_path(self._data, tokens, path)
+
         if self._data is None:
             self._data = {}
-        elif not isinstance(self._data, (dict, list)):
-            raise A2uiDataError(
-                f"Cannot set path '{path}': the data model root is a primitive value.",
-                path=path,
-            )
 
         # Auto-vivification: traverse and construct intermediate dicts/lists
         current = self._data
         for i, token in enumerate(tokens[:-1]):
             next_token = tokens[i + 1]
-            is_next_numeric = bool(NUMERIC_PATTERN.match(next_token))
+            is_next_numeric = bool(NUMERIC_PATTERN.fullmatch(next_token))
 
             if isinstance(current, dict):
-                if token in current:
-                    val = current[token]
-                    if val is not None and not isinstance(val, (dict, list)):
-                        raise A2uiDataError(
-                            f"Cannot set path '{path}': segment '{token}' is a"
-                            " primitive value.",
-                            path=path,
-                        )
-                else:
-                    current[token] = [] if is_next_numeric else {}
-                if current[token] is None:
+                if current.get(token) is None:
                     current[token] = [] if is_next_numeric else {}
                 current = current[token]
-            elif isinstance(current, list):
-                if not NUMERIC_PATTERN.match(token):
-                    raise A2uiDataError(
-                        f"Cannot use non-numeric segment '{token}' on an array in path"
-                        f" '{path}'.",
-                        path=path,
-                    )
+            else:
                 idx = int(token)
-                if idx > MAX_ARRAY_INDEX:
-                    raise A2uiDataError(
-                        f"Cannot set path '{path}': array index '{token}' exceeds"
-                        f" maximum supported index ({MAX_ARRAY_INDEX}).",
-                        path=path,
-                    )
                 while len(current) <= idx:
                     current.append(None)
-                val = current[idx]
-                if val is not None and not isinstance(val, (dict, list)):
-                    raise A2uiDataError(
-                        f"Cannot set path '{path}': segment '{token}' is a primitive"
-                        " value.",
-                        path=path,
-                    )
                 if current[idx] is None:
                     current[idx] = [] if is_next_numeric else {}
                 current = current[idx]
-            else:
-                raise A2uiDataError(
-                    f"Cannot set path '{path}': segment '{token}' is a primitive"
-                    " value.",
-                    path=path,
-                )
 
         # Set final leaf value
         last_token = tokens[-1]
@@ -241,20 +265,8 @@ class DataModel:
                 current.pop(last_token, None)
             else:
                 current[last_token] = copy.deepcopy(value)
-        elif isinstance(current, list):
-            if not NUMERIC_PATTERN.match(last_token):
-                raise A2uiDataError(
-                    f"Cannot use non-numeric segment '{last_token}' on an array in path"
-                    f" '{path}'.",
-                    path=path,
-                )
+        else:
             idx = int(last_token)
-            if idx > MAX_ARRAY_INDEX:
-                raise A2uiDataError(
-                    f"Cannot set path '{path}': array index '{last_token}' exceeds"
-                    f" maximum supported index ({MAX_ARRAY_INDEX}).",
-                    path=path,
-                )
             if value is None:
                 # Deleting an index past the end of the list is a no-op.
                 # Padding here would materialise entries that were never set.
@@ -264,12 +276,6 @@ class DataModel:
                 while len(current) <= idx:
                     current.append(None)
                 current[idx] = copy.deepcopy(value)
-        else:
-            raise A2uiDataError(
-                f"Cannot set path '{path}': segment '{last_token}' is a primitive"
-                " value.",
-                path=path,
-            )
 
         # Trigger notification cascade
         self._trigger_cascade(tokens, old_values)

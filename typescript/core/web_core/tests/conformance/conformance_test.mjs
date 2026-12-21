@@ -186,15 +186,6 @@ const KNOWN_DIVERGENCES = new Map([
       ],
     ]),
   ],
-  [
-    'core/message_processor_v1_0.yaml',
-    new Map([
-      [
-        'test_v10_custom_envelope_properties_declared_in_combiner_branches',
-        "TS Catalog.fromJson does not load oneOf/anyOf nested in a component's allOf",
-      ],
-    ]),
-  ],
 ]);
 
 /**
@@ -303,6 +294,7 @@ const UNIMPLEMENTED_ACTIONS = new Map([
   ['transform_catalog', 'catalog transformers are agent-side only'],
   ['provide_catalog', 'catalog providers are agent-side only'],
   ['resolve_catalogs', 'catalog resolution is agent-side only'],
+  ['catalog_inspector', 'catalog schema inspection is agent-side only'],
   [
     'read_renderer_capabilities',
     'reading renderer capabilities from transport metadata is agent-side only',
@@ -322,6 +314,13 @@ const UNIMPLEMENTED_ACTIONS = new Map([
     'the timing cases depend on the machine, so `yarn test:timing` runs them apart from the other tests (tests/timing/)',
   ],
   ['measure_overhead', 'web_core has no streaming inference parser'],
+  // Temporary: web_core is meant to run these. The pull request that implements
+  // the URL security policy (#4104) removes the next five entries.
+  ['url_policy_check', 'URL security policy not implemented yet (#4045)'],
+  ['url_policy_resolution', 'URL security policy not implemented yet (#4045)'],
+  ['url_policy_entries', 'URL security policy not implemented yet (#4045)'],
+  ['url_policy_catalog', 'URL security policy not implemented yet (#4045)'],
+  ['url_redact', 'URL security policy not implemented yet (#4045)'],
 ]);
 
 const UNSUPPORTED = UNIMPLEMENTED_ACTIONS;
@@ -4203,6 +4202,29 @@ const EVALUATE_FUNCTION_KNOWN_KEYS = {
   surface: new Set(['catalogId']),
 };
 
+/**
+ * Compares an `evaluate_function` result against `expect`, allowing a
+ * single-key `{valid}` expectation to match a `ValidationResult` object that
+ * also carries `message`, `code`, or `severity`.
+ */
+function assertEvaluateFunctionResult(actualJson, expect) {
+  if (expect === undefined) return;
+  if (
+    expect !== null &&
+    typeof expect === 'object' &&
+    !Array.isArray(expect) &&
+    Object.keys(expect).length === 1 &&
+    'valid' in expect &&
+    actualJson !== null &&
+    typeof actualJson === 'object' &&
+    'valid' in actualJson
+  ) {
+    assert.strictEqual(actualJson.valid, expect.valid);
+  } else {
+    assert.deepStrictEqual(actualJson, expect);
+  }
+}
+
 function validateEvaluateFunctionTestCase(testCase) {
   assertKnownKeys(testCase, EVALUATE_FUNCTION_KNOWN_KEYS.case, 'evaluate_function');
   assertKnownKeys(
@@ -4229,7 +4251,7 @@ function validateEvaluateFunctionTestCase(testCase) {
     }
     const result = evaluate();
     const actualJson = result === undefined ? null : JSON.parse(JSON.stringify(result));
-    assert.deepStrictEqual(actualJson, expect);
+    assertEvaluateFunctionResult(actualJson, expect);
     return;
   }
 
@@ -4285,22 +4307,7 @@ function validateEvaluateFunctionTestCase(testCase) {
     result = isSignal(result) ? getValue(result) : result;
 
     const actualJson = result === undefined ? null : JSON.parse(JSON.stringify(result));
-    if (expect !== undefined) {
-      if (
-        expect !== null &&
-        typeof expect === 'object' &&
-        !Array.isArray(expect) &&
-        Object.keys(expect).length === 1 &&
-        'valid' in expect &&
-        actualJson !== null &&
-        typeof actualJson === 'object' &&
-        'valid' in actualJson
-      ) {
-        assert.strictEqual(actualJson.valid, expect.valid);
-      } else {
-        assert.deepStrictEqual(actualJson, expect);
-      }
-    }
+    assertEvaluateFunctionResult(actualJson, expect);
   } finally {
     if (originalWindow === undefined) {
       delete globalThis.window;

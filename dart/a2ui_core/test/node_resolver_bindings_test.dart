@@ -504,8 +504,8 @@ void main() {
             [for (final cell in rowCells) textOf(cell)],
         ],
         [
-          [0, 1],
-          [0],
+          ['0', '1'],
+          ['0'],
         ],
       );
       expect(errors, isEmpty);
@@ -522,7 +522,7 @@ void main() {
           'args': {'offset': 1},
         },
       });
-      expect(childrenOf(resolver.rootNode.value!).map(textOf), [1, 2, 3]);
+      expect(childrenOf(resolver.rootNode.value!).map(textOf), ['1', '2', '3']);
     });
 
     test('@index at the root is reported and resolves to null', () async {
