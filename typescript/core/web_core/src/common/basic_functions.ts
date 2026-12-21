@@ -614,7 +614,7 @@ export function executeFormatDate(
   formatPattern: string = 'yyyy-MM-dd',
   locale: string = DEFAULT_LOCALE,
 ): string {
-  if (!value) return '';
+  if (value === null || value === undefined || value === '') return '';
   const parsed =
     typeof value === 'number' ? parseEpochMilliseconds(value) : parseTimestamp(String(value));
   if (!parsed) return '';

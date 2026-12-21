@@ -198,6 +198,7 @@ describe('Common Basic Functions', () => {
         '01/02/2026',
       );
       assert.strictEqual(executeFormatDate(-86_400_000, 'yyyy-MM-dd', 'en-US'), '1969-12-31');
+      assert.strictEqual(executeFormatDate(0, 'yyyy-MM-dd', 'en-US'), '1970-01-01');
     });
 
     it('executeFormatDate formats an epoch number in UTC', () => {
@@ -211,6 +212,12 @@ describe('Common Basic Functions', () => {
         executeFormatDate(Date.UTC(2026, 6, 15, 0, 30, 0), 'yyyy-MM-dd HH:mm', 'en-US'),
         '2026-07-15 00:30',
       );
+    });
+
+    it('executeFormatDate returns an empty string for an absent value', () => {
+      assert.strictEqual(executeFormatDate(null, 'yyyy-MM-dd', 'en-US'), '');
+      assert.strictEqual(executeFormatDate(undefined, 'yyyy-MM-dd', 'en-US'), '');
+      assert.strictEqual(executeFormatDate('', 'yyyy-MM-dd', 'en-US'), '');
     });
 
     it('executeFormatDate returns an empty string for a number no Date can hold', () => {
