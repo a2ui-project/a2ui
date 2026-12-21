@@ -470,6 +470,68 @@ describe('NodeResolver conformance (port of test_node_graph.py)', () => {
     resolver.dispose();
   });
 
+  /** A surface whose `strict` function rejects a missing argument, as formatDate does. */
+  function setupStrict() {
+    const StrictApi = {
+      name: 'strict',
+      returnType: 'string',
+      schema: z.object({value: z.string()}),
+    } as const;
+    const catalog = new Catalog<ComponentApi>(
+      'node-test-catalog',
+      '0.9',
+      [TextApi, ColumnApi],
+      [createFunctionImplementation(StrictApi, args => args.value.toUpperCase())],
+    );
+    const surface = new SurfaceModel('surf-1', catalog);
+    const resolver = new NodeResolver(surface, catalog);
+    return {surface, resolver};
+  }
+
+  it('reports no error from the rows a shrinking template list removes', async () => {
+    const {surface, resolver} = setupStrict();
+    const errors: Array<Record<string, unknown>> = [];
+    surface.onError.subscribe(e => {
+      errors.push(e as Record<string, unknown>);
+    });
+    surface.dataModel.set('/items', [{name: 'a'}, {name: 'b'}]);
+    add(surface, 'root', 'Column', {children: {componentId: 'row', path: '/items'}});
+    add(surface, 'row', 'Text', {text: {call: 'strict', args: {value: {path: 'name'}}}});
+    const root = getValue(resolver.rootNode);
+    assert.ok(root);
+    assert.strictEqual((props(root).children as ComponentNode[]).length, 2);
+
+    surface.dataModel.set('/items', [{name: 'a'}]);
+    const children = props(root).children as ComponentNode[];
+    assert.strictEqual(children.length, 1);
+    assert.strictEqual(bound(children[0], 'text'), 'A');
+
+    surface.dataModel.set('/items', []);
+    assert.strictEqual((props(root).children as ComponentNode[]).length, 0);
+
+    await flush();
+    assert.deepStrictEqual(errors, []);
+    resolver.dispose();
+  });
+
+  it('still reports a failing row the template list keeps', async () => {
+    const {surface, resolver} = setupStrict();
+    const errors: Array<Record<string, unknown>> = [];
+    surface.onError.subscribe(e => {
+      errors.push(e as Record<string, unknown>);
+    });
+    surface.dataModel.set('/items', [{name: 'a'}, {}]);
+    add(surface, 'root', 'Column', {children: {componentId: 'row', path: '/items'}});
+    add(surface, 'row', 'Text', {text: {call: 'strict', args: {value: {path: 'name'}}}});
+    const root = getValue(resolver.rootNode);
+    assert.ok(root);
+    assert.strictEqual((props(root).children as ComponentNode[]).length, 2);
+
+    await flush();
+    assert.ok(errors.some(e => e.code === 'EXPRESSION_ERROR' && e.expression === 'strict'));
+    resolver.dispose();
+  });
+
   it('binds actions as closures that dispatch through the surface', async () => {
     const {surface, resolver} = setup();
     const actions: A2uiClientAction[] = [];
