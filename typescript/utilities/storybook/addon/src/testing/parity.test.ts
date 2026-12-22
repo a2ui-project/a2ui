@@ -102,4 +102,28 @@ describe('assertCatalogStoryParity', () => {
     const result = assertCatalogStoryParity(SAMPLE_CATALOG, componentNames());
     expect(result.coveredComponents).toEqual(['Button', 'Badge']);
   });
+
+  it('safely ignores null and non-object entries in story modules', () => {
+    const entries = [
+      null,
+      undefined,
+      42,
+      {
+        default: {
+          title: 'Actions/Button',
+          argTypes: argTypesFromCatalog(SAMPLE_CATALOG, 'Button'),
+        },
+      },
+      {
+        default: {
+          title: 'Content/Badge',
+          argTypes: argTypesFromCatalog(SAMPLE_CATALOG, 'Badge'),
+        },
+      },
+    ] as unknown as CatalogStoryModule[];
+
+    const result = assertCatalogStoryParity(SAMPLE_CATALOG, entries);
+    expect(result.coveredComponents).toEqual(['Button', 'Badge']);
+    expect(result.missingComponents).toEqual([]);
+  });
 });

@@ -59,8 +59,9 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
- * Reads a value from a JSON document using an RFC 6901 JSON Pointer
- * (e.g., `'/checked'`, `'/nested/item'`, or `'/'`).
+ * Reads a value from an A2UI DataModel snapshot using an A2UI data path
+ * (JSON Pointer syntax where both `''` and `'/'` resolve to the root data
+ * model, matching `updateDataModel.path: '/'` and `DataModel.get('/')`).
  */
 export function readJsonPointer(rootData: unknown, pointer: string): unknown {
   if (pointer === '' || pointer === '/') {
