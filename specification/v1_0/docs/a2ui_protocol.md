@@ -111,7 +111,7 @@ The **[A2A Extension](../extensions/a2a/docs/a2ui_extension_specification.md)** 
 
 #### MCP (Model Context Protocol) binding
 
-The **[MCP Extension](../extensions/mcp/docs/a2ui_extension_specification.md)** maps A2UI over the **[Model Context Protocol](https://modelcontextprotocol.io/specification/2026-07-28)**. It standardizes stateless per-request capability negotiation (`org.a2ui/ui`), inline `application/a2ui+json` tool results, single-surface lifecycle, transport-level `action.event` routing, data model synchronization, and MCP Apps coexistence.
+The **[MCP Extension](../extensions/mcp/docs/a2ui_extension_specification.md)** maps A2UI over the **[Model Context Protocol](https://modelcontextprotocol.io/specification/2026-07-28)**. It standardizes stateless per-request capability negotiation (`org.a2ui/ui`), inline `application/a2ui+json` tool results, a stateless single-surface core profile, transport-level `action.event` routing, data model synchronization, and MCP Apps coexistence.
 
 #### Other transports
 
