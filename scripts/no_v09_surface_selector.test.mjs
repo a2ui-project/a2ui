@@ -32,6 +32,7 @@ const REPLACEMENT_SELECTOR = 'a2ui-surface';
 const FORBIDDEN_RE = new RegExp(FORBIDDEN_SELECTOR, 'i');
 const BINARY_SNIFF_BYTES = 8000;
 const MAX_GIT_LIST_BUFFER = 16 * 1024 * 1024;
+const MAX_SNIPPET_LENGTH = 120;
 
 // Release notes are generated from merged PR titles and descriptions, so they
 // may reference the deprecated selector in historical entries.
@@ -48,12 +49,25 @@ const ALLOWLIST = new Set([
 // excluded automatically while new untracked files and dotfiles like `.agents/`
 // and `.github/` are still checked.
 export function listRepositoryFiles(rootDir = REPO_ROOT) {
-  const output = execFileSync(
-    'git',
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-    {cwd: rootDir, encoding: 'utf8', maxBuffer: MAX_GIT_LIST_BUFFER},
-  );
-  return output.split('\0').filter(Boolean).sort();
+  try {
+    const output = execFileSync(
+      'git',
+      ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+      {
+        cwd: rootDir,
+        encoding: 'utf8',
+        maxBuffer: MAX_GIT_LIST_BUFFER,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    return output.split('\0').filter(Boolean).sort();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Failed to list repository files in ${rootDir} (requires git in a checkout): ${detail}`,
+      {cause: err},
+    );
+  }
 }
 
 /**
@@ -106,7 +120,12 @@ export function findForbiddenReferences(
     const lines = content.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       if (FORBIDDEN_RE.test(lines[i])) {
-        violations.push(`${relPath}:${i + 1}: ${lines[i].trim()}`);
+        const trimmed = lines[i].trim();
+        const snippet =
+          trimmed.length > MAX_SNIPPET_LENGTH
+            ? `${trimmed.slice(0, MAX_SNIPPET_LENGTH)}...`
+            : trimmed;
+        violations.push(`${relPath}:${i + 1}: ${snippet}`);
       }
     }
   }
@@ -161,6 +180,19 @@ describe('findForbiddenReferences', () => {
       rmSync(dir, {recursive: true, force: true});
     }
   });
+
+  it('truncates matched line snippets exceeding 120 characters', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'a2ui-v09-surface-'));
+    try {
+      const longLine = `<a2ui-v09-surface data-pad="${'x'.repeat(150)}" />`;
+      writeFileSync(join(dir, 'minified.js'), longLine);
+
+      const violations = findForbiddenReferences(dir, ['minified.js'], {allowlist: new Set()});
+      assert.deepEqual(violations, [`minified.js:1: ${longLine.slice(0, 120)}...`]);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });
 
 describe('repository a2ui-v09-surface selector ban', () => {
@@ -193,5 +225,19 @@ describe('repository a2ui-v09-surface selector ban', () => {
         ...violations.map(v => `  - ${v}`),
       ].join('\n'),
     );
+  });
+});
+
+describe('listRepositoryFiles', () => {
+  it('throws a contextual error when run outside a git repository', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'a2ui-v09-surface-nogit-'));
+    try {
+      assert.throws(
+        () => listRepositoryFiles(dir),
+        /Failed to list repository files in .* \(requires git in a checkout\):/,
+      );
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
   });
 });
