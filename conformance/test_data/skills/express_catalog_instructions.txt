@@ -96,7 +96,7 @@ Use these exact positional signatures to instantiate check rules or logic functi
   - Description: Formats a number as a currency string.
   - value: The monetary amount.
   - currency: The ISO 4217 currency code (e.g., 'USD', 'EUR').
-  - decimals: Optional. The number of decimal places to show. Defaults to 0 or 2 depending on locale.
+  - decimals: Optional. The number of decimal places to show, truncated to an integer and clamped to 0 through 100. Defaults to the ISO 4217 minor-unit digits for the currency (e.g., 2 for USD, 0 for JPY, 3 for BHD).
   - grouping: Optional. If true, uses locale-specific grouping separators (e.g. '1,000'). If false, returns raw digits (e.g. '1000'). Defaults to true.
 • formatDate(value, format)
   - Description: Formats a timestamp into a string using a pattern.
@@ -121,7 +121,7 @@ Examples:
 • formatNumber(value, decimals?, grouping?)
   - Description: Formats a number with the specified grouping and decimal precision.
   - value: The number to format.
-  - decimals: Optional. The number of decimal places to show. Defaults to 0 or 2 depending on locale.
+  - decimals: Optional. The number of decimal places to show, truncated to an integer and clamped to 0 through 100. When omitted, shows up to three fraction digits, or up to three significant digits for values with absolute magnitude below 0.001.
   - grouping: Optional. If true, uses locale-specific grouping separators (e.g. '1,000'). If false, returns raw digits (e.g. '1000'). Defaults to true.
 • formatString(value)
   - Description: Performs string interpolation of data model values and other functions in the catalog functions list and returns the resulting string. The value string can contain interpolated expressions in the `${expression}` format. Supported expression types include: JSON Pointer paths to the data model (e.g., `${/absolute/path}` or `${relative/path}`), and renderer-side function calls (e.g., `${now()}`). Function arguments must be named (e.g., `${formatDate(value:${/currentDate}, format:'MM-dd')}`). To include a literal `${` sequence, escape it as `\${`.

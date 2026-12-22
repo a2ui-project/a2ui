@@ -161,7 +161,7 @@ export const FormatNumberApi = {
       .object({
         'value': DynamicNumberSchema.describe('REF:#/$defs/DynamicNumber|The number to format.'),
         'decimals': DynamicNumberSchema.describe(
-          'REF:#/$defs/DynamicNumber|Optional. The number of decimal places to show. Defaults to 0 or 2 depending on locale.',
+          'REF:#/$defs/DynamicNumber|Optional. The number of decimal places to show, truncated to an integer and clamped to 0 through 100. When omitted, shows up to three fraction digits, or up to three significant digits for values with absolute magnitude below 0.001.',
         ).optional(),
         'grouping': DynamicBooleanSchema.describe(
           "REF:#/$defs/DynamicBoolean|Optional. If true, uses locale-specific grouping separators (e.g. '1,000'). If false, returns raw digits (e.g. '1000'). Defaults to true.",
@@ -187,7 +187,7 @@ export const FormatCurrencyApi = {
           "REF:#/$defs/DynamicString|The ISO 4217 currency code (e.g., 'USD', 'EUR').",
         ),
         'decimals': DynamicNumberSchema.describe(
-          'REF:#/$defs/DynamicNumber|Optional. The number of decimal places to show. Defaults to 0 or 2 depending on locale.',
+          'REF:#/$defs/DynamicNumber|Optional. The number of decimal places to show, truncated to an integer and clamped to 0 through 100. Defaults to the ISO 4217 minor-unit digits for the currency (e.g., 2 for USD, 0 for JPY, 3 for BHD).',
         ).optional(),
         'grouping': DynamicBooleanSchema.describe(
           "REF:#/$defs/DynamicBoolean|Optional. If true, uses locale-specific grouping separators (e.g. '1,000'). If false, returns raw digits (e.g. '1000'). Defaults to true.",

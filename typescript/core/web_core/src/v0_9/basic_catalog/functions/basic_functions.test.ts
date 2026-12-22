@@ -430,11 +430,22 @@ describe('BASIC_FUNCTIONS', () => {
       );
     });
 
+    it('formatNumber keeps small nonzero values visible', () => {
+      assert.strictEqual(invoke('formatNumber', {value: 0.0004}, context), '0.0004');
+    });
+
     it('formatCurrency', () => {
       const result = invoke('formatCurrency', {value: 1234.56, currency: 'USD'}, context);
       assert.ok(typeof result === 'string');
       assert.ok(result.includes('1,234.56') || result.includes('1234.56'));
       assert.ok(result.includes('$') || result.includes('USD'));
+    });
+
+    it('formatCurrency defaults to the currency minor digits', () => {
+      assert.strictEqual(
+        invoke('formatCurrency', {value: 1234.5, currency: 'JPY'}, context),
+        '¥1,235',
+      );
     });
 
     it('formatDate', () => {

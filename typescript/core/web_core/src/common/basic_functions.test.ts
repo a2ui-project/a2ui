@@ -166,6 +166,31 @@ describe('Common Basic Functions', () => {
       assert.strictEqual(executeFormatNumber(NaN), '');
     });
 
+    it('keeps small nonzero numbers from rounding to zero when decimals is omitted', () => {
+      assert.strictEqual(executeFormatNumber(0.0004), '0.0004');
+      assert.strictEqual(executeFormatNumber(-0.0004), '-0.0004');
+      assert.strictEqual(executeFormatNumber(0.0000004), '0.0000004');
+      assert.strictEqual(executeFormatNumber(1e-101), `0.${'0'.repeat(100)}1`);
+      assert.strictEqual(executeFormatNumber(0.001), '0.001');
+      assert.strictEqual(executeFormatNumber(1234.5), '1,234.5');
+      assert.strictEqual(executeFormatNumber(0), '0');
+    });
+
+    it('clamps and truncates decimals instead of letting Intl throw', () => {
+      assert.strictEqual(executeFormatNumber(1234.567, 2.9, true, 'en-US'), '1,234.57');
+      assert.strictEqual(executeFormatNumber(1234.567, -1, true, 'en-US'), '1,235');
+      const hundredFractionDigits = `1,234.567${'0'.repeat(97)}`;
+      assert.strictEqual(executeFormatNumber(1234.567, 101, true, 'en-US'), hundredFractionDigits);
+      assert.strictEqual(
+        executeFormatNumber(1234.567, Number.POSITIVE_INFINITY, true, 'en-US'),
+        hundredFractionDigits,
+      );
+      assert.strictEqual(
+        executeFormatNumber(1234.567, Number.NEGATIVE_INFINITY, true, 'en-US'),
+        '1,235',
+      );
+    });
+
     it('executeFormatCurrency', () => {
       assert.strictEqual(executeFormatCurrency(1234.5, 'USD', 2, true, 'en-US'), '$1,234.50');
       assert.strictEqual(executeFormatCurrency('1234.5', 'USD', 2, true, 'en-US'), '$1,234.50');
@@ -174,6 +199,24 @@ describe('Common Basic Functions', () => {
       assert.strictEqual(
         executeFormatCurrency(1234.56, 'INVALID-CURRENCY', 2, true, 'en-US'),
         'INVALID-CURRENCY\u00a01,234.56',
+      );
+    });
+
+    it('defaults currency decimals to the ISO 4217 minor digits', () => {
+      assert.strictEqual(executeFormatCurrency(1234.5, 'USD'), '$1,234.50');
+      assert.strictEqual(executeFormatCurrency(1234.5, 'JPY'), '¥1,235');
+      assert.strictEqual(executeFormatCurrency(12.345, 'BHD'), 'BHD\u00a012.345');
+      assert.strictEqual(executeFormatCurrency(1234.5, 'JPY', 2), '¥1,234.50');
+    });
+
+    it('clamps out-of-range currency decimals instead of letting Intl throw', () => {
+      const hundredFractionDigits = `1,234.567${'0'.repeat(97)}`;
+      assert.strictEqual(executeFormatCurrency(1234.567, 'USD', 2.9), '$1,234.57');
+      assert.strictEqual(executeFormatCurrency(1234.567, 'USD', -1), '$1,235');
+      assert.strictEqual(executeFormatCurrency(1234.567, 'USD', 101), `$${hundredFractionDigits}`);
+      assert.strictEqual(
+        executeFormatCurrency(1234.567, 'INVALID-CURRENCY', 101),
+        `INVALID-CURRENCY\u00a0${hundredFractionDigits}`,
       );
     });
 
