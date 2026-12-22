@@ -54,6 +54,9 @@ export interface CatalogStoryParityResult {
 }
 
 function extractComponentNameFromModule(mod: CatalogStoryModule): string | undefined {
+  if (!mod || typeof mod !== 'object') {
+    return undefined;
+  }
   const explicit = mod.default?.parameters?.a2ui?.component;
   if (typeof explicit === 'string' && explicit.length > 0) {
     return explicit;

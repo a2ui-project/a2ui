@@ -25,12 +25,13 @@ import {
 } from './data-binding-sync.js';
 
 describe('data-binding-sync', () => {
-  it('reads RFC 6901 JSON pointers across nested objects, arrays, and escaped keys', () => {
+  it('reads A2UI data paths across root, nested objects, arrays, and escaped keys', () => {
     const doc = {
       checked: true,
       nested: {items: ['a', 'b']},
       'a/b': {'c~d': 42},
     };
+    expect(readJsonPointer(doc, '')).toEqual(doc);
     expect(readJsonPointer(doc, '/')).toEqual(doc);
     expect(readJsonPointer(doc, '/checked')).toBe(true);
     expect(readJsonPointer(doc, '/nested/items/1')).toBe('b');
