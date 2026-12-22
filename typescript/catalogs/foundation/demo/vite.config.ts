@@ -26,33 +26,7 @@ export default defineConfig({
   resolve: {
     dedupe: ['lit'],
   },
-  build: {
-    target: 'esnext',
-    rolldownOptions: {
-      output: {
-        codeSplitting: {
-          groups: [
-            {
-              name: 'a2ui-web-core',
-              test: /[\\/](?:typescript[\\/]core[\\/]web_core|node_modules[\\/](?:zod|zod-to-json-schema|@preact[\\/]signals-core))[\\/]/,
-              priority: 20,
-            },
-            {
-              name: 'a2ui-foundation',
-              test: /[\\/]typescript[\\/]catalogs[\\/]foundation[\\/]dist[\\/](?!styles[\\/]foundation_css\.js)/,
-              priority: 15,
-            },
-            {
-              name: 'lit-vendor',
-              test: /[\\/](?:typescript[\\/]renderers[\\/]lit|node_modules[\\/](?:lit|lit-html|lit-element|@lit|signal-polyfill|signal-utils))[\\/]/,
-              priority: 10,
-            },
-          ],
-        },
-      },
-    },
-  },
-  server: {
+  preview: {
     host: '127.0.0.1',
     port: 5176,
     strictPort: true,
