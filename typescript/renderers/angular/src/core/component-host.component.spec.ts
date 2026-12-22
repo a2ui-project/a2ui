@@ -36,6 +36,7 @@ import {
 import {ComponentIdSchema, DynamicStringSchema} from '@a2ui/web_core/v0_9';
 import {A2uiColumn, A2uiText} from '@a2ui/web_core/v0_9/basic_catalog';
 import {
+  ChangeDetectionStrategy,
   Component,
   EnvironmentInjector,
   EventEmitter,
@@ -45,6 +46,7 @@ import {
   NgZone,
   Type,
   computed,
+  createComponent,
   inject,
   input,
 } from '@angular/core';
@@ -156,6 +158,75 @@ describe('ComponentHostComponent', () => {
 
   it('should be created', () => {
     expect(component).toBeTruthy();
+  });
+
+  describe('Selectors', () => {
+    async function mountHost<T>(hostType: Type<T>): Promise<ComponentFixture<T>> {
+      TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [hostType],
+        providers: [{provide: A2uiRendererService, useValue: mockRendererService}],
+      }).compileComponents();
+      initializeAngularReactivity(TestBed.inject(EnvironmentInjector));
+
+      const hostFixture = TestBed.createComponent(hostType);
+      flush(hostFixture);
+      return hostFixture;
+    }
+
+    it('should mount with the <a2ui-component-host> selector', async () => {
+      @Component({
+        imports: [ComponentHostComponent],
+        template: '<a2ui-component-host [componentKey]="key" surfaceId="surf1" />',
+        changeDetection: ChangeDetectionStrategy.OnPush,
+      })
+      class Host {
+        key = {id: 'root', basePath: '/'};
+      }
+
+      const hostFixture = await mountHost(Host);
+      const hostEl: HTMLElement | null =
+        hostFixture.nativeElement.querySelector('a2ui-component-host');
+      expect(hostEl).toBeTruthy();
+      expect(hostEl?.textContent).toContain('Child Component');
+      expect(hostFixture.debugElement.query(By.directive(ComponentHostComponent))).toBeTruthy();
+    });
+
+    it('should mount with the deprecated <a2ui-v09-component-host> selector alias', async () => {
+      @Component({
+        imports: [ComponentHostComponent],
+        template: '<a2ui-v09-component-host [componentKey]="key" surfaceId="surf1" />',
+        changeDetection: ChangeDetectionStrategy.OnPush,
+      })
+      class Host {
+        key = {id: 'root', basePath: '/'};
+      }
+
+      const hostFixture = await mountHost(Host);
+      const hostEl: HTMLElement | null =
+        hostFixture.nativeElement.querySelector('a2ui-v09-component-host');
+      expect(hostEl).toBeTruthy();
+      expect(hostEl?.textContent).toContain('Child Component');
+      expect(hostFixture.debugElement.query(By.directive(ComponentHostComponent))).toBeTruthy();
+    });
+
+    it('should infer an a2ui-component-host element when created with createComponent', () => {
+      const ref = createComponent(ComponentHostComponent, {
+        environmentInjector: TestBed.inject(EnvironmentInjector),
+      });
+      try {
+        ref.setInput('componentKey', {id: 'root', basePath: '/'});
+        ref.setInput('surfaceId', 'surf1');
+        TestBed.tick();
+        ref.changeDetectorRef.detectChanges();
+
+        const hostEl = ref.location.nativeElement as HTMLElement;
+        expect(hostEl.localName).toBe('a2ui-component-host');
+        expect(hostEl.textContent).toContain('Child Component');
+      } finally {
+        ref.destroy();
+      }
+    });
   });
 
   describe('Component Initialization', () => {
