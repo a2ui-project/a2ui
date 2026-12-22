@@ -66,7 +66,7 @@ export interface A2uiAppCsp {
 /** Options of {@link createA2uiApp}. */
 export interface A2uiAppOptions {
   /**
-   * The MCP App View HTML built by `a2ui-embed build`: a path or URL to the file, read again on
+   * The MCP App View HTML built by `build()` from `@a2ui/embed/build`: a path or URL to the file, read again on
    * every resource read so that a rebuilt View is served without restarting the MCP server, or its
    * content.
    */
