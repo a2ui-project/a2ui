@@ -76,6 +76,10 @@ function cloneValue<T>(val: T): T {
   return val;
 }
 
+function shallowCopy<T extends object>(val: T): T {
+  return (Array.isArray(val) ? val.slice() : {...val}) as T;
+}
+
 /**
  * Observable data store representing the renderer-side state.
  *
@@ -172,7 +176,8 @@ export class DataModel {
       );
     }
 
-    let current: Record<string, unknown> | unknown[] = this.data;
+    const root = shallowCopy(this.data);
+    let current: Record<string, unknown> | unknown[] = root;
     for (let i = 0; i < segments.length - 1; i++) {
       const segment = segments[i];
       let nextVal: unknown;
@@ -182,6 +187,7 @@ export class DataModel {
         nextVal = current[index];
         if (nextVal === undefined || nextVal === null) {
           current[index] = this.buildDetachedSubtree(path, segments.slice(i + 1), value);
+          this.data = root;
           this.notifySignals(path);
           return this;
         }
@@ -194,6 +200,7 @@ export class DataModel {
           : undefined;
         if (nextVal === undefined || nextVal === null) {
           current[segment] = this.buildDetachedSubtree(path, segments.slice(i + 1), value);
+          this.data = root;
           this.notifySignals(path);
           return this;
         }
@@ -206,7 +213,13 @@ export class DataModel {
         );
       }
 
-      current = nextVal as Record<string, unknown> | unknown[];
+      const copy = shallowCopy(nextVal as Record<string, unknown> | unknown[]);
+      if (Array.isArray(current)) {
+        current[this.parseArrayIndex(path, segment)] = copy;
+      } else {
+        current[segment] = copy;
+      }
+      current = copy;
     }
 
     const lastSegment = segments[segments.length - 1];
@@ -227,6 +240,7 @@ export class DataModel {
       current[lastSegment] = cloneValue(value);
     }
 
+    this.data = root;
     this.notifySignals(path);
     return this;
   }

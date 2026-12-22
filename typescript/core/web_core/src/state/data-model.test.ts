@@ -52,6 +52,15 @@ describe('DataModel', () => {
     assert.deepStrictEqual(model.get('/items'), ['a', null, 'c']);
   });
 
+  it('leaves a value returned earlier unchanged when a path below it is set', () => {
+    const root = model.get('/');
+    const user = model.get('/user');
+    model.set('/user/settings/theme', 'light');
+    assert.strictEqual(root.user.settings.theme, 'dark');
+    assert.strictEqual(user.settings.theme, 'dark');
+    assert.strictEqual(model.get('/user/settings/theme'), 'light');
+  });
+
   // --- Subscriptions (TS-specific Subscription API) ---
 
   it('returns a subscription object', () => {
@@ -232,6 +241,7 @@ describe('DataModel', () => {
   }>) {
     it(`leaves data unchanged and skips notifications on over-limit path (${name})`, () => {
       const dm = new DataModel(initial);
+      const root = dm.get('/');
       let notifications = 0;
       const sub = dm.subscribe('/', () => notifications++);
 
@@ -240,6 +250,7 @@ describe('DataModel', () => {
         (err: unknown) => err instanceof A2uiDataError && err.path === path,
       );
 
+      assert.strictEqual(dm.get('/'), root);
       assert.deepStrictEqual(dm.get('/'), initial);
       if (Array.isArray(initial)) {
         assert.strictEqual((dm.get('/') as unknown[]).length, initial.length);
