@@ -2206,6 +2206,48 @@ def test_node_resolver_format_string_updates_when_template_data_changes(
     surface.dispose()
 
 
+@pytest.mark.parametrize(
+    ("version", "call_key", "path_key"),
+    [("0.9", "call", "path"), ("1.0", "@call", "@path")],
+)
+def test_node_resolver_format_string_tracks_paths_in_bound_template(
+    version: str, call_key: str, path_key: str
+) -> None:
+    from a2ui.core.resolution import NodeResolver
+
+    catalog = BasicCatalog(version)
+    surface = SurfaceModel("s1", catalog, protocol_version=version)
+    surface.data_model.set("/name", "Ada")
+    surface.data_model.set("/greeting", "Good morning")
+    surface.data_model.set("/template", "Hello ${/name}")
+    component = ComponentModel(
+        "root",
+        "Text",
+        catalog,
+        {
+            "text": {
+                call_key: "formatString",
+                "args": {"value": {path_key: "/template"}},
+            },
+        },
+    )
+    surface.components_model.add_component(component)
+    resolver = NodeResolver(surface)
+    root = resolver.root
+    assert root is not None
+    assert root.props["text"].value == "Hello Ada"
+
+    surface.data_model.set("/name", "Bob")
+    assert root.props["text"].value == "Hello Bob"
+
+    surface.data_model.set("/template", "Hi ${/greeting}")
+    assert root.props["text"].value == "Hi Good morning"
+    surface.data_model.set("/greeting", "Welcome")
+    assert root.props["text"].value == "Hi Welcome"
+    resolver.dispose()
+    surface.dispose()
+
+
 def test_generic_binder_dynamic_string_coercion_primitives_and_edge_cases() -> None:
     """DynamicString coerces primitives and edge-case floats while preserving None/containers."""
     cat = Catalog("coerce-cat", protocol_version="1.0")
