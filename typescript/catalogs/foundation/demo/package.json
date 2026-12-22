@@ -1,11 +1,12 @@
 {
   "name": "@a2ui/catalog-foundation-demo",
   "private": true,
-  "description": "Interactive component gallery for @a2ui/catalog-foundation (v1)",
+  "description": "Interactive Storybook component gallery for @a2ui/catalog-foundation (v1)",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "wireit",
+    "storybook": "wireit",
     "build": "wireit",
     "preview": "vite preview",
     "test": "wireit",
@@ -20,18 +21,27 @@
       "dependencies": [
         "..:build",
         "../../../renderers/lit:build",
-        "../../../renderers/markdown-it:build"
+        "../../../renderers/markdown-it:build",
+        "../../../utilities/storybook/addon:build",
+        "../../../utilities/storybook/addon_web_components:build"
       ]
     },
     "dev": {
-      "command": "vite",
+      "command": "storybook dev -p 6006",
+      "service": true,
+      "dependencies": [
+        "build:deps"
+      ]
+    },
+    "storybook": {
+      "command": "storybook dev -p 6006",
       "service": true,
       "dependencies": [
         "build:deps"
       ]
     },
     "build": {
-      "command": "tsc --noEmit && vite build",
+      "command": "tsc --noEmit && storybook build -o dist",
       "dependencies": [
         "build:deps"
       ],
@@ -39,7 +49,7 @@
         "public/**",
         "src/**/*.ts",
         "src/**/*.css",
-        "index.html",
+        ".storybook/**/*.ts",
         "tsconfig.json",
         "vite.config.ts"
       ],
@@ -55,8 +65,8 @@
       "files": [
         "src/**/*.ts",
         "src/**/*.css",
+        ".storybook/**/*.ts",
         "../../../../catalogs/foundation/v1/catalog.json",
-        "index.html",
         "tsconfig.json",
         "vite.config.ts"
       ],
@@ -69,6 +79,7 @@
       ],
       "files": [
         "src/**/*.ts",
+        ".storybook/**/*.ts",
         "eslint.config.mjs",
         "vite.config.ts",
         "tsconfig.json",
@@ -82,15 +93,20 @@
     "@a2ui/lit": "workspace:*",
     "@a2ui/markdown-it": "workspace:*",
     "@a2ui/web_core": "workspace:*",
-    "basecoat-css": "^1.4.5",
-    "lit": "^3.3.3"
+    "basecoat-css": "^1.4.5"
   },
   "devDependencies": {
+    "@a2ui/storybook-addon": "workspace:*",
+    "@a2ui/storybook-addon-web-components": "workspace:*",
+    "@storybook/addon-a11y": "^11.0.0",
+    "@storybook/addon-docs": "^11.0.0",
+    "@storybook/web-components-vite": "^11.0.0",
     "@tailwindcss/postcss": "^4.3.0",
     "@types/node": "^25.9.3",
     "eslint": "^10.4.1",
     "jsdom": "^29.1.1",
     "prettier": "^3.8.4",
+    "storybook": "^11.0.0",
     "tailwindcss": "^4.3.0",
     "typescript": "6.0.3",
     "vite": "^8.1.7",
