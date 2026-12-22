@@ -10,6 +10,7 @@
     "typescript/agents/*",
     "typescript/catalogs/*",
     "typescript/catalogs/foundation/demo",
+    "typescript/catalogs/vegachart/demo",
     "typescript/core/*",
     "typescript/renderers/*",
     "typescript/renderers/angular/*",
