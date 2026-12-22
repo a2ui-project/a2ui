@@ -737,6 +737,7 @@ function v10Catalog(catalogId: string, ...components: string[]) {
   return new InMemoryCatalogProvider(
     {
       catalogId,
+      protocolVersion: '1.0',
       components: Object.fromEntries(
         components.map(name => [
           name,

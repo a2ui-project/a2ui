@@ -6,6 +6,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/design_system_catalog.json",
+        "protocolVersion": "1.0",
         "title": "Design System Catalog",
         "description": "Catalog demonstrating leaf $defs and metadata extensions.",
         "metadata": {
@@ -110,6 +111,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "$defs": {
           "anyComponent": {
             "oneOf": [{"$ref": "#/components/Button"}],
@@ -153,6 +155,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "$defs": {
           "anyComponent": {
             "oneOf": [{"$ref": "#/components/Button"}],
@@ -201,6 +204,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "components": {
           "Card": {
             "type": "object",
@@ -222,6 +226,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "components": {
           "Card": {
             "type": "object",
@@ -243,6 +248,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "customRootKey": "invalid",
         "components": {
           "Card": {
@@ -260,6 +266,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "metadata": {
           "arbitraryField": 123
         },

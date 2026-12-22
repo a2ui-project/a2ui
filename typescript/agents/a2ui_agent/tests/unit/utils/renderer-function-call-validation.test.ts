@@ -38,6 +38,7 @@ const CUSTOM_ID = 'https://example.com/arcana.json';
 const CUSTOM = new InMemoryCatalogProvider(
   {
     catalogId: CUSTOM_ID,
+    protocolVersion: '1.0',
     components: {
       Dummy: {
         type: 'object',
@@ -109,6 +110,7 @@ const OTHER_ID = 'https://example.com/other.json';
 const OTHER = new InMemoryCatalogProvider(
   {
     catalogId: OTHER_ID,
+    protocolVersion: '1.0',
     components: {
       Dummy: {
         type: 'object',

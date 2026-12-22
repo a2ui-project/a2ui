@@ -22,8 +22,9 @@ import 'text_file_stub.dart' if (dart.library.io) 'text_file_io.dart';
 ///
 /// The providers in this package take an optional catalog id and protocol
 /// version. Each is both a default and an assertion: when the document
-/// declares the same field, the two must agree or the load fails; when the
-/// document declares nothing, the provider's value is used.
+/// declares the same field, the two must agree or the load fails; when a
+/// pre-1.0 document declares nothing, the provider's value is used. Catalogs
+/// targeting v1.0 and later must declare `protocolVersion` in the document.
 ///
 /// Neither has a fallback, so a load fails when nothing names the catalog or
 /// states its version. Catalog documents before v1.0 declare no version, so a
@@ -188,6 +189,13 @@ void _checkVersion(
         "$source declares no 'protocolVersion' and the provider was given "
         'none, so nothing states which protocol it is written against. Give '
         'the provider A2uiProtocolVersion.v0_9 to load a v0.9 document.',
+        catalogId: id,
+      );
+    }
+    if (protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0)) {
+      throw A2uiCatalogError(
+        "$source declares no 'protocolVersion', which is required for "
+        "protocol version '${protocolVersion.jsonValue}'.",
         catalogId: id,
       );
     }

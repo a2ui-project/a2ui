@@ -51,9 +51,9 @@ class A2uiVersionCapabilities {
 
   /// Parses a version capabilities object.
   ///
-  /// [protocolVersion] is the version the object is declared for. An inline
-  /// catalog that states no `protocolVersion` of its own targets it, as the
-  /// renderer declared the catalog for that version.
+  /// [protocolVersion] is the version the object is declared for. Below v1.0,
+  /// an inline catalog that states no `protocolVersion` targets it; for v1.0
+  /// and later, every inline catalog must declare `protocolVersion`.
   ///
   /// Throws [A2uiValidationError] unless `supportedCatalogIds` is a list of
   /// strings. Throws [A2uiCatalogError] if `inlineCatalogs`, when present, is
@@ -88,10 +88,7 @@ class A2uiVersionCapabilities {
         if (rawInline is List)
           for (final Object? catalog in rawInline)
             if (catalog is Map)
-              Catalog.fromJson(
-                catalog.cast<String, Object?>(),
-                protocolVersion: protocolVersion,
-              )
+              _parseInlineCatalog(catalog, protocolVersion)
             else
               throw A2uiCatalogError(
                 "'inlineCatalogs' must contain only catalog objects (got "
@@ -99,6 +96,25 @@ class A2uiVersionCapabilities {
               ),
       ],
     );
+  }
+
+  static CatalogApi _parseInlineCatalog(
+    Map<Object?, Object?> rawCatalog,
+    A2uiProtocolVersion? protocolVersion,
+  ) {
+    final Map<String, Object?> map = rawCatalog.cast<String, Object?>();
+    if (protocolVersion != null &&
+        protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0) &&
+        map['protocolVersion'] == null) {
+      final Object? rawId = map['catalogId'];
+      throw A2uiCatalogError(
+        "Inline catalog in '${protocolVersion.jsonValue}' renderer "
+        "capabilities declares no 'protocolVersion', which is required for "
+        '1.0 and later.',
+        catalogId: rawId is String && rawId.isNotEmpty ? rawId : null,
+      );
+    }
+    return Catalog.fromJson(map, protocolVersion: protocolVersion);
   }
 
   /// Serializes these capabilities as the entry for [version].

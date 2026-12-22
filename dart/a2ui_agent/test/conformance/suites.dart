@@ -388,7 +388,8 @@ CatalogApi loadCatalog(String path) => _catalogCache.putIfAbsent(path, () {
 /// The catalog document at [path], loaded as written by a provider.
 ///
 /// A document that names no catalog is given its path as its id, and one that
-/// states no version is given v1.0, the version the suites are written in.
+/// states no version is given v0.9, the specification default for undeclared
+/// documents.
 CatalogApi loadCatalogUnlowered(String path) =>
     _unloweredCatalogCache.putIfAbsent(
       path,
@@ -396,6 +397,7 @@ CatalogApi loadCatalogUnlowered(String path) =>
         jsonDecode(File('$conformanceRoot/$path').readAsStringSync())
             as Map<String, Object?>,
         catalogId: path,
+        version: A2uiProtocolVersion.v0_9,
       ),
     );
 
@@ -404,7 +406,7 @@ CatalogApi loadCatalogUnlowered(String path) =>
 CatalogApi _provide(
   Map<String, Object?> document, {
   String? catalogId,
-  A2uiProtocolVersion version = A2uiProtocolVersion.v1_0,
+  A2uiProtocolVersion version = A2uiProtocolVersion.v0_9,
 }) => InMemoryCatalogProvider(
   document,
   catalogId: document.containsKey('catalogId') ? null : catalogId,

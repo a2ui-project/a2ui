@@ -158,7 +158,10 @@ describe('A2uiGenerator', () => {
   test('rejects a state for other catalogs', () => {
     const generator = new A2uiGenerator([new CatalogConfig(basicCatalogV10)]);
     const other = new RendererState([
-      new InMemoryCatalogProvider({catalogId: 'other', components: {}}, '1.0').load(),
+      new InMemoryCatalogProvider(
+        {catalogId: 'other', protocolVersion: '1.0', components: {}},
+        '1.0',
+      ).load(),
     ]);
 
     expect(() => generator.createProcessor(mockCapabilities, undefined, {state: other})).toThrow(
