@@ -136,7 +136,7 @@ bool _documentDeclaresVersion(String path) {
   try {
     final Object? document = jsonDecode(file.readAsStringSync());
     return document is Map && document['protocolVersion'] != null;
-  } on FormatException {
+  } on Exception {
     return false;
   }
 }
