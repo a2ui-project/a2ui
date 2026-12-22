@@ -16,9 +16,9 @@
 
 import {html, nothing, css} from 'lit';
 import {repeat} from 'lit/directives/repeat.js';
-import {styleMap} from 'lit/directives/style-map.js';
 import {getAccessibilityDescription, getAccessibilityLabel} from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
+import {cssomStyle} from '../directives/cssom_style.js';
 import type {ListSupportedApis} from './supported_apis.js';
 import type {ResolvedChildList} from '../../index.js';
 
@@ -88,7 +88,7 @@ export class A2uiListElement extends BasicCatalogA2uiLitElement<ListSupportedApi
     const listStyle = (props as any).listStyle;
     const direction = props.direction || 'vertical';
     const alignItems = props.align ? (ALIGN_MAP[props.align] ?? 'stretch') : undefined;
-    const listInlineStyle = alignItems ? styleMap({alignItems}) : nothing;
+    const listInlineStyle = cssomStyle({'align-items': alignItems});
 
     const a11yLabel = getAccessibilityLabel(props.accessibility);
     const a11yDescription = getAccessibilityDescription(props.accessibility);
@@ -97,7 +97,7 @@ export class A2uiListElement extends BasicCatalogA2uiLitElement<ListSupportedApi
       return html`
         <ol
           class="a2ui-list a2ui-list-${direction}"
-          style=${listInlineStyle}
+          ${listInlineStyle}
           aria-label=${a11yLabel}
           aria-description=${a11yDescription}
         >
@@ -110,7 +110,7 @@ export class A2uiListElement extends BasicCatalogA2uiLitElement<ListSupportedApi
       return html`
         <ul
           class="a2ui-list a2ui-list-${direction}"
-          style=${listInlineStyle}
+          ${listInlineStyle}
           aria-label=${a11yLabel}
           aria-description=${a11yDescription}
         >
@@ -122,7 +122,7 @@ export class A2uiListElement extends BasicCatalogA2uiLitElement<ListSupportedApi
     return html`
       <div
         class="a2ui-list a2ui-list-${direction}"
-        style=${listInlineStyle}
+        ${listInlineStyle}
         role="list"
         aria-label=${a11yLabel}
         aria-description=${a11yDescription}
