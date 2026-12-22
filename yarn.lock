@@ -267,7 +267,32 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui/catalog-vegachart@workspace:typescript/catalogs/vegachart":
+"@a2ui/catalog-vegachart-demo@workspace:typescript/catalogs/vegachart/demo":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/catalog-vegachart-demo@workspace:typescript/catalogs/vegachart/demo"
+  dependencies:
+    "@a2ui/catalog-foundation": "workspace:*"
+    "@a2ui/catalog-vegachart": "workspace:*"
+    "@a2ui/lit": "workspace:*"
+    "@a2ui/storybook-addon": "workspace:*"
+    "@a2ui/storybook-addon-web-components": "workspace:*"
+    "@a2ui/web_core": "workspace:*"
+    "@storybook/addon-a11y": "npm:^11.0.0"
+    "@storybook/addon-docs": "npm:^11.0.0"
+    "@storybook/web-components-vite": "npm:^11.0.0"
+    "@types/node": "npm:^25.9.3"
+    eslint: "npm:^10.4.1"
+    jsdom: "npm:^29.1.1"
+    prettier: "npm:^3.8.4"
+    storybook: "npm:^11.0.0"
+    typescript: "npm:6.0.3"
+    vite: "npm:^8.1.7"
+    vitest: "npm:^4.1.8"
+    wireit: "npm:^0.15.0-pre.2"
+  languageName: unknown
+  linkType: soft
+
+"@a2ui/catalog-vegachart@workspace:*, @a2ui/catalog-vegachart@workspace:typescript/catalogs/vegachart":
   version: 0.0.0-use.local
   resolution: "@a2ui/catalog-vegachart@workspace:typescript/catalogs/vegachart"
   dependencies:
