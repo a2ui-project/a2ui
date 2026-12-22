@@ -52,7 +52,7 @@ const ALL_STORY_MODULES: readonly CsfStoryModule[] = [VegaChartStories, Analytic
 
 async function flushDom(): Promise<void> {
   await Promise.resolve();
-  await new Promise<void>(resolveTimer => setTimeout(resolveTimer, 20));
+  await new Promise<void>(resolveTimer => setTimeout(resolveTimer, 0));
   await Promise.resolve();
 }
 
