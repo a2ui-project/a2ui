@@ -893,7 +893,7 @@ List<FunctionApi> basicFunctionSignaturesV1_0() => [
         },
         'decimals': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicNumber',
-          'description': 'Optional. The number of decimal places to show. Defaults to 0 or 2 depending on locale.',
+          'description': 'Optional. The number of decimal places to show, truncated to an integer and clamped to 0 through 100. When omitted, shows up to three fraction digits, or up to three significant digits for values with absolute magnitude below 0.001.',
         },
         'grouping': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicBoolean',
@@ -921,7 +921,7 @@ List<FunctionApi> basicFunctionSignaturesV1_0() => [
         },
         'decimals': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicNumber',
-          'description': 'Optional. The number of decimal places to show. Defaults to 0 or 2 depending on locale.',
+          'description': 'Optional. The number of decimal places to show, truncated to an integer and clamped to 0 through 100. Defaults to the ISO 4217 minor-unit digits for the currency (e.g., 2 for USD, 0 for JPY, 3 for BHD).',
         },
         'grouping': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicBoolean',

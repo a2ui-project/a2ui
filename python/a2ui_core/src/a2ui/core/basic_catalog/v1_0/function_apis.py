@@ -175,8 +175,10 @@ class FormatNumberArgs(StrictBaseModel):
     decimals: DynamicNumber | None = Field(
         default=None,
         description=(
-            "Optional. The number of decimal places to show. Defaults to 0 or 2"
-            " depending on locale."
+            "Optional. The number of decimal places to show, truncated to an integer"
+            " and clamped to 0 through 100. When omitted, shows up to three fraction"
+            " digits, or up to three significant digits for values with absolute"
+            " magnitude below 0.001."
         ),
     )
     grouping: DynamicBoolean | None = Field(
@@ -209,8 +211,9 @@ class FormatCurrencyArgs(StrictBaseModel):
     decimals: DynamicNumber | None = Field(
         default=None,
         description=(
-            "Optional. The number of decimal places to show. Defaults to 0 or 2"
-            " depending on locale."
+            "Optional. The number of decimal places to show, truncated to an integer"
+            " and clamped to 0 through 100. Defaults to the ISO 4217 minor-unit digits"
+            " for the currency (e.g., 2 for USD, 0 for JPY, 3 for BHD)."
         ),
     )
     grouping: DynamicBoolean | None = Field(
