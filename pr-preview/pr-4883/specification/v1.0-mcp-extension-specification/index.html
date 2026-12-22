@@ -108,10 +108,11 @@ catalog matches, tools return a self-contained A2UI v1.0 message array inside
 an inline <code dir="auto">EmbeddedResource</code> (<code dir="auto">a2ui://...</code>) in <code dir="auto">CallToolResult.content[]</code>,
 paired with a concise <code dir="auto">TextContent</code> summary. No <code dir="auto">resources/read</code> round-trip
 is required.</li>
-<li><strong>Stateless single-surface lifecycle:</strong> Each UI-producing tool call owns one
-isolated surface scoped by the host to <code dir="auto">(UI session, server, tool call)</code>.
-Servers do not track cross-turn surface IDs, and hosts perform atomic
-delete-then-create replacement when a callback returns <code dir="auto">createSurface</code>.</li>
+<li><strong>Stateless single-surface lifecycle:</strong> In the base profile, each
+UI-producing tool call owns one isolated surface scoped by the host to
+<code dir="auto">(UI session, server, tool call)</code>. Servers do not track cross-turn surface
+IDs, and hosts perform atomic delete-then-create replacement when a callback
+returns <code dir="auto">createSurface</code>.</li>
 <li><strong>Fail-closed transport-level <code dir="auto">action.event</code> routing:</strong> Components author
 pure A2UI <code dir="auto">action.event</code> payloads with no MCP-specific functions in the UI
 tree. Hosts route matched tools that explicitly opt into <code dir="auto">"app"</code> invocation
@@ -158,7 +159,7 @@ document are to be interpreted as described in
 </tr>
 <tr>
 <td align="left"><strong>Surface</strong></td>
-<td align="left">One self-contained A2UI component tree and its local data model (<code dir="auto">surfaceId</code>), mounted in a single <strong>Host</strong> UI slot scoped to <code dir="auto">(UI session, Server, tool call)</code> and replaced atomically on <code dir="auto">createSurface</code>.</td>
+<td align="left">One self-contained A2UI component tree and its local data model (<code dir="auto">surfaceId</code>), mounted in a single <strong>Host</strong> UI slot scoped to <code dir="auto">(UI session, Server, tool call)</code> in the base stateless profile and replaced atomically on <code dir="auto">createSurface</code>.</td>
 </tr>
 <tr>
 <td align="left"><strong>Catalog</strong></td>
@@ -423,7 +424,8 @@ delivery capability is explicitly negotiated in <code dir="auto">extensions["org
 <li><strong>Single vs. multiple <code dir="auto">EmbeddedResource</code> blocks:</strong> Servers SHOULD emit at
 most one <code dir="auto">application/a2ui+json</code> <code dir="auto">EmbeddedResource</code> per single-surface tool
 result. If multiple appear, hosts process them in array order against the
-tool call's single surface (rejecting multiple <code dir="auto">createSurface</code> messages per
+tool call's single surface (rejecting multiple <code dir="auto">createSurface</code> messages in the
+base single-surface profile per
 <a href="#stateless-single-surface-lifecycle">Stateless single-surface lifecycle</a>).
 Non-<code dir="auto">application/a2ui+json</code> <code dir="auto">EmbeddedResource</code> items remain untouched as
 standard MCP content.</li>
@@ -697,7 +699,7 @@ fresh user gesture).</li>
 <li><strong>Untrusted provenance and host UX choice:</strong> While MCP Apps (<code dir="auto">ext-apps</code>)
 <code dir="auto">ui/message</code> leaves consent policy to each host (<em>"Host MAY request user
 consent"</em>), hosts adopting this extension MUST tag surface-originated
-<code dir="auto">userMessage</code> turns as <strong>untrusted 3P UI-originated input</strong> in their
+<code dir="auto">userMessage</code> turns as <strong>untrusted third-party UI-originated input</strong> in their
 trust-level and information-flow policy layer so downstream privileged or
 cross-server tool calls still require normal user approval. Submission UX is
 governed by host trust policy: hosts MAY either <strong>pre-fill the chat composer
@@ -712,12 +714,14 @@ MUST attach the surface's current data model to subsequent <code dir="auto">tool
 requests sent from that surface to its owning server in
 <code dir="auto">params._meta["org.a2ui/ui"].rendererDataModel</code>.</p>
 <p>The payload MUST validate against
-<a href="/pr-preview/pr-4883/specification/v1.0/schemas/#renderer_data_model.json"><code dir="auto">renderer_data_model.json</code></a> and MUST
-contain only the active surface belonging to that
-<code dir="auto">(UI session, server, tool call instance)</code>. Hosts MUST NOT attach
-<code dir="auto">rendererDataModel</code> inside <code dir="auto">params.arguments</code> (keeping <code dir="auto">arguments</code> valid against
-strict MCP <code dir="auto">inputSchema</code>) and MUST NOT include surfaces from other tool calls,
-servers, or conversations.</p>
+<a href="/pr-preview/pr-4883/specification/v1.0/schemas/#renderer_data_model.json"><code dir="auto">renderer_data_model.json</code></a>. In the
+base stateless profile, it MUST contain only the active surface belonging to
+that <code dir="auto">(UI session, server, tool call instance)</code> unless an additive same-server
+persistent-slot or multi-surface capability is explicitly negotiated in
+<code dir="auto">extensions["org.a2ui/ui"]</code>. Hosts MUST NOT attach <code dir="auto">rendererDataModel</code> inside
+<code dir="auto">params.arguments</code> (keeping <code dir="auto">arguments</code> valid against strict MCP <code dir="auto">inputSchema</code>)
+and MUST NOT include surfaces from other servers or conversations (or, in the
+base profile, from other tool calls).</p>
 <p><strong>User-data consent invariant:</strong> Moving <code dir="auto">rendererDataModel</code> into
 <code dir="auto">params._meta["org.a2ui/ui"]</code> MUST NOT bypass host consent checks for sending
 user-entered form data to untrusted third-party servers. Because
@@ -853,8 +857,9 @@ Servers SHOULD verify UI extension negotiation before executing sensitive
 <code dir="auto">rendererDataModel</code> egress to untrusted third-party servers as user-data
 egress subject to confirmation policy, MUST strip or reject server-supplied
 internal host config keys, MUST tag surface-originated <code dir="auto">userMessage</code> turns as
-untrusted 3P UI provenance, and SHOULD apply conversation retention/redaction
-policies to archived <code dir="auto">EmbeddedResource</code> snapshots containing PII.</li>
+untrusted third-party UI provenance, and SHOULD apply conversation
+retention/redaction policies to archived <code dir="auto">EmbeddedResource</code> snapshots
+containing PII.</li>
 <li><strong>Resource and validation bounds:</strong> Hosts and renderers MUST validate inbound
 A2UI payloads against negotiated catalog schemas, MUST NOT dereference remote
 network <code dir="auto">$ref</code> URIs when validating <code dir="auto">inlineCatalogs</code>, and SHOULD enforce

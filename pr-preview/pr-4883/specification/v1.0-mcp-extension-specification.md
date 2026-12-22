@@ -34,10 +34,11 @@ and multi-surface slots) can layer on additively under
    an inline `EmbeddedResource` (`a2ui://...`) in `CallToolResult.content[]`,
    paired with a concise `TextContent` summary. No `resources/read` round-trip
    is required.
-3. **Stateless single-surface lifecycle:** Each UI-producing tool call owns one
-   isolated surface scoped by the host to `(UI session, server, tool call)`.
-   Servers do not track cross-turn surface IDs, and hosts perform atomic
-   delete-then-create replacement when a callback returns `createSurface`.
+3. **Stateless single-surface lifecycle:** In the base profile, each
+   UI-producing tool call owns one isolated surface scoped by the host to
+   `(UI session, server, tool call)`. Servers do not track cross-turn surface
+   IDs, and hosts perform atomic delete-then-create replacement when a callback
+   returns `createSurface`.
 4. **Fail-closed transport-level `action.event` routing:** Components author
    pure A2UI `action.event` payloads with no MCP-specific functions in the UI
    tree. Hosts route matched tools that explicitly opt into `"app"` invocation
@@ -86,14 +87,14 @@ document are to be interpreted as described in
 
 ### Glossary
 
-| Term                    | Definition                                                                                                                                                                                                                        |
-| :---------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Host (MCP Client)**   | The user-facing application that manages the conversation, speaks MCP JSON-RPC to servers, hosts the **Renderer**, enforces confirmation and trust policy, and routes user actions.                                               |
-| **Server (MCP Server)** | A service exposing MCP tools that emits A2UI payloads and handles UI callback tool calls.                                                                                                                                         |
-| **Gateway**             | An intermediary MCP proxy or aggregator between a **Host** and upstream **Servers** that handles routing, scrubbing, auth, or tool-name prefixing.                                                                                |
-| **Renderer**            | The A2UI UI library inside the **Host** that validates A2UI messages against its supported catalogs, renders native components, executes local `action.functionCall` handlers, and emits `action.event` payloads to the **Host**. |
-| **Surface**             | One self-contained A2UI component tree and its local data model (`surfaceId`), mounted in a single **Host** UI slot scoped to `(UI session, Server, tool call)` and replaced atomically on `createSurface`.                       |
-| **Catalog**             | A versioned set of A2UI component and client-side function schemas identified by a canonical `catalogId` URI (such as the Basic Catalog).                                                                                         |
+| Term                    | Definition                                                                                                                                                                                                                                |
+| :---------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Host (MCP Client)**   | The user-facing application that manages the conversation, speaks MCP JSON-RPC to servers, hosts the **Renderer**, enforces confirmation and trust policy, and routes user actions.                                                       |
+| **Server (MCP Server)** | A service exposing MCP tools that emits A2UI payloads and handles UI callback tool calls.                                                                                                                                                 |
+| **Gateway**             | An intermediary MCP proxy or aggregator between a **Host** and upstream **Servers** that handles routing, scrubbing, auth, or tool-name prefixing.                                                                                        |
+| **Renderer**            | The A2UI UI library inside the **Host** that validates A2UI messages against its supported catalogs, renders native components, executes local `action.functionCall` handlers, and emits `action.event` payloads to the **Host**.         |
+| **Surface**             | One self-contained A2UI component tree and its local data model (`surfaceId`), mounted in a single **Host** UI slot scoped to `(UI session, Server, tool call)` in the base stateless profile and replaced atomically on `createSurface`. |
+| **Catalog**             | A versioned set of A2UI component and client-side function schemas identified by a canonical `catalogId` URI (such as the Basic Catalog).                                                                                                 |
 
 ### Relationship to adjacent specifications
 
@@ -379,7 +380,8 @@ Additional `CallToolResult` rules:
 - **Single vs. multiple `EmbeddedResource` blocks:** Servers SHOULD emit at
   most one `application/a2ui+json` `EmbeddedResource` per single-surface tool
   result. If multiple appear, hosts process them in array order against the
-  tool call's single surface (rejecting multiple `createSurface` messages per
+  tool call's single surface (rejecting multiple `createSurface` messages in the
+  base single-surface profile per
   [Stateless single-surface lifecycle](#stateless-single-surface-lifecycle)).
   Non-`application/a2ui+json` `EmbeddedResource` items remain untouched as
   standard MCP content.
@@ -787,7 +789,7 @@ potentially untrusted MCP server and MUST be governed as follows:
 3. **Untrusted provenance and host UX choice:** While MCP Apps (`ext-apps`)
    `ui/message` leaves consent policy to each host (_"Host MAY request user
    consent"_), hosts adopting this extension MUST tag surface-originated
-   `userMessage` turns as **untrusted 3P UI-originated input** in their
+   `userMessage` turns as **untrusted third-party UI-originated input** in their
    trust-level and information-flow policy layer so downstream privileged or
    cross-server tool calls still require normal user approval. Submission UX is
    governed by host trust policy: hosts MAY either **pre-fill the chat composer
@@ -804,12 +806,14 @@ requests sent from that surface to its owning server in
 `params._meta["org.a2ui/ui"].rendererDataModel`.
 
 The payload MUST validate against
-[`renderer_data_model.json`](/json/renderer_data_model.json) and MUST
-contain only the active surface belonging to that
-`(UI session, server, tool call instance)`. Hosts MUST NOT attach
-`rendererDataModel` inside `params.arguments` (keeping `arguments` valid against
-strict MCP `inputSchema`) and MUST NOT include surfaces from other tool calls,
-servers, or conversations.
+[`renderer_data_model.json`](/json/renderer_data_model.json). In the
+base stateless profile, it MUST contain only the active surface belonging to
+that `(UI session, server, tool call instance)` unless an additive same-server
+persistent-slot or multi-surface capability is explicitly negotiated in
+`extensions["org.a2ui/ui"]`. Hosts MUST NOT attach `rendererDataModel` inside
+`params.arguments` (keeping `arguments` valid against strict MCP `inputSchema`)
+and MUST NOT include surfaces from other servers or conversations (or, in the
+base profile, from other tool calls).
 
 **User-data consent invariant:** Moving `rendererDataModel` into
 `params._meta["org.a2ui/ui"]` MUST NOT bypass host consent checks for sending
@@ -1013,8 +1017,9 @@ on native Tier 1.
    `rendererDataModel` egress to untrusted third-party servers as user-data
    egress subject to confirmation policy, MUST strip or reject server-supplied
    internal host config keys, MUST tag surface-originated `userMessage` turns as
-   untrusted 3P UI provenance, and SHOULD apply conversation retention/redaction
-   policies to archived `EmbeddedResource` snapshots containing PII.
+   untrusted third-party UI provenance, and SHOULD apply conversation
+   retention/redaction policies to archived `EmbeddedResource` snapshots
+   containing PII.
 5. **Resource and validation bounds:** Hosts and renderers MUST validate inbound
    A2UI payloads against negotiated catalog schemas, MUST NOT dereference remote
    network `$ref` URIs when validating `inlineCatalogs`, and SHOULD enforce
