@@ -1247,6 +1247,7 @@ class DataContext:
                         template_value=True,
                         expanded_template_paths=expanded_template_paths,
                     )
+                    return
 
                 for v in val.values():
                     _extract_paths(
