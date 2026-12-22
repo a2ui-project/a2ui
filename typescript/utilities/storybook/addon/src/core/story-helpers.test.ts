@@ -24,7 +24,7 @@ import {describe, expect, it, vi} from 'vitest';
 import type {A2uiCatalogSchema} from './schema-resolver.js';
 import {type A2uiSurfaceRenderer, createCatalogStoryHelpers} from './story-helpers.js';
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..');
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../..');
 const FOUNDATION_SCHEMA = JSON.parse(
   readFileSync(resolve(REPO_ROOT, 'catalogs/foundation/v1/catalog.json'), 'utf8'),
 ) as A2uiCatalogSchema;
