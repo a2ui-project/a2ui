@@ -573,10 +573,16 @@ export function executeFormatNumber(
   if (!Number.isFinite(num)) return '';
   const normalized = normalizeDecimals(decimals);
   if (normalized === undefined && num !== 0 && Math.abs(num) < 0.001) {
-    return new Intl.NumberFormat(locale, {
-      maximumSignificantDigits: 3,
-      useGrouping: grouping,
-    }).format(num);
+    const key = `${locale}:sig3:${grouping ?? 'true'}`;
+    let formatter = numberFormatCache.get(key);
+    if (!formatter) {
+      formatter = new Intl.NumberFormat(locale, {
+        maximumSignificantDigits: 3,
+        useGrouping: grouping,
+      });
+      numberFormatCache.set(key, formatter);
+    }
+    return formatter.format(num);
   }
   return getNumberFormat(locale, normalized, grouping).format(num);
 }
