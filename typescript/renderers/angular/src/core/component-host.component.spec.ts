@@ -718,8 +718,8 @@ describe('ComponentHostComponent', () => {
           A2uiRendererService,
         ],
         template:
-          '<a2ui-v09-surface class="direct-surface" surfaceId="s-direct" />' +
-          '<a2ui-v09-surface class="nested-surface" surfaceId="s-nested" />',
+          '<a2ui-surface class="direct-surface" surfaceId="s-direct" />' +
+          '<a2ui-surface class="nested-surface" surfaceId="s-nested" />',
       })
       class TestMixedHostComponent {
         readonly renderer = inject(A2uiRendererService);
@@ -872,8 +872,8 @@ describe('ComponentHostComponent', () => {
           A2uiRendererService,
         ],
         template:
-          '<a2ui-v09-surface class="direct-surface" surfaceId="s-spread-direct" />' +
-          '<a2ui-v09-surface class="nested-surface" surfaceId="s-spread-nested" />',
+          '<a2ui-surface class="direct-surface" surfaceId="s-spread-direct" />' +
+          '<a2ui-surface class="nested-surface" surfaceId="s-spread-nested" />',
       })
       class TestSpreadOverrideHostComponent {
         readonly renderer = inject(A2uiRendererService);
@@ -968,7 +968,7 @@ describe('ComponentHostComponent', () => {
           },
           A2uiRendererService,
         ],
-        template: '<a2ui-v09-surface surfaceId="s1" />',
+        template: '<a2ui-surface surfaceId="s1" />',
       })
       class TestBubbleHostAComponent {
         readonly renderer = inject(A2uiRendererService);
@@ -985,7 +985,7 @@ describe('ComponentHostComponent', () => {
           },
           A2uiRendererService,
         ],
-        template: '<a2ui-v09-surface surfaceId="s2" />',
+        template: '<a2ui-surface surfaceId="s2" />',
       })
       class TestBubbleHostBComponent {
         readonly renderer = inject(A2uiRendererService);
@@ -1102,7 +1102,7 @@ describe('ComponentHostComponent', () => {
           },
           A2uiRendererService,
         ],
-        template: '<a2ui-v09-surface surfaceId="hook" />',
+        template: '<a2ui-surface surfaceId="hook" />',
       })
       class TestHookHostComponent {
         readonly renderer = inject(A2uiRendererService);
@@ -1174,7 +1174,7 @@ describe('ComponentHostComponent', () => {
           },
           A2uiRendererService,
         ],
-        template: '<a2ui-v09-surface surfaceId="nested-hook" />',
+        template: '<a2ui-surface surfaceId="nested-hook" />',
       })
       class TestNestedHookHostComponent {
         readonly renderer = inject(A2uiRendererService);
@@ -1239,8 +1239,7 @@ describe('ComponentHostComponent', () => {
           },
           A2uiRendererService,
         ],
-        template:
-          '<a2ui-v09-surface surfaceId="plain-root" /><a2ui-v09-surface surfaceId="plain-child" />',
+        template: '<a2ui-surface surfaceId="plain-root" /><a2ui-surface surfaceId="plain-child" />',
       })
       class TestPlainHookHostComponent {
         readonly renderer = inject(A2uiRendererService);
@@ -1374,7 +1373,7 @@ describe('ComponentHostComponent', () => {
         selector: 'test-md-panel-a',
         imports: [SurfaceComponent],
         providers: [provideMarkdownRenderer(rendererA)],
-        template: '<a2ui-v09-surface surfaceId="surf-a" />',
+        template: '<a2ui-surface surfaceId="surf-a" />',
       })
       class PanelAComponent {}
 
@@ -1382,14 +1381,14 @@ describe('ComponentHostComponent', () => {
         selector: 'test-md-panel-b',
         imports: [SurfaceComponent],
         providers: [provideMarkdownRenderer(rendererB)],
-        template: '<a2ui-v09-surface surfaceId="surf-b" />',
+        template: '<a2ui-surface surfaceId="surf-b" />',
       })
       class PanelBComponent {}
 
       @Component({
         selector: 'test-md-panel-global',
         imports: [SurfaceComponent],
-        template: '<a2ui-v09-surface surfaceId="surf-global" />',
+        template: '<a2ui-surface surfaceId="surf-global" />',
       })
       class PanelGlobalComponent {}
 
@@ -1511,7 +1510,7 @@ describe('ComponentHostComponent', () => {
           A2uiRendererService,
           provideMarkdownRenderer(outerRenderer),
         ],
-        template: '<a2ui-v09-surface surfaceId="surf-nested-md" />',
+        template: '<a2ui-surface surfaceId="surf-nested-md" />',
       })
       class NestedMdHostComponent {
         readonly renderer = inject(A2uiRendererService);
