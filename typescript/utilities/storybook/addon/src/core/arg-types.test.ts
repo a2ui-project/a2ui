@@ -23,7 +23,7 @@ import {describe, expect, it} from 'vitest';
 import {argTypesFromCatalog} from './arg-types.js';
 import type {A2uiCatalogSchema} from './schema-resolver.js';
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..');
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../..');
 
 function loadCatalog(relativePath: string): A2uiCatalogSchema {
   return JSON.parse(readFileSync(resolve(REPO_ROOT, relativePath), 'utf8')) as A2uiCatalogSchema;
