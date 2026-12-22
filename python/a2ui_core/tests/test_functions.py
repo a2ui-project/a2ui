@@ -490,6 +490,24 @@ def test_format_currency_spacing_matches_web_engine(version):
 
 
 @pytest.mark.parametrize("version", ["v0_9", "v1_0"])
+def test_format_currency_defaults_to_the_decimals_of_the_currency(version):
+    import importlib
+
+    module = importlib.import_module(
+        f"a2ui.core.basic_catalog.{version}.function_impls"
+    )
+
+    def fmt(currency):
+        return module.FormatCurrencyImplementation.execute(
+            {"value": 1234.56, "currency": currency}
+        )
+
+    assert fmt("EUR") == "€1,234.56"
+    assert fmt("JPY") == "¥1,235"
+    assert fmt("BHD") == "BHD\u00a01,234.560"
+
+
+@pytest.mark.parametrize("version", ["v0_9", "v1_0"])
 def test_format_currency_malformed_code_follows_locale_pattern(version):
     """Pins the malformed-code layout against the web engine.
 
