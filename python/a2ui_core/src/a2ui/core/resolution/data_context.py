@@ -32,6 +32,7 @@ from ..exceptions import (
     A2uiValidationError,
     RpcErrorCode,
 )
+from ..expressions import ExpressionParser
 from ..schema import ProtocolVersion
 from ..state.data_model import DataModel
 from ..state.surface_model import AgentFunctionCall, SurfaceModel, agent_call_key
@@ -1189,24 +1190,37 @@ class DataContext:
         the package's public API.
         """
         paths: set[str] = set()
+        expression_parser = ExpressionParser()
 
-        def _extract_paths(val: Any) -> None:
-            if isinstance(val, dict) and "componentId" not in val:
-                has_path = (
-                    ("@path" in val and isinstance(val["@path"], str))
-                    if self.at_least_v10
-                    else ("path" in val and isinstance(val["path"], str))
-                )
-                if has_path:
-                    binding_path = val["@path"] if self.at_least_v10 else val["path"]
-                    paths.add(self.resolve_path(binding_path))
-                    return
+        def _extract_paths(val: Any, *, expression_part: bool = False) -> None:
             if isinstance(val, dict):
+                path_key = (
+                    "path" if expression_part or not self.at_least_v10 else "@path"
+                )
+                if "componentId" not in val and isinstance(val.get(path_key), str):
+                    paths.add(self.resolve_path(val[path_key]))
+                    return
+
+                call_key = (
+                    "call" if expression_part or not self.at_least_v10 else "@call"
+                )
+                if val.get(call_key) == "formatString":
+                    args = val.get("args")
+                    template = args.get("value") if isinstance(args, dict) else None
+                    if isinstance(template, str):
+                        try:
+                            parts = expression_parser.parse(template)
+                        except A2uiExpressionError:
+                            pass
+                        else:
+                            for part in parts:
+                                _extract_paths(part, expression_part=True)
+
                 for v in val.values():
-                    _extract_paths(v)
+                    _extract_paths(v, expression_part=expression_part)
             elif isinstance(val, list):
                 for item in val:
-                    _extract_paths(item)
+                    _extract_paths(item, expression_part=expression_part)
 
         _extract_paths(value)
 

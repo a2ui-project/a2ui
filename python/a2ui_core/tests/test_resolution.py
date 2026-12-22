@@ -2173,6 +2173,39 @@ def test_data_model_cascade_coalesces_binder_and_node_updates() -> None:
     resolver.dispose()
 
 
+@pytest.mark.parametrize(("version", "call_key"), [("0.9", "call"), ("1.0", "@call")])
+def test_node_resolver_format_string_updates_when_template_data_changes(
+    version: str, call_key: str
+) -> None:
+    from a2ui.core.resolution import NodeResolver
+
+    catalog = BasicCatalog(version)
+    surface = SurfaceModel("s1", catalog, protocol_version=version)
+    surface.data_model.set("/name", "Ada")
+    component = ComponentModel(
+        "root",
+        "Text",
+        catalog,
+        {
+            "text": {
+                call_key: "formatString",
+                "args": {"value": "Hello ${/name}"},
+            },
+        },
+    )
+    surface.components_model.add_component(component)
+    resolver = NodeResolver(surface)
+    root = resolver.root
+    assert root is not None
+    assert root.props["text"].value == "Hello Ada"
+
+    surface.data_model.set("/name", "Bob")
+
+    assert root.props["text"].value == "Hello Bob"
+    resolver.dispose()
+    surface.dispose()
+
+
 def test_generic_binder_dynamic_string_coercion_primitives_and_edge_cases() -> None:
     """DynamicString coerces primitives and edge-case floats while preserving None/containers."""
     cat = Catalog("coerce-cat", protocol_version="1.0")
