@@ -77,7 +77,11 @@ function cloneValue<T>(val: T): T {
 }
 
 function shallowCopy<T extends object>(val: T): T {
-  return (Array.isArray(val) ? val.slice() : {...val}) as T;
+  if (Array.isArray(val)) {
+    return val.slice() as T;
+  }
+  const proto = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null ? {...val} : val;
 }
 
 /**

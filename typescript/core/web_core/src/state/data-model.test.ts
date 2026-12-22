@@ -61,6 +61,14 @@ describe('DataModel', () => {
     assert.strictEqual(model.get('/user/settings/theme'), 'light');
   });
 
+  it('keeps non-plain objects on the set path', () => {
+    const date = new Date(0);
+    model.set('/when', date);
+    model.set('/when/label', 'epoch');
+    assert.strictEqual(model.get('/when'), date);
+    assert.strictEqual(model.get('/when/label'), 'epoch');
+  });
+
   // --- Subscriptions (TS-specific Subscription API) ---
 
   it('returns a subscription object', () => {
