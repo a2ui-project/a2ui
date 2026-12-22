@@ -26,7 +26,7 @@ import 'v0_9/functions.dart';
 import 'v1_0/catalog.g.dart';
 import 'v1_0/functions.dart';
 
-export 'function_support.dart' show OpenUrlCallback;
+export 'function_support.dart' show OpenUrlCallback, coerceToString;
 
 /// The A2UI basic catalog, with evaluable functions, for each protocol
 /// version.
