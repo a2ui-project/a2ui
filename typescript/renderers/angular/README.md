@@ -30,29 +30,85 @@ For backward compatibility with prior protocol versions, version-specific subpat
 
 ## Basic Setup
 
-Configure the renderer in your `app.config.ts` using the `A2UI_RENDERER_CONFIG` injection token:
+Configure the renderer in your `app.config.ts` with `provideA2UI`:
 
 ```typescript
 import {ApplicationConfig} from '@angular/core';
-import {A2UI_RENDERER_CONFIG, A2uiRendererService, BasicCatalog} from '@a2ui/angular';
+import {BasicCatalog, provideA2UI} from '@a2ui/angular';
 
 export const appConfig: ApplicationConfig = {
   providers: [
-    {
-      provide: A2UI_RENDERER_CONFIG,
-      useValue: {
-        catalogs: [new BasicCatalog()],
-        processorOptions: {
-          outboundListener: message => {
-            console.log('Outbound message:', message);
-          },
-          unifiedOutbound: true,
+    provideA2UI({
+      catalogs: [new BasicCatalog()],
+      processorOptions: {
+        outboundListener: message => {
+          console.log('Outbound message:', message);
         },
+        unifiedOutbound: true,
       },
-    },
-    A2uiRendererService,
+    }),
   ],
 };
+```
+
+`provideA2UI` provides the `A2UI_RENDERER_CONFIG` injection token. It also registers an environment initializer that switches `@a2ui/web_core` to Angular signals before any `MessageProcessor` or `NodeResolver` is created, so use `provideA2UI` rather than providing `A2UI_RENDERER_CONFIG` yourself. `A2uiRendererService` is provided in root, so it needs no provider entry.
+
+The v1.0 basic catalog's components are universal Web Components, which the renderer mounts as Custom Elements.
+
+### Custom components
+
+A v1.0 custom component is an Angular component that extends `CatalogComponent`, paired with its API through `createComponentImplementation`. Add it to the basic catalog with `extraComponents`, and give the extended catalog its own `id`. Without one it keeps the standard basic catalog ID, so agents that negotiate `supportedCatalogIds` cannot tell it apart from `new BasicCatalog()`, and registering both collides on the same ID:
+
+```typescript
+import {Component} from '@angular/core';
+import {
+  BasicCatalogBase,
+  CatalogComponent,
+  createComponentImplementation,
+  provideA2UI,
+} from '@a2ui/angular';
+import {ComponentApi} from '@a2ui/web_core';
+import {DynamicStringSchema} from '@a2ui/web_core/v1_0';
+import {z} from 'zod';
+
+const BadgeApi = {
+  name: 'Badge',
+  schema: z.object({label: DynamicStringSchema}),
+} satisfies ComponentApi;
+
+@Component({
+  selector: 'app-badge',
+  standalone: true,
+  template: `<span class="badge">{{ props().label?.value() }}</span>`,
+})
+export class BadgeComponent extends CatalogComponent<typeof BadgeApi> {}
+
+export const a2uiProviders = provideA2UI({
+  catalogs: [
+    new BasicCatalogBase({
+      id: 'https://example.com/catalogs/basic-with-badge.json',
+      extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)],
+    }),
+  ],
+});
+```
+
+With dependency injection, provide the same options through `BASIC_CATALOG_OPTIONS` and resolve `BasicCatalog` inside a `provideA2UI` factory. `new BasicCatalog()` in a plain configuration object bypasses the injector, so it ignores `BASIC_CATALOG_OPTIONS`:
+
+```typescript
+import {inject} from '@angular/core';
+import {BASIC_CATALOG_OPTIONS, BasicCatalog, provideA2UI} from '@a2ui/angular';
+
+export const a2uiProviders = [
+  {
+    provide: BASIC_CATALOG_OPTIONS,
+    useValue: {
+      id: 'https://example.com/catalogs/basic-with-badge.json',
+      extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)],
+    },
+  },
+  provideA2UI(() => ({catalogs: [inject(BasicCatalog)]})),
+];
 ```
 
 ## Usage
@@ -127,7 +183,7 @@ export class EmailFieldComponent extends CatalogComponent<typeof EmailFieldApi> 
 The `A2uiRendererService` is the heart of the Angular renderer. It bridges the A2UI `MessageProcessor` to Angular's reactive system.
 
 - **`processMessages(messages: Message[])`**: Ingest messages from the agent to update the UI surfaces.
-- **`surfaceGroup()`**: Returns the `SurfaceGroupModel` containing the current state of all surfaces.
+- **`surfaceGroup`**: A read-only property holding the `SurfaceGroupModel` with the current state of all surfaces.
 
 ## Basic Catalog Components
 
