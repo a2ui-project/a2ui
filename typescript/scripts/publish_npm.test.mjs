@@ -18,6 +18,36 @@
 import {describe, it} from 'node:test';
 import assert from 'node:assert';
 import {main} from './publish_npm.mjs';
+import {getPackageGraph} from './lib/workspace.mjs';
+
+/** A fetch mock for a public npm registry that has none of the packages. */
+const fetchNotFound = async () => ({ok: false, status: 404, json: async () => ({})});
+
+/**
+ * Creates a fetch mock for a public npm registry that serves the given versions.
+ *
+ * @param {Object<string, string[]>} published - Package name to its published versions.
+ */
+function fetchWithVersions(published) {
+  return async url => {
+    const name = decodeURIComponent(url.split('/').pop());
+    const versions = published[name];
+    if (!versions) return {ok: false, status: 404, json: async () => ({})};
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({versions: Object.fromEntries(versions.map(v => [v, {}]))}),
+    };
+  };
+}
+
+/** Successful `git` and `gcloud` responses for a clean checkout at a fixed commit. */
+function gitExec(cmd) {
+  if (cmd.includes('rev-parse --abbrev-ref')) return 'main\n';
+  if (cmd.includes('rev-parse HEAD')) return 'abc123\n';
+  if (cmd.includes('git status')) return '';
+  return null;
+}
 
 describe('publish_npm script integration test', () => {
   it('should topologically sort packages based on dependencies', async () => {
@@ -32,6 +62,7 @@ describe('publish_npm script integration test', () => {
         if (cmd.includes('npm info')) return '0.0.1\n';
         return '';
       },
+      fetch: fetchNotFound,
     };
 
     await main(
@@ -71,6 +102,7 @@ describe('publish_npm script integration test', () => {
         if (cmd.includes('npm info')) return '0.0.1\n';
         return '';
       },
+      fetch: fetchNotFound,
     };
 
     await main(['--package=web_core'], mocks);
@@ -95,6 +127,7 @@ describe('publish_npm script integration test', () => {
         if (cmd.includes('npm info')) return '0.0.1\n';
         return 'dummy_token\n';
       },
+      fetch: fetchNotFound,
     };
 
     await main(['--package=web_core', '--no-dry-run'], mocks);
@@ -115,12 +148,160 @@ describe('publish_npm script integration test', () => {
         if (cmd.includes('npm info')) return '0.0.1\n';
         return '';
       },
+      fetch: fetchNotFound,
     };
 
     await main(['--package=web_core', '--skip-tests'], mocks);
 
     const hasTest = executedCommands.some(cmd => cmd.includes('run test'));
     assert.strictEqual(hasTest, false, 'Should NOT run tests when --skip-tests is passed');
+  });
+
+  it('should skip packages whose version is already on the public npm registry', async () => {
+    const executedCommands = [];
+    const stagingQueries = [];
+    const mocks = {
+      runCommand: (cmd, args, options) => {
+        executedCommands.push(
+          `${cmd} ${args.join(' ')} (in ${options?.cwd ? options.cwd.split('/').pop() : 'root'})`,
+        );
+      },
+      execSync: cmd => {
+        if (cmd.includes('npm info')) {
+          stagingQueries.push(cmd);
+          // Staging lags far behind npm for every package.
+          return '{"version":"0.0.1"}\n';
+        }
+        return '';
+      },
+      // The public registry already serves the workspace versions of lit's dependencies.
+      fetch: fetchWithVersions(
+        Object.fromEntries(
+          Object.values(getPackageGraph())
+            .filter(p => p.name && p.name !== '@a2ui/lit')
+            .map(p => [p.name, [p.version]]),
+        ),
+      ),
+    };
+
+    await main(['--package=lit', '--skip-tests', '--no-dry-run'], mocks);
+
+    const published = executedCommands.filter(cmd => cmd.includes('publish:package'));
+    assert.deepStrictEqual(
+      published,
+      ['yarn run publish:package (in lit)'],
+      'Only lit should be published; its dependencies are already on npm',
+    );
+    assert.ok(
+      stagingQueries.every(cmd => cmd.includes('@a2ui/lit')),
+      'Dependencies already on npm should not be looked up on the staging registry',
+    );
+  });
+
+  it('should fall back to the staging registry when the public registry is unreachable', async () => {
+    const executedCommands = [];
+    const mocks = {
+      runCommand: (cmd, args) => {
+        executedCommands.push(`${cmd} ${args.join(' ')}`);
+      },
+      execSync: cmd => {
+        if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
+        return '';
+      },
+      fetch: async () => {
+        throw new Error('network down');
+      },
+    };
+
+    await main(['--package=web_core', '--skip-tests', '--no-dry-run'], mocks);
+
+    const hasPublish = executedCommands.some(cmd => cmd.includes('publish:package'));
+    assert.ok(hasPublish, 'Should still publish based on the staging registry version');
+  });
+
+  it('should skip local tests with --trust-ci when CI passed on the commit', async () => {
+    const executedCommands = [];
+    let ghQuery = null;
+    const mocks = {
+      runCommand: (cmd, args) => {
+        executedCommands.push(`${cmd} ${args.join(' ')}`);
+      },
+      execSync: cmd => {
+        const git = gitExec(cmd);
+        if (git !== null) return git;
+        if (cmd.includes('gh run list')) {
+          ghQuery = cmd;
+          return '[{"databaseId":1,"url":"https://example.test/run/1","conclusion":"success"}]';
+        }
+        if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
+        return '';
+      },
+      fetch: fetchNotFound,
+    };
+
+    await main(['--package=web_core', '--trust-ci', '--no-dry-run'], mocks);
+
+    assert.ok(ghQuery, 'Should query GitHub Actions runs');
+    assert.match(ghQuery, /--commit abc123/, 'Should query the exact commit being published');
+    assert.match(ghQuery, /--status success/, 'Should only accept successful runs');
+    assert.strictEqual(
+      executedCommands.some(cmd => cmd.includes('run test')),
+      false,
+      'Should NOT run tests when CI passed',
+    );
+    assert.ok(
+      executedCommands.some(cmd => cmd.includes('publish:package')),
+      'Should publish after CI verification',
+    );
+  });
+
+  it('should refuse --trust-ci when no successful CI run exists for the commit', async () => {
+    const executedCommands = [];
+    const mocks = {
+      runCommand: (cmd, args) => {
+        executedCommands.push(`${cmd} ${args.join(' ')}`);
+      },
+      execSync: cmd => {
+        const git = gitExec(cmd);
+        if (git !== null) return git;
+        if (cmd.includes('gh run list')) return '[]';
+        if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
+        return '';
+      },
+      fetch: fetchNotFound,
+    };
+
+    await assert.rejects(
+      () => main(['--package=web_core', '--trust-ci', '--no-dry-run'], mocks),
+      err => {
+        assert.match(err.message, /No successful "Web and Node.js CI" run found for commit abc123/);
+        return true;
+      },
+    );
+    assert.strictEqual(executedCommands.length, 0, 'Should not install, test, or publish');
+  });
+
+  it('should refuse --trust-ci on a dirty working tree', async () => {
+    const mocks = {
+      runCommand: () => {},
+      execSync: cmd => {
+        if (cmd.includes('git status')) return ' M typescript/core/web_core/src/index.ts\n';
+        const git = gitExec(cmd);
+        if (git !== null) return git;
+        if (cmd.includes('gh run list')) return '[{"conclusion":"success"}]';
+        if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
+        return '';
+      },
+      fetch: fetchNotFound,
+    };
+
+    await assert.rejects(
+      () => main(['--package=web_core', '--trust-ci'], mocks),
+      err => {
+        assert.match(err.message, /requires a clean working tree/);
+        return true;
+      },
+    );
   });
 
   it('should automatically add core dependencies if missing', async () => {
@@ -135,6 +316,7 @@ describe('publish_npm script integration test', () => {
         if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
         return '';
       },
+      fetch: fetchNotFound,
     };
 
     await main(['--package=lit'], mocks);
@@ -162,6 +344,7 @@ describe('publish_npm script integration test', () => {
         if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
         return '';
       },
+      fetch: fetchNotFound,
     };
 
     await main(['--package=catalog-mcp', '--skip-tests', '--no-dry-run'], mocks);
@@ -195,6 +378,7 @@ describe('publish_npm script integration test', () => {
         if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
         return '';
       },
+      fetch: fetchNotFound,
     };
 
     await main(['--package=catalog-foundation', '--skip-tests', '--no-dry-run'], mocks);

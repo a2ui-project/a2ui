@@ -29,6 +29,12 @@ import {parseArgs} from 'node:util';
 
 const {yellow, red, green, reset, bold} = ansi;
 
+/** The public npm registry used to detect versions that are already released. */
+export const PUBLIC_NPM_REGISTRY = 'https://registry.npmjs.org';
+
+/** The GitHub Actions workflow whose success stands in for local tests with --trust-ci. */
+export const CI_WORKFLOW_NAME = 'Web and Node.js CI';
+
 /**
  * Prints the command line usage instructions and examples.
  */
@@ -41,12 +47,21 @@ Options:
   -p, --package <name>                 Package(s) to publish. Can be specified multiple times.
                                        Accepts short names (e.g., 'web_core') or scoped names (e.g., '@a2ui/web_core').
   --no-dry-run                         Actually publish the packages and obtain fresh auth tokens.
-  --skip-tests                         Skip building and testing packages before publishing. Not recommended.
+  --trust-ci                           Instead of running tests locally, require a successful
+                                       "${CI_WORKFLOW_NAME}" GitHub Actions run for the exact commit
+                                       being published (checked with the GitHub CLI, 'gh'). Use this
+                                       when local browser tests cannot run (for example, when headless
+                                       Chrome cannot start) and you publish a commit that CI already tested.
+  --skip-tests                         Skip testing packages before publishing without any verification.
+                                       Not recommended; prefer --trust-ci.
   -h, --help                           Show this complete help message.
 
 Examples:
   # Dry run publishing a single package
   ./publish_npm.mjs --package=web_core
+
+  # Actually publish a package from a commit that CI already tested
+  ./publish_npm.mjs -p angular --no-dry-run --trust-ci
 
   # Actually publish multiple packages, skipping tests
   ./publish_npm.mjs -p web_core -p react --no-dry-run --skip-tests`);
@@ -130,7 +145,7 @@ function getVersionDiff(oldV, newV) {
 function checkGitProvenance(exec) {
   console.log(`\n${bold}Checking Git provenance${reset}\n`);
   let currentBranch = 'unknown';
-  let commitHash = 'unknown';
+  let commitHash = null;
   let isDirty = false;
 
   try {
@@ -159,9 +174,58 @@ function checkGitProvenance(exec) {
   }
 
   console.log(`- Publishing from branch: ${currentBranch}`);
-  console.log(`- Commit hash: ${commitHash}`);
+  console.log(`- Commit hash: ${commitHash ?? 'unknown'}`);
 
-  return commitHash;
+  return {commitHash, isDirty};
+}
+
+/**
+ * Verifies that the CI workflow succeeded on the commit being published.
+ *
+ * Used by --trust-ci as a substitute for running tests locally. The check is deliberately strict:
+ * the working tree must be clean, the commit must be known, and `gh` must report at least one
+ * successful run of the CI workflow for exactly that commit.
+ *
+ * @param {Object} provenance - The result of {@link checkGitProvenance}.
+ * @param {Function} exec - The execSync function to use.
+ */
+function verifyCiPassed({commitHash, isDirty}, exec) {
+  console.log(`\n${bold}Verifying "${CI_WORKFLOW_NAME}" on GitHub${reset}\n`);
+  if (!commitHash || isDirty) {
+    throw new Error(
+      `${red}❌ --trust-ci requires a clean working tree at a known commit, so that the CI run ` +
+        `matches the code being published.${reset}`,
+    );
+  }
+
+  let runsJson;
+  try {
+    runsJson = exec(
+      `gh run list --commit ${commitHash} --workflow "${CI_WORKFLOW_NAME}" ` +
+        '--status success --limit 1 --json databaseId,url,conclusion',
+      {encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore']},
+    );
+  } catch (e) {
+    throw new Error(
+      `${red}❌ Could not query GitHub Actions. Install and authenticate the GitHub CLI ` +
+        `('gh auth login'), or run the tests locally without --trust-ci.${reset}`,
+      {cause: e},
+    );
+  }
+
+  let runs = [];
+  try {
+    runs = JSON.parse(runsJson || '[]');
+  } catch {
+    runs = [];
+  }
+  if (!Array.isArray(runs) || runs.length === 0) {
+    throw new Error(
+      `${red}❌ No successful "${CI_WORKFLOW_NAME}" run found for commit ${commitHash}. ` +
+        `Wait for CI to pass on this commit, or run the tests locally without --trust-ci.${reset}`,
+    );
+  }
+  console.log(`✅ CI passed for ${commitHash}${runs[0].url ? `: ${runs[0].url}` : ''}`);
 }
 
 /**
@@ -202,7 +266,33 @@ function ensureWorkspaceDependencies(packageObjects, graph) {
 }
 
 /**
- * Gets the version of a package on npm.
+ * Gets the versions of a package that the public npm registry already serves.
+ *
+ * The staging registry that `yarn npm info` queries can lag behind the public registry (for
+ * example when staging artifacts are purged between releases). Versions that the public registry
+ * already serves must never be rebuilt and re-staged, regardless of what staging reports.
+ *
+ * @param {Object} pkg - The package to check.
+ * @param {Object} options - Options.
+ * @param {Function} options.fetchFn - The fetch function to use.
+ * @return {Promise<Set<string>|null>} The published versions, or null if the package is not on
+ *     the public registry or the registry could not be reached.
+ */
+async function getPublicNpmVersions(pkg, {fetchFn}) {
+  try {
+    const response = await fetchFn(`${PUBLIC_NPM_REGISTRY}/${encodeURIComponent(pkg.name)}`, {
+      headers: {Accept: 'application/vnd.npm.install-v1+json'},
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return new Set(Object.keys(data?.versions ?? {}));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Gets the version of a package on the staging registry.
  *
  * @param {Object} pkg - The package to check.
  * @param {Object} options - Options.
@@ -254,20 +344,30 @@ function getAccessToken(exec) {
 /**
  * Filters the incoming packages list, and returns another one with the packages that should be published.
  *
- * This method skips packages that are published in the same version, fails if the published version
- * is newwer than the local version, and congratulates the user in other cases.
+ * This method skips packages whose local version is already on the public npm registry or on the
+ * staging registry, fails if the published version is newer than the local version, and
+ * congratulates the user in other cases.
  *
  * @param {Object[]} packages - The package objects to check.
  * @param {Object} options - Option parameters.
  * @param {string|null} options.npmToken - The NPM token to use.
  * @param {Function} options.exec - The execSync function to use.
+ * @param {Function} options.fetchFn - The fetch function to use for the public registry.
+ * @return {Promise<Object[]>} The packages that still need to be published.
  */
-function filterPublishablePackages(packages, {npmToken, exec}) {
+async function filterPublishablePackages(packages, {npmToken, exec, fetchFn}) {
   console.log(`\n${bold}Checking package versions${reset}\n`);
 
   const packagesToPublish = [];
   for (const pkg of packages) {
     const localVersion = pkg.version;
+    const publicVersions = await getPublicNpmVersions(pkg, {fetchFn});
+    if (publicVersions?.has(localVersion)) {
+      console.warn(
+        `⚠️ ${pkg.name} version ${localVersion} is already published to npm. Skipping (not re-staging).`,
+      );
+      continue;
+    }
     const remoteVersion = getNpmVersion(pkg, {npmToken, exec});
     const diff = getVersionDiff(remoteVersion, localVersion);
     switch (diff) {
@@ -279,12 +379,12 @@ function filterPublishablePackages(packages, {npmToken, exec}) {
         break;
       case 'SAME':
         console.warn(
-          `⚠️ WARNING: ${pkg.name} version ${localVersion} is already published on npm. Skipping.`,
+          `⚠️ WARNING: ${pkg.name} version ${localVersion} is already on the staging registry. Skipping.`,
         );
         break;
       case 'OLDER_OR_UNKNOWN':
         console.error(
-          `❌ ERROR: ${pkg.name} local version (${localVersion}) appears older or invalid compared to npm version (${remoteVersion})!`,
+          `❌ ERROR: ${pkg.name} local version (${localVersion}) appears older or invalid compared to the staging registry version (${remoteVersion})!`,
         );
         throw new Error(`Invalid version progression for ${pkg.name}.`);
       default:
@@ -303,8 +403,9 @@ function filterPublishablePackages(packages, {npmToken, exec}) {
  * @param {boolean} skipTests - Whether to skip tests.
  * @param {Object} options - Options.
  * @param {Function} options.runCommand - The runCommand function to use.
+ * @param {string} [options.skipReason] - Why tests are skipped, shown next to the warning.
  */
-function buildAndTestPackages(packages, skipTests, {runCommand}) {
+function buildAndTestPackages(packages, skipTests, {runCommand, skipReason = ''}) {
   for (const pkg of packages) {
     console.log(`\n${bold}Testing ${pkg.name} (${pkg.version})${reset}\n`);
     runCommand('yarn', ['install'], {
@@ -312,7 +413,7 @@ function buildAndTestPackages(packages, skipTests, {runCommand}) {
     });
 
     if (skipTests) {
-      console.warn(`${yellow}⚠️  Skipping yarn test for ${pkg.name}${reset}`);
+      console.warn(`${yellow}⚠️  Skipping yarn test for ${pkg.name}${skipReason}${reset}`);
     } else {
       const pkgJson = JSON.parse(readFileSync(join(pkg.dir, 'package.json'), 'utf8'));
       const testScript = pkgJson.scripts && pkgJson.scripts['test:ci'] ? 'test:ci' : 'test';
@@ -348,6 +449,7 @@ function publishPackages(packages, {npmToken, dryRun, runCommand}) {
 export async function main(args, mocks = {}) {
   const runCommand = mocks.runCommand || defaultRunCommand;
   const exec = mocks.execSync || execSync;
+  const fetchFn = mocks.fetch || globalThis.fetch;
 
   const options = {
     package: {
@@ -364,6 +466,10 @@ export async function main(args, mocks = {}) {
       type: 'boolean',
       default: false,
     },
+    'trust-ci': {
+      type: 'boolean',
+      default: false,
+    },
     help: {
       type: 'boolean',
       short: 'h',
@@ -375,6 +481,7 @@ export async function main(args, mocks = {}) {
   const packagesToPublish = values.package;
   const dryRun = values['dry-run'];
   const skipTests = values['skip-tests'];
+  const trustCi = values['trust-ci'];
 
   if (values.help) {
     printHelp();
@@ -384,14 +491,19 @@ export async function main(args, mocks = {}) {
   if (packagesToPublish.length === 0) {
     printHelp();
     throw new Error(
-      'Usage: publish_npm --package=pkg1 --package=pkg2 [--no-dry-run] [--skip-tests]',
+      'Usage: publish_npm --package=pkg1 --package=pkg2 [--no-dry-run] [--trust-ci | --skip-tests]',
     );
   }
 
   const npmToken = getAccessToken(exec);
 
   // Checks the status of the current git branch.
-  checkGitProvenance(exec);
+  const provenance = checkGitProvenance(exec);
+
+  // With --trust-ci, a green CI run on this exact commit stands in for local tests.
+  if (trustCi && !skipTests) {
+    verifyCiPassed(provenance, exec);
+  }
 
   const graph = getPackageGraph();
 
@@ -410,10 +522,15 @@ export async function main(args, mocks = {}) {
   const allPackages = ensureWorkspaceDependencies(resolvedPackages, graph);
 
   // Sort packages topologically (by dependency graph order).
-  const packageObjects = topologicalSort(filterPublishablePackages(allPackages, {npmToken, exec}));
+  const packageObjects = topologicalSort(
+    await filterPublishablePackages(allPackages, {npmToken, exec, fetchFn}),
+  );
 
   // Ensure packages can be built and tested.
-  buildAndTestPackages(packageObjects, skipTests, {runCommand});
+  buildAndTestPackages(packageObjects, skipTests || trustCi, {
+    runCommand,
+    skipReason: skipTests ? '' : ` (verified by "${CI_WORKFLOW_NAME}" on GitHub)`,
+  });
 
   publishPackages(packageObjects, {npmToken, dryRun, runCommand});
 
