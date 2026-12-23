@@ -22,12 +22,18 @@
 # on the upstream `a2ui-project/a2ui` repository.
 name: Docs Check
 
+# The workflow runs on each of three events:
+# - pull_request: a pull request into `main`. The `branches` filter applies to
+#   this event only. The `changes` job skips the check when the pull request
+#   touches no docs source.
+# - schedule: every night at 03:30 UTC on `main`, whatever changed, to catch
+#   breakage from outside the repository, such as a new dependency release or
+#   runner image.
+# - workflow_dispatch: a manual run, which also checks the whole site.
 on:
   pull_request:
     branches:
       - main
-  # Catches breakage from outside the repository, such as a new dependency
-  # release or runner image, when no change touches the docs sources.
   schedule:
     - cron: "30 3 * * *" # daily at 03:30 UTC
   workflow_dispatch:
