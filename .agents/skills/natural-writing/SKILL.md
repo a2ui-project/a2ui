@@ -139,6 +139,11 @@ Avoid excessive bolding of keywords, "key takeaways," or names in the body text,
 
 Use numbered lists (`1.`, `2.`) instead of bullets, so readers can refer to an item by its number, as in "see point 3" (except in changelogs, which use `-` bullets; see [`update-changelog`](../update-changelog/SKILL.md)). Do not use emojis (🚀, 🧠) as list markers.
 
+When a paragraph lists several things and would run longer than two lines, write it as a numbered list instead.
+
+- Instead of: "The bot runs three jobs: the analyser, which posts an analysis of each new item, the assistant, which answers requests from team members, and the reporter, which writes the weekly report."
+- Write: "The bot runs three jobs:" followed by a numbered list with one job per item.
+
 Avoid creating tables for simple information that easily fits in a sentence.
 
 Ensure markup is context-appropriate; do not use Markdown (like `##`) in formats that do not support it (like Wikitext) unless it is explicitly converted.
@@ -155,6 +160,13 @@ When a text explains a change, such as a PR description, an issue, or a design d
 
 - Instead of: "The triage bot flags more items than the team can act on. This PR narrows the rules."
 - Write: "**Problem:** The triage bot flags more items than the team can act on."
+
+### 4.5. Keep background to existing facts
+
+In a design document, the background section describes what exists today, such as products, APIs, policies and prior art. Put new ideas, proposals and workarounds in the design section, even when a background fact suggests them.
+
+- Instead of (in the background): "The ad tag can send a different page URL with each request. A chatbot could point it at a public page about the conversation's topic."
+- Write in the background: "The ad tag can send a different page URL with each request." In the design section: "The chatbot points the page URL at a public page about the conversation's topic."
 
 ## 5. Citations & integrity
 
