@@ -186,6 +186,19 @@ const KNOWN_DIVERGENCES = new Map([
       ],
     ]),
   ],
+  [
+    'core/reserved_keys.yaml',
+    new Map([
+      [
+        'test_plain_object_with_path_is_not_a_dynamic_string',
+        'catalogs loaded from JSON resolve common_types refs against the version-agnostic CommonSchemas, whose DataBinding also takes a bare path',
+      ],
+      [
+        'test_plain_object_with_call_is_not_a_dynamic_boolean',
+        'catalogs loaded from JSON resolve common_types refs against the version-agnostic CommonSchemas, whose FunctionCall also takes a bare call',
+      ],
+    ]),
+  ],
 ]);
 
 /**
