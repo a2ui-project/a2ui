@@ -769,6 +769,18 @@ class ExpressDecompiler:
                 args_reprs.append(f"catalogId={_decompile_string(write_cat_id)}")
             if var_name != comp_id:
                 args_reprs.append(f"id={_decompile_string(comp_id)}")
+            if "accessibility" not in custom_envelope:
+                a11y = get_envelope_value(
+                    c,
+                    "accessibility",
+                    at_least_v10=self._v1,
+                    custom_properties=custom_envelope,
+                )
+                if isinstance(a11y, dict):
+                    a11y_str = self._decompile_value(
+                        a11y, var_names, False, surface_cat_id
+                    )
+                    args_reprs.append(f"accessibility={a11y_str}")
             if self._v1:
                 comp_meta = get_envelope_value(
                     c, "metadata", at_least_v10=True, custom_properties=custom_envelope

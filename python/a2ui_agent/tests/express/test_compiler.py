@@ -334,6 +334,40 @@ valueField = TextField("Deal Value", $/form/value, "0.00", "number", ?required)"
         with self.assertRaises(SyntaxError):
             compiler.compile('root = Column([t], weight=.)\nt = Text("Hi")')
 
+    def test_component_accessibility(self):
+        """Verifies the `accessibility=` keyword argument sets a component's accessibility envelope."""
+        compiler = ExpressCompiler([self.catalog], version="1.0")
+        dsl = (
+            'root = Button(icon, action=Event("delete"), accessibility={label:'
+            ' "Delete"})\nicon = Icon("delete")'
+        )
+        messages = to_message_dicts(compiler.compile(dsl))
+        comps = {c["id"]: c for c in messages[0]["createSurface"]["components"]}
+        self.assertEqual(comps["root"]["@accessibility"], {"label": "Delete"})
+        self.assertNotIn("accessibility", comps["root"])
+
+        dsl_dynamic = (
+            "root = Text($/name, accessibility={label: $/name,"
+            ' description: formatString("Row ${/name}")})'
+        )
+        messages = to_message_dicts(compiler.compile(dsl_dynamic))
+        self.assertEqual(
+            messages[0]["createSurface"]["components"][0]["@accessibility"],
+            {
+                "label": {"@path": "/name"},
+                "description": {
+                    "@call": "formatString",
+                    "args": {"value": "Row ${/name}"},
+                },
+            },
+        )
+
+        with self.assertRaises(ExpressValidationError):
+            compiler.compile('root = Text("Hi", accessibility={role: "x"})')
+
+        with self.assertRaises(ExpressValidationError):
+            compiler.compile('root = Text("Hi", accessibility="Hi")')
+
     def test_v10_surface_and_component_extensions(self):
         """Verifies reserved `extensions=` keyword argument on surface(...) and component calls in v1.0."""
         compiler = ExpressCompiler([self.catalog], version="1.0")

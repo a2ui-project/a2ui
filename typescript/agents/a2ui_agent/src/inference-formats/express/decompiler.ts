@@ -838,6 +838,9 @@ export class ExpressDecompiler {
       ? asRecord(getEnvelopeValue(comp, 'metadata', true, customEnvelope))
       : undefined;
     const compExtensions = metaRecord ? asRecord(metaRecord.extensions) : undefined;
+    const compAccessibility = customEnvelope.has('accessibility')
+      ? undefined
+      : asRecord(getEnvelopeValue(comp, 'accessibility', this.isV1, customEnvelope));
 
     // The `catalogId=` keyword names the component's catalog, so a property the
     // component declares as `catalogId` is written positionally, along with
@@ -906,6 +909,11 @@ export class ExpressDecompiler {
     }
     if (varName !== compId) {
       argsReprs.push(`id=${decompileString(compId)}`);
+    }
+    if (compAccessibility !== undefined) {
+      argsReprs.push(
+        `accessibility=${this.decompileValue(compAccessibility, varNames, false, helper, surfaceCatalogId)}`,
+      );
     }
     if (compExtensions !== undefined) {
       argsReprs.push(

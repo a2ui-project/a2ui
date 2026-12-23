@@ -273,6 +273,17 @@ class TestExpressParser(unittest.TestCase):
         recompiled = to_message_dicts(compiler.compile(decompiled))
         self.assertEqual(recompiled, to_message_dicts(compiled))
 
+    def test_v10_accessibility_round_trip(self):
+        """Verifies a component's accessibility envelope round-trips through Express decompile and compile."""
+        compiler = ExpressCompiler([self.catalog], version="1.0")
+        decompiler = ExpressParser([self.catalog])
+        dsl = 'root = Text($/name, accessibility={label: $/name, description: "Row"})'
+        compiled = compiler.compile(dsl)
+        decompiled = decompiler.decompile(compiled)
+        self.assertIn('accessibility={label: $/name, description: "Row"}', decompiled)
+        recompiled = to_message_dicts(compiler.compile(decompiled))
+        self.assertEqual(recompiled, to_message_dicts(compiled))
+
     def test_v10_empty_extensions_round_trip(self):
         """Verifies empty extensions={} on surface and component are preserved across compile and decompile."""
         compiler = ExpressCompiler([self.catalog], version="1.0")
