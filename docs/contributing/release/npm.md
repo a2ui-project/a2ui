@@ -165,6 +165,7 @@ work with all publishable web packages in the `typescript` directory of the mono
 - `angular`
 - `lit`
 - `react`
+- `embed`
 
 The scripts also support the full package names, e.g. `@a2ui/web_core`, but the
 `@a2ui/` prefix is not required.

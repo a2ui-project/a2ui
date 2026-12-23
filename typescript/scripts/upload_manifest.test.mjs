@@ -128,5 +128,7 @@ describe('upload_manifest script integration test', () => {
     assert.match(graph['@a2ui/angular'].dir, /\/typescript\/renderers\/angular$/);
     assert.ok(graph['@a2ui/react']);
     assert.match(graph['@a2ui/react'].dir, /\/typescript\/renderers\/react$/);
+    assert.ok(graph['@a2ui/embed']);
+    assert.match(graph['@a2ui/embed'].dir, /\/typescript\/embed$/);
   });
 });
