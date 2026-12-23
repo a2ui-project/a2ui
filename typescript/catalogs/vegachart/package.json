@@ -138,9 +138,9 @@
   "dependencies": {
     "@a2ui/web_core": "workspace:*",
     "lit": "^3.3.3",
-    "vega": "^5.30.0",
+    "vega": "^6.2.0",
     "vega-embed": "^6.26.0",
     "vega-lite": "^5.21.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.6"
   }
 }
