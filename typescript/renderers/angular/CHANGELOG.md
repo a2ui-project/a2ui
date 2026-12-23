@@ -1,3 +1,10 @@
+## 0.20.0
+
+<!-- release-notes: angular 0.20.0 range npm/angular/v0.19.0..918498f292a16bbe205b2b3df3725002d46cf17b -->
+
+- **BREAKING CHANGE**: `SurfaceComponent` (`@a2ui/angular`, `@a2ui/angular/v0_9`) now matches `<a2ui-surface>` in addition to `<a2ui-v09-surface>`, which stays as a deprecated alias with no runtime warning, so existing `<a2ui-v09-surface>` templates keep working. Migration: (1) `createComponent(SurfaceComponent)` without `hostElement` now creates an `<a2ui-surface>` host element, so update DOM queries, styles, and test assertions that rely on the inferred tag from `a2ui-v09-surface` -> `a2ui-surface`; (2) the new selector collides with the deprecated v0.8 `Surface` from `@a2ui/angular/v0_8` (`NG0300` in development mode when a component imports both), so move any v0.8 `Surface` usage into its own standalone wrapper component instead of importing it next to `SurfaceComponent` ([#4861](https://github.com/a2ui-project/a2ui/pull/4861)).
+- Add the `<a2ui-component-host>` selector to `ComponentHostComponent` using the same dual-selector pattern as `SurfaceComponent`: `<a2ui-v09-component-host>` stays as a deprecated alias with no runtime warning, `createComponent(ComponentHostComponent)` without `hostElement` now creates an `<a2ui-component-host>` host element, and surfaces keep rendering `<a2ui-v09-component-host>` internally ([#4862](https://github.com/a2ui-project/a2ui/pull/4862)).
+
 ## 0.19.0
 
 <!-- release-notes: angular 0.19.0 range npm/angular/v0.18.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
