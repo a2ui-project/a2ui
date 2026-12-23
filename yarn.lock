@@ -285,7 +285,6 @@ __metadata:
     "@vitest/browser": "npm:^4.1.8"
     "@vitest/browser-playwright": "npm:4.1.8"
     eslint: "npm:^10.4.1"
-    jsdom: "npm:^29.1.1"
     playwright: "npm:1.58.1"
     prettier: "npm:^3.8.4"
     storybook: "npm:^11.0.0"
