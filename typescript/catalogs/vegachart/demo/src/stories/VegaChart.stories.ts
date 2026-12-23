@@ -66,6 +66,12 @@ export const MultiSeriesLine: StoryObj = {
     spec: LATENCY_LINE_SPEC,
     height: 320,
   },
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const svg = await a2ui.waitForElement<SVGSVGElement>('a2ui-vega-chart svg.marks');
+    await expect(svg.textContent).toContain('2025');
+    await expect(svg.textContent).toContain('2026');
+  },
 };
 
 export const ScatterPlot: StoryObj = {
@@ -115,5 +121,14 @@ export const FacetedSmallMultiples: StoryObj = {
   args: {
     spec: REGIONAL_FACET_SPEC,
     height: 220,
+  },
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const svg = await a2ui.waitForElement<SVGSVGElement>('a2ui-vega-chart svg.marks');
+    const rect = svg.getBoundingClientRect();
+    await expect(rect.width).toBeGreaterThan(100);
+    await expect(svg.textContent).toContain('Americas');
+    await expect(svg.textContent).toContain('EMEA');
+    await expect(svg.textContent).toContain('APAC');
   },
 };

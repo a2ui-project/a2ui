@@ -261,6 +261,12 @@ export const Default: StoryObj = {
     );
     await a2ui.waitForElement<SVGSVGElement>('a2ui-vega-chart svg.marks');
 
+    const sliderInput = a2ui.query<HTMLInputElement>('a2ui-foundation-slider input[type="range"]');
+    await expect(sliderInput).toBeTruthy();
+    sliderInput!.value = '420';
+    sliderInput!.dispatchEvent(new Event('input', {bubbles: true}));
+    await a2ui.waitForData<{chartHeight?: number}>(d => d.chartHeight === 420);
+
     const exportBtn = a2ui
       .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
       .find(btn => btn.textContent?.includes('Export Chart Spec'));
@@ -270,10 +276,14 @@ export const Default: StoryObj = {
     const action = await a2ui.waitForAction('export_chart');
     await expect(action.payload).toMatchObject({
       title: 'API Latency Percentiles (2025-2026)',
-      height: 320,
+      height: 420,
     });
 
-    // Switch back to the default Revenue Bars preset so the preview stays clean.
+    // Restore initial preset and height so the preview stays at its defaults.
+    sliderInput!.value = '320';
+    sliderInput!.dispatchEvent(new Event('input', {bubbles: true}));
+    await a2ui.waitForData<{chartHeight?: number}>(d => d.chartHeight === 320);
+
     const revenueBtn = a2ui
       .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
       .find(btn => btn.textContent?.includes('Revenue Bars'));
