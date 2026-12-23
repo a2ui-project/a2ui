@@ -21,6 +21,17 @@ import type {A2uiActionHandler} from './core/surface-controller.js';
 
 /** Preview/story parameters configured under `parameters.a2ui`. */
 export interface A2uiPreviewParameters<T extends ComponentApi = ComponentApi> {
+  /**
+   * Marks a story (or an A2UI-only preview) so the A2UI Inspector panel and
+   * Docs Actions toolbar activate for it. Automatically set by
+   * `componentMeta()` and `a2uiStoryParameters()`.
+   */
+  enabled?: boolean;
+  /**
+   * Disables the A2UI Inspector panel and Docs Actions toolbar for a story
+   * (standard Storybook `paramKey` convention).
+   */
+  disable?: boolean;
   catalogs?: readonly Catalog<T>[];
   onAction?: A2uiActionHandler<T>;
   /** Optional component name override used by `assertCatalogStoryParity`. */

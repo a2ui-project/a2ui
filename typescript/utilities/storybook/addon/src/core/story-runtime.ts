@@ -16,9 +16,9 @@
 
 import type {Catalog, ComponentApi, SurfaceModel} from '@a2ui/web_core';
 import {action} from 'storybook/actions';
-import {UPDATE_STORY_ARGS} from 'storybook/internal/core-events';
 import {addons} from 'storybook/preview-api';
 
+import {UPDATE_STORY_ARGS} from '../storybook-internals-events.js';
 import type {A2uiPreviewParameters} from '../viewports.js';
 import {computeBoundArgUpdates, extractRootPathBindings} from './data-binding-sync.js';
 import {

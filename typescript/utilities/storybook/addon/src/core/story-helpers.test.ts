@@ -221,14 +221,14 @@ describe('createCatalogStoryHelpers', () => {
       description: 'Story-only toggle',
     });
 
-    // Deep merge preserves schema component description alongside custom parameters & docs keys.
-    const params = meta.parameters as {
-      actions: {disable: boolean};
-      docs: {canvas: {withToolbar: boolean}; description: {component: string}};
-    };
-    expect(params.actions).toEqual({disable: false});
-    expect(params.docs.canvas).toEqual({withToolbar: true});
-    expect(params.docs.description.component).toBe(
+    // Deep merge preserves schema component description and scoped A2UI defaults alongside overrides.
+    expect(meta.parameters.a2ui).toEqual({enabled: true, component: 'ProgressIndicator'});
+    expect(meta.parameters.actions).toEqual({disable: false});
+    expect(meta.parameters.docs.canvas).toEqual({withToolbar: true});
+    expect(meta.parameters.docs.source.type).toBe('code');
+    expect(meta.parameters.docs.source.language).toBe('json');
+    expect(meta.parameters.toolbar.zoom).toEqual({hidden: true});
+    expect((meta.parameters.docs['description'] as {component: string}).component).toBe(
       helpers.componentDocs('ProgressIndicator').docs.description.component,
     );
 
@@ -273,13 +273,17 @@ describe('createCatalogStoryHelpers', () => {
     expect(rootComp).toEqual({id: 'root', component: 'ProgressIndicator', variant: 'linear'});
     expect('value' in rootComp!).toBe(false);
 
-    // Explicit buildMessages escape hatch bypasses default pickProps/build flow.
+    // Explicit buildMessages escape hatch bypasses default pickProps/build flow while keeping scoped defaults.
     const customMeta = helpers.componentMeta({
       component: 'Button',
       buildMessages: () => [{version: '1.0', custom: true}],
     });
     expect('title' in customMeta).toBe(false);
     expect('tags' in customMeta).toBe(false);
+    expect(customMeta.parameters.a2ui).toEqual({enabled: true, component: 'Button'});
+    expect(customMeta.parameters.actions).toEqual({disable: true});
+    expect(customMeta.parameters.docs.canvas).toEqual({withToolbar: false});
+    expect(customMeta.parameters.toolbar.zoom).toEqual({hidden: true});
     const customRender = customMeta.render;
     expect(customRender({}, {})).toEqual([{version: '1.0', custom: true}]);
   });

@@ -15,9 +15,13 @@
  */
 
 import type {ComponentApi} from '@a2ui/web_core';
-import type {ArgTypes} from 'storybook/internal/types';
 
-import {argTypesFromCatalog, type CatalogArgTypesOptions, DEFAULT_OMIT_PROPS} from './arg-types.js';
+import {
+  argTypesFromCatalog,
+  type CatalogArgTypesOptions,
+  DEFAULT_OMIT_PROPS,
+  type StorybookArgTypes,
+} from './arg-types.js';
 import {
   type A2uiCatalogSchema,
   type CatalogJsonSchemaNode,
@@ -26,6 +30,11 @@ import {
   resolveCommonTypesRef,
   resolveLocalRef,
 } from './schema-resolver.js';
+import {
+  type A2uiStoryParameters,
+  a2uiStoryParameters,
+  type A2uiStoryParametersOverrides,
+} from './story-parameters.js';
 import type {A2uiStoryRenderContext, RenderA2uiSurfaceOptions} from './story-runtime.js';
 import type {A2uiActionHandler} from './surface-controller.js';
 
@@ -88,8 +97,8 @@ export interface CatalogComponentMetaOptions {
   tags?: string[];
   args?: Record<string, unknown>;
   argTypes?: CatalogArgTypesOptions;
-  extraArgTypes?: ArgTypes;
-  parameters?: Record<string, unknown>;
+  extraArgTypes?: StorybookArgTypes;
+  parameters?: A2uiStoryParametersOverrides;
   syncDataToArgs?: false | Readonly<Record<string, string>>;
   onAction?: A2uiActionHandler<ComponentApi>;
   pickProps?: PickCatalogPropsOptions;
@@ -107,9 +116,9 @@ export interface CatalogComponentMetaOptions {
 export interface CatalogComponentMeta<TRenderResult = unknown> {
   title?: string;
   tags?: string[];
-  argTypes: ArgTypes;
+  argTypes: StorybookArgTypes;
   args?: Record<string, unknown>;
-  parameters: Record<string, unknown>;
+  parameters: A2uiStoryParameters;
   render: (args: Record<string, unknown>, context: A2uiStoryRenderContext) => TRenderResult;
 }
 
@@ -139,7 +148,7 @@ export interface CatalogStoryHelpers<TRenderResult = unknown> {
     actionName: unknown,
     context?: Record<string, unknown>,
   ): A2uiActionEventPayload | undefined;
-  argTypes(componentName: string, options?: CatalogArgTypesOptions): ArgTypes;
+  argTypes(componentName: string, options?: CatalogArgTypesOptions): StorybookArgTypes;
   componentDocs(
     componentName: string,
     descriptionOverride?: string,
@@ -349,7 +358,10 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
     return picked;
   };
 
-  const argTypes = (componentName: string, argTypesOptions?: CatalogArgTypesOptions): ArgTypes =>
+  const argTypes = (
+    componentName: string,
+    argTypesOptions?: CatalogArgTypesOptions,
+  ): StorybookArgTypes =>
     argTypesFromCatalog(
       resolvedSchema,
       componentName,
@@ -401,7 +413,7 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
     }
 
     const surfaceId = metaOptions.surfaceId ?? `${toKebabCase(metaOptions.component)}-story`;
-    const resolvedArgTypes: ArgTypes = {
+    const resolvedArgTypes: StorybookArgTypes = {
       ...argTypes(metaOptions.component, metaOptions.argTypes),
       ...metaOptions.extraArgTypes,
     };
@@ -413,9 +425,16 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
     const userDocsDescription = isPlainRecord(userDocs?.['description'])
       ? userDocs['description']
       : undefined;
+    const userA2ui = isPlainRecord(metaOptions.parameters?.['a2ui'])
+      ? metaOptions.parameters['a2ui']
+      : undefined;
 
-    const mergedParameters: Record<string, unknown> = {
+    const mergedParameters = a2uiStoryParameters({
       ...metaOptions.parameters,
+      a2ui: {
+        component: metaOptions.component,
+        ...userA2ui,
+      },
       docs: {
         ...baseDocs.docs,
         ...userDocs,
@@ -424,7 +443,7 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
           ...userDocsDescription,
         },
       },
-    };
+    });
 
     const buildMessages =
       metaOptions.buildMessages ??

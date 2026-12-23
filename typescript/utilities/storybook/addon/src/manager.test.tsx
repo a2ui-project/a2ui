@@ -23,7 +23,9 @@ import type {A2uiActionLogEntry, A2uiInspectorState} from './core/surface-contro
 
 interface RegisteredAddon {
   id: string;
-  render: (props: {active?: boolean}) => React.ReactElement;
+  paramKey?: string;
+  disabled?: boolean | ((parameters: Record<string, unknown> | undefined) => boolean);
+  render: (props: {active?: boolean}) => React.ReactElement | null;
 }
 
 interface NotificationRecord {
@@ -35,7 +37,9 @@ interface NotificationRecord {
 
 const mockState = {
   storyId: 'actions-button--default',
+  refId: undefined as string | undefined,
   viewMode: 'story' as 'story' | 'docs',
+  parameters: {a2ui: {enabled: true}} as Record<string, unknown>,
   registered: new Map<string, RegisteredAddon>(),
   channelListeners: new Map<string, Set<(...args: unknown[]) => void>>(),
   emitted: [] as Array<{eventName: string; args: unknown[]}>,
@@ -111,11 +115,28 @@ vi.mock('storybook/manager-api', () => ({
   types: {PANEL: 'panel', TOOL: 'tool'},
   addons: {
     register: (_id: string, cb: () => void) => cb(),
-    add: (id: string, def: {render: (props: {active?: boolean}) => React.ReactElement}) => {
-      mockState.registered.set(id, {id, render: def.render});
+    add: (
+      id: string,
+      def: {
+        paramKey?: string;
+        disabled?: boolean | ((parameters: Record<string, unknown> | undefined) => boolean);
+        render: (props: {active?: boolean}) => React.ReactElement | null;
+      },
+    ) => {
+      mockState.registered.set(id, {
+        id,
+        paramKey: def.paramKey,
+        disabled: def.disabled,
+        render: def.render,
+      });
     },
   },
-  useStorybookState: () => ({storyId: mockState.storyId, viewMode: mockState.viewMode}),
+  useStorybookState: () => ({
+    storyId: mockState.storyId,
+    refId: mockState.refId,
+    viewMode: mockState.viewMode,
+  }),
+  useParameter: (key: string, defaultValue?: unknown) => mockState.parameters[key] ?? defaultValue,
   useStorybookApi: () => stableApi,
   useChannel: (handlers: Record<string, (...args: unknown[]) => void>) => {
     React.useEffect(() => {
@@ -147,7 +168,9 @@ describe('manager UI (A2uiInspectorPanel and A2uiDocsActionsTool)', () => {
   beforeEach(async () => {
     (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
     mockState.storyId = 'actions-button--default';
+    mockState.refId = undefined;
     mockState.viewMode = 'story';
+    mockState.parameters = {a2ui: {enabled: true}};
     mockState.channelListeners.clear();
     mockState.emitted.length = 0;
     mockState.notifications.length = 0;
@@ -548,5 +571,108 @@ describe('manager UI (A2uiInspectorPanel and A2uiDocsActionsTool)', () => {
     });
     expect(mockState.clearedNotifications).toContain(toastId);
     expect(container.querySelector('[data-testid="badge"]')).toBeNull();
+  });
+
+  it('hides the A2UI Inspector panel and Docs Actions toolbar on non-A2UI stories and resets on composed refId changes', () => {
+    const panel = mockState.registered.get(PANEL_ID)!;
+    expect(panel.paramKey).toBe('a2ui');
+    expect(typeof panel.disabled).toBe('function');
+    const isPanelDisabled = panel.disabled as (
+      parameters: Record<string, unknown> | undefined,
+    ) => boolean;
+
+    // Plain stories (even if project preview sets `a2ui.catalogs`) hide the Inspector panel.
+    expect(isPanelDisabled(undefined)).toBe(true);
+    expect(isPanelDisabled({})).toBe(true);
+    expect(isPanelDisabled({a2ui: {catalogs: []}})).toBe(true);
+    expect(isPanelDisabled({a2ui: {enabled: true, disable: true}})).toBe(true);
+    expect(isPanelDisabled({a2ui: {component: 'Button', enabled: false}})).toBe(true);
+
+    // Scoped A2UI stories show the Inspector panel.
+    expect(isPanelDisabled({a2ui: {enabled: true}})).toBe(false);
+    expect(isPanelDisabled({a2ui: {component: 'Button'}})).toBe(false);
+
+    // Non-A2UI Docs pages do not render the Docs Actions toolbar button.
+    mockState.viewMode = 'docs';
+    mockState.storyId = 'guides-intro--docs';
+    mockState.parameters = {a2ui: {catalogs: []}};
+    const tool = mockState.registered.get(DOCS_ACTIONS_TOOL_ID)!;
+    const ToolHost = () => tool.render({});
+
+    act(() => {
+      root.render(<ToolHost />);
+    });
+    expect(container.querySelector('button')).toBeNull();
+
+    // An MDX page embedding an A2UI canvas activates the button once a surface emits STATE.
+    act(() => {
+      emitFromPreview(CHANNEL_EVENTS.STATE, {
+        wireJson: '[]',
+        dataModelJson: '{}',
+        error: '',
+        catalogIds: [],
+        catalogs: [],
+        appliedCount: 0,
+        totalCount: 0,
+        actions: [],
+      } satisfies A2uiInspectorState);
+    });
+    expect(container.querySelector('button')).not.toBeNull();
+
+    // Switching composed Storybook `refId` with the same `storyId` resets both tools cleanly.
+    mockState.refId = 'vegachart-ref';
+    act(() => {
+      root.render(<ToolHost />);
+    });
+    expect(container.querySelector('button')).toBeNull();
+
+    // Explicit `a2ui.disable: true` keeps Docs Actions hidden and suppresses toasts even if actions arrive.
+    mockState.parameters = {a2ui: {enabled: true, disable: true}};
+    act(() => {
+      root.render(<ToolHost />);
+    });
+    act(() => {
+      emitFromPreview(CHANNEL_EVENTS.ACTION, {
+        id: 501,
+        timestamp: '12:03:00.000',
+        kind: 'action',
+        name: 'suppressed_action',
+        payload: {},
+      } satisfies A2uiActionLogEntry);
+    });
+    expect(container.querySelector('button')).toBeNull();
+    expect(mockState.notifications).toHaveLength(0);
+
+    // Inspector panel also resets drafts when `refId` changes even if `storyId` stays identical.
+    mockState.viewMode = 'story';
+    mockState.storyId = 'actions-button--default';
+    mockState.refId = 'foundation-ref';
+    const PanelHost = ({active}: {active: boolean}) => panel.render({active});
+    act(() => {
+      root.render(<PanelHost active={true} />);
+    });
+    act(() => {
+      emitFromPreview(CHANNEL_EVENTS.STATE, {
+        wireJson: '[{"version":"1.0"}]',
+        dataModelJson: '{"from":"foundation"}',
+        error: '',
+        catalogIds: [],
+        catalogs: [],
+        appliedCount: 1,
+        totalCount: 1,
+        actions: [],
+      } satisfies A2uiInspectorState);
+    });
+    expect((container.querySelector('[data-a2ui-wire-json]') as HTMLTextAreaElement).value).toBe(
+      '[{"version":"1.0"}]',
+    );
+
+    mockState.refId = 'basic-ref';
+    act(() => {
+      root.render(<PanelHost active={true} />);
+    });
+    expect((container.querySelector('[data-a2ui-wire-json]') as HTMLTextAreaElement).value).toBe(
+      '[]',
+    );
   });
 });

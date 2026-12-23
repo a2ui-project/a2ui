@@ -35,13 +35,16 @@ export default meta;
 export const Default: StoryObj = {};
 ```
 
-For custom wire-message stories, use `renderA2uiSurface` directly:
+For custom wire-message or multi-catalog flow stories, combine `a2uiStoryParameters()` with `renderA2uiSurface`:
 
 ```ts
-import type {StoryObj} from '@storybook/web-components-vite';
-import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 
-export const CustomSurface: StoryObj<{label: string}> = {
+const meta: Meta<{label: string}> = {
+  title: 'Flows/Custom Surface',
+  tags: ['autodocs'],
+  parameters: a2uiStoryParameters(),
   args: {label: 'Submit'},
   render: renderA2uiSurface({
     buildMessages: args =>
@@ -50,6 +53,9 @@ export const CustomSurface: StoryObj<{label: string}> = {
       ]),
   }),
 };
+
+export default meta;
+export const Default: StoryObj = {};
 ```
 
 ## Development
