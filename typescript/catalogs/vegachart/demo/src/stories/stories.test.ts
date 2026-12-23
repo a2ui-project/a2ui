@@ -18,14 +18,13 @@ import {readFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {foundationV1Catalog} from '@a2ui/catalog-foundation';
 import {A2uiVegaChartElement, type VegaEmbedFn} from '@a2ui/catalog-vegachart';
-import {vegachartV1Catalog} from '@a2ui/catalog-vegachart/v1';
 import '@a2ui/lit';
 import {type A2uiCatalogSchema, transformA2uiStorySource} from '@a2ui/storybook-addon';
 import {assertCatalogStoryParity, type CatalogStoryModule} from '@a2ui/storybook-addon/testing';
 import type {A2uiStoryHostElement} from '@a2ui/storybook-addon-web-components';
 import type {Meta} from '@storybook/web-components-vite';
+import {combineParameters} from 'storybook/preview-api';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 
 import preview from '../../.storybook/preview.js';
@@ -77,12 +76,7 @@ async function mountStory(
     title: mod.default.title,
     canvasElement: container,
     globals: {},
-    parameters: {
-      a2ui: {
-        catalogs: [vegachartV1Catalog, foundationV1Catalog],
-      },
-      ...(mod.default.parameters ?? {}),
-    },
+    parameters: combineParameters(preview.parameters, mod.default.parameters, storyObj.parameters),
   };
 
   const baseRender = () => renderFn(mergedArgs, context);
@@ -279,9 +273,32 @@ describe('VegaChart Catalog (v1) Storybook Stories', () => {
     });
   });
 
-  it('inherits hoisted addon defaults in preview without boilerplate overrides', () => {
+  it('keeps preview parameters non-invasive and applies scoped A2UI parameters per story', () => {
     expect(preview.parameters?.['actions']).toBeUndefined();
     expect(preview.parameters?.['docs']).toBeUndefined();
+    expect(preview.parameters?.['toolbar']).toBeUndefined();
+
+    for (const mod of ALL_STORY_MODULES) {
+      expect(
+        mod.default.parameters?.['a2ui'],
+        `Missing scoped a2ui.enabled on ${mod.default.title}`,
+      ).toMatchObject({enabled: true});
+      expect(
+        mod.default.parameters?.['actions'],
+        `Missing scoped actions.disable on ${mod.default.title}`,
+      ).toEqual({disable: true});
+      expect(
+        mod.default.parameters?.['docs'],
+        `Missing scoped docs config on ${mod.default.title}`,
+      ).toMatchObject({
+        canvas: {withToolbar: false},
+        source: {type: 'code', language: 'json'},
+      });
+      expect(
+        mod.default.parameters?.['toolbar'],
+        `Missing scoped toolbar zoom config on ${mod.default.title}`,
+      ).toMatchObject({zoom: {hidden: true}});
+    }
   });
 
   it('provides Docs descriptions for every story and uses preset/range controls on the dashboard', () => {
