@@ -41,6 +41,7 @@ on:
       - "python/a2ui_a2a/**"
       - "python/a2ui_adk/**"
       - "python/a2ui_agent_experimental/**"
+      - "catalogs/foundation/**"
       - "catalogs/mcp/**"
 
 permissions:

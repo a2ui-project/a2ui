@@ -248,6 +248,16 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("sandbox", mcp.internal_deps)
         self.assertEqual(sandbox.name, "@a2ui/sandbox")
 
+    def test_catalog_foundation_manifest_entry(self):
+        specs = rn.load_manifest(MANIFEST)
+        foundation = rn.find_package(specs, "catalog-foundation")
+        self.assertEqual(foundation.ecosystem, "npm")
+        self.assertEqual(foundation.name, "@a2ui/catalog-foundation")
+        self.assertIn("web_core", foundation.internal_deps)
+        self.assertIn("catalogs/foundation/", foundation.paths)
+        self.assertIn("typescript/catalogs/foundation/demo/", foundation.exclude)
+        self.assertTrue(foundation.auto_tag)
+
 
 class TagTest(unittest.TestCase):
 

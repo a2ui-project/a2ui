@@ -53,13 +53,4 @@ final ThemeData _theme = ThemeData(
     dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
   ).copyWith(primary: Colors.grey.shade700, surface: Colors.white),
   scaffoldBackgroundColor: Colors.white,
-  tabBarTheme: const TabBarThemeData(
-    labelStyle: _tabLabelStyle,
-    unselectedLabelStyle: _tabLabelStyle,
-  ),
-);
-
-const TextStyle _tabLabelStyle = TextStyle(
-  fontSize: 16,
-  fontWeight: FontWeight.bold,
 );

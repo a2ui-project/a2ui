@@ -79,6 +79,7 @@ List<ComponentApi> basicComponentsV0_9() => [
             'url': <String, Object?>{
               r'$ref': r'https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString',
               'description': 'The URL of the image to display.',
+              'x-a2ui-url-context': 'media',
             },
             'description': <String, Object?>{
               r'$ref': r'https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString',
@@ -232,6 +233,7 @@ List<ComponentApi> basicComponentsV0_9() => [
             'url': <String, Object?>{
               r'$ref': r'https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString',
               'description': 'The URL of the video to display.',
+              'x-a2ui-url-context': 'media',
             },
           },
           'required': <Object?>['component', 'url'],
@@ -256,6 +258,7 @@ List<ComponentApi> basicComponentsV0_9() => [
             'url': <String, Object?>{
               r'$ref': r'https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString',
               'description': 'The URL of the audio to be played.',
+              'x-a2ui-url-context': 'media',
             },
             'description': <String, Object?>{
               'description':
@@ -1166,6 +1169,7 @@ Catalog<ComponentApi, F> basicCatalogV0_9<F extends FunctionApi>(
         'type': 'string',
         'format': 'uri',
         'description': 'A URL for an image that identifies the agent or tool associated with the surface.',
+        'x-a2ui-url-context': 'media',
       },
       'agentDisplayName': <String, Object?>{
         'type': 'string',

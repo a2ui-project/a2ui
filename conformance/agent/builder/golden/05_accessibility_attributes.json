@@ -7,22 +7,20 @@
         {
           "component": "Text",
           "id": "accessible_button__btn_label",
-          "text": "Submit",
-          "variant": "body"
+          "text": "Submit"
         },
         {
           "component": "Button",
           "id": "accessible_button",
-          "accessibility": {
-            "label": "Submit Application",
-            "description": "Transmits all form entries to the review server"
-          },
           "child": "accessible_button__btn_label",
-          "variant": "default",
           "action": {
             "event": {
               "name": "submit_application"
             }
+          },
+          "accessibility": {
+            "label": "Submit Application",
+            "description": "Transmits all form entries to the review server"
           }
         }
       ]

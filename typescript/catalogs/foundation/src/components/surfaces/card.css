@@ -1,0 +1,95 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+a2ui-foundation-card {
+  display: block;
+}
+
+.a2ui-f-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2ui-card-gap, var(--a2ui-spacing-small));
+  padding: var(--a2ui-card-padding, var(--a2ui-padding-compact));
+  border-radius: var(--a2ui-card-radius, var(--a2ui-sys-shape-large));
+  background: var(--a2ui-card-bg, var(--a2ui-sys-color-surface));
+  color: var(--a2ui-card-fg, var(--a2ui-sys-color-foreground));
+  border: 1px solid var(--a2ui-sys-color-outline);
+  transition:
+    box-shadow 150ms ease,
+    border-color 150ms ease,
+    transform 150ms ease;
+}
+
+.a2ui-f-card[data-variant='elevated'] {
+  box-shadow:
+    0 2px 10px -2px rgba(0, 0, 0, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.a2ui-f-card[data-variant='filled'] {
+  background: var(--a2ui-card-bg, var(--a2ui-sys-color-surface-muted));
+  border-color: transparent;
+}
+
+.a2ui-f-card[data-variant='outlined'] {
+  background: var(--a2ui-card-bg, var(--a2ui-sys-color-surface));
+  box-shadow: none;
+}
+
+.a2ui-f-card[data-clickable='true'] {
+  cursor: pointer;
+}
+
+.a2ui-f-card[data-clickable='true']:hover:not([aria-disabled='true']) {
+  border-color: var(--a2ui-sys-color-primary);
+}
+
+.a2ui-f-card[data-clickable='true']:focus-visible {
+  outline: 2px solid var(--a2ui-focus-color, var(--a2ui-sys-color-primary));
+  outline-offset: 2px;
+}
+
+.a2ui-f-card[aria-disabled='true'],
+.a2ui-f-card[data-disabled='true'] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.a2ui-f-card-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.a2ui-f-card-title {
+  margin: 0;
+  font-family: var(--a2ui-font-family-title, inherit);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.a2ui-f-card-subtitle {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--a2ui-sys-color-foreground-muted);
+}
+
+.a2ui-f-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2ui-card-gap, var(--a2ui-spacing-small));
+}

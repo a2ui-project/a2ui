@@ -527,6 +527,8 @@ function inspectRawProperties(
   options: ChildRefAnalysisOptions,
 ): void {
   for (const [key, propSchema] of Object.entries(properties)) {
+    // Top-level `id` identifies the component itself (`ComponentCommon.id`), not a child reference.
+    if (key === 'id') continue;
     const itemPropsList = collectRawArrayItemProperties(propSchema);
     let foundNestedSubKey = false;
     for (const itemProps of itemPropsList) {

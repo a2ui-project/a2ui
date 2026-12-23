@@ -243,6 +243,25 @@
       "auto_tag": true
     },
     {
+      "id": "catalog-foundation",
+      "ecosystem": "npm",
+      "name": "@a2ui/catalog-foundation",
+      "paths": ["typescript/catalogs/foundation/", "catalogs/foundation/"],
+      "exclude": [
+        "typescript/catalogs/foundation/demo/",
+        "typescript/catalogs/foundation/src/components/testing/",
+        "typescript/catalogs/foundation/src/functions/testing/",
+        "**/*.test.ts",
+        "**/*.md"
+      ],
+      "changelog": "typescript/catalogs/foundation/CHANGELOG.md",
+      "tag": "npm/catalog-foundation/v{version}",
+      "bootstrap_since": "2753e5ef6bbc291d350ce6ff6bf047886271d72a",
+      "internal_deps": ["web_core"],
+      "pre_1_0_feature_bump": "patch",
+      "auto_tag": true
+    },
+    {
       "id": "catalog-mcp",
       "ecosystem": "npm",
       "name": "@a2ui/catalog-mcp",
