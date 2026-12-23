@@ -14,6 +14,12 @@
       "isIgnored": true
     },
     {
+      "label": "Unified Playwright version",
+      "packages": ["**"],
+      "dependencies": ["playwright", "@playwright/test", "playwright-core"],
+      "pinVersion": "1.58.1"
+    },
+    {
       "label": "Unified TypeScript version",
       "packages": ["**"],
       "dependencies": ["typescript"],
