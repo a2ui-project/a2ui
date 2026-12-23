@@ -584,6 +584,15 @@ void main() {
             'type': 'object',
             'allowedParents': ['Row'],
           },
+          'Group': {
+            'type': 'object',
+            'properties': {
+              'components': {
+                'type': 'array',
+                'items': {'type': 'string'},
+              },
+            },
+          },
         },
       });
 
@@ -654,6 +663,24 @@ void main() {
                 .having((e) => e.code, 'code', 'UNALLOWED_PARENT')
                 .having((e) => e.path, 'path', '/components/1')
                 .having((e) => e.errors.single.path, 'detail', '/components/1'),
+          ),
+        );
+      });
+
+      test('has errors in a property of its own named components', () {
+        final ResponseStream stream = streaming(layout);
+        stream.feed('{"id": "root", "component": "Column"}, ');
+        expect(
+          () => stream.feed(
+            '{"id": "a", "component": "Group", "components": [1, 2]}',
+          ),
+          throwsA(
+            isA<A2uiValidationError>()
+                .having((e) => e.path, 'path', '/components/1')
+                .having((e) => [for (final d in e.errors) d.path], 'details', [
+                  '/components/0',
+                  '/components/1',
+                ]),
           ),
         );
       });
