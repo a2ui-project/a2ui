@@ -47,8 +47,8 @@
       "default": "./dist/preview-docs.js"
     },
     "./testing": {
-      "types": "./dist/testing/parity.d.ts",
-      "default": "./dist/testing/parity.js"
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
     },
     "./package.json": "./package.json"
   },
