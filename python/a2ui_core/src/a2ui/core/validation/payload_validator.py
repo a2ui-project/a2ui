@@ -580,7 +580,7 @@ class PayloadValidator:
             if proto_a11y_key is not None:
                 try:
                     v1_0_common_types.AccessibilityAttributes.model_validate(
-                        comp[proto_a11y_key]
+                        comp[proto_a11y_key], by_alias=True, by_name=False
                     )
                 except ValidationError as e:
                     a11y_errs = format_validation_error(
@@ -620,8 +620,12 @@ class PayloadValidator:
                         )
                 else:
                     try:
+                        # Validated by alias only, so a v0.9 `path` or `call`
+                        # key is not taken for `@path` or `@call`.
                         v1_0_common_types.Checkable.model_validate(
-                            {"checks": comp[proto_checks_key]}
+                            {"@checks": comp[proto_checks_key]},
+                            by_alias=True,
+                            by_name=False,
                         )
                     except ValidationError as e:
                         check_errs = format_validation_error(
@@ -631,21 +635,14 @@ class PayloadValidator:
                             match_jsonschema_missing_path=True,
                         )
                         for d in check_errs:
-                            if proto_checks_key == "@checks":
-                                prefix = f"components.{comp_id or 'unknown'}.checks"
-                                if d.path == prefix:
+                            # The errors name `@checks`; a legacy bare `checks`
+                            # key is reported under the key the payload used.
+                            if proto_checks_key == "checks":
+                                prefix = f"components.{comp_id or 'unknown'}.@checks"
+                                if d.path == prefix or d.path.startswith(f"{prefix}."):
                                     d = A2uiErrorDetail(
                                         path=(
-                                            f"components.{comp_id or 'unknown'}.@checks"
-                                        ),
-                                        code=d.code,
-                                        message=d.message,
-                                        surface_id=d.surface_id,
-                                    )
-                                elif d.path.startswith(f"{prefix}."):
-                                    d = A2uiErrorDetail(
-                                        path=(
-                                            f"components.{comp_id or 'unknown'}.@checks"
+                                            f"components.{comp_id or 'unknown'}.checks"
                                             f"{d.path[len(prefix):]}"
                                         ),
                                         code=d.code,
@@ -818,7 +815,7 @@ class PayloadValidator:
             errors,
         )
         try:
-            model_cls.model_validate(props)
+            model_cls.model_validate(props, by_alias=True, by_name=False)
         except ValidationError as e:
             component_errors = format_validation_error(
                 e,
@@ -1387,7 +1384,9 @@ class PayloadValidator:
     ) -> dict[str, Any]:
         """Validates function arguments against a Pydantic BaseModel schema."""
         try:
-            validated = model_cls.model_validate(args or {})
+            validated = model_cls.model_validate(
+                args or {}, by_alias=True, by_name=False
+            )
             return validated.model_dump(by_alias=True)
         except ValidationError as e:
             fn_errors = []
