@@ -13,26 +13,24 @@
 # limitations under the License.
 
 # Builds and publishes the Astro documentation site (`docs/site`) to the root of
-# `https://a2ui.org/`.
+# `https://a2ui.org/` on pushes to `main`.
 #
-# On a pull request that touches docs sources, and every night on `main`, the
-# `check` job tests, validates and builds `docs/site` and checks the links in
-# the Markdown files, with a read-only token. On a push to `main`, the
-# `build_and_deploy` job builds `docs/site` (which stages `specification/` and
-# `catalogs/` schemas, `CNAME`, `.nojekyll`, and `llms.txt` into
+# The `build_and_deploy` job builds `docs/site` (which stages `specification/`
+# and `catalogs/` schemas, `CNAME`, `.nojekyll`, and `llms.txt` into
 # `docs/site/dist/`), prunes closed and stale PR preview directories from the
 # preserved `/pr-preview/` tree, and publishes a single commit to `gh-pages`
 # via `ghp-import` so main deploys do not race with
-# `docs_site_preview_deploy.yml`. Runs only on the upstream `a2ui-project/a2ui`
+# `docs_site_preview_deploy.yml`. `docs_check.yml` checks the site on pull
+# requests and every night. Runs only on the upstream `a2ui-project/a2ui`
 # repository.
-name: Docs
+name: Docs Build and Deploy
 
 on:
   push:
     branches:
       - main
     paths:
-      - ".github/workflows/docs.yml"
+      - ".github/workflows/docs_build_and_deploy.yml"
       - ".github/workflows/docs_site_preview.yml"
       - ".github/workflows/docs_site_preview_deploy.yml"
       - ".github/actions/setup-python/**"
@@ -43,145 +41,20 @@ on:
       - "specification/**"
       - "catalogs/**"
       - "docs/**"
-  pull_request:
-    branches:
-      - main
-  # Catches breakage from outside the repository, such as a new dependency
-  # release or runner image, when no change touches the paths above.
-  schedule:
-    - cron: "30 3 * * *" # daily at 03:30 UTC
-  workflow_dispatch:
 
-# Shared `gh-pages-deploy` group on main-branch pushes coordinates with
-# `docs_site_preview_deploy.yml` (`workflow_run`, `schedule`, `workflow_dispatch`)
-# so `gh-pages` updates never race. The other events have a group each, so
-# that a manual run does not cancel the scheduled run.
+# Shares the `gh-pages-deploy` group with `docs_site_preview_deploy.yml`
+# (`workflow_run`, `schedule`, `workflow_dispatch`) so `gh-pages` updates never
+# race.
 concurrency:
-  group: ${{ github.event_name == 'push' && 'gh-pages-deploy' || format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref_name || github.ref) }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: gh-pages-deploy
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  changes:
-    if: github.repository == 'a2ui-project/a2ui'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    # Outside push and pull_request events the filter would only diff the last
-    # commit, so a scheduled or manual run skips it, and the output falls back
-    # to 'true'.
-    outputs:
-      docs: ${{ steps.filter.outputs.docs || 'true' }}
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check for docs changes
-        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
-        id: filter
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-        with:
-          # An empty token makes the action diff `pull_request.base.sha..HEAD`
-          # with git instead of reading the pull request's files from the
-          # GitHub API, which fails the job when the API has a transient
-          # error. It fetches the base commit itself, so the shallow checkout
-          # above is enough. Push runs always used git.
-          token: ""
-          filters: |
-            docs:
-              - ".github/workflows/docs.yml"
-              - ".github/actions/setup-python/**"
-              - "requirements-docs.txt"
-              - "pyproject.toml"
-              - "lychee.toml"
-              - "specification/**"
-              - "catalogs/**"
-              - "docs/**"
-              - "**.md"
-
-  # Pull requests, scheduled and manual runs: build the site and check it
-  # without publishing. The job token stays read-only, so the third-party
-  # link checker never holds push rights.
-  check:
-    needs: changes
-    if: github.repository == 'a2ui-project/a2ui' && github.event_name != 'push' && needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      # Root package.json declares yarn as packageManager; allow standalone npm in docs/site.
-      COREPACK_ENABLE_STRICT: "0"
-
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Python
-        uses: ./.github/actions/setup-python
-        with:
-          python-version: "3.13"
-
-      - name: Install documentation dependencies
-        run: |
-          uv venv
-          uv pip install -r requirements-docs.txt
-
-      - name: Setup Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: "docs/site/package-lock.json"
-
-      - name: Install preview site dependencies
-        run: npm --prefix docs/site ci || npm --prefix docs/site install --no-package-lock
-
-      - name: Run preview site tests
-        run: npm --prefix docs/site test
-
-      - name: Validate documentation example validator
-        run: uv run pytest docs/scripts/test_validate_doc_examples.py
-
-      - name: Validate JSON examples in documentation
-        run: uv run python docs/scripts/validate_doc_examples.py --paths docs/site/src/content/docs
-
-      - name: Build Site
-        run: npm --prefix docs/site run build
-
-      # Verify that links in every Markdown file resolve, catching broken
-      # internal paths and dead external URLs. Placeholder URLs and tuning live
-      # in lychee.toml at the repository root.
-      - name: Restore lychee link-check cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: .lycheecache
-          key: lychee-${{ github.sha }}
-          restore-keys: lychee-
-
-      - name: Verify Markdown links
-        uses: lycheeverse/lychee-action@8646ba30535128ac92d33dfc9133794bfdd9b411 # v2.8.0
-        with:
-          args: >-
-            --config lychee.toml
-            --cache
-            --max-cache-age 1d
-            --no-progress
-            "**/*.md"
-          fail: true
-        env:
-          # Authenticated GitHub API requests avoid rate limits on github.com
-          # links. The job token is read-only.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # Pushes to `main` only: build the site and publish it to `gh-pages`.
   build_and_deploy:
-    needs: changes
-    if: github.repository == 'a2ui-project/a2ui' && github.event_name == 'push'
+    if: github.repository == 'a2ui-project/a2ui'
     runs-on: ubuntu-latest
     # Requires contents: write to publish built documentation to gh-pages branch
     # and pull-requests: read to prune closed/stale PR previews before pushing.
@@ -282,8 +155,6 @@ jobs:
     needs: build_and_deploy
     if: >-
       github.repository == 'a2ui-project/a2ui' &&
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
       needs.build_and_deploy.outputs.has_removed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -320,23 +191,3 @@ jobs:
               closedRemovedPrNumbers: JSON.parse(process.env.CLOSED_PRS || '[]'),
               staleRemovedPrNumbers: JSON.parse(process.env.STALE_PRS || '[]'),
             });
-
-  # Files an issue when the nightly run fails, or adds the run to the open
-  # issue. A manual run does not file one, and neither does a run in a fork.
-  report-failure:
-    needs: [check, build_and_deploy, notify_pruned_previews]
-    if: (failure() || contains(needs.*.result, 'cancelled')) && !cancelled() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
-    runs-on: ubuntu-latest
-    permissions:
-      # Lets create_issue.sh find the last passing run.
-      actions: read
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Create Issue
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./scripts/create_issue.sh "Docs" "ci_failure"
