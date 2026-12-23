@@ -16,7 +16,7 @@
 
 import {FOUNDATION_V1_CATALOG_ID} from '@a2ui/catalog-foundation';
 import {VEGACHART_V1_CATALOG_ID} from '@a2ui/catalog-vegachart/v1';
-import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
 
 import {CHANNEL_DONUT_SPEC, LATENCY_LINE_SPEC, REVENUE_BAR_SPEC} from './chart-specs.js';
@@ -167,14 +167,14 @@ const PRESET_SPECS: Readonly<Record<string, Record<string, unknown>>> = {
 const meta: Meta = {
   title: 'Flows/Interactive Analytics Dashboard',
   tags: ['autodocs'],
-  parameters: {
+  parameters: a2uiStoryParameters({
     docs: {
       description: {
         component:
           'Pure declarative multi-catalog A2UI v1.0 surface: Foundation ButtonGroup and Slider dynamically update VegaChart spec and height via the shared Data Model with zero custom host event glue.',
       },
     },
-  },
+  }),
   argTypes: {
     chartPreset: {
       description: 'Initial visualization preset loaded into `/chartSpec`.',
