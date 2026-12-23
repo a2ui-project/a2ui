@@ -16,8 +16,10 @@
 
 import {FOUNDATION_V1_CATALOG_ID} from '@a2ui/catalog-foundation';
 import {VEGACHART_V1_CATALOG_ID} from '@a2ui/catalog-vegachart/v1';
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect, userEvent} from 'storybook/test';
 
 import {CHANNEL_DONUT_SPEC, LATENCY_LINE_SPEC, REVENUE_BAR_SPEC} from './chart-specs.js';
 
@@ -125,6 +127,7 @@ const DASHBOARD_COMPONENTS: readonly unknown[] = [
     value: {'@path': '/chartHeight'},
     leadingText: '220px',
     trailingText: '460px',
+    '@accessibility': {label: 'Chart height'},
   },
   {
     id: 'chart_view',
@@ -242,5 +245,42 @@ export const Default: StoryObj = {
           'Starts on the quarterly revenue bar chart at 320px height; click preset buttons or drag the slider to update the chart live and dispatch `export_chart`.',
       },
     },
+  },
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const initialSvg = await a2ui.waitForElement<SVGSVGElement>('a2ui-vega-chart svg.marks');
+    await expect(initialSvg.textContent).toContain('Quarterly Revenue by Region');
+
+    const latencyBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Latency Lines'));
+    await expect(latencyBtn).toBeTruthy();
+    await userEvent.click(latencyBtn!);
+    await a2ui.waitForData<{chartSpec?: {title?: string}}>(
+      d => d.chartSpec?.title === 'API Latency Percentiles (2025-2026)',
+    );
+    await a2ui.waitForElement<SVGSVGElement>('a2ui-vega-chart svg.marks');
+
+    const exportBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Export Chart Spec'));
+    await expect(exportBtn).toBeTruthy();
+    await userEvent.click(exportBtn!);
+
+    const action = await a2ui.waitForAction('export_chart');
+    await expect(action.payload).toMatchObject({
+      title: 'API Latency Percentiles (2025-2026)',
+      height: 320,
+    });
+
+    // Switch back to the default Revenue Bars preset so the preview stays clean.
+    const revenueBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Revenue Bars'));
+    await expect(revenueBtn).toBeTruthy();
+    await userEvent.click(revenueBtn!);
+    await a2ui.waitForData<{chartSpec?: {title?: string}}>(
+      d => d.chartSpec?.title === 'Quarterly Revenue by Region',
+    );
   },
 };

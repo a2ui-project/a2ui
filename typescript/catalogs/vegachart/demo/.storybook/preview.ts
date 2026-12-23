@@ -25,6 +25,10 @@ const stagesByCanvas = new WeakMap<object, HTMLDivElement>();
 
 const preview: Preview = {
   parameters: {
+    a11y: {
+      // Fail Vitest Storybook browser runs on axe-core accessibility violations.
+      test: 'error',
+    },
     a2ui: {
       catalogs: [vegachartV1Catalog, foundationV1Catalog],
     },
