@@ -1,0 +1,1 @@
+function e(e){let t=0,n=0;for(let r of e)t+=r,r>n&&(n=r);if(Number.isFinite(t))return{unit:1,sum:t};let r=0;for(let t of e)r+=t/n;return{unit:n,sum:r}}export{e as t};
