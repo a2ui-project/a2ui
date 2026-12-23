@@ -35,6 +35,7 @@ typescript/catalogs/foundation/src/v1/catalog.json
 typescript/catalogs/foundation/src/v1/generated_apis.ts
 typescript/catalogs/foundation/src/styles/foundation_css.ts
 typescript/catalogs/foundation/src/icons/generated_icons.ts
+typescript/embed/tests/fixtures/generated/**
 .next
 **/.next
 **/.astro

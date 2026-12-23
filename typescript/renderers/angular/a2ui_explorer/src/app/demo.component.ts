@@ -15,10 +15,12 @@
  */
 
 import {
+  ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
   OnInit,
   inject,
+  input,
   OnDestroy,
   effect,
   signal,
@@ -47,6 +49,19 @@ import {ActionDispatcher} from './action-dispatcher.service';
 import {Catalog as CatalogV08, DEFAULT_CATALOG as DEFAULT_CATALOG_V08} from '@a2ui/angular/v0_8';
 import {observeMcpApps} from './mcp';
 
+/** Isolates the deprecated v0.8 Surface selector so it does not collide with SurfaceComponent. */
+@Component({
+  selector: 'a2ui-v08-surface-wrapper',
+  standalone: true,
+  imports: [SurfaceV08],
+  host: {style: 'display: contents;'},
+  template: `<a2ui-surface [surfaceId]="surfaceId()" />`,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class SurfaceV08Wrapper {
+  readonly surfaceId = input.required<string>();
+}
+
 /**
  * Main dashboard component for A2UI v0.8 / v0.9 / v1.0 Angular Renderer.
  * It provides a sidebar of examples, a canvas for rendering,
@@ -55,7 +70,7 @@ import {observeMcpApps} from './mcp';
 @Component({
   selector: 'a2ui-v0-9-demo',
   standalone: true,
-  imports: [CommonModule, SurfaceComponentV09, SurfaceV08],
+  imports: [CommonModule, SurfaceComponentV09, SurfaceV08Wrapper],
   template: `
     <div class="dashboard">
       <!-- Sidebar Navigation -->
@@ -198,14 +213,14 @@ import {observeMcpApps} from './mcp';
         <div class="canvas-frame">
           <div class="rendered-content" [class.protocol-version-08]="version === Version.V0_8">
             <ng-container *ngIf="surfaceId()">
-              <a2ui-v09-surface
+              <a2ui-surface
                 *ngIf="version === Version.V0_9 || version === Version.V1_0"
                 [surfaceId]="surfaceId()"
-              ></a2ui-v09-surface>
-              <a2ui-surface
+              ></a2ui-surface>
+              <a2ui-v08-surface-wrapper
                 *ngIf="version === Version.V0_8"
                 [surfaceId]="surfaceId()"
-              ></a2ui-surface>
+              ></a2ui-v08-surface-wrapper>
             </ng-container>
             <div *ngIf="!surfaceId()" class="empty-canvas">
               Surface not initialized. Click '+1 Message' to begin.
