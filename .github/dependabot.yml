@@ -18,6 +18,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Satisfy Zizmor's dependabot-cooldown check (applies only to version
+    # updates; security updates are not delayed).
+    cooldown:
+      default-days: 7
     # Keep routine version-update PRs off; security updates stay active.
     open-pull-requests-limit: 0
     # Keep root Yarn workspace security updates grouped. Directories and
@@ -29,6 +33,8 @@ updates:
         patterns:
           - "*"
     ignore:
+      # TODO(https://github.com/a2ui-project/a2ui/issues/4967): Remove this
+      # ignore rule once @a2ui/web_core no longer depends on Zod 3 internals.
       # Root package.json resolutions and .syncpackrc pin the workspace to Zod 3.
       # An explicit version bound blocks security updates (such as
       # GHSA-mrhx-c7xc-m3w5, patched only in 4.6.6) from bumping manifests to
