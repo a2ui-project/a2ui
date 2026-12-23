@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect, userEvent} from 'storybook/test';
 
 import {foundationStories, parseStringList} from '../catalog-helpers.js';
 
@@ -261,4 +263,32 @@ export const Default: StoryObj = {
   parameters: foundationStories.storyDocs(
     'Timed meeting displaying the start time picker, timezone selector, duration chips, and timed schedule summary.',
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const allDaySwitch = a2ui.query<HTMLInputElement>('a2ui-foundation-switch input');
+    await expect(allDaySwitch).toBeTruthy();
+
+    await userEvent.click(allDaySwitch!);
+    await a2ui.waitForData<{meeting?: {allDay?: boolean}}>(d => d.meeting?.allDay === true);
+    await expect(a2ui.host.textContent).toContain('(All day)');
+
+    // Toggle back to timed mode before submitting so the preview stays in its initial state.
+    await userEvent.click(allDaySwitch!);
+    await a2ui.waitForData<{meeting?: {allDay?: boolean}}>(d => d.meeting?.allDay === false);
+
+    const submitBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Schedule Meeting'));
+    await expect(submitBtn).toBeTruthy();
+    await userEvent.click(submitBtn!);
+
+    const action = await a2ui.waitForAction('schedule_meeting');
+    await expect(action.payload).toMatchObject({
+      title: 'Design Review',
+      date: '2026-12-18',
+      startTime: '10:00',
+      duration: '30m',
+      allDay: false,
+    });
+  },
 };

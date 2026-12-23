@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect, userEvent} from 'storybook/test';
 
 import {foundationStories, optionalNumber} from '../catalog-helpers.js';
 
@@ -102,6 +104,7 @@ const ORDER_CALCULATOR_COMPONENTS: readonly unknown[] = [
     component: 'ProgressIndicator',
     variant: 'linear',
     value: {'@call': 'multiply', args: {a: {'@path': '/seats'}, b: 5}},
+    '@accessibility': {label: 'Enterprise tier progress'},
   },
   {
     id: 'checkout_btn',
@@ -161,4 +164,28 @@ export const Default: StoryObj = {
   parameters: foundationStories.storyDocs(
     'Standard 3-seat order totaling $72.00 with the Checkout Now button label below the 10-seat threshold.',
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const incBtn = a2ui.query<HTMLButtonElement>('button[title="Add seat"]');
+    const decBtn = a2ui.query<HTMLButtonElement>('button[title="Remove seat"]');
+    await expect(incBtn).toBeTruthy();
+    await expect(decBtn).toBeTruthy();
+
+    await userEvent.click(incBtn!);
+    await a2ui.waitForData<{seats?: number}>(d => d.seats === 4);
+    await expect(a2ui.host.textContent).toContain('$96.00');
+
+    const checkoutBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Checkout Now'));
+    await expect(checkoutBtn).toBeTruthy();
+    await userEvent.click(checkoutBtn!);
+
+    const action = await a2ui.waitForAction('checkout');
+    await expect(action.payload).toMatchObject({seats: 4, total: 96});
+
+    // Restore initial seat count so the story preview remains at 3 seats.
+    await userEvent.click(decBtn!);
+    await a2ui.waitForData<{seats?: number}>(d => d.seats === 3);
+  },
 };

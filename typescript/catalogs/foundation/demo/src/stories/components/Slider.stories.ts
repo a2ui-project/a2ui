@@ -52,6 +52,7 @@ const meta: Meta = {
       const isRange = args['variant'] === 'range';
       return {
         props: {
+          ...(isRange ? {} : {'@accessibility': {label: 'Adjustment value'}}),
           value: {'@path': '/val'},
           endValue: isRange ? {'@path': '/endVal'} : undefined,
           action: foundationStories.actionEvent(args['action'], {

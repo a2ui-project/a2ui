@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect, userEvent} from 'storybook/test';
 
 import {foundationStories, parseStringList} from '../catalog-helpers.js';
 
@@ -194,6 +196,24 @@ export const Default: StoryObj = {
   parameters: foundationStories.storyDocs(
     'Pre-filled valid signup form with Create Account enabled to submit all five fields.',
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const submitBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Create Account'));
+    await expect(submitBtn).toBeTruthy();
+    await expect(submitBtn?.disabled).toBe(false);
+
+    await userEvent.click(submitBtn!);
+    const action = await a2ui.waitForAction('submit_signup');
+    await expect(action.payload).toMatchObject({
+      name: 'Ada',
+      email: 'ada@example.com',
+      dept: ['eng'],
+      startDate: '2026-12-15',
+      agreed: true,
+    });
+  },
 };
 
 export const EmptyForm: StoryObj = {
@@ -205,5 +225,13 @@ export const EmptyForm: StoryObj = {
     email: '',
     startDate: '',
     agreed: false,
+  },
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const submitBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Create Account'));
+    await expect(submitBtn).toBeTruthy();
+    await expect(submitBtn?.disabled).toBe(true);
   },
 };

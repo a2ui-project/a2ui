@@ -14,8 +14,15 @@
  * limitations under the License.
  */
 
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+import {storybookTest} from '@storybook/addon-vitest/vitest-plugin';
 import tailwindcss from '@tailwindcss/postcss';
+import {playwright} from '@vitest/browser-playwright';
 import {defineConfig} from 'vitest/config';
+
+const ROOT_DIR = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   css: {
@@ -32,6 +39,32 @@ export default defineConfig({
     strictPort: true,
   },
   test: {
-    environment: 'jsdom',
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          environment: 'jsdom',
+          include: ['src/**/*.test.ts'],
+        },
+      },
+      {
+        extends: true,
+        plugins: [
+          storybookTest({
+            configDir: join(ROOT_DIR, '.storybook'),
+          }),
+        ],
+        test: {
+          name: 'storybook',
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright(),
+            instances: [{browser: 'chromium'}],
+          },
+        },
+      },
+    ],
   },
 });

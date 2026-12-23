@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect, userEvent} from 'storybook/test';
 
 import {foundationStories, optionalNumber, parseStringList} from '../catalog-helpers.js';
 
@@ -218,6 +220,7 @@ const WORKSPACE_SETTINGS_COMPONENTS: readonly unknown[] = [
     value: {'@path': '/settings/appearance/fontSize'},
     leadingText: '12px',
     trailingText: '20px',
+    '@accessibility': {label: 'Font size'},
   },
   {id: 'appear_div_2', component: 'Divider'},
   ...settingSwitchRow(
@@ -368,4 +371,43 @@ export const Default: StoryObj = {
   parameters: foundationStories.storyDocs(
     'Default workspace preferences with push notifications enabled, comfortable layout density, and a 15px base font size.',
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    await expect(a2ui.queryAll('a2ui-foundation-card')).toHaveLength(3);
+
+    const pushSwitch = a2ui.query<HTMLInputElement>('[data-a2ui-instance-id="push_switch"] input');
+    const mentionsSwitch = a2ui.query<HTMLInputElement>(
+      '[data-a2ui-instance-id="mentions_switch"] input',
+    );
+    await expect(pushSwitch).toBeTruthy();
+    await expect(mentionsSwitch).toBeTruthy();
+    await expect(mentionsSwitch?.disabled).toBe(false);
+
+    // Turning Push off disables the dependent Mentions-only switch.
+    await userEvent.click(pushSwitch!);
+    await a2ui.waitForData<{settings?: {notifications?: {push?: boolean}}}>(
+      d => d.settings?.notifications?.push === false,
+    );
+    await expect(mentionsSwitch?.disabled).toBe(true);
+
+    // Turn Push back on and save settings.
+    await userEvent.click(pushSwitch!);
+    await a2ui.waitForData<{settings?: {notifications?: {push?: boolean}}}>(
+      d => d.settings?.notifications?.push === true,
+    );
+    await expect(mentionsSwitch?.disabled).toBe(false);
+
+    const saveBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Save Settings'));
+    await expect(saveBtn).toBeTruthy();
+    await userEvent.click(saveBtn!);
+
+    const action = await a2ui.waitForAction('save_settings');
+    await expect(action.payload).toMatchObject({
+      notifications: {push: true},
+      appearance: {fontSize: 15},
+      privacy: {telemetry: true},
+    });
+  },
 };

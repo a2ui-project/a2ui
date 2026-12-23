@@ -39,7 +39,12 @@ const meta: Meta = {
       visible: true,
     },
     build: args => ({
-      props: args['behavior'] === 'indeterminate' ? {value: undefined} : {},
+      props: {
+        '@accessibility': {
+          label: args['behavior'] === 'indeterminate' ? 'Loading content' : 'Upload progress',
+        },
+        ...(args['behavior'] === 'indeterminate' ? {value: undefined} : {}),
+      },
     }),
   }),
 };
