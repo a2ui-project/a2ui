@@ -17,20 +17,36 @@
 import {addons, useEffect} from 'storybook/preview-api';
 import type {ViewportMap} from 'storybook/viewport';
 
+import {isA2uiDisabledForParameters, isA2uiEnabledForParameters} from './core/story-parameters.js';
 import {
   type A2uiDocsSourceContext,
   transformA2uiStorySource,
 } from './core/story-source-registry.js';
 import {SNIPPET_RENDERED} from './storybook-internals-events.js';
+import {waitForA2uiSurface} from './testing/play-harness.js';
 import {A2UI_DEFAULT_VIEWPORTS, type A2uiPreviewParameters} from './viewports.js';
 
 export {A2UI_DEFAULT_VIEWPORTS, type A2uiPreviewParameters};
+
+const DEFAULT_HOST_SELECTOR = 'a2ui-story-host, [data-a2ui-story-host]';
+const DEFAULT_HEALTH_CHECK_TIMEOUT_MS = 2000;
 
 /** Storybook preview decorator signature for `@a2ui/storybook-addon`. */
 export type A2uiPreviewDecorator = (
   storyFn: () => unknown,
   context: A2uiDocsSourceContext,
 ) => unknown;
+
+/** Subset of Storybook's hook context passed to the addon's `afterEach` annotation. */
+export interface A2uiAfterEachContext {
+  id?: string;
+  canvasElement?: ParentNode | null;
+  parameters?: Record<string, unknown>;
+  viewMode?: string;
+}
+
+/** Storybook preview `afterEach` hook signature for `@a2ui/storybook-addon`. */
+export type A2uiPreviewAfterEach = (context: A2uiAfterEachContext) => Promise<void>;
 
 /**
  * Shape of the non-invasive global `parameters` exported by
@@ -93,8 +109,84 @@ function a2uiSourceDecorator(storyFn: () => unknown, context: A2uiDocsSourceCont
   return story;
 }
 
+function isAutomatedStoryTestRun(): boolean {
+  if (typeof globalThis === 'undefined') {
+    return false;
+  }
+  const globals = globalThis as Record<string, unknown>;
+  return Boolean(globals['__vitest_worker__'] || globals['__vitest_browser__']);
+}
+
+function isA2uiHealthCheckDisabled(a2uiParam: unknown): boolean {
+  if (isA2uiDisabledForParameters(a2uiParam)) {
+    return true;
+  }
+  if (typeof a2uiParam !== 'object' || a2uiParam === null || Array.isArray(a2uiParam)) {
+    return false;
+  }
+  return (a2uiParam as Record<string, unknown>)['test'] === 'off';
+}
+
+/**
+ * Verifies that every rendered A2UI story mounts a non-empty surface without
+ * wire or controller errors during automated Storybook Vitest runs, while
+ * remaining a no-op during interactive Storybook browsing and on non-A2UI
+ * stories in mixed Storybooks.
+ */
+async function a2uiAfterEach(context: A2uiAfterEachContext): Promise<void> {
+  if (!isAutomatedStoryTestRun()) {
+    return;
+  }
+  if (context.viewMode && context.viewMode !== 'story') {
+    return;
+  }
+  const a2uiParam = context.parameters?.['a2ui'];
+  if (isA2uiHealthCheckDisabled(a2uiParam)) {
+    return;
+  }
+  const canvasElement = context.canvasElement;
+  if (!canvasElement) {
+    return;
+  }
+
+  const declaredA2ui = isA2uiEnabledForParameters(a2uiParam);
+  const hasHostElement = canvasElement.querySelector(DEFAULT_HOST_SELECTOR) !== null;
+  if (!declaredA2ui && !hasHostElement) {
+    return;
+  }
+
+  const storyLabel = context.id ?? 'unknown story';
+  let a2ui;
+  try {
+    a2ui = await waitForA2uiSurface(canvasElement, {
+      timeoutMs: DEFAULT_HEALTH_CHECK_TIMEOUT_MS,
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`A2UI story "${storyLabel}" failed render health check: ${reason}`, {
+      cause: err,
+    });
+  }
+
+  const errorBanner = a2ui.query('[role="alert"][data-a2ui-story-error]');
+  if (errorBanner) {
+    throw new Error(
+      `A2UI story "${storyLabel}" rendered an error alert: ${errorBanner.textContent?.trim() || 'unknown error'}`,
+    );
+  }
+
+  const surfaceEl = a2ui.query('a2ui-surface');
+  const renderedCount = surfaceEl ? surfaceEl.children.length : a2ui.host.children.length;
+  if (renderedCount === 0) {
+    throw new Error(`A2UI story "${storyLabel}" rendered an empty surface with no children.`);
+  }
+}
+
 /** Default preview decorators loaded automatically by the addon preset. */
 export const decorators: readonly A2uiPreviewDecorator[] = [a2uiSourceDecorator];
+
+/** Default preview `afterEach` hook loaded automatically by the addon preset. */
+export const afterEach: A2uiPreviewAfterEach = a2uiAfterEach;
 
 /** Default preview annotations loaded automatically by the addon preset. */
 export const parameters: A2uiAddonPreviewParameters = {
