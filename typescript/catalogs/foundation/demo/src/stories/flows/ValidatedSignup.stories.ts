@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
 
 import {foundationStories, parseStringList} from '../catalog-helpers.js';
@@ -144,14 +144,14 @@ const SIGNUP_COMPONENTS: readonly unknown[] = [
 const meta: Meta = {
   title: 'Flows/Validated Signup Form',
   tags: ['autodocs'],
-  parameters: {
+  parameters: a2uiStoryParameters({
     docs: {
       description: {
         component:
           'Demonstrates Form inputs with @checks (required, email, length), areComponentsValid disabling Submit, and setValue.',
       },
     },
-  },
+  }),
   argTypes: {
     dept: {
       control: {

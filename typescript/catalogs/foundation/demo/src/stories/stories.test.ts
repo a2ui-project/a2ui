@@ -18,13 +18,13 @@ import {readFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {foundationV1Catalog} from '@a2ui/catalog-foundation';
 import '@a2ui/lit';
 import {renderMarkdown} from '@a2ui/markdown-it';
 import {type A2uiCatalogSchema, transformA2uiStorySource} from '@a2ui/storybook-addon';
 import type {A2uiStoryHostElement} from '@a2ui/storybook-addon-web-components';
 import {assertCatalogStoryParity, type CatalogStoryModule} from '@a2ui/storybook-addon/testing';
 import {setMarkdownRenderer} from '@a2ui/web_core/universal/host';
+import {combineParameters} from 'storybook/preview-api';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 
 import preview from '../../.storybook/preview.js';
@@ -164,12 +164,7 @@ async function mountStory(
       preset: 'default',
       ...(options?.globals ?? {}),
     },
-    parameters: {
-      a2ui: {
-        catalogs: [foundationV1Catalog],
-      },
-      ...(mod.default.parameters ?? {}),
-    },
+    parameters: combineParameters(preview.parameters, mod.default.parameters, storyObj.parameters),
   };
 
   const baseRender = () => renderFn(mergedArgs, context);
@@ -714,9 +709,35 @@ describe('Foundation Catalog (v1) Storybook Stories', () => {
     });
   });
 
-  it('inherits hoisted addon defaults in preview and overrides actions/docs toolbar on Image', () => {
+  it('keeps preview parameters non-invasive and applies scoped A2UI parameters per story with Image overrides', () => {
     expect(preview.parameters?.['actions']).toBeUndefined();
     expect(preview.parameters?.['docs']).toBeUndefined();
+    expect(preview.parameters?.['toolbar']).toBeUndefined();
+
+    for (const mod of ALL_STORY_MODULES) {
+      expect(
+        mod.default.parameters?.['a2ui'],
+        `Missing scoped a2ui.enabled on ${mod.default.title}`,
+      ).toMatchObject({enabled: true});
+      expect(
+        mod.default.parameters?.['docs'],
+        `Missing scoped docs config on ${mod.default.title}`,
+      ).toMatchObject({
+        canvas: {withToolbar: false},
+        source: {type: 'code', language: 'json'},
+      });
+      expect(
+        mod.default.parameters?.['toolbar'],
+        `Missing scoped toolbar zoom config on ${mod.default.title}`,
+      ).toMatchObject({zoom: {hidden: true}});
+
+      const expectedActionsDisable = mod !== ImageStories;
+      expect(
+        mod.default.parameters?.['actions'],
+        `Unexpected actions config on ${mod.default.title}`,
+      ).toEqual({disable: expectedActionsDisable});
+    }
+
     expect(ImageStories.default.parameters?.['actions']).toEqual({disable: false});
     expect(ImageStories.Default.parameters?.['docs']).toMatchObject({canvas: {withToolbar: true}});
   });
