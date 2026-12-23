@@ -64,7 +64,7 @@ __metadata:
     tslib: "npm:^2.8.1"
     typescript: "npm:6.0.3"
     wireit: "npm:^0.15.0-pre.2"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   languageName: unknown
   linkType: soft
 
@@ -171,7 +171,7 @@ __metadata:
     vitest: "npm:^4.1.8"
     wireit: "npm:^0.15.0-pre.2"
     yaml: "npm:^2.8.1"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   peerDependencies:
     "@a2ui/markdown-it": "workspace:*"
     "@angular/common": ^22.2.3
@@ -252,7 +252,7 @@ __metadata:
     tsx: "npm:^4.22.4"
     typescript: "npm:6.0.3"
     wireit: "npm:^0.15.0-pre.2"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   peerDependencies:
     "@a2ui/web_core": "workspace:*"
     lit: ^3.3.3
@@ -275,7 +275,7 @@ __metadata:
     vega-embed: "npm:^6.26.0"
     vega-lite: "npm:^5.21.0"
     wireit: "npm:^0.15.0-pre.2"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   languageName: unknown
   linkType: soft
 
@@ -417,7 +417,7 @@ __metadata:
     signal-utils: "npm:^0.21.1"
     typescript: "npm:6.0.3"
     wireit: "npm:^0.15.0-pre.2"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   peerDependencies:
     "@a2ui/markdown-it": "workspace:*"
   peerDependenciesMeta:
@@ -513,11 +513,11 @@ __metadata:
     vite: "npm:^8.1.7"
     vitest: "npm:^4.1.8"
     wireit: "npm:^0.15.0-pre.2"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   peerDependencies:
     react: ^17.0.0 || ^18.0.0 || ^19.0.0
     react-dom: ^17.0.0 || ^18.0.0 || ^19.0.0
-    zod: ^4.6.6
+    zod: ^3.25.76
   languageName: unknown
   linkType: soft
 
@@ -550,7 +550,7 @@ __metadata:
     prettier: "npm:^3.8.4"
     typescript: "npm:6.0.3"
     wireit: "npm:^0.15.0-pre.2"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   peerDependencies:
     "@a2ui/web_core": "workspace:*"
     lit: ^3.3.3
@@ -585,7 +585,7 @@ __metadata:
     vite: "npm:^8.1.7"
     vitest: "npm:^4.1.8"
     wireit: "npm:^0.15.0-pre.2"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   languageName: unknown
   linkType: soft
 
@@ -696,7 +696,7 @@ __metadata:
     validate-color: "npm:^2.2.4"
     wireit: "npm:^0.15.0-pre.2"
     yaml: "npm:^2.8.1"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
     zod-to-json-schema: "npm:^3.25.2"
   languageName: unknown
   linkType: soft
@@ -26106,7 +26106,7 @@ __metadata:
     vitest: "npm:^4.1.8"
     wireit: "npm:^0.15.0-pre.2"
     wrangler: "npm:^4.100.0"
-    zod: "npm:^4.6.6"
+    zod: "npm:^3.25.76"
   languageName: unknown
   linkType: soft
 
