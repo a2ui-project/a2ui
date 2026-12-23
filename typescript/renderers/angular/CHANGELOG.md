@@ -2,7 +2,7 @@
 
 <!-- release-notes: angular 0.20.1 range npm/angular/v0.20.0..8a9b6594f24a6b98f9d99b4f83433f60e51fbd46 -->
 
-- Bump dependencies for compatibility with `@a2ui/web_core` `0.19.1`, which fixes the `zod` runtime dependency range from `^4.6.6` back to `^3.25.76` so fresh npm installs resolve Zod 3 instead of Zod 4 and restore dynamic data binding and template list resolution ([#4941](https://github.com/a2ui-project/a2ui/issues/4941), [#4942](https://github.com/a2ui-project/a2ui/pull/4942)).
+- Bump dependencies for compatibility with `@a2ui/web_core` `0.19.1` (`zod` `^3.25.76`) ([#4941](https://github.com/a2ui-project/a2ui/issues/4941), [#4942](https://github.com/a2ui-project/a2ui/pull/4942)).
 
 ## 0.20.0
 

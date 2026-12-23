@@ -2,7 +2,7 @@
 
 <!-- release-notes: react 0.17.3 range npm/react/v0.17.2..8a9b6594f24a6b98f9d99b4f83433f60e51fbd46 -->
 
-- Fix the `zod` dependency and peer dependency ranges from `^4.6.6` back to `^3.25.76` so fresh npm installs resolve Zod 3 instead of Zod 4, matching `@a2ui/web_core` `0.19.1` and restoring dynamic data binding and template list resolution ([#4941](https://github.com/a2ui-project/a2ui/issues/4941), [#4942](https://github.com/a2ui-project/a2ui/pull/4942)).
+- Fix the `zod` dependency and peer dependency ranges from `^4.6.6` back to `^3.25.76`, matching `@a2ui/web_core` `0.19.1` ([#4941](https://github.com/a2ui-project/a2ui/issues/4941), [#4942](https://github.com/a2ui-project/a2ui/pull/4942)).
 
 ## 0.17.2
 
