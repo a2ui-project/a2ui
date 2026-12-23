@@ -2487,17 +2487,46 @@ extension CatalogInvokerExtension
     );
   }
 
-  /// The argument schema of [fn] with its references resolved and, in a
-  /// catalog for v1.0 or later, each boolean position also accepting an
+  /// The argument schema of [fn] with its references resolved, any
+  /// string-coercible numeric properties widened for runtime validation, and,
+  /// in a catalog for v1.0 or later, each boolean position also accepting an
   /// object with a boolean `valid`, as a DynamicBoolean coerces one to that
   /// boolean.
   Map<String, Object?> _resolveArgumentSchema(FunctionImplementation fn) {
-    final Map<String, Object?> schema = _argumentSchemaWithRefsResolved(fn);
+    Map<String, Object?> schema = _argumentSchemaWithRefsResolved(fn);
+    final Set<String>? stringNumeric = _stringNumericArgs[fn];
+    if (stringNumeric != null && stringNumeric.isNotEmpty) {
+      schema = _withStringInProperties(schema, stringNumeric);
+    }
     final A2uiProtocolVersion? version = protocolVersion;
     if (version == null || !version.isAtLeast(A2uiProtocolVersion.v1_0)) {
       return schema;
     }
     return _withValidityInBooleans(schema) as Map<String, Object?>;
+  }
+
+  /// [schema] with each property named in [argNames] also accepting a JSON
+  /// `string`, without modifying shared `$defs`.
+  static Map<String, Object?> _withStringInProperties(
+    Map<String, Object?> schema,
+    Set<String> argNames,
+  ) {
+    final Object? props = schema['properties'];
+    if (props is! Map<String, Object?>) return schema;
+    return <String, Object?>{
+      ...schema,
+      'properties': <String, Object?>{
+        for (final MapEntry<String, Object?> entry in props.entries)
+          entry.key: argNames.contains(entry.key)
+              ? <String, Object?>{
+                  'anyOf': <Object?>[
+                    entry.value,
+                    const <String, Object?>{'type': 'string'},
+                  ],
+                }
+              : entry.value,
+      },
+    };
   }
 
   /// The ways [args] fail [fn]'s argument schema, or an empty list when they
@@ -2591,6 +2620,23 @@ const Map<String, Object?> _validityObject = {
   },
   'required': ['valid'],
 };
+
+/// Package-internal: argument names of [FunctionImplementation]s that accept a
+/// resolved `String` at runtime even when the catalog schema types them as
+/// `DynamicNumber` (for example, values from `TextField(variant: 'number')`).
+final Expando<Set<String>> _stringNumericArgs = Expando<Set<String>>(
+  'a2ui.stringNumericArgs',
+);
+
+/// Package-internal: allows [argNames] on [fn] to accept resolved `String`
+/// values during [CatalogInvokerExtension.invoke] without altering
+/// [FunctionApi.argumentSchema] (which [Catalog.toJson] serializes).
+void registerStringNumericArgs(
+  FunctionImplementation fn,
+  Set<String> argNames,
+) {
+  _stringNumericArgs[fn] = argNames;
+}
 
 /// Package-internal: clears [surface]'s shared agent calls when it is
 /// disposed, so no answer, even one that arrives later, is kept for it.

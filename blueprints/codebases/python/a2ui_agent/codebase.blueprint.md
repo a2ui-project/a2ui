@@ -3,7 +3,7 @@ codebase_path: python/a2ui_agent
 associated_module: a2ui_agent
 module_blueprint_commit: 24d1bf9c830071f74c9c908433e73cc6cbe0aa33
 implemented_features:
-  skill_generator: 6330c2171384c33561b871286da7f5204a8a29f4
+  skill_generator: e4caa7cf1fa29590bcb75783e790f4d82214b6cb
   typesafe_builder_api: 24d1bf9c830071f74c9c908433e73cc6cbe0aa33
 local_development:
   test_command: 'uv run pytest'

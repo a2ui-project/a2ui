@@ -47,7 +47,17 @@ void main() {
     expect(item.linkedItems, [a2ui(13)]);
     expect(item.author, 'author12');
     expect(item.name, 'Issue #12');
+    expect(item.longName, 'author12, #12 Crash');
     expect(item.analysisStatus, AnalysisStatus.none);
+  });
+
+  test('names a deleted account as the author in the long name', () {
+    final TriageItem item = read(
+      itemNode(12, title: 'Crash')..['author'] = null,
+    );
+
+    expect(item.author, isNull);
+    expect(item.longName, 'A deleted account, #12 Crash');
   });
 
   test('reads the description and the comments, without the analysis '
@@ -71,6 +81,12 @@ void main() {
     );
   });
 
+  test('reads whether the reviewers approved a pull request', () {
+    expect(read(itemNode(13, pr: true, approved: true)).isApproved, isTrue);
+    expect(read(itemNode(13, pr: true)).isApproved, isFalse);
+    expect(read(itemNode(12)).isApproved, isFalse);
+  });
+
   test('reads a pull request and the issues it closes', () {
     final TriageItem item = read(itemNode(13, pr: true, linked: [12]));
 
@@ -79,6 +95,32 @@ void main() {
     expect(item.name, 'PR #13');
     expect(item.linkedItems, [a2ui(12)]);
     expect(read(itemNode(14, pr: true, draft: true)).isDraft, isTrue);
+  });
+
+  test('reads the lines and the files that a pull request changes', () {
+    final TriageItem item = read(
+      itemNode(
+        13,
+        pr: true,
+        additions: 25,
+        deletions: 11,
+        files: ['lib/a.dart', 'README.md'],
+      ),
+    );
+
+    expect(item.additions, 25);
+    expect(item.deletions, 11);
+    expect(item.changedFiles, ['lib/a.dart', 'README.md']);
+    expect(item.changes.linesLine, 'Lines: +25 / -11');
+    expect(item.changes.filesLine, 'Files: 1 dart, 1 md');
+  });
+
+  test('an issue changes no lines and no files', () {
+    final TriageItem item = read(itemNode(12));
+
+    expect(item.additions, 0);
+    expect(item.deletions, 0);
+    expect(item.changedFiles, isEmpty);
   });
 
   // Regression: a PR in flutter/genui that fixes an issue in a2ui was read
@@ -114,6 +156,17 @@ void main() {
         ItemKind.prWithIssues,
       );
       expect(read(itemNode(13, pr: true)).kind, ItemKind.prWithoutIssues);
+    });
+
+    test('an approved PR is of a kind of its own, with or without issues', () {
+      expect(
+        read(itemNode(13, pr: true, approved: true)).kind,
+        ItemKind.approvedPr,
+      );
+      expect(
+        read(itemNode(13, pr: true, approved: true, linked: [12])).kind,
+        ItemKind.approvedPr,
+      );
     });
 
     test('counts the issues that the analysis of a PR says it targets', () {

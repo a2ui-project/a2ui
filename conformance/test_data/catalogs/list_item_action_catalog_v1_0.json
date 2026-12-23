@@ -53,6 +53,32 @@
         }
       },
       "required": ["component", "tabItems"]
+    },
+    "Menu": {
+      "type": "object",
+      "description": "A menu of entries, each firing an action when chosen.",
+      "properties": {
+        "component": { "const": "Menu" },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "allOf": [
+              {
+                "properties": {
+                  "label": { "type": "string" },
+                  "action": { "$ref": "common_types.json#/$defs/Action" }
+                },
+                "required": ["label", "action"]
+              }
+            ],
+            "additionalProperties": {
+              "description": "Any other field of an entry is passed to the renderer as written."
+            }
+          }
+        }
+      },
+      "required": ["component", "entries"]
     }
   },
   "functions": {

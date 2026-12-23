@@ -954,7 +954,10 @@ export class RpcHandler {
     // callAgentFunction only exists in v1.0, whose FunctionCall names the function with
     // '@call'. Rewrite a v0.9-style `call` key so the outbound message is valid on the wire.
     const {call: unprefixedCallName, '@call': callName, ...rest} = call as Record<string, unknown>;
-    const callFunction = {'@call': callName ?? unprefixedCallName, ...rest} as FunctionCall;
+    const callFunction = {
+      '@call': callName ?? unprefixedCallName,
+      ...rest,
+    } as CallAgentFunctionMessage['callAgentFunction']['callFunction'];
     const outboundMsg: CallAgentFunctionMessage = {
       version: (version || '1.0') as CallAgentFunctionMessage['version'],
       callAgentFunction: {

@@ -252,6 +252,74 @@
     - 'For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain `"""` or end with `"` (use a standard `"""..."""` string with `\"` and `\\` escapes instead):'
     - 'snippet = ComponentA(r"""if (ok) {'
 
+- name: test_express_snippet_allows_plain_text_when_no_ui_needed
+  features: [F-AGT-04, F-AGT-21]
+  description: The Express output contract permits plain-text responses when no user interface is warranted instead of unconditionally forcing UI output on every turn.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - "reply in plain text when no user interface is needed"
+  expect_absent:
+    - "You must output the user interface using A2UI Express."
+
+- name: test_express_snippet_teaches_placeholder_instead_of_null
+  features: [F-AGT-04, F-AGT-21]
+  description: The Express grammar rules tell the model to use `_` (or keyword arguments) rather than `null` when skipping optional positional arguments in component, function, and check calls.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - "never pass `null` as a placeholder"
+    - "Use `_` to skip optional positional arguments before the message (never pass `null`)."
+
+- name: test_express_snippet_teaches_surface_update_true
+  features: [F-AGT-04, F-AGT-21]
+  description: The Express surface targeting rule teaches `surface(surfaceId, update=true)` for updating an existing surface including `root`.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - 'surface("dashboard-surface-1", update=true)'
+
+- name: test_express_snippet_teaches_update_true_when_create_surface_disallowed
+  features: [F-AGT-04, F-AGT-21]
+  description: When `allowed_messages` allows `updateComponents` and `updateDataModel` without `createSurface`, the snippet teaches `surface(surfaceId, update=true)` without requiring a new surface `root` rule.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    allowed_messages: ["updateComponents", "updateDataModel"]
+  expect_contains:
+    - 'surface("dashboard-surface-1", update=true)'
+  expect_absent:
+    - "reserved variable 'root'"
+    - "creates a new surface"
+    - "deleteSurface("
+
+- name: test_express_snippet_omits_update_true_when_only_create_surface_allowed
+  features: [F-AGT-04, F-AGT-21]
+  description: When `allowed_messages` allows only `createSurface`, the snippet teaches creating a new surface and omits `update=true`, which compiles to `updateComponents`.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    allowed_messages: ["createSurface"]
+  expect_contains:
+    - 'surface("dashboard-surface-1")'
+    - "creates a new surface"
+  expect_absent:
+    - "update=true"
+    - "deleteSurface("
+
 - name: test_express_snippet_teaches_event_user_message_from_v1_0
   features: [F-AGT-04, F-AGT-21]
   description: From v1.0, Action.event carries an optional userMessage field, and the Express snippet teaches the userMessage= keyword argument on Event(...).
@@ -299,7 +367,9 @@
     catalogs:
       - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
     allowed_messages: ["createSurface", "updateComponents"]
-  expect_contains: ["surface("]
+  expect_contains:
+    - "surface("
+    - 'surface("dashboard-surface-1", update=true)'
   expect_absent: ["deleteSurface("]
 
 - name: test_express_snippet_describes_only_deletion_when_only_deletion_is_allowed
@@ -322,7 +392,11 @@
       - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
     allowed_messages: ["updateDataModel"]
   expect_contains: ["surface(", "$/"]
-  expect_absent: ["deleteSurface("]
+  expect_absent:
+    - "deleteSurface("
+    - "update=true"
+    - "creates a new surface"
+    - "reserved variable 'root'"
 
 - name: test_express_snippet_describes_every_envelope_without_an_allowlist
   description: Without an allowlist the snippet describes the envelopes of its protocol version, so leaving the allowlist out is how an agent asks for all of them.

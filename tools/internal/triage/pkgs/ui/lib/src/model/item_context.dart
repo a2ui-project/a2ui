@@ -25,8 +25,8 @@ import 'triage_item.dart';
 /// state, description and comments, the triage bot's analysis, and the
 /// changes that **Apply** would make.
 ///
-/// [items] are the items in the details' tabs: the selected item first, and
-/// then the items linked to it.
+/// [items] are the items in the details' columns: the selected item first,
+/// and then the items linked to it.
 String itemContext(TriageController controller, List<TriageItem> items) {
   final TriageItem first = items.first;
   final List<TriageItem> linked = items.skip(1).toList();

@@ -31,6 +31,11 @@ typescript/renderers/react/a2ui_explorer/src/generated/**
 typescript/agents/a2ui_agent/src/inference-formats/express/generated/**
 typescript/renderers/*/a2ui_explorer/public/a2ui-sandbox/**
 typescript/catalogs/mcp/tests/fixtures/generated/**
+typescript/catalogs/foundation/src/v1/catalog.json
+typescript/catalogs/foundation/src/v1/generated_apis.ts
+typescript/catalogs/foundation/src/styles/foundation_css.ts
+typescript/catalogs/foundation/src/icons/generated_icons.ts
+typescript/embed/tests/fixtures/generated/**
 .next
 **/.next
 **/.astro
@@ -45,3 +50,6 @@ eval/history
 
 # MkDocs Jinja2 template overrides (not compatible with Prettier's Angular HTML parser)
 docs/overrides/**
+
+# Generated catalog skills (verified by tools/catalog_skills/generate_catalog_skills.py --check)
+catalogs/**/skills/*/SKILL.md

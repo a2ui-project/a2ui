@@ -1,6 +1,15 @@
-## Unreleased
+## 0.3.1
 
-- **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling a copy in `@a2ui/catalog-mcp/sandbox/`; remove the `SandboxConfig` type re-export from `@a2ui/catalog-mcp`. Recommended migration: import `SandboxConfig` from `@a2ui/sandbox` if referenced directly, and update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (under strict `node_modules` layouts such as pnpm or Yarn PnP, resolve `@a2ui/sandbox/sandbox/sandbox.html` from `@a2ui/catalog-mcp`'s module context or add `@a2ui/sandbox` at a matching version). [#4503](https://github.com/a2ui-project/a2ui/pull/4503)
+<!-- release-notes: catalog-mcp 0.3.1 range npm/catalog-mcp/v0.3.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0` and `@a2ui/sandbox: ^0.1.1`.
+
+## 0.3.0
+
+<!-- release-notes: catalog-mcp 0.3.0 range npm/catalog-mcp/v0.2.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
+
+- **BREAKING CHANGE**: Extract the double-iframe sandbox proxy and host helpers into the standalone `@a2ui/sandbox` package and depend on it instead of bundling `@a2ui/catalog-mcp/sandbox/`, removing the `SandboxConfig` type re-export from `@a2ui/catalog-mcp`. Migration: import `SandboxConfig` from `@a2ui/sandbox` instead of `@a2ui/catalog-mcp` (under strict `node_modules` layouts such as pnpm or Yarn PnP, add `@a2ui/sandbox` directly at a matching version), and update static-asset copy paths from `node_modules/@a2ui/catalog-mcp/sandbox` to `node_modules/@a2ui/sandbox/sandbox` (resolving `@a2ui/sandbox/sandbox/sandbox.html` from `@a2ui/catalog-mcp`'s module context under strict layouts) ([#4503](https://github.com/a2ui-project/a2ui/pull/4503)).
+- Bump peer dependency for compatibility with `@a2ui/web_core: ^0.18.0`.
 
 ## 0.2.0
 

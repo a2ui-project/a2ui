@@ -116,9 +116,7 @@ def is_v0_8_heuristic_child_prop_key(
     ):
         return True
 
-    # Value inspection. A bare string is never read as a reference: a plain
-    # property such as Text.usageHint may name a component by coincidence,
-    # which must neither make that component reachable nor close a cycle.
+    # Value inspection
     if isinstance(val, list):
         return any(
             (isinstance(i, str) and known_ids is not None and i in known_ids)
@@ -131,6 +129,9 @@ def is_v0_8_heuristic_child_prop_key(
     elif isinstance(val, dict):
         return any(k in val for k in (CHILD_KEY, COMPONENT_ID_KEY))
 
+    # A plain string is a child reference only under a child property name,
+    # checked above. Matching a component id is not enough: an enum such as
+    # Text.usageHint may name one by chance.
     return False
 
 

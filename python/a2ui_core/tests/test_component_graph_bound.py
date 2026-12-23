@@ -56,9 +56,9 @@ CATALOG = Catalog.from_json(
                 "allowedParents": ["Strict", "Box", "Surface"],
             },
             "Header": {"type": "object", "allowedParents": ["Box"]},
-            # A type with no reference fields, whose children are guessed from
-            # its properties (the legacy v0.8 heuristic): `note` names a child
-            # when it names a component the surface holds.
+            # A type with no reference fields, whose children are read from its
+            # properties (the legacy v0.8 heuristic). `note` is a plain string,
+            # which is not a child even when it names a component.
             "Leaf": {
                 "type": "object",
                 "properties": {"note": {"type": "string"}},
@@ -489,19 +489,20 @@ def test_v08_matches_whole_surface_check(seed: int) -> None:
         assert _components(incremental) == _components(whole), (seed, step)
 
 
-# A v0.8 `Text` has no reference fields, so its references are guessed from
-# its properties' keys and shapes. A plain string is never a reference: `a`'s
-# `usageHint` names `h1`, which neither makes an `h1` component reachable nor
-# closes a cycle when `h1` is `a`'s parent.
+# v0.8 catalogs declare no reference fields, so references are read by property
+# name. `a` is a `Card` whose `child` names `h1`, so it refers to `h1` before
+# and after the surface holds a component with that id.
 V08_ROOT = {
     "id": "root",
     "component": {"Column": {"children": {"explicitList": ["a"]}}},
 }
-V08_ROOT_VIA_H1 = {
-    "id": "root",
-    "component": {"Column": {"children": {"explicitList": ["h1"]}}},
-}
 V08_A = {
+    "id": "a",
+    "component": {"Card": {"child": "h1"}},
+}
+# A plain string that names a component is not a reference: `usageHint` is an
+# enum whose value `h1` is also the id of a component.
+V08_A_HINT = {
     "id": "a",
     "component": {"Text": {"text": {"literalString": "A"}, "usageHint": "h1"}},
 }
@@ -533,50 +534,241 @@ def _v08_message(components: list[dict[str, Any]]) -> dict[str, Any]:
     return {"surfaceUpdate": {"surfaceId": "s1", "components": components}}
 
 
-def test_v08_plain_string_property_does_not_close_cycle_under_strict_config() -> None:
+def test_v08_reference_closes_cycle_under_strict_config() -> None:
     processor = _v08_processor(STRICT_VALIDATION)
-    processor.process_messages([_v08_message([V08_ROOT_VIA_H1, V08_H1_COLUMN, V08_A])])
-    assert "a" in processor.model.get_surface("s1").components_model
+    with pytest.raises(A2uiRecursionError):
+        processor.process_messages([_v08_message([V08_ROOT, V08_A, V08_H1_COLUMN])])
 
 
 @pytest.mark.parametrize("config_name", sorted(CONFIGS))
-def test_v08_plain_string_property_does_not_close_cycle_under_deferred_config(
+def test_v08_reference_closes_cycle_under_deferred_config(
     config_name: str,
 ) -> None:
     processor = _v08_processor(CONFIGS[config_name])
-    processor.process_messages([
-        _v08_message([V08_ROOT_VIA_H1]),
-        _v08_message([V08_H1_COLUMN]),
-    ])
-    processor.process_messages([_v08_message([V08_A])])
+    processor.process_messages([_v08_message([V08_ROOT]), _v08_message([V08_A])])
+    with pytest.raises(A2uiRecursionError):
+        processor.process_messages([_v08_message([V08_H1_COLUMN])])
+    assert "h1" not in processor.model.get_surface("s1").components_model
+
+
+def test_v08_reference_makes_component_reachable_under_strict_config() -> None:
+    processor = _v08_processor(STRICT_VALIDATION)
+    processor.process_messages([_v08_message([V08_ROOT, V08_A, V08_H1_TEXT])])
+    assert "h1" in processor.model.get_surface("s1").components_model
+
+
+def test_v08_plain_string_naming_a_component_is_not_a_reference() -> None:
+    processor = _v08_processor(STRICT_VALIDATION)
+    with pytest.raises(A2uiError, match="h1"):
+        processor.process_messages([_v08_message([V08_ROOT, V08_A_HINT, V08_H1_TEXT])])
+    assert "h1" not in processor.model.get_surface("s1").components_model
+
+
+def test_v08_plain_string_naming_an_ancestor_does_not_close_cycle() -> None:
+    processor = _v08_processor(STRICT_VALIDATION)
+    root = {
+        "id": "root",
+        "component": {"Column": {"children": {"explicitList": ["h1"]}}},
+    }
+    h1 = {
+        "id": "h1",
+        "component": {"Column": {"children": {"explicitList": ["a"]}}},
+    }
+    processor.process_messages([_v08_message([root, h1, V08_A_HINT])])
     assert "a" in processor.model.get_surface("s1").components_model
 
 
-def test_v08_plain_string_property_leaves_component_unreachable() -> None:
-    processor = _v08_processor(STRICT_VALIDATION)
-    with pytest.raises(A2uiError, match="h1"):
-        processor.process_messages([_v08_message([V08_ROOT, V08_A, V08_H1_TEXT])])
-
-
 @pytest.mark.parametrize("config_name", sorted(CONFIGS))
+@pytest.mark.parametrize("a", [V08_A, V08_A_HINT], ids=["card", "usage_hint"])
 @pytest.mark.parametrize("h1", [V08_H1_COLUMN, V08_H1_TEXT], ids=["column", "text"])
 @pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
-def test_v08_guessed_reference_matches_whole_surface_check(
-    config_name: str, h1: dict[str, Any], order: tuple[int, ...]
+def test_v08_reference_matches_whole_surface_check(
+    config_name: str,
+    a: dict[str, Any],
+    h1: dict[str, Any],
+    order: tuple[int, ...],
 ) -> None:
-    """The incremental check reads the guessed references a whole check reads.
+    """The incremental check reads the v0.8 references a whole check reads.
 
-    The components arrive one per message in every order, so the reference
-    is guessed both before and after the component it names arrives.
+    The components arrive one per message in every order, so a reference is
+    read both before and after the component it names arrives.
     """
     config = CONFIGS[config_name]
     incremental = _v08_processor(config)
     whole = _v08_processor(config)
     model = whole.model.get_surface("s1").components_model
     model.components_update_applied = lambda _: None  # type: ignore[method-assign]
-    components = [V08_ROOT, V08_A, h1]
+    components = [V08_ROOT, a, h1]
     for index in order:
         message = _v08_message([components[index]])
         expected = _outcome(whole, message)
         assert _outcome(incremental, message) == expected, (order, index)
         assert _components(incremental) == _components(whole), (order, index)
+
+
+def test_component_graph_bound_admits_enforces_max_expanded_nodes() -> None:
+    from a2ui.core.state.component_graph_bound import ComponentGraphBound
+    from a2ui.core.state.component_model import ComponentModel
+
+    leaf = ComponentModel("leaf", "Box", CATALOG, {"children": []})
+    l1 = ComponentModel("L1", "Box", CATALOG, {"children": ["leaf", "leaf"]})
+    bound = ComponentGraphBound.of({"leaf": leaf, "L1": l1})
+
+    # Adding L2 -> [L1, L1] gives 1 + 2 * 3 = 7 expanded nodes (passes at limit 7).
+    l2 = ComponentModel("L2", "Box", CATALOG, {"children": ["L1", "L1"]})
+    assert (
+        bound.admits(
+            {"L2": l2},
+            12,
+            lambda cid: cid in {"leaf", "L1", "L2"},
+            max_expanded_nodes=7,
+        )
+        is True
+    )
+
+    # Adding root -> [L2, L2] gives 1 + 2 * 7 = 15 expanded nodes (exceeds limit 10).
+    root = ComponentModel("root", "Box", CATALOG, {"children": ["L2", "L2"]})
+    assert (
+        bound.admits(
+            {"root": root},
+            12,
+            lambda cid: cid in {"leaf", "L1", "L2", "root"},
+            max_expanded_nodes=10,
+        )
+        is False
+    )
+
+    # Invalid max_expanded_nodes values return False so caller falls back to full validation.
+    for bad in (0, -1, True):
+        fresh = ComponentGraphBound.of({"leaf": leaf})
+        assert (
+            fresh.admits(
+                {"L1": l1},
+                12,
+                lambda cid: cid in {"leaf", "L1"},
+                max_expanded_nodes=bad,  # type: ignore[arg-type]
+            )
+            is False
+        )
+
+
+def test_streamed_dag_bomb_rejected_under_deferred_config() -> None:
+    config = ValidationConfig(
+        allow_dangling_references=True,
+        allow_missing_root=True,
+        allow_orphan_components=True,
+        max_depth=12,
+        max_expanded_nodes=50,
+    )
+    processor = _processor(config)
+
+    # Stream leaf and levels one batch at a time so ComponentGraphBound.admits runs each time.
+    processor.process_messages([_message([{"id": "leaf", "component": "Box"}])])
+    processor.process_messages([
+        _message([{
+            "id": "L1",
+            "component": "Box",
+            "children": ["leaf", "leaf", "leaf", "leaf"],
+        }])
+    ])
+    processor.process_messages([
+        _message(
+            [{"id": "L2", "component": "Box", "children": ["L1", "L1", "L1", "L1"]}]
+        )
+    ])
+    # L2 has 1 + 4 * 5 = 21 expanded nodes; L3 -> [L2 x 4] has 1 + 4 * 21 = 85 > 50.
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        processor.process_messages([
+            _message(
+                [{"id": "L3", "component": "Box", "children": ["L2", "L2", "L2", "L2"]}]
+            )
+        ])
+    assert "L3" not in processor.model.get_surface("s1").components_model
+
+
+def test_component_graph_bound_incremental_top_down_growth_and_dangling() -> None:
+    config = ValidationConfig(
+        allow_dangling_references=True,
+        allow_missing_root=True,
+        allow_orphan_components=True,
+        max_expanded_nodes=10,
+    )
+
+    # 1. Top-down: root -> [A, A, A], then A -> [l, l, l] expands to 1 + 3 * 4 = 13 > 10.
+    top_down = _processor(config)
+    top_down.process_messages(
+        [_message([{"id": "root", "component": "Box", "children": ["A", "A", "A"]}])]
+    )
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        top_down.process_messages(
+            [_message([{"id": "A", "component": "Box", "children": ["l", "l", "l"]}])]
+        )
+    assert "A" not in top_down.model.get_surface("s1").components_model
+
+    # 2. In-place growth: A -> [], root -> [A, A], then A grows to 5 children (1 + 2 * 6 = 13 > 10).
+    in_place = _processor(config)
+    in_place.process_messages([_message([{"id": "A", "component": "Box"}])])
+    in_place.process_messages(
+        [_message([{"id": "root", "component": "Box", "children": ["A", "A"]}])]
+    )
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        in_place.process_messages([
+            _message([{
+                "id": "A",
+                "component": "Box",
+                "children": ["l1", "l2", "l3", "l4", "l5"],
+            }])
+        ])
+    assert in_place.model.get_surface("s1").components_model.get("A").properties == {}
+
+    # 3. Dangling references each count as 1: root + 10 dangling ids = 11 > 10.
+    dangling = _processor(config)
+    dangling.process_messages([_message([{"id": "seed", "component": "Box"}])])
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        dangling.process_messages([
+            _message([{
+                "id": "root",
+                "component": "Box",
+                "children": [f"missing_{i}" for i in range(10)],
+            }])
+        ])
+    assert "root" not in dangling.model.get_surface("s1").components_model
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_matches_whole_surface_check_with_multi_refs_and_expanded_limit(
+    seed: int,
+) -> None:
+    """Fuzzes incremental vs whole-surface checks with repeated child refs and a small node cap."""
+    config = ValidationConfig(
+        allow_dangling_references=True,
+        allow_missing_root=True,
+        allow_orphan_components=True,
+        max_expanded_nodes=12,
+    )
+    rng = random.Random(seed)
+    incremental = _processor(config)
+    whole = _whole_surface_processor(config)
+    for step in range(30):
+        components: dict[str, dict[str, Any]] = {}
+        for _ in range(rng.randint(1, 3)):
+            comp_id = rng.choice(IDS)
+            comp_type = rng.choice(["Box", "Card", "Item"])
+            comp: dict[str, Any] = {"id": comp_id, "component": comp_type}
+            if comp_type == "Box":
+                comp["children"] = rng.choices(IDS, k=rng.randint(0, 3))
+            elif comp_type == "Card":
+                comp["child"] = rng.choice(IDS)
+            components[comp_id] = comp
+        message = _message(list(components.values()))
+        expected = _outcome(whole, message)
+        assert _outcome(incremental, message) == expected, (seed, step, message)
+        assert _components(incremental) == _components(whole), (seed, step)

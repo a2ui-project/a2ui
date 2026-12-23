@@ -7,18 +7,18 @@
         {
           "component": "Text",
           "id": "accessible_button__btn_label",
-          "text": "Submit",
-          "variant": "body"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": "Submit"
         },
         {
           "component": "Button",
           "id": "accessible_button",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "@accessibility": {
             "label": "Submit Application",
             "description": "Transmits all form entries to the review server"
           },
           "child": "accessible_button__btn_label",
-          "variant": "default",
           "action": {
             "event": {
               "name": "submit_application"

@@ -25,7 +25,7 @@ from typing import (
 )
 
 import jsonschema.exceptions
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 import referencing.exceptions
 
 from ..catalog import (
@@ -53,7 +53,7 @@ class ValidationConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    root_id: str = "root"
+    root_id: str | None = None
     allow_orphan_components: bool = False
     allow_dangling_references: bool = False
     allow_missing_root: bool = False
@@ -65,6 +65,16 @@ class ValidationConfig(BaseModel):
     allow_unknown_elements: bool = False
     allowed_messages: list[str] | None = None
     max_depth: int | None = None
+    max_expanded_nodes: int | None = Field(default=None, ge=1)
+
+    @field_validator("max_expanded_nodes", mode="before")
+    @classmethod
+    def _reject_bool_max_expanded_nodes(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError(
+                f"max_expanded_nodes must be a positive integer, got {value!r}"
+            )
+        return value
 
 
 # Presets for validation configuration

@@ -63,6 +63,9 @@ enum ItemKind {
   /// A pull request that closes no issue, and whose analysis lists no
   /// issue in `targeted_issues`.
   prWithoutIssues,
+
+  /// A pull request that its reviewers approved, with or without issues.
+  approvedPr,
 }
 
 /// Whether an item has a triage analysis, and whether it is current. See
@@ -96,6 +99,10 @@ final class TriageItem {
     required this.isOpen,
     this.isMerged = false,
     this.isDraft = false,
+    this.isApproved = false,
+    this.additions = 0,
+    this.deletions = 0,
+    this.changedFiles = const [],
     required this.createdAt,
     required this.updatedAt,
     this.author,
@@ -177,6 +184,14 @@ final class TriageItem {
       isOpen: node['state'] == 'OPEN',
       isMerged: node['state'] == 'MERGED',
       isDraft: node['isDraft'] == true,
+      isApproved: node['reviewDecision'] == 'APPROVED',
+      additions: node['additions'] as int? ?? 0,
+      deletions: node['deletions'] as int? ?? 0,
+      changedFiles: [
+        if (node['files'] case final Object files)
+          for (final Map<String, Object?> file in nodesOf(files))
+            file['path']! as String,
+      ],
       createdAt: dateOf(node['createdAt'])!,
       updatedAt: dateOf(node['updatedAt'])!,
       author: loginOf(node['author']),
@@ -239,6 +254,19 @@ final class TriageItem {
 
   /// Whether the item is a draft pull request.
   final bool isDraft;
+
+  /// Whether the item is a pull request that its reviewers approved: GitHub's
+  /// review decision for it is "approved".
+  final bool isApproved;
+
+  /// How many lines a pull request adds.
+  final int additions;
+
+  /// How many lines a pull request removes.
+  final int deletions;
+
+  /// The paths of the files that a pull request changes.
+  final List<String> changedFiles;
   final DateTime createdAt;
 
   /// When anything about the item last changed on GitHub.
@@ -300,11 +328,20 @@ final class TriageItem {
 
   ItemKind get kind =>
       switch ((isPullRequest, linkedAndTargetedItems.isEmpty)) {
+        (true, _) when isApproved => ItemKind.approvedPr,
         (false, false) => ItemKind.issueWithPrs,
         (false, true) => ItemKind.issueWithoutPrs,
         (true, false) => ItemKind.prWithIssues,
         (true, true) => ItemKind.prWithoutIssues,
       };
+
+  /// What a pull request changes, as the details and the triage bot's
+  /// analysis comment show it.
+  PrChanges get changes => PrChanges(
+    additions: additions,
+    deletions: deletions,
+    files: changedFiles,
+  );
 
   ItemRef get ref => (repository: repository, number: number);
 
@@ -320,6 +357,11 @@ final class TriageItem {
   /// "genui PR #12" for an item in another repository.
   String get name =>
       '${_repositoryPrefix(ref)}${isPullRequest ? 'PR' : 'Issue'} #$number';
+
+  /// The item's author, [shortName] and title, as in "octocat, #12 Crash on
+  /// an empty Row", with "A deleted account" for an author whose account was
+  /// deleted.
+  String get longName => '${author ?? 'A deleted account'}, $shortName $title';
 
   /// Whether a `Comments` node is a triage bot comment. See
   /// `core.blueprint.md`.

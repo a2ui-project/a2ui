@@ -63,6 +63,7 @@ import {
   validateLength,
   validateNumeric,
   validateEmail,
+  withStringValue,
 } from '../../../common/basic_functions.js';
 
 export {isSafeRegex, type SafeRegexOptions} from './safe_regex.js';
@@ -238,9 +239,11 @@ export const LengthImplementation = createFunctionImplementation(
   args => validateLength(args.value, args.min, args.max).valid,
 );
 
-export const NumericImplementation = createFunctionImplementation(
-  NumericApi,
-  args => validateNumeric(args.value, args.min, args.max).valid,
+export const NumericImplementation = withStringValue(
+  createFunctionImplementation(
+    NumericApi,
+    args => validateNumeric(args.value, args.min, args.max).valid,
+  ),
 );
 
 export const EmailImplementation = createFunctionImplementation(

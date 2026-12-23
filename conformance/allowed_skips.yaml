@@ -31,7 +31,9 @@
 # API that belongs to another SDK, a design the SDK deliberately differs in, or
 # one of two cases that state one rule for two designs, where the harness runs
 # the other. Behavior the SDK is meant to have and lacks is a gap to fix, not an
-# entry to add.
+# entry to add — except temporary entries for staged cross-SDK suite rollouts
+# that cite a tracking issue (enforced for removal by UNUSED_ALLOWED_SKIP once
+# implemented).
 #
 # CI passes this file for every harness; a harness with no entries may skip
 # nothing.
@@ -64,6 +66,10 @@ dart-core:
     cases:
       - test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change
     why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; a2ui_core runs test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten, as TypeScript does.
+
+  - suites:
+      - core/url_security_policy.yaml
+    why: URL security policy not implemented yet (#4045; removed by the Dart core PR).
 
 dart-agent:
   - suites:
@@ -116,6 +122,9 @@ web_core:
       - test_v091_common_types_schema_matches_specification
       - test_v10_common_types_schema_matches_specification
     why: The cases check the common types schema an SDK generates from its own models; web_core does not generate one.
+  - suites:
+      - core/url_security_policy.yaml
+    why: URL security policy not implemented yet (#4045; removed by the web_core PR #4104).
 
 web_core_universal: []
 
@@ -236,15 +245,13 @@ swift-core:
       - test_v10_common_types_schema_matches_specification
     why: The cases check the common types schema an SDK generates from its own models; A2UICore does not generate one.
   - suites:
-      - core/message_processor_v1_0.yaml
-    cases:
-      - test_v10_call_validation_config_*
-    why: A per-call validationConfig is part of the optional agent_renderer_app feature, which the Swift SDK, having no agent, does not implement.
-  - suites:
       - core/agent_function_routing.yaml
     cases:
       - test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten
     why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; A2UICore's data model does not notify subscribers of an equal value, so it runs test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change, as Python does.
+  - suites:
+      - core/url_security_policy.yaml
+    why: URL security policy not implemented yet (#4045; removed by the Swift core PR).
 
 swiftui: []
 
@@ -259,10 +266,8 @@ python-core:
       - test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten
     why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; the Python core's data model does not notify subscribers of an equal value, so it runs test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change, as Swift does.
   - suites:
-      - core/message_processor_v1_0.yaml
-    cases:
-      - test_v10_call_validation_config_*
-    why: A per-call validationConfig on process_messages is an optional renderer-app feature the Python core SDK does not offer.
+      - core/url_security_policy.yaml
+    why: URL security policy not implemented yet (#4045; removed by the Python core PR).
 
 python-agent:
   - suites:
