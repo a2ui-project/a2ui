@@ -36,6 +36,13 @@ export interface A2uiPreviewParameters<T extends ComponentApi = ComponentApi> {
   onAction?: A2uiActionHandler<T>;
   /** Optional component name override used by `assertCatalogStoryParity`. */
   component?: string;
+  /**
+   * Controls automatic A2UI render-health verification during automated
+   * Storybook Vitest runs (`@storybook/addon-vitest`). Defaults to `'error'`
+   * for A2UI stories; set `'off'` on stories that intentionally render wire or
+   * catalog error banners.
+   */
+  test?: 'error' | 'off';
 }
 
 /**

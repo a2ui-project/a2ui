@@ -21,8 +21,10 @@ import {
   clearRecordedStoryMessages,
   registerStoryMessageBuilder,
 } from './core/story-source-registry.js';
-import {decorators, parameters} from './preview.js';
+import type {A2uiSurfaceController} from './core/surface-controller.js';
+import {afterEach as a2uiAfterEach, decorators, parameters} from './preview.js';
 import {SNIPPET_RENDERED, STORY_RENDERED} from './storybook-internals-events.js';
+import type {A2uiTestableHostElement} from './testing/play-harness.js';
 
 interface RecordedSnippetEvent {
   id?: string;
@@ -203,5 +205,169 @@ describe('preview annotations', () => {
     }
 
     expect(snippets).toHaveLength(0);
+  });
+
+  describe('afterEach render-health verification', () => {
+    interface FakeHostOptions {
+      error?: string;
+      hasSurface?: boolean;
+      renderSurfaceChild?: boolean;
+      renderErrorAlert?: string;
+    }
+
+    function mountFakeA2uiCanvas(options?: FakeHostOptions): HTMLDivElement {
+      const canvas = document.createElement('div');
+      const host = document.createElement('a2ui-story-host') as A2uiTestableHostElement;
+      const fakeController = {
+        surface: options?.hasSurface === false ? undefined : {id: 'test-surface'},
+        state: {
+          wireJson: '[]',
+          dataModelJson: '{}',
+          error: options?.error ?? '',
+          catalogIds: ['test'],
+          catalogs: [],
+          appliedCount: 1,
+          totalCount: 1,
+          actions: [],
+        },
+      } as unknown as A2uiSurfaceController;
+      Object.defineProperty(host, 'controller', {
+        value: fakeController,
+        configurable: true,
+      });
+
+      if (options?.renderErrorAlert) {
+        const alert = document.createElement('div');
+        alert.setAttribute('role', 'alert');
+        alert.setAttribute('data-a2ui-story-error', '');
+        alert.textContent = options.renderErrorAlert;
+        host.appendChild(alert);
+      }
+
+      const surface = document.createElement('a2ui-surface');
+      if (options?.renderSurfaceChild !== false) {
+        const child = document.createElement('button');
+        child.textContent = 'Continue';
+        surface.appendChild(child);
+      }
+      host.appendChild(surface);
+      canvas.appendChild(host);
+      return canvas;
+    }
+
+    it('passes for a healthy A2UI story with a mounted surface and rendered child', async () => {
+      const canvas = mountFakeA2uiCanvas();
+      await expect(
+        a2uiAfterEach({
+          id: 'actions-button--default',
+          canvasElement: canvas,
+          parameters: {a2ui: {enabled: true}},
+          viewMode: 'story',
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it('fails when the surface controller reports a wire or runtime error', async () => {
+      const canvas = mountFakeA2uiCanvas({error: 'Unknown catalog "missing"'});
+      await expect(
+        a2uiAfterEach({
+          id: 'actions-button--broken',
+          canvasElement: canvas,
+          parameters: {a2ui: {enabled: true}},
+          viewMode: 'story',
+        }),
+      ).rejects.toThrow(/actions-button--broken.*Unknown catalog "missing"/);
+    });
+
+    it('fails when an inline A2UI error alert banner is rendered', async () => {
+      const canvas = mountFakeA2uiCanvas({renderErrorAlert: 'Schema mismatch'});
+      await expect(
+        a2uiAfterEach({
+          id: 'actions-button--alert',
+          canvasElement: canvas,
+          parameters: {a2ui: {enabled: true}},
+          viewMode: 'story',
+        }),
+      ).rejects.toThrow(/actions-button--alert.*Schema mismatch/);
+    });
+
+    it('fails when <a2ui-surface> mounts with zero rendered children', async () => {
+      const canvas = mountFakeA2uiCanvas({renderSurfaceChild: false});
+      await expect(
+        a2uiAfterEach({
+          id: 'actions-button--empty',
+          canvasElement: canvas,
+          parameters: {a2ui: {enabled: true}},
+          viewMode: 'story',
+        }),
+      ).rejects.toThrow(/actions-button--empty.*empty surface/);
+    });
+
+    it('skips non-A2UI stories, Docs mode, and stories with a2ui.test="off" or a2ui.disable=true', async () => {
+      const plainCanvas = document.createElement('div');
+      plainCanvas.innerHTML = '<button>Non-A2UI story</button>';
+      await expect(
+        a2uiAfterEach({
+          id: 'legacy-button--default',
+          canvasElement: plainCanvas,
+          parameters: {},
+          viewMode: 'story',
+        }),
+      ).resolves.toBeUndefined();
+
+      const brokenCanvas = mountFakeA2uiCanvas({error: 'Intentional wire error'});
+      await expect(
+        a2uiAfterEach({
+          id: 'errors-invalid--default',
+          canvasElement: brokenCanvas,
+          parameters: {a2ui: {enabled: true, test: 'off'}},
+          viewMode: 'story',
+        }),
+      ).resolves.toBeUndefined();
+
+      await expect(
+        a2uiAfterEach({
+          id: 'errors-disabled--default',
+          canvasElement: brokenCanvas,
+          parameters: {a2ui: {disable: true}},
+          viewMode: 'story',
+        }),
+      ).resolves.toBeUndefined();
+
+      await expect(
+        a2uiAfterEach({
+          id: 'errors-docs--default',
+          canvasElement: brokenCanvas,
+          parameters: {a2ui: {enabled: true}},
+          viewMode: 'docs',
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it('skips outside automated Vitest runs so interactive Storybook browsing is unaffected', async () => {
+      const globals = globalThis as Record<string, unknown>;
+      const prevWorker = globals['__vitest_worker__'];
+      const prevBrowser = globals['__vitest_browser__'];
+      delete globals['__vitest_worker__'];
+      delete globals['__vitest_browser__'];
+      try {
+        const brokenCanvas = mountFakeA2uiCanvas({error: 'Interactive Inspector typo'});
+        await expect(
+          a2uiAfterEach({
+            id: 'actions-button--interactive',
+            canvasElement: brokenCanvas,
+            parameters: {a2ui: {enabled: true}},
+            viewMode: 'story',
+          }),
+        ).resolves.toBeUndefined();
+      } finally {
+        if (prevWorker !== undefined) {
+          globals['__vitest_worker__'] = prevWorker;
+        }
+        if (prevBrowser !== undefined) {
+          globals['__vitest_browser__'] = prevBrowser;
+        }
+      }
+    });
   });
 });
