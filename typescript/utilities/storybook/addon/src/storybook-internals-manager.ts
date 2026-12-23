@@ -18,5 +18,10 @@
  * Internal compatibility shim isolating Storybook 11 manager UI primitives that
  * are currently only published under `storybook/internal/components`. Kept
  * separate from preview/node modules and unexported from `package.json`.
+ *
+ * Uses separate `import` and `export` statements (never `export ... from`)
+ * so Storybook's bundler globals rewriter transforms `import` cleanly.
  */
-export {AddonPanel, Badge, Button, PopoverProvider} from 'storybook/internal/components';
+import {AddonPanel, Badge, Button, PopoverProvider} from 'storybook/internal/components';
+
+export {AddonPanel, Badge, Button, PopoverProvider};

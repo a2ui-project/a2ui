@@ -19,6 +19,13 @@
  * currently only published under `storybook/internal/*` (even for first-party
  * Storybook addons). Kept private to this package so future Storybook upgrades
  * only need a single update site.
+ *
+ * Uses separate `import` and `export` statements (never `export ... from`)
+ * because `@storybook/builder-vite`'s globals rewriter transforms `import`
+ * declarations into `const { ... } = __STORYBOOK_MODULE_...__;` and rejects
+ * direct re-exports.
  */
-export {STORY_RENDERED, UPDATE_STORY_ARGS} from 'storybook/internal/core-events';
-export {SNIPPET_RENDERED} from 'storybook/internal/docs-tools';
+import {STORY_RENDERED, UPDATE_STORY_ARGS} from 'storybook/internal/core-events';
+import {SNIPPET_RENDERED} from 'storybook/internal/docs-tools';
+
+export {SNIPPET_RENDERED, STORY_RENDERED, UPDATE_STORY_ARGS};
