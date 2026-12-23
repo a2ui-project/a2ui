@@ -459,7 +459,7 @@ import {A2uiRendererService, SurfaceComponent} from '@a2ui/angular';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @for (surfaceId of surfaceIds(); track surfaceId) {
-      <a2ui-v09-surface [surfaceId]="surfaceId" />
+      <a2ui-surface [surfaceId]="surfaceId" />
     }
   `,
 })
@@ -484,12 +484,6 @@ export class AgentSurfacesComponent {
   }
 }
 ```
-
-> **Note**
-  In `@a2ui/angular`, `SurfaceComponent` currently uses the `<a2ui-v09-surface>` selector for A2UI
-  `v1.0` surfaces (tracked in [#4009](https://github.com/a2ui-project/a2ui/issues/4009)). The
-  unversioned `<a2ui-surface>` selector in `@a2ui/angular/v0_8` belongs only to the legacy `v0.8`
-  renderer.
 
 #### SwiftUI
 
