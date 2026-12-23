@@ -70,6 +70,10 @@ function applyHostTheme(dark: boolean, high: boolean, preset: string): void {
 
 const preview: Preview = {
   parameters: {
+    a11y: {
+      // Fail Vitest Storybook browser runs on axe-core accessibility violations.
+      test: 'error',
+    },
     a2ui: {
       catalogs: [foundationV1Catalog],
     },

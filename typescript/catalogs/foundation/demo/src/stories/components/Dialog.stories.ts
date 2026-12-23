@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import type {ProcessableMessage} from '@a2ui/web_core';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect, userEvent} from 'storybook/test';
 
 import {foundationStories} from '../catalog-helpers.js';
 
@@ -117,6 +119,31 @@ export const Default: StoryObj = {
   parameters: foundationStories.storyDocs(
     'Basic confirmation dialog that starts closed (`open: false`), opens via its trigger button, and closes on Cancel or Deploy.',
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const dialog = a2ui.query<HTMLDialogElement>('a2ui-foundation-dialog dialog');
+    await expect(dialog).toBeTruthy();
+    await expect(dialog?.hasAttribute('open')).toBe(false);
+
+    const trigger = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Open Dialog'));
+    await expect(trigger).toBeTruthy();
+    await userEvent.click(trigger!);
+    await a2ui.waitForData<{dialogOpen?: boolean}>(d => d.dialogOpen === true);
+    await expect(dialog?.hasAttribute('open')).toBe(true);
+
+    const deployBtn = a2ui
+      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Deploy'));
+    await expect(deployBtn).toBeTruthy();
+    await userEvent.click(deployBtn!);
+
+    const action = await a2ui.waitForAction('confirm_deployment');
+    await expect(action.payload).toMatchObject({build: 4728});
+    await a2ui.waitForData<{dialogOpen?: boolean}>(d => d.dialogOpen === false);
+    await expect(dialog?.hasAttribute('open')).toBe(false);
+  },
 };
 
 export const DestructiveConfirmation: StoryObj = {

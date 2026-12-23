@@ -195,12 +195,16 @@ __metadata:
     "@a2ui/web_core": "workspace:*"
     "@storybook/addon-a11y": "npm:^11.0.0"
     "@storybook/addon-docs": "npm:^11.0.0"
+    "@storybook/addon-vitest": "npm:^11.0.0"
     "@storybook/web-components-vite": "npm:^11.0.0"
     "@tailwindcss/postcss": "npm:^4.3.0"
     "@types/node": "npm:^25.9.3"
+    "@vitest/browser": "npm:^4.1.8"
+    "@vitest/browser-playwright": "npm:4.1.8"
     basecoat-css: "npm:^1.4.5"
     eslint: "npm:^10.4.1"
     jsdom: "npm:^29.1.1"
+    playwright: "npm:1.58.1"
     prettier: "npm:^3.8.4"
     storybook: "npm:^11.0.0"
     tailwindcss: "npm:^4.3.0"
@@ -9108,6 +9112,27 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@storybook/addon-vitest@npm:^11.0.0":
+  version: 11.0.7
+  resolution: "@storybook/addon-vitest@npm:11.0.7"
+  dependencies:
+    "@storybook/icons": "npm:^2.0.2"
+  peerDependencies:
+    "@vitest/browser": ^4.0.0 || ^5.0.0
+    "@vitest/browser-playwright": ^4.0.0 || ^5.0.0
+    storybook: ^11.0.7
+    vitest: ^4.0.0 || ^5.0.0
+  peerDependenciesMeta:
+    "@vitest/browser":
+      optional: true
+    "@vitest/browser-playwright":
+      optional: true
+    vitest:
+      optional: true
+  checksum: 10c0/75a41ec493d776deb274d70bda09d7d19d615ba6c55db82efafa453b5db98331db56f5cf171297e624ac056125583680d4477dfd38e83511512f1743be77d209
+  languageName: node
+  linkType: hard
+
 "@storybook/builder-vite@npm:11.0.7":
   version: 11.0.7
   resolution: "@storybook/builder-vite@npm:11.0.7"
@@ -10675,7 +10700,24 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@vitest/browser@npm:^4.1.8":
+"@vitest/browser-playwright@npm:4.1.8":
+  version: 4.1.8
+  resolution: "@vitest/browser-playwright@npm:4.1.8"
+  dependencies:
+    "@vitest/browser": "npm:4.1.8"
+    "@vitest/mocker": "npm:4.1.8"
+    tinyrainbow: "npm:^3.1.0"
+  peerDependencies:
+    playwright: "*"
+    vitest: 4.1.8
+  peerDependenciesMeta:
+    playwright:
+      optional: false
+  checksum: 10c0/aa2a9b7a9614f6a4860271e1eef76873a1970a534e59c5ffc7147d13611cbcab38f57f1de418ebaeb89b2c3e675be3b4f17425ac6d0198a1eecf68fe9e517857
+  languageName: node
+  linkType: hard
+
+"@vitest/browser@npm:4.1.8, @vitest/browser@npm:^4.1.8":
   version: 4.1.8
   resolution: "@vitest/browser@npm:4.1.8"
   dependencies:
