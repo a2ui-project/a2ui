@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect} from 'storybook/test';
 
 import {foundationStories} from '../catalog-helpers.js';
 
@@ -41,6 +43,13 @@ export const Default: StoryObj = {
   parameters: foundationStories.storyDocs(
     'Renders Markdown-formatted text using the `sys-typescale-title` style.',
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    await expect(a2ui.query('a2ui-foundation-text strong')?.textContent).toBe('Markdown');
+    await expect(a2ui.query('a2ui-foundation-text .a2ui-f-text')?.className).toContain(
+      'sys-typescale-title',
+    );
+  },
 };
 
 export const Caption: StoryObj = {

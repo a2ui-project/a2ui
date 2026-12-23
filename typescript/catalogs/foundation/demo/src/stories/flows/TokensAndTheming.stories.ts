@@ -15,8 +15,10 @@
  */
 
 import type {ColorValue, CustomColor} from '@a2ui/catalog-foundation/v1';
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect, userEvent} from 'storybook/test';
 
 import {foundationStories, optionalString} from '../catalog-helpers.js';
 
@@ -692,6 +694,51 @@ export const Default: StoryObj = {
   parameters: foundationStories.storyDocs(
     'Full theming showcase comparing an interactive brand switcher, a side-by-side button variant matrix, and the host semantic palette and typography scale.',
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const novaCard = a2ui.query<HTMLElement>('[data-a2ui-instance-id="preview_nova_card"]');
+    const verdantCard = a2ui.query<HTMLElement>('[data-a2ui-instance-id="preview_verdant_card"]');
+    await expect(novaCard?.hidden).toBe(false);
+    await expect(verdantCard?.hidden).toBe(true);
+
+    const novaHeading = novaCard?.querySelector<HTMLElement>(
+      '[data-a2ui-instance-id="preview_nova_heading"] .a2ui-f-text',
+    );
+    await expect(novaHeading?.style.getPropertyValue('--a2ui-text-color')).toContain('color-mix(');
+    await expect(novaHeading?.style.getPropertyValue('--a2ui-text-color')).toContain(
+      '--a2ui-contrast-high',
+    );
+
+    const novaPrimaryBtn = novaCard?.querySelector<HTMLButtonElement>(
+      '[data-a2ui-instance-id="preview_nova_btn_primary"] button',
+    );
+    await expect(novaPrimaryBtn?.style.getPropertyValue('--a2ui-btn-radius')).toBe(
+      'var(--a2ui-sys-shape-full)',
+    );
+
+    const verdantSelectorBtn = a2ui.query<HTMLButtonElement>(
+      '[data-a2ui-instance-id="select_brand_verdant"] button',
+    );
+    await expect(verdantSelectorBtn).toBeTruthy();
+    await userEvent.click(verdantSelectorBtn!);
+    await a2ui.waitForData<{brand?: string}>(d => d.brand === 'verdant');
+    await expect(novaCard?.hidden).toBe(true);
+    await expect(verdantCard?.hidden).toBe(false);
+
+    const verdantPrimaryBtn = verdantCard?.querySelector<HTMLButtonElement>(
+      '[data-a2ui-instance-id="preview_verdant_btn_primary"] button',
+    );
+    await expect(verdantPrimaryBtn?.style.getPropertyValue('--a2ui-btn-radius')).toBe(
+      'var(--a2ui-sys-shape-none)',
+    );
+
+    // Restore initial Nova AI selection so the story preview starts on the default brand.
+    const novaSelectorBtn = a2ui.query<HTMLButtonElement>(
+      '[data-a2ui-instance-id="select_brand_nova"] button',
+    );
+    await userEvent.click(novaSelectorBtn!);
+    await a2ui.waitForData<{brand?: string}>(d => d.brand === 'nova');
+  },
 };
 
 const DEFAULT_PLAYGROUND_COLORS = {
@@ -852,4 +899,14 @@ export const CustomBrandPlayground: StoryObj = {
       );
     },
   }),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const pgBtn = a2ui.query<HTMLButtonElement>('[data-a2ui-instance-id="pg_btn_filled"] button');
+    await expect(pgBtn?.style.getPropertyValue('--a2ui-btn-color')).toContain('#6d28d9');
+    await expect(pgBtn?.style.getPropertyValue('--a2ui-btn-color')).toContain('#c4b5fd');
+    await expect(pgBtn?.style.getPropertyValue('--a2ui-btn-radius')).toBe(
+      'var(--a2ui-sys-shape-full)',
+    );
+    await expect(pgBtn?.getAttribute('data-f-size')).toBe('medium');
+  },
 };
