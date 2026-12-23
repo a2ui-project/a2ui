@@ -94,6 +94,6 @@
     "postcss": "8.5.10",
     "fast-xml-parser": "5.7.0",
     "sharp": "0.35.4",
-    "es-toolkit": "^1.53.1"
+    "es-toolkit@npm:^1.45.1": "^1.53.1"
   }
 }
