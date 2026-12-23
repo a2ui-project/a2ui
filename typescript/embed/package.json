@@ -180,7 +180,7 @@
     "@modelcontextprotocol/ext-apps": "^1.7.4",
     "ajv": "^8.17.1",
     "esbuild": "^0.28.1",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "@a2ui/lit": "workspace:*",
