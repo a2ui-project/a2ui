@@ -15,12 +15,21 @@
  */
 
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AddonPanel, Badge, Button, PopoverProvider} from 'storybook/internal/components';
-import {addons, types, useChannel, useStorybookApi, useStorybookState} from 'storybook/manager-api';
+import {
+  addons,
+  types,
+  useChannel,
+  useParameter,
+  useStorybookApi,
+  useStorybookState,
+} from 'storybook/manager-api';
 import {type StorybookTheme, useTheme} from 'storybook/theming/emotion';
 
 import {ADDON_ID, CHANNEL_EVENTS, DOCS_ACTIONS_TOOL_ID, PANEL_ID} from './constants.js';
+import {isA2uiDisabledForParameters, isA2uiEnabledForParameters} from './core/story-parameters.js';
 import type {A2uiActionLogEntry, A2uiInspectorState} from './core/surface-controller.js';
+import {AddonPanel, Badge, Button, PopoverProvider} from './storybook-internals-manager.js';
+import type {A2uiPreviewParameters} from './viewports.js';
 
 interface InspectorPanelProps {
   active: boolean;
@@ -215,7 +224,7 @@ function ActionLogList({
 }
 
 function A2uiInspectorPanel({active}: InspectorPanelProps): React.ReactElement {
-  const {storyId} = useStorybookState();
+  const {storyId, refId} = useStorybookState();
   const theme = useTheme() as StorybookTheme;
   const [state, setState] = useState<A2uiInspectorState>(INITIAL_STATE);
   const [wireDraft, setWireDraft] = useState<string>('[]');
@@ -252,13 +261,13 @@ function A2uiInspectorPanel({active}: InspectorPanelProps): React.ReactElement {
     setWireDirty(false);
     setDataModelDraft('{}');
     setDataModelError('');
-  }, [storyId]);
+  }, [storyId, refId]);
 
   useEffect(() => {
     if (active) {
       emit(CHANNEL_EVENTS.REQUEST_STATE);
     }
-  }, [storyId, active, emit]);
+  }, [storyId, refId, active, emit]);
 
   const handleApplyWireJson = (): void => {
     wireDirtyRef.current = false;
@@ -658,21 +667,26 @@ function A2uiInspectorPanel({active}: InspectorPanelProps): React.ReactElement {
   );
 }
 
-function A2uiDocsActionsTool(): React.ReactElement {
+function A2uiDocsActionsTool(): React.ReactElement | null {
   const api = useStorybookApi();
-  const {storyId, viewMode} = useStorybookState();
+  const {storyId, refId, viewMode} = useStorybookState();
+  const a2uiParam = useParameter<A2uiPreviewParameters | undefined>('a2ui');
   const theme = useTheme() as StorybookTheme;
   const palette = getInspectorPalette(theme);
   const [actions, setActions] = useState<A2uiActionLogEntry[]>([]);
   const [open, setOpen] = useState<boolean>(false);
+  const [hasRuntimeSurface, setHasRuntimeSurface] = useState<boolean>(false);
 
+  const explicitlyDisabled = isA2uiDisabledForParameters(a2uiParam);
   const openRef = useRef<boolean>(false);
   const viewModeRef = useRef<string | undefined>(viewMode);
+  const disabledRef = useRef<boolean>(explicitlyDisabled);
   const notificationSeqRef = useRef<number>(0);
   const activeNotificationIdRef = useRef<string | undefined>(undefined);
 
   openRef.current = open;
   viewModeRef.current = viewMode;
+  disabledRef.current = explicitlyDisabled;
 
   const clearToast = useCallback((): void => {
     if (activeNotificationIdRef.current) {
@@ -684,17 +698,31 @@ function A2uiDocsActionsTool(): React.ReactElement {
   useEffect(() => {
     setActions([]);
     setOpen(false);
+    setHasRuntimeSurface(false);
     clearToast();
-  }, [storyId, clearToast]);
+  }, [storyId, refId, clearToast]);
+
+  useEffect(() => {
+    if (explicitlyDisabled) {
+      setOpen(false);
+      clearToast();
+    }
+  }, [explicitlyDisabled, clearToast]);
 
   useEffect(() => clearToast, [clearToast]);
 
   useChannel(
     {
+      [CHANNEL_EVENTS.STATE]: () => {
+        if (viewModeRef.current === 'docs' && !disabledRef.current) {
+          setHasRuntimeSurface(true);
+        }
+      },
       [CHANNEL_EVENTS.ACTION]: (entry: A2uiActionLogEntry) => {
-        if (viewModeRef.current !== 'docs') {
+        if (viewModeRef.current !== 'docs' || disabledRef.current) {
           return;
         }
+        setHasRuntimeSurface(true);
         setActions(prev => [entry, ...prev].slice(0, MAX_DOCS_ACTION_ENTRIES));
         if (!openRef.current) {
           clearToast();
@@ -726,6 +754,12 @@ function A2uiDocsActionsTool(): React.ReactElement {
     },
     [api, clearToast, palette.accentColor, palette.dangerColor],
   );
+
+  const visible =
+    !explicitlyDisabled && (isA2uiEnabledForParameters(a2uiParam) || hasRuntimeSurface);
+  if (!visible) {
+    return null;
+  }
 
   const hasError = actions.some(entry => entry.kind === 'error');
 
@@ -820,6 +854,8 @@ addons.register(ADDON_ID, () => {
   addons.add(PANEL_ID, {
     type: types.PANEL,
     title: 'A2UI Inspector',
+    paramKey: 'a2ui',
+    disabled: parameters => !isA2uiEnabledForParameters(parameters?.['a2ui']),
     match: ({viewMode}) => viewMode === 'story',
     render: ({active}) => <A2uiInspectorPanel active={Boolean(active)} />,
   });

@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-import {STORY_RENDERED} from 'storybook/internal/core-events';
-import {SNIPPET_RENDERED} from 'storybook/internal/docs-tools';
 import {addons, applyHooks, defaultDecorateStory, HooksContext} from 'storybook/preview-api';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 
@@ -24,6 +22,7 @@ import {
   registerStoryMessageBuilder,
 } from './core/story-source-registry.js';
 import {decorators, parameters} from './preview.js';
+import {SNIPPET_RENDERED, STORY_RENDERED} from './storybook-internals-events.js';
 
 interface RecordedSnippetEvent {
   id?: string;
@@ -91,11 +90,14 @@ describe('preview annotations', () => {
     }
   });
 
-  it('sets default actions.disable, hides Docs canvas toolbar, and configures code source mode', () => {
-    expect(parameters.actions.disable).toBe(true);
-    expect(parameters.docs.canvas.withToolbar).toBe(false);
-    expect(parameters.docs.source.type).toBe('code');
-    expect(parameters.docs.source.language).toBe('json');
+  it('keeps global preview parameters non-invasive so non-A2UI stories are not clobbered', () => {
+    const rawParams = parameters as unknown as Record<string, unknown>;
+    expect(rawParams['actions']).toBeUndefined();
+    expect(rawParams['docs']).toBeUndefined();
+    expect(rawParams['toolbar']).toBeUndefined();
+    expect(parameters.a2ui).toEqual({catalogs: []});
+    expect(parameters.viewport.options['chatCompact']).toBeDefined();
+    expect(parameters.viewport.options['sidePanel']).toBeDefined();
     expect(decorators).toHaveLength(1);
   });
 

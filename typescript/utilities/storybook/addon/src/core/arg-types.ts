@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-import type {ArgTypes, InputType} from 'storybook/internal/types';
-
 import {
   type A2uiCatalogSchema,
   type CatalogJsonSchemaNode,
@@ -25,6 +23,75 @@ import {
   resolveCommonTypesRef,
   resolveLocalRef,
 } from './schema-resolver.js';
+
+/** Standard Storybook control names supported in generated `argTypes`. */
+export type StorybookControlType =
+  | 'object'
+  | 'boolean'
+  | 'check'
+  | 'inline-check'
+  | 'radio'
+  | 'inline-radio'
+  | 'select'
+  | 'multi-select'
+  | 'number'
+  | 'range'
+  | 'file'
+  | 'color'
+  | 'date'
+  | 'text';
+
+/** Structural control specification compatible with Storybook's `InputType['control']`. */
+export type StorybookControlConfig =
+  | StorybookControlType
+  | false
+  | {
+      type?: StorybookControlType;
+      disable?: boolean;
+      min?: number;
+      max?: number;
+      step?: number;
+      accept?: string;
+      presetColors?: string[];
+      labels?: Record<string, string>;
+      [key: string]: unknown;
+    };
+
+/** Structural conditional visibility rule compatible with Storybook's `InputType['if']`. */
+export type StorybookArgConditional = ({arg: string} | {global: string}) &
+  ({truthy?: boolean} | {exists: boolean} | {eq: unknown} | {neq: unknown});
+
+/** Structural Docs table metadata compatible with Storybook's `InputType['table']`. */
+export interface StorybookArgTable {
+  category?: string;
+  subcategory?: string;
+  disable?: boolean;
+  defaultValue?: {
+    summary?: string | undefined;
+    detail?: string | undefined;
+  };
+  type?: {
+    summary?: string | undefined;
+    detail?: string | undefined;
+  };
+  [key: string]: unknown;
+}
+
+/** Structural Storybook `InputType` shape without leaking `storybook/internal/types`. */
+export interface StorybookArgType {
+  name?: string;
+  description?: string;
+  control?: StorybookControlConfig;
+  options?: readonly unknown[];
+  mapping?: Record<string, unknown>;
+  if?: StorybookArgConditional;
+  table?: StorybookArgTable;
+  defaultValue?: never;
+  [key: string]: unknown;
+}
+
+/** Map of story argument names to structural Storybook `argTypes` definitions. */
+export type StorybookArgTypes = Record<string, StorybookArgType>;
 
 /** Default structural property names omitted from generated Storybook Controls. */
 export const DEFAULT_OMIT_PROPS: ReadonlySet<string> = new Set([
@@ -50,7 +117,7 @@ export interface CatalogArgTypesOptions {
    * Optional control overrides keyed by property name, full `$ref`, or `$defs` name
    * (e.g. `'#/$defs/ColorValue'`, `'ColorValue'`, `'common_types.json#/$defs/Action'`, or `'color'`).
    */
-  refOverrides?: Readonly<Record<string, Partial<InputType>>>;
+  refOverrides?: Readonly<Record<string, Partial<StorybookArgType>>>;
   /**
    * Whether to include `''` as the first option on select controls for optional
    * properties that do not declare a schema `default`. Defaults to `true`.
@@ -67,8 +134,8 @@ function findOverride(
   propName: string,
   rawProp: CatalogJsonSchemaNode,
   commonDefName: string | undefined,
-  overrides: Readonly<Record<string, Partial<InputType>>> | undefined,
-): Partial<InputType> | undefined {
+  overrides: Readonly<Record<string, Partial<StorybookArgType>>> | undefined,
+): Partial<StorybookArgType> | undefined {
   if (!overrides) {
     return undefined;
   }
@@ -133,13 +200,13 @@ function buildBaseArgType(
   commonDefName: string | undefined,
   isRequired: boolean,
   includeEmptyForOptionalSelect: boolean,
-): InputType {
+): StorybookArgType {
   const resolved = resolveLocalRef(rawProp, defs);
   const description = rawProp.description ?? resolved.description;
   const defaultValue = rawProp.default !== undefined ? rawProp.default : resolved.default;
   const localDefName = extractLocalDefName(rawProp.$ref);
 
-  const table: NonNullable<InputType['table']> = {};
+  const table: StorybookArgTable = {};
   if (defaultValue !== undefined) {
     table.defaultValue = {summary: formatDefaultSummary(defaultValue)};
   }
@@ -262,7 +329,7 @@ export function argTypesFromCatalog(
   catalogJson: A2uiCatalogSchema,
   componentName: string,
   options?: CatalogArgTypesOptions,
-): ArgTypes {
+): StorybookArgTypes {
   const componentSchema = catalogJson.components?.[componentName];
   if (!componentSchema) {
     throw new Error(
@@ -276,7 +343,7 @@ export function argTypesFromCatalog(
   const defs = catalogJson.$defs;
 
   const {properties, required} = collectComponentProperties(componentSchema, defs);
-  const argTypes: ArgTypes = {};
+  const argTypes: StorybookArgTypes = {};
 
   for (const [propName, rawProp] of Object.entries(properties)) {
     if (omitProps.has(propName)) {

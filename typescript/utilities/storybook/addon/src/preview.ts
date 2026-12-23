@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import {SNIPPET_RENDERED} from 'storybook/internal/docs-tools';
 import {addons, useEffect} from 'storybook/preview-api';
 import type {ViewportMap} from 'storybook/viewport';
 
@@ -22,6 +21,7 @@ import {
   type A2uiDocsSourceContext,
   transformA2uiStorySource,
 } from './core/story-source-registry.js';
+import {SNIPPET_RENDERED} from './storybook-internals-events.js';
 import {A2UI_DEFAULT_VIEWPORTS, type A2uiPreviewParameters} from './viewports.js';
 
 export {A2UI_DEFAULT_VIEWPORTS, type A2uiPreviewParameters};
@@ -32,29 +32,17 @@ export type A2uiPreviewDecorator = (
   context: A2uiDocsSourceContext,
 ) => unknown;
 
-/** Shape of the default `parameters` object exported by `@a2ui/storybook-addon/preview`. */
+/**
+ * Shape of the non-invasive global `parameters` exported by
+ * `@a2ui/storybook-addon/preview`. Per-story A2UI defaults (`actions.disable`,
+ * `docs.source`, `docs.canvas.withToolbar`, `toolbar.zoom.hidden`) are applied
+ * per story via `componentMeta()` or `a2uiStoryParameters()` so non-A2UI
+ * stories in mixed Storybooks are left untouched.
+ */
 export interface A2uiAddonPreviewParameters {
-  actions: {
-    disable: boolean;
-  };
   a2ui: A2uiPreviewParameters;
-  docs: {
-    canvas: {
-      withToolbar: boolean;
-    };
-    source: {
-      type: 'code';
-      language: string;
-      transform: (source: string, context: A2uiDocsSourceContext) => string;
-    };
-  };
   viewport: {
     options: ViewportMap;
-  };
-  toolbar: {
-    zoom: {
-      hidden: boolean;
-    };
   };
 }
 
@@ -110,33 +98,10 @@ export const decorators: readonly A2uiPreviewDecorator[] = [a2uiSourceDecorator]
 
 /** Default preview annotations loaded automatically by the addon preset. */
 export const parameters: A2uiAddonPreviewParameters = {
-  actions: {
-    disable: true,
-  },
   a2ui: {
     catalogs: [],
   },
-  docs: {
-    canvas: {
-      // Hide the Docs primary preview reload/zoom bar by default; individual
-      // stories or previews can re-enable it via `parameters.docs.canvas.withToolbar: true`.
-      withToolbar: false,
-    },
-    source: {
-      // Bypass server-side framework docgen snippet extraction (which warns
-      // when `meta.component` is unset) since A2UI stories always provide
-      // their own wire JSON via `transformA2uiStorySource`.
-      type: 'code',
-      language: 'json',
-      transform: transformA2uiStorySource,
-    },
-  },
   viewport: {
     options: A2UI_DEFAULT_VIEWPORTS,
-  },
-  toolbar: {
-    zoom: {
-      hidden: true,
-    },
   },
 };

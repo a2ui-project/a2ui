@@ -15,10 +15,10 @@
  */
 
 import {Catalog, type ComponentApi, type SurfaceModel} from '@a2ui/web_core';
-import {UPDATE_STORY_ARGS} from 'storybook/internal/core-events';
 import {addons} from 'storybook/preview-api';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
+import {UPDATE_STORY_ARGS} from '../storybook-internals-events.js';
 import {A2uiStoryRuntime} from './story-runtime.js';
 
 function createToggleCatalog(): Catalog<ComponentApi> {
