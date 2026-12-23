@@ -13,26 +13,28 @@ The code is in [`pkgs/pinger`](../../../pkgs/pinger/). The definitions of stale 
 
 ## Stale items
 
-An open issue or PR is **stale** when it matches one of these cases. A [draft PR](../../core.blueprint.md#draft-prs) is never stale. Neither is a team member's PR, which the [flagger](../flagger.blueprint.md) never flags, nor an item with `status: waiting-for-author-response`, which waits for its author rather than its assignees.
+An open issue or PR is **stale** when it matches one of these cases. A [draft PR](../../core.blueprint.md#draft-prs) is never stale. Neither is a team member's PR, which the [flagger](../flagger.blueprint.md) never flags, nor an item with `status: waiting-for-author-response`, which waits for its author rather than its assignees. An [approved PR](../flagger.blueprint.md) is not stale either: the flagger flags it 4 hours after its last update, so a ping would ask the assignees to review a PR they approved, and promise a grace period that the flagger does not give.
 
-1. **Triage assignment.** Issue or PR that has `status: assigned-for-triage`, at least one assignee, and the label was last added more than 14 days ago. Grace period: 7 days.
+1. **Triage assignment.** Issue or PR that has `status: assigned-for-triage`, at least one assignee, and the assignment started more than 14 days ago. Grace period: 7 days.
 2. **Inactive `P0`.** It is an issue with `P0`, at least one assignee, and no team member contribution for more than 1 day. Grace period: 1 day.
 3. **Inactive `P1`.** It is an issue with `P1`, at least one assignee, and no team member contribution for more than 30 days. Grace period: 7 days.
 4. **Inactive external PR.** It is a PR opened by an out-of-team contributor, with at least one assignee, and with no team member contribution for more than 14 days. Grace period: 7 days.
 
 An item matches at most one case: case 1 when it has `status: assigned-for-triage`, and otherwise the case of its kind and its most urgent priority.
 
-The **clock** of a case starts at the latest `status: assigned-for-triage` labeling for case 1, and at the latest team member contribution for cases 2, 3 and 4: a comment, a PR review or a review comment, other than a triage bot comment or a bot's. Without such a contribution, the clock starts at the item's creation.
+The **clock** of a case starts at the start of the triage assignment for case 1, and at the latest team member contribution for cases 2, 3 and 4: a comment, a PR review or a review comment, other than a triage bot comment or a bot's. Without such a contribution, the clock starts at the item's creation.
+
+A triage assignment starts when `status: assigned-for-triage` was last added, or when one of the item's current assignees was last assigned, whichever is later. So when the triager hands the item over to another expert, the new assignee gets the whole 14 days, and the triager does not have to remove the label and add it again. Unassigning someone does not restart the clock: whoever stays assigned had the item all along. Neither does the assignment of someone who is no longer assigned.
 
 ## Staleness pings
 
 A **staleness ping** is a triage bot comment that the staleness pinger posts on a stale item, marked with the item's case.
 
-A ping is **current** when it was posted for the item's current case after that case's clock started. A ping posted before the clock restarted, by a new `status: assigned-for-triage` labeling or a team member's contribution, is no longer current.
+A ping is **current** when it was posted for the item's current case after that case's clock started. A ping posted before the clock restarted, by a new `status: assigned-for-triage` labeling, a new assignee of a triage assignment, or a team member's contribution, is no longer current.
 
-A current ping is **expired** when it is older than the grace period of its case and the item is still stale. The [flagger](../flagger.blueprint.md) then flags the item, in its step 2.
+A current ping is **expired** when it is older than the grace period of its case and the item is still stale. The [flagger](../flagger.blueprint.md) then flags the item, in its step 3.
 
-A stale item is **overdue** when its clock is older than its case's days plus its grace period, as long as a ping posted the moment it went stale would have taken to expire. An overdue item with no current ping went without a ping because nobody ran the pinger. The flagger flags it in its step 2 without a ping, and the pinger does not ping it, since a ping would promise a grace period that the flagger does not give.
+A stale item is **overdue** when its clock is older than its case's days plus its grace period, as long as a ping posted the moment it went stale would have taken to expire. An overdue item with no current ping went without a ping because nobody ran the pinger. The flagger flags it in its step 3 without a ping, and the pinger does not ping it, since a ping would promise a grace period that the flagger does not give.
 
 ## The GitHub comment
 

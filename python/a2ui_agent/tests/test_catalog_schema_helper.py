@@ -82,6 +82,18 @@ def test_function_property_schema(helper):
     }
 
 
+def test_property_in_a_combinator_wins_over_additional_properties(helper):
+    action = {"$ref": "common_types.json#/$defs/Action"}
+    item = {
+        "type": "object",
+        "allOf": [{"properties": {"action": action}}],
+        "additionalProperties": {"type": "string"},
+    }
+
+    assert helper.resolve_property_schema(item, "action") == action
+    assert helper.resolve_property_schema(item, "other") == {"type": "string"}
+
+
 def test_unsupported_catalog_type_raises():
     with pytest.raises(TypeError):
         CatalogSchemaHelper("invalid_catalog_type")  # type: ignore[arg-type]

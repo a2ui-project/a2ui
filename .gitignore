@@ -24,8 +24,6 @@ agent_sdks/python/src/a2ui/assets/**/*.json
 agent_sdks/python/a2ui_agent/src/a2ui/assets/**/*.json
 ## new agent SDK path
 python/a2ui_agent/src/a2ui/assets/**/*.json
-## Generated files for sandbox frame.
-samples/client/angular/projects/mcp_calculator/public/mcp_apps_inner_iframe/
 
 # Yarn Modern
 .yarn/*
@@ -33,10 +31,6 @@ samples/client/angular/projects/mcp_calculator/public/mcp_apps_inner_iframe/
 !.yarn/plugins
 !.yarn/sdks
 .yarn/cache
-
-## Generated files for a2ui-in-mcpapps
-samples/community/mcp/a2ui-in-mcpapps/server/apps/dist
-samples/community/mcp/a2ui-in-mcpapps/server/apps/public
 
 # Vite cache
 .vite/

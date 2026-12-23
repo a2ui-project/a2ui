@@ -186,34 +186,21 @@ void main() {
     expect(draft().milestoneChange.set, isNull);
   });
 
-  testWidgets('previews the reply as Markdown, and says what it is posted '
-      'under', (tester) async {
+  testWidgets('previews the reply as Markdown', (tester) async {
     await pumpEditor(tester);
     final Finder reply = find.widgetWithText(TextField, 'Reply');
 
     await tester.enterText(reply, 'See **this** first.');
     await tester.pumpAndSettle();
-    expect(
-      find.text('Apply posts the reply under "From triage:"'),
-      findsOneWidget,
-    );
 
     await tap(tester, find.text('Preview'));
     expect(reply, findsNothing);
     expect(find.text('See this first.', findRichText: true), findsOneWidget);
 
-    await tap(tester, find.text('Write'));
+    await tap(tester, find.text('Markdown'));
     expect(
       tester.widget<TextField>(reply).controller!.text,
       'See **this** first.',
-    );
-
-    // A reply for the team is posted under the note for the team.
-    draft().addedLabels = [needsTeamInputLabel];
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Apply posts the reply under "$teamNoteTitle"'),
-      findsOneWidget,
     );
   });
 

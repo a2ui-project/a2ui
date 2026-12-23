@@ -42,7 +42,8 @@ fragment IssueFields on Issue {
     last: 100
     itemTypes: [
       LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT,
-      CLOSED_EVENT, REOPENED_EVENT, RENAMED_TITLE_EVENT
+      CLOSED_EVENT, REOPENED_EVENT, RENAMED_TITLE_EVENT,
+      MILESTONED_EVENT, DEMILESTONED_EVENT
     ]
   ) {
     nodes { __typename ...Events }
@@ -51,6 +52,7 @@ fragment IssueFields on Issue {
 
 fragment PullRequestFields on PullRequest {
   id number title body url createdAt updatedAt lastEditedAt state isDraft
+  reviewDecision
   author { login }
   labels(first: 50) { nodes { name } }
   assignees(first: 20) { nodes { login } }
@@ -88,6 +90,8 @@ fragment Events on IssueTimelineItems {
   ... on ClosedEvent { createdAt }
   ... on ReopenedEvent { createdAt }
   ... on RenamedTitleEvent { createdAt }
+  ... on MilestonedEvent { createdAt }
+  ... on DemilestonedEvent { createdAt }
 }
 ''';
 

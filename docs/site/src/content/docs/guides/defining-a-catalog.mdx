@@ -1262,7 +1262,7 @@ const ProductCardApi = {
     <article (click)="handleSelect()">
       <h3>{{ name() }} (USD {{ price() }})</h3>
       @for (child of children(); track trackChild($index, child)) {
-        <a2ui-v09-component-host [componentKey]="child" [surfaceId]="surfaceId()" />
+        <a2ui-component-host [componentKey]="child" [surfaceId]="surfaceId()" />
       }
     </article>
   `,

@@ -16,7 +16,8 @@
 
 import {z} from 'zod';
 
-import {createFunctionImplementation, FunctionImplementation} from '../../catalog/types.js';
+import {createFunctionImplementation} from '../../catalog/function_implementation.js';
+import type {FunctionImplementation} from '../../catalog/types.js';
 import {A2uiValidationError} from '../../errors.js';
 import {resolveContextIndex} from '../../resolution/data-context.js';
 import {DataBindingSchema, FunctionCallSchema} from '../schema/common-types.js';

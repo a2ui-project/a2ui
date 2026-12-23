@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, Validat
 from pydantic_core import CoreSchema, PydanticUndefined
 from typing_extensions import Self, TypeAliasType
 
-from ._json_schema import _URI_RE, SchemaKeywords
+from ._json_schema import _URI_RE, SchemaKeywords, is_identifier_key
 
 
 class ComponentReference:
@@ -40,6 +40,35 @@ class SingleReference(str, ComponentReference):
         return core_schema.no_info_after_validator_function(
             cls,
             core_schema.str_schema(ref="ComponentId"),
+            serialization=core_schema.plain_serializer_function_ser_schema(str),
+        )
+
+
+class _IdentifierReference(SingleReference):
+    """A `SingleReference` restricted to Unicode identifiers (UAX #31)."""
+
+    @classmethod
+    def _validate(cls, value: str) -> Self:
+        if not is_identifier_key(value):
+            raise ValueError(f"ComponentId must be a Unicode identifier: {value!r}")
+        return cls(value)
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source_type: Any, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        from pydantic_core import core_schema
+
+        return core_schema.no_info_after_validator_function(
+            cls._validate,
+            core_schema.str_schema(
+                ref="ComponentId",
+                metadata={
+                    "pydantic_js_updates": {
+                        "pattern": "^[\\p{XID_Start}_][\\p{XID_Continue}]*$",
+                    }
+                },
+            ),
             serialization=core_schema.plain_serializer_function_ser_schema(str),
         )
 

@@ -84,6 +84,7 @@ from a2ui.core.state import (
     SurfaceModel as SurfaceModel,
 )
 from a2ui.core.validation import (
+    MAX_EXPANDED_NODES as MAX_EXPANDED_NODES,
     PayloadValidator as PayloadValidator,
     RELAXED_VALIDATION as RELAXED_VALIDATION,
     STRICT_VALIDATION as STRICT_VALIDATION,
@@ -120,6 +121,7 @@ __all__ = [
     "DataModel",
     "ErrorEnvelopeContext",
     "ExecutionContext",
+    "MAX_EXPANDED_NODES",
     "MAX_REGEX_PATTERN_CODE_POINTS",
     "MAX_REGEX_VALUE_CODE_POINTS",
     "MessageProcessor",
