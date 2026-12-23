@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
 
 import {foundationStories, optionalNumber, parseStringList} from '../catalog-helpers.js';
@@ -293,14 +293,14 @@ const WORKSPACE_SETTINGS_COMPONENTS: readonly unknown[] = [
 const meta: Meta = {
   title: 'Flows/Workspace Settings',
   tags: ['autodocs'],
-  parameters: {
+  parameters: a2uiStoryParameters({
     docs: {
       description: {
         component:
           'Multi-section settings panel with trailing Switch toggles, dependent disabled states, SegmentedButton density picker, discrete font-size Slider, and nested /settings data model.',
       },
     },
-  },
+  }),
   argTypes: {
     density: {
       control: {

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
 
 import {foundationStories, optionalNumber} from '../catalog-helpers.js';
@@ -130,14 +130,14 @@ const ORDER_CALCULATOR_COMPONENTS: readonly unknown[] = [
 const meta: Meta = {
   title: 'Flows/Order Calculator',
   tags: ['autodocs'],
-  parameters: {
+  parameters: a2uiStoryParameters({
     docs: {
       description: {
         component:
           'Demonstrates multiply, adjustValue, formatCurrency, formatString, pluralize, compare, and select.',
       },
     },
-  },
+  }),
   argTypes: {
     seats: {
       control: {type: 'range', min: 1, max: 20, step: 1},

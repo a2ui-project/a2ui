@@ -15,7 +15,7 @@
  */
 
 import type {ColorValue, CustomColor} from '@a2ui/catalog-foundation/v1';
-import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
 
 import {foundationStories, optionalString} from '../catalog-helpers.js';
@@ -669,14 +669,14 @@ function normalizeHexColor(value: unknown, fallback: string): string {
 const meta: Meta = {
   title: 'Flows/Tokens & Theming',
   tags: ['autodocs'],
-  parameters: {
+  parameters: a2uiStoryParameters({
     docs: {
       description: {
         component:
           'Demonstrates the separation between host-side theming (controlled via Storybook Theme, Contrast, and Preset toolbar controls) and agent-side color & button design mapping declared in A2UI JSON via semantic ColorTokens, contrast-aware CustomColor objects, Button variants, and ShapeTokens.',
       },
     },
-  },
+  }),
   render: renderA2uiSurface({
     buildMessages: () =>
       foundationStories.wrapSurface('flow-tokens-theming', TOKENS_AND_THEMING_COMPONENTS, {

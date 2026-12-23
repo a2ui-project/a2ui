@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
 
 import {foundationStories, parseStringList} from '../catalog-helpers.js';
@@ -189,14 +189,14 @@ const SCHEDULE_MEETING_COMPONENTS: readonly unknown[] = [
 const meta: Meta = {
   title: 'Flows/Schedule Meeting',
   tags: ['autodocs'],
-  parameters: {
+  parameters: a2uiStoryParameters({
     docs: {
       description: {
         component:
           'Demonstrates side-by-side Datepicker and Timepicker in a responsive Row, structured /meeting data model, conditional visibility via Switch, and live schedule summary.',
       },
     },
-  },
+  }),
   argTypes: {
     startTime: {
       if: {arg: 'allDay', truthy: false},
