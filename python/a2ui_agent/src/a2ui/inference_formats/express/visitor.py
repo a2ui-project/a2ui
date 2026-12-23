@@ -193,8 +193,14 @@ class ExpressAstVisitor(ExpressVisitor):  # type: ignore[misc]
             key, value = self.visit(arg_ctx)
             if key is None:
                 args.append(value)
-            else:
-                kwargs[key] = value
+                continue
+            if key in kwargs:
+                token = arg_ctx.start
+                raise ExpressParseError(
+                    f"Syntax error at line {token.line}:{token.column}: argument"
+                    f" '{key}' is given twice"
+                )
+            kwargs[key] = value
         return CallNode(name, args, kwargs)
 
     def visitVariable(

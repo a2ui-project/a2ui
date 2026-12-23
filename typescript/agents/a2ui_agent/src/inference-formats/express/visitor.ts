@@ -294,8 +294,13 @@ export class ExpressAstVisitor extends ExpressVisitor<unknown> {
         if (stmt !== null && stmt !== undefined) {
           statements.push(stmt);
         }
-      } catch {
-        // Python visitor.py:69-70 silently drops individual statements that fail to compile.
+      } catch (e) {
+        // What the visitor rejects on purpose, such as an out-of-range number or a repeated
+        // keyword argument, is wrong rather than unfinished, so it is reported.
+        if (e instanceof ExpressParseError) {
+          throw e;
+        }
+        // Python visitor.py silently drops other statements that fail to compile.
         // This is the error-isolation step of the error-recovery workflow.
       }
     }
@@ -403,6 +408,12 @@ export class ExpressAstVisitor extends ExpressVisitor<unknown> {
     for (const argCtx of ctx.arg()) {
       const res = this.visit(argCtx);
       if (isArgKeyword(res)) {
+        if (Object.hasOwn(kwargs, res.key)) {
+          const {line, column} = argCtx.start!;
+          throw new ExpressParseError(
+            `Syntax error at line ${line}:${column}: argument '${res.key}' is given twice`,
+          );
+        }
         setOwnEntry(kwargs, res.key, res.value);
       } else if (isArgPositional(res)) {
         args.push(res.value);
