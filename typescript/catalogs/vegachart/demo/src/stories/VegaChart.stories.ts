@@ -15,8 +15,10 @@
  */
 
 import {vegachartV1Catalog} from '@a2ui/catalog-vegachart/v1';
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import {createCatalogStoryHelpers} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect} from 'storybook/test';
 
 import {
   CHANNEL_DONUT_SPEC,
@@ -46,6 +48,14 @@ export const BarChart: StoryObj = {
   parameters: vegaStories.storyDocs(
     'Grouped quarterly revenue bar chart with rounded top corners, formatted currency axis, and hover tooltips.',
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const svg = await a2ui.waitForElement<SVGSVGElement>('a2ui-vega-chart svg.marks');
+    const rect = svg.getBoundingClientRect();
+    await expect(rect.width).toBeGreaterThan(100);
+    await expect(rect.height).toBeGreaterThan(100);
+    await expect(svg.textContent).toContain('Quarterly Revenue by Region');
+  },
 };
 
 export const MultiSeriesLine: StoryObj = {
