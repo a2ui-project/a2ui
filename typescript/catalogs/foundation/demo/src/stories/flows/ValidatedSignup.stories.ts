@@ -198,6 +198,15 @@ export const Default: StoryObj = {
   ),
   play: async ({canvasElement}) => {
     const a2ui = await waitForA2uiSurface(canvasElement);
+    await expect(a2ui.query('a2ui-foundation-card')).toBeTruthy();
+
+    const inputs = a2ui.queryAll<HTMLInputElement>('a2ui-foundation-text-field input');
+    await expect(inputs).toHaveLength(2);
+    const nameInput = inputs[0]!;
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Ada Lovelace');
+    await a2ui.waitForData<{name?: string}>(d => d.name === 'Ada Lovelace');
+
     const submitBtn = a2ui
       .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
       .find(btn => btn.textContent?.includes('Create Account'));
@@ -207,12 +216,16 @@ export const Default: StoryObj = {
     await userEvent.click(submitBtn!);
     const action = await a2ui.waitForAction('submit_signup');
     await expect(action.payload).toMatchObject({
-      name: 'Ada',
+      name: 'Ada Lovelace',
       email: 'ada@example.com',
       dept: ['eng'],
       startDate: '2026-12-15',
       agreed: true,
     });
+
+    // Restore initial pre-filled values so the story preview stays at its default args.
+    a2ui.controller.reset();
+    await a2ui.flush();
   },
 };
 

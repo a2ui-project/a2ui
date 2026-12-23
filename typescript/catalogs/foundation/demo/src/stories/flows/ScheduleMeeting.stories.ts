@@ -265,16 +265,26 @@ export const Default: StoryObj = {
   ),
   play: async ({canvasElement}) => {
     const a2ui = await waitForA2uiSurface(canvasElement);
+    const timepickerEl = a2ui.query<HTMLElement>('a2ui-foundation-timepicker');
+    const tzEl = a2ui.query<HTMLElement>('a2ui-foundation-option-selector');
     const allDaySwitch = a2ui.query<HTMLInputElement>('a2ui-foundation-switch input');
+    await expect(timepickerEl).toBeTruthy();
+    await expect(tzEl).toBeTruthy();
     await expect(allDaySwitch).toBeTruthy();
+    await expect(timepickerEl?.hidden).toBe(false);
+    await expect(tzEl?.hidden).toBe(false);
 
     await userEvent.click(allDaySwitch!);
     await a2ui.waitForData<{meeting?: {allDay?: boolean}}>(d => d.meeting?.allDay === true);
+    await expect(timepickerEl?.hidden).toBe(true);
+    await expect(tzEl?.hidden).toBe(true);
     await expect(a2ui.host.textContent).toContain('(All day)');
 
     // Toggle back to timed mode before submitting so the preview stays in its initial state.
     await userEvent.click(allDaySwitch!);
     await a2ui.waitForData<{meeting?: {allDay?: boolean}}>(d => d.meeting?.allDay === false);
+    await expect(timepickerEl?.hidden).toBe(false);
+    await expect(tzEl?.hidden).toBe(false);
 
     const submitBtn = a2ui
       .queryAll<HTMLButtonElement>('a2ui-foundation-button button')

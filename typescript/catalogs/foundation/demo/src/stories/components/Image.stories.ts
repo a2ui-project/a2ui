@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect} from 'storybook/test';
 
 import {foundationStories, optionalString, SAMPLE_IMAGE_URL} from '../catalog-helpers.js';
 
@@ -53,6 +55,11 @@ export const Default: StoryObj = {
     'Medium image with `sys-shape-large` corner rounding and Docs canvas toolbar controls enabled.',
     {canvas: {withToolbar: true}},
   ),
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const img = a2ui.query<HTMLImageElement>('a2ui-foundation-image img');
+    await expect(img?.getAttribute('src')).toBe(SAMPLE_IMAGE_URL);
+  },
 };
 
 export const AvatarRounded: StoryObj = {

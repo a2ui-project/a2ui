@@ -107,7 +107,6 @@
     "@vitest/browser": "^4.1.8",
     "@vitest/browser-playwright": "4.1.8",
     "eslint": "^10.4.1",
-    "jsdom": "^29.1.1",
     "playwright": "1.58.1",
     "prettier": "^3.8.4",
     "storybook": "^11.0.0",

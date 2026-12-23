@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
+import {expect, userEvent} from 'storybook/test';
 
 import {foundationStories, optionalString} from '../catalog-helpers.js';
 
@@ -64,6 +66,25 @@ export const Indeterminate: StoryObj = {
   ),
   args: {
     indeterminate: true,
+  },
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const input = a2ui.query<HTMLInputElement>('a2ui-foundation-checkbox input[type="checkbox"]');
+    await expect(input).toBeTruthy();
+    await expect(input?.indeterminate).toBe(true);
+    await expect(a2ui.dataModel<{indeterminate?: boolean}>().indeterminate).toBe(true);
+
+    await userEvent.click(input!);
+    await a2ui.waitForData<{checked?: boolean; indeterminate?: boolean}>(
+      d => d.checked === true && d.indeterminate === false,
+    );
+    const action = await a2ui.waitForAction('checkbox_changed');
+    await expect(action.payload).toMatchObject({checked: true, indeterminate: false});
+
+    // Restore initial indeterminate state so the preview remains accurate.
+    a2ui.controller.reset();
+    await a2ui.flush();
+    await expect(a2ui.dataModel<{indeterminate?: boolean}>().indeterminate).toBe(true);
   },
 };
 

@@ -133,8 +133,20 @@ export const Default: StoryObj = {
     await a2ui.waitForData<{dialogOpen?: boolean}>(d => d.dialogOpen === true);
     await expect(dialog?.hasAttribute('open')).toBe(true);
 
+    const cancelBtn = a2ui
+      .queryAll<HTMLButtonElement>('.a2ui-f-dialog-footer a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Cancel'));
+    await expect(cancelBtn).toBeTruthy();
+    await userEvent.click(cancelBtn!);
+    await a2ui.waitForData<{dialogOpen?: boolean}>(d => d.dialogOpen === false);
+    await expect(dialog?.hasAttribute('open')).toBe(false);
+
+    await userEvent.click(trigger!);
+    await a2ui.waitForData<{dialogOpen?: boolean}>(d => d.dialogOpen === true);
+    await expect(dialog?.hasAttribute('open')).toBe(true);
+
     const deployBtn = a2ui
-      .queryAll<HTMLButtonElement>('a2ui-foundation-button button')
+      .queryAll<HTMLButtonElement>('.a2ui-f-dialog-footer a2ui-foundation-button button')
       .find(btn => btn.textContent?.includes('Deploy'));
     await expect(deployBtn).toBeTruthy();
     await userEvent.click(deployBtn!);
@@ -156,6 +168,31 @@ export const DestructiveConfirmation: StoryObj = {
     icon: 'sys-icon-delete',
     destructive: true,
   },
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const dialog = a2ui.query<HTMLDialogElement>('a2ui-foundation-dialog dialog');
+    await expect(dialog).toBeTruthy();
+    await expect(dialog?.hasAttribute('open')).toBe(false);
+
+    const trigger = a2ui.query<HTMLButtonElement>(
+      '.a2ui-f-dialog-trigger a2ui-foundation-button button',
+    );
+    await expect(trigger).toBeTruthy();
+    await userEvent.click(trigger!);
+    await a2ui.waitForData<{dialogOpen?: boolean}>(d => d.dialogOpen === true);
+    await expect(dialog?.hasAttribute('open')).toBe(true);
+
+    const deleteBtn = a2ui
+      .queryAll<HTMLButtonElement>('.a2ui-f-dialog-footer a2ui-foundation-button button')
+      .find(btn => btn.textContent?.includes('Delete'));
+    await expect(deleteBtn).toBeTruthy();
+    await userEvent.click(deleteBtn!);
+
+    const action = await a2ui.waitForAction('delete_workspace');
+    await expect(action.payload).toMatchObject({workspace: 'staging'});
+    await a2ui.waitForData<{dialogOpen?: boolean}>(d => d.dialogOpen === false);
+    await expect(dialog?.hasAttribute('open')).toBe(false);
+  },
 };
 
 export const FullScreen: StoryObj = {
@@ -167,5 +204,11 @@ export const FullScreen: StoryObj = {
     title: 'Edit Release Notes',
     supportingText: 'Full-screen dialog layout for detailed review.',
     icon: 'sys-icon-info',
+  },
+  play: async ({canvasElement}) => {
+    const a2ui = await waitForA2uiSurface(canvasElement);
+    const dialog = a2ui.query<HTMLDialogElement>('a2ui-foundation-dialog dialog');
+    await expect(dialog).toBeTruthy();
+    await expect(dialog?.hasAttribute('open')).toBe(false);
   },
 };
