@@ -198,18 +198,41 @@ void main() {
       );
     });
 
-    test('builds capabilities from a list of catalog ids', () {
+    test('builds v1.0 capabilities from a list of catalog ids by default', () {
       final caps = A2uiRendererCapabilities.forCatalogIds(['basic']);
-      expect(caps.forVersion(A2uiProtocolVersion.v0_9)!.supportedCatalogIds, [
+      expect(caps.forVersion(A2uiProtocolVersion.v1_0)?.supportedCatalogIds, [
         'basic',
       ]);
+      expect(caps.forVersion(A2uiProtocolVersion.v0_9), isNull);
+      expect(caps.forVersion(A2uiProtocolVersion.v0_9_1), isNull);
+      expect(caps.toJson(), {
+        '1.0': {
+          'supportedCatalogIds': ['basic'],
+        },
+      });
     });
 
-    test('resolves capabilities for a supported version', () {
-      final caps = A2uiRendererCapabilities.forCatalogIds(['basic']);
-      expect(caps.forVersion(A2uiProtocolVersion.v0_9)!.supportedCatalogIds, [
+    test('builds capabilities for an explicit version and inline catalogs', () {
+      final CatalogApi inline = Catalog.fromJson({
+        'catalogId': 'inline',
+        'protocolVersion': '0.9',
+        'components': <String, Object?>{},
+      });
+      final caps = A2uiRendererCapabilities.forCatalogIds(
+        ['basic'],
+        inlineCatalogs: [inline],
+        version: A2uiProtocolVersion.v0_9,
+      );
+      expect(caps.forVersion(A2uiProtocolVersion.v0_9)?.supportedCatalogIds, [
         'basic',
       ]);
+      expect(caps.forVersion(A2uiProtocolVersion.v0_9)?.inlineCatalogs, [
+        inline,
+      ]);
+      expect(caps.forVersion(A2uiProtocolVersion.v0_9_1)?.supportedCatalogIds, [
+        'basic',
+      ]);
+      expect(caps.forVersion(A2uiProtocolVersion.v1_0), isNull);
     });
 
     test('rejects a version entry that is not an object', () {
