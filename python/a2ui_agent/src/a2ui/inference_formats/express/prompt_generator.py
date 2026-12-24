@@ -501,24 +501,100 @@ def _format_component_arg_label(
     return arg_label
 
 
-def _format_sub_key_lines(properties: Mapping[str, Any]) -> str:
-    """Formats nested map keys and their descriptions as bullet lines."""
-    lines: list[str] = []
-    for sub_k, sub_v in properties.items():
-        desc = sub_v.get("description", "") if isinstance(sub_v, Mapping) else ""
-        desc_suffix = f" - {desc}" if desc else ""
-        lines.append(f"    * {sub_k}{desc_suffix}")
-    return "\n".join(lines)
+_MAX_STRUCTURED_PROPERTY_DEPTH = 20
+_MAX_STRUCTURED_PROPERTY_EXPANSIONS = 256
+
+
+def _format_nested_sub_keys(
+    sub_schema: Any,
+    *,
+    path_key: str,
+    call_key: str,
+    depth: int,
+    active_property_maps: set[int],
+    expansion_budget: list[int],
+) -> list[str]:
+    """Formats nested map or list-of-maps lines for a single sub-key schema."""
+    if (
+        depth >= _MAX_STRUCTURED_PROPERTY_DEPTH
+        or expansion_budget[0] <= 0
+        or _get_schema_enum(sub_schema)
+    ):
+        return []
+    structured = _resolve_structured_property(sub_schema, path_key, call_key)
+    if structured is None:
+        return []
+    kind, nested_props = structured
+    if id(nested_props) in active_property_maps:
+        return []
+    expansion_budget[0] -= 1
+    next_depth = depth + 1
+    header_indent = " " * (2 + 2 * next_depth)
+    header = "Map keys:" if kind == "object" else "List of maps keys:"
+    nested_lines = _format_sub_key_lines(
+        nested_props,
+        path_key=path_key,
+        call_key=call_key,
+        depth=next_depth,
+        active_property_maps=active_property_maps,
+        expansion_budget=expansion_budget,
+    )
+    return [f"{header_indent}{header}", nested_lines] if nested_lines else []
+
+
+def _format_sub_key_lines(
+    properties: Mapping[str, Any],
+    *,
+    path_key: str = "@path",
+    call_key: str = "@call",
+    depth: int = 1,
+    active_property_maps: set[int] | None = None,
+    expansion_budget: list[int] | None = None,
+) -> str:
+    """Formats nested map keys and their descriptions as indented bullet lines."""
+    active = active_property_maps if active_property_maps is not None else set()
+    budget = (
+        expansion_budget
+        if expansion_budget is not None
+        else [_MAX_STRUCTURED_PROPERTY_EXPANSIONS]
+    )
+    props_id = id(properties)
+    if props_id in active:
+        return ""
+    indent = " " * (2 + 2 * depth)
+    active.add(props_id)
+    try:
+        lines: list[str] = []
+        for sub_k, sub_v in properties.items():
+            desc = sub_v.get("description", "") if isinstance(sub_v, Mapping) else ""
+            desc_suffix = f" - {desc}" if desc else ""
+            lines.append(f"{indent}* {sub_k}{desc_suffix}")
+            lines.extend(
+                _format_nested_sub_keys(
+                    sub_v,
+                    path_key=path_key,
+                    call_key=call_key,
+                    depth=depth,
+                    active_property_maps=active,
+                    expansion_budget=budget,
+                )
+            )
+        return "\n".join(lines)
+    finally:
+        active.remove(props_id)
 
 
 def _append_structured_keys(
     prop_name: str,
     detail: str | None,
     structured: tuple[Literal["object", "array"], dict[str, Any]],
+    *,
+    path_key: str = "@path",
+    call_key: str = "@call",
 ) -> str:
     """Appends nested map or list-of-maps key descriptions to a property detail line."""
     kind, sub_props = structured
-    sub_keys = _format_sub_key_lines(sub_props)
+    sub_keys = _format_sub_key_lines(sub_props, path_key=path_key, call_key=call_key)
     if kind == "object":
         return (
             f"{detail}\n    Map keys:\n{sub_keys}"
@@ -554,7 +630,13 @@ def _format_component_property_detail(
     if not enum_vals:
         structured = _resolve_structured_property(p_schema, path_key, call_key)
         if structured is not None:
-            return _append_structured_keys(prop_name, detail, structured)
+            return _append_structured_keys(
+                prop_name,
+                detail,
+                structured,
+                path_key=path_key,
+                call_key=call_key,
+            )
     return detail
 
 
