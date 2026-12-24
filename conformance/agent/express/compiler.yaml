@@ -1832,6 +1832,48 @@
   expect_error:
     category: "ValidationError"
 
+- name: test_compile_express_surplus_function_argument_is_a_validation_error
+  description: A function call with more positional arguments than the function has parameters is a validation error rather than losing the extra ones.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: 'root = Button(Text("hi"), action=openUrl("https://example.com", "_blank"))'
+  expect_error:
+    category: "ValidationError"
+
+- name: test_compile_express_repeated_component_keyword_is_a_parse_error
+  description: Giving the same keyword argument twice in a component call is a parse error rather than letting the last one win.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: 'root = Text(text="first", text="second")'
+  expect_error:
+    category: "ParseError"
+
+- name: test_compile_express_repeated_function_keyword_is_a_parse_error
+  description: Giving the same keyword argument twice in a function call is a parse error rather than letting the last one win.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: 'root = Button(Text("hi"), action=openUrl(url="https://example.com", url="https://other.com"))'
+  expect_error:
+    category: "ParseError"
+
+- name: test_compile_express_repeated_keyword_outside_root_is_a_parse_error
+  description: A repeated keyword argument in a statement `root` does not reach is a parse error too, so the statement is reported rather than dropped.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    surface("s", update=true, update=false)
+    root = Text("hi")
+  expect_error:
+    category: "ParseError"
+
 - name: test_compile_express_component_outside_pinned_surface_catalog_is_a_validation_error
   description: When surface(...) explicitly pins a catalogId, referencing a component that belongs to a different active catalog is a validation error.
   action: compile

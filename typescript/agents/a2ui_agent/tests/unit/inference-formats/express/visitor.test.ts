@@ -186,13 +186,16 @@ describe('Express AST visitor and parser', () => {
       expect(() => parseNumberLiteral(text)).toThrow(`Number literal ${text} is out of range.`);
     });
 
-    it('drops a statement holding an out-of-range literal like any other failing statement', () => {
-      // visitProgram isolates a throwing statement; the compiler then reports
-      // the missing root as a parse error.
-      expect(parseExpress('root = Gauge(1e999)\nother = 1')).toEqual({
-        statements: [['ASSIGN', 'other', 1]],
-        errors: [],
-      });
+    it('reports an out-of-range literal instead of dropping its statement', () => {
+      expect(() => parseExpress('other = 1\nunused = Gauge(1e999)')).toThrow(
+        'Number literal 1e999 is out of range.',
+      );
+    });
+
+    it('reports a repeated keyword argument at its position', () => {
+      expect(() => parseExpress('root = A()\nb = B(x=1, x=2)')).toThrow(
+        "Syntax error at line 2:11: argument 'x' is given twice",
+      );
     });
   });
 
