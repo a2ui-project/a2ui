@@ -196,9 +196,11 @@ class ExpressAstVisitor(ExpressVisitor):  # type: ignore[misc]
                 continue
             if key in kwargs:
                 token = arg_ctx.start
+                line = token.line if token is not None else 0
+                column = token.column if token is not None else 0
                 raise ExpressParseError(
-                    f"Syntax error at line {token.line}:{token.column}: argument"
-                    f" '{key}' is given twice"
+                    f"Syntax error at line {line}:{column}: argument '{key}' is"
+                    " given twice"
                 )
             kwargs[key] = value
         return CallNode(name, args, kwargs)
