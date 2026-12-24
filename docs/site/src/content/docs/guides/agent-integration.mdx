@@ -1843,21 +1843,27 @@ class OrderA2aExecutor(AgentExecutor):
 
 ### AG-UI and CopilotKit
 
-Enable A2UI on `CopilotRuntime` to stream A2UI surfaces over [AG-UI](https://docs.ag-ui.com/) across Python and TypeScript agent backends.
+CopilotKit can render A2UI surfaces from [AG-UI](https://docs.ag-ui.com/) agents. The CopilotKit `a2ui` provider and renderer use A2UI v0.9 by default. To connect the v1.0 agent from this guide through that option, [opt into v1.0 on the React frontend](https://docs.copilotkit.ai/generative-ui/components/from-a2ui#use-10-with-the-react-a2ui-renderer) and use an agent adapter that emits v1.0 operations.
 
-When `injectA2UITool: true` is set (or when the frontend supplies a catalog), CopilotKit injects the A2UI generation tool and translates tool calls and state deltas into AG-UI events across integrations including Google ADK (`ag_ui_adk`), LangGraph (`CopilotKitMiddleware`), and AWS Strands (`@ag-ui/aws-strands`). See the [CopilotKit A2UI documentation](https://docs.copilotkit.ai/generative-ui/a2ui) for runtime setup details:
+Enable the middleware with `a2ui: {}` on `CopilotRuntime`:
 
 ```typescript
-import {CopilotRuntime} from '@copilotkit/runtime';
+import {CopilotRuntime} from '@copilotkit/runtime/v2';
 
 const runtime = new CopilotRuntime({
   agents: {
     order_agent: myOrderAgent, // Your AG-UI compatible agent instance
   },
-  a2ui: {
-    injectA2UITool: true, // Optional (default: false)
-  },
+  a2ui: {},
 });
 ```
+
+The `a2ui: {}` setting enables middleware that translates your agent's A2UI output into AG-UI events for the frontend to render. For runs without a frontend catalog, tool injection is off by default. Set `injectA2UITool: true` inside `a2ui` to supply a generation tool. The usual tool name is `render_a2ui`. LangGraph agents using CopilotKit middleware (`CopilotKitMiddleware` in Python or `copilotkitMiddleware` in TypeScript) receive `generate_a2ui`. Supplying an A2UI catalog on the frontend can enable the middleware and tool injection automatically. See the [CopilotKit A2UI setup](https://docs.copilotkit.ai/generative-ui/a2ui) for configuration details.
+
+Your agent must make the run's supplied tools available to its model. See [Google ADK's `AGUIToolset` setup](https://github.com/ag-ui-protocol/ag-ui/blob/main/integrations/adk-middleware/python/USAGE.md) and the [AWS Strands AG-UI adapter](https://github.com/ag-ui-protocol/ag-ui/blob/main/integrations/aws-strands/typescript/README.md) for integration examples.
+
+CopilotKit's [Components and surfaces integration](https://docs.copilotkit.ai/generative-ui/components/transports) is experimental and implements a subset of A2UI v1.0. Configure it through the provider's `generativeUI` option. This integration works without the `a2ui` option on `CopilotRuntime`. Its default transport supplies the `render_ui` tool and validates streamed operations in the runtime before the app renders them. The integration omits the `callAgentFunction` and `callRendererFunction` RPCs. See the [support matrix](https://docs.copilotkit.ai/generative-ui/components/from-a2ui#support-matrix) for supported operations.
+
+With `transport: 'markdown'` inside `generativeUI`, the agent writes operations in `a2ui` fenced code blocks alongside prose. The client validates and renders the blocks as surfaces within the reply, without a dedicated rendering tool. Choose the tool transport when your agent supports the supplied tools; choose markdown when it only streams text or when the UI belongs within the reply.
 
 For Model Context Protocol tool servers that attach interactive UI resources (`ui://`), see [Serve A2UI Layouts from an MCP Server](../../guides/a2ui-over-mcp/) and [MCP Integration Overview](../../guides/mcp-overview/).
