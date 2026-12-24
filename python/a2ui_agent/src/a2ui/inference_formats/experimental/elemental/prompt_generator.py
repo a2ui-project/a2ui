@@ -42,7 +42,9 @@ from a2ui.utils import validate_payload
 from .compiler import UPDATE_ATTR
 from .parser import ElementalParser
 
-ELEMENTAL_RULES = r"""# A2UI Elemental Output Contract
+_DEFAULT_SURFACE_ID = "main"
+
+_ELEMENTAL_RULES_TEMPLATE = r"""# A2UI Elemental Output Contract
 
 You must output the user interface using A2UI Elemental HTML5-like markup.
 You MUST surround the entire block with the sentinel tags `<a2ui>` and `</a2ui>`.
@@ -62,10 +64,14 @@ Inside the sentinel tags, surround the UI layout with `<body>` and `</body>` tag
 10. Do not use values starting with `{` and ending with `}` (like JSON object literals) directly as attribute string values (e.g. `placeholder="{ 'key': 'val' }"`), as the compiler will treat it as an expression. Prefix or write without matching outer braces (e.g., `placeholder="JSON: { 'key': 'val' }"`).
 11. Standalone directives:
     - Data Initialization: `<script type="application/json">{"data"}</script>` at the root of the body.
-    - Surface Update: to change a surface that already exists, add the `[UPDATE_ATTR]` attribute to its body: `<body id="id" [UPDATE_ATTR]>`. It holds only the added or replaced components and data scripts. A data script with a `path` attribute sets the value at that path: `<script type="application/json" path="/user/name">"Ada"</script>`.
-    - Surface Deletion: `<ui-delete-surface surface-id="id" />`.
+    - Surface Update: to change a surface that already exists, add the `[UPDATE_ATTR]` attribute to its body: `<body id="id" [UPDATE_ATTR]>`. Omitting `id` on `<body>` defaults the surface ID to `[DEFAULT_SURFACE_ID]`. It holds only the added or replaced components and data scripts. A data script with a `path` attribute sets the value at that path: `<script type="application/json" path="/user/name">"Ada"</script>`.
+    - Surface Deletion: `<ui-delete-surface surface-id="id" />`, or `<ui-delete-surface />` to delete the default `[DEFAULT_SURFACE_ID]` surface.
     - Standalone Function Call: `<ui-call-function id="id" name="func"><script type="application/json" slot="args">{"args"}</script></ui-call-function>`.
 """.replace("[UPDATE_ATTR]", UPDATE_ATTR)
+
+ELEMENTAL_RULES = _ELEMENTAL_RULES_TEMPLATE.replace(
+    "[DEFAULT_SURFACE_ID]", json.dumps(_DEFAULT_SURFACE_ID)
+)
 
 _COMMON_TYPES = """type DataBinding = string;
 type A2UIElement = string; // ID of the referenced component
@@ -179,7 +185,9 @@ class ElementalPromptGenerator(PromptGenerator):
         Standalone function calls (`callRendererFunction`) exist from protocol
         v1.0 on, so the rule for them is left out for earlier catalogs.
         """
-        rules = ELEMENTAL_RULES
+        rules = _ELEMENTAL_RULES_TEMPLATE.replace(
+            "[DEFAULT_SURFACE_ID]", json.dumps(self._surface_id)
+        )
         if not self._at_least_v10():
             rules = "".join(
                 line

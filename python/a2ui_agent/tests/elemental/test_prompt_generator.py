@@ -434,6 +434,32 @@ class TestElementalPromptGenerator(unittest.TestCase):
         self.assertFalse(_is_action("string"))
         self.assertTrue(_is_action({"oneOf": [{"$ref": "#/definitions/Action"}]}))
 
+    def test_default_surface_id_rules_and_custom_surface_id(self):
+        default_rules = ElementalFormat(
+            [self.catalog]
+        ).prompt_generator.generate_base_rules()
+        self.assertIn(
+            'Omitting `id` on `<body>` defaults the surface ID to `"main"`.',
+            default_rules,
+        )
+        self.assertIn(
+            'or `<ui-delete-surface />` to delete the default `"main"` surface.',
+            default_rules,
+        )
+
+        custom_rules = ElementalFormat(
+            [self.catalog], surface_id="sidebar"
+        ).prompt_generator.generate_base_rules()
+        self.assertIn(
+            'Omitting `id` on `<body>` defaults the surface ID to `"sidebar"`.',
+            custom_rules,
+        )
+        self.assertIn(
+            'or `<ui-delete-surface />` to delete the default `"sidebar"` surface.',
+            custom_rules,
+        )
+        self.assertNotIn('`"main"`', custom_rules)
+
 
 if __name__ == "__main__":
     unittest.main()
