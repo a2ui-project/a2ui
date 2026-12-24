@@ -187,10 +187,7 @@ export class A2aSession<T extends ComponentApi> {
   }
 
   private onError(error: A2uiErrorPayload): void {
-    const {code, message, surfaceId, path, functionCallId} = error as A2uiErrorPayload & {
-      path?: string;
-      functionCallId?: string;
-    };
+    const {code, message, surfaceId, path, functionCallId} = error;
     const body: Record<string, unknown> = {code, message};
     if (functionCallId !== undefined) {
       body.functionCallId = functionCallId;
