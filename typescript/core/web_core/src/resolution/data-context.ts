@@ -1766,6 +1766,27 @@ export class DataContext {
   }
 
   /**
+   * Whether this context sits in a collection item the data model no longer
+   * holds, such as a template row its list is about to remove.
+   *
+   * A write that shortens a list notifies the row's bindings in the same batch
+   * as the list itself, so they may re-evaluate before the list drops the row.
+   * Their failures then come from data that is gone, not from the row.
+   *
+   * The item is the nearest context, this one or an ancestor, whose path ends
+   * in a numeric segment, as {@link resolveContextIndex} finds it.
+   *
+   * @return Whether the nearest collection item is missing from the data model.
+   */
+  private get inRemovedCollectionItem(): boolean {
+    const parts = this.path.split('/').filter(Boolean);
+    if (parts.length > 0 && /^\d+$/.test(parts[parts.length - 1])) {
+      return this.dataModel.get(this.path) === undefined;
+    }
+    return this.parent?.inRemovedCollectionItem ?? false;
+  }
+
+  /**
    * Dispatches an evaluation failure to the surface as an `EXPRESSION_ERROR`.
    *
    * Every failure other than an unresolvable catalog uses this code, including
@@ -1773,7 +1794,8 @@ export class DataContext {
    * system function. Unresolvable catalogs are reported by
    * {@link resolveCallCatalog} as `CATALOG_ERROR`. A cancelled agent call
    * (an `A2uiRpcError` with code `CANCELLED`, as when its surface is deleted)
-   * is not reported.
+   * is not reported, nor is a failure in a collection item the data model no
+   * longer holds (see {@link inRemovedCollectionItem}).
    *
    * @param e The error thrown while evaluating the call.
    * @param name Name of the function being evaluated.
@@ -1781,6 +1803,7 @@ export class DataContext {
   private dispatchExpressionError(e: unknown, name: string): void {
     if (!this.surface || this.surface.disposed) return;
     if (isCancellation(e)) return;
+    if (this.inRemovedCollectionItem) return;
     if (
       e instanceof z.ZodError ||
       (typeof e === 'object' && e !== null && (e as {name?: string}).name === 'ZodError')
