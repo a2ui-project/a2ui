@@ -161,14 +161,50 @@ describe('parsing against a renderer state', () => {
     );
   });
 
-  it('checks closed surfaces even when a later block on another surface is truncated', () => {
+  it('rejects an unclosed Express block and rolls back state', () => {
     const parser = new ExpressParser([BASIC]);
-    const closedDangling = '<a2ui>\nsurface("s1")\nroot = Column([missing])\n</a2ui>';
-    const truncatedOther = '<a2ui>\nsurface("s2")\nroot = Column([a])\na = Text("hi"';
+    const state = new RendererState([BASIC]);
+    const cutOff = [
+      'Here is the form.',
+      '<a2ui>',
+      'surface("s1")',
+      'root = Column([title, body])',
+      'title = Text("Hello")',
+    ].join('\n');
 
-    expect(() => parser.parseResponse(`${closedDangling}\n${truncatedOther}`)).toThrow(
-      /Dangling reference/,
-    );
+    const error = caught(() => parser.parseResponse(cutOff, {state}));
+
+    expect(error).toBeInstanceOf(ParseError);
+    expect(String(error)).toMatch(/ended inside/);
+    const partial = (error as {partialResults: ResponsePart[]}).partialResults;
+    expect(partial).toEqual([{type: 'text', text: 'Here is the form.'}]);
+    expect(state.getSurface('s1')).toBeUndefined();
+  });
+
+  it('rejects a complete block followed by a cut-off block and rolls back both', () => {
+    const parser = new ExpressParser([BASIC]);
+    const state = new RendererState([BASIC]);
+    const twoBlocks = [
+      'First.',
+      '<a2ui>',
+      'surface("a")',
+      'root = Text("one")',
+      '</a2ui>',
+      'Second.',
+      '<a2ui>',
+      'surface("b")',
+      'root = Column([x, y])',
+      'x = Text("two")',
+    ].join('\n');
+
+    const error = caught(() => parser.parseResponse(twoBlocks, {state}));
+
+    expect(error).toBeInstanceOf(ParseError);
+    expect(String(error)).toMatch(/ended inside/);
+    const partial = (error as {partialResults: ResponsePart[]}).partialResults;
+    expect(partial.map(p => p.type)).toEqual(['text', 'a2ui', 'text']);
+    expect(textOf(partial)).toBe('First.Second.');
+    expect(state.surfaceIds).toEqual([]);
   });
 
   it('wraps a failure that is not an A2UI error as a compilation error', () => {
@@ -428,20 +464,17 @@ describe('what a failed or cut-off response holds against later turns', () => {
     expect(state.getSurface('s')).toBeUndefined();
   });
 
-  it("does not hold a truncated block's components against later turns", () => {
-    /** Compiles a cut-off block as far as it goes, as Express does. */
-    class TruncationTolerantParser extends DirectJsonParser {
-      override compile(formatContent: string): ReturnType<DirectJsonParser['compile']> {
-        return super.compile(formatContent);
-      }
-    }
-    const parser = new TruncationTolerantParser([BASIC]);
-    const state = canvas(parser);
+  it('leaves prior canvas state intact when a turn ends inside an unclosed block', () => {
+    const parser = new ExpressParser([BASIC]);
+    const state = canvas(new DirectJsonParser([BASIC]));
 
-    parser.parseResponse('<a2ui-json>' + JSON.stringify([update(text('orphan'))]), {state});
+    const error = caught(() =>
+      parser.parseResponse('<a2ui>\nsurface("s")\norphan = Text("orphan")\n', {state}),
+    );
 
-    expect(componentIds(state)).toContain('orphan');
-    parser.parseResponse(block(CHANGE_A), {state});
+    expect(error).toBeInstanceOf(ParseError);
+    expect(componentIds(state)).not.toContain('orphan');
+    new DirectJsonParser([BASIC]).parseResponse(block(CHANGE_A), {state});
     expect(components(state)['a']).toMatchObject({text: 'Changed'});
   });
 });
