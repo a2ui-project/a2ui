@@ -185,7 +185,7 @@
   "peerDependencies": {
     "@a2ui/lit": "workspace:*",
     "@a2ui/web_core": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "lit": "^3.3.3"
   },
   "peerDependenciesMeta": {
@@ -199,7 +199,7 @@
   "devDependencies": {
     "@a2ui/lit": "workspace:*",
     "@a2ui/web_core": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "@types/jasmine": "^6.0.0",
     "@types/node": "^25.9.3",
     "eslint": "^10.4.1",
