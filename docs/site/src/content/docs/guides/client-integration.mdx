@@ -1179,6 +1179,20 @@ Override the `--a2ui-*` CSS custom properties on `:root` or a container element 
 
 In React, `setMarkdownRenderer(renderMarkdown)` from [Step 2](#step-2-initialize-messageprocessor) configures the built-in Basic catalog `Text` elements; if your custom React catalog components call `useMarkdownRenderer()`, also wrap your tree in `<MarkdownContext.Provider value={renderMarkdown}>` from `@a2ui/react`.
 
+### Serve the page under a Content Security Policy on Web
+
+A Content Security Policy (CSP) limits what the page can load, whatever an agent writes into a surface. An image in the Markdown of a `Text`, or the `url` of an `Image`, `Video` or `AudioPlayer`, loads only from the sources the policy allows. The Basic catalog from `@a2ui/web_core` adopts its stylesheets through `adoptedStyleSheets` and sets inline style properties through the CSSOM, so it renders under `style-src 'self'` without `'unsafe-inline'`.
+
+A starting policy for a page that serves its own scripts and assets:
+
+```http
+Content-Security-Policy: default-src 'self'; img-src 'self' data:; media-src 'self'
+```
+
+- Add the origins your surfaces may show images or media from to `img-src` and `media-src`.
+- Allow an inline script, such as an import map, by its hash in `script-src` (`script-src 'self' 'sha256-…'`) rather than with `'unsafe-inline'`.
+- `connect-src` falls back to `default-src`: add the agent's origin if your transport reaches another host.
+
 ### Advertise renderer capabilities
 
 Call `getRendererCapabilities()` on `MessageProcessor` and attach the result to your outbound transport [metadata](../../concepts/messages/#metadata) under `a2uiRendererCapabilities` so the agent knows which catalogs and protocol versions your client supports. If your team owns both the agent and the client app with a fixed catalog set, you can skip runtime negotiation and target those catalogs directly on the agent. Keep `includeInlineCatalogs` at its default `false` in production when the agent already holds matching `catalogId` schemas; set it to `true` only during prototyping when the agent accepts client-supplied inline schemas.

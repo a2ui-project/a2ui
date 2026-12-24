@@ -15,10 +15,10 @@
  */
 
 import {html, nothing, css} from 'lit';
-import {styleMap} from 'lit/directives/style-map.js';
 import {sanitizeMediaUrl} from '../../../common/sanitize_media_url.js';
 import {getAccessibilityDescription} from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
+import {cssomStyle} from '../directives/cssom_style.js';
 import type {ImageSupportedApis} from './supported_apis.js';
 
 const FIT_MAP: Record<string, string> = {
@@ -87,7 +87,7 @@ export class A2uiImageElement extends BasicCatalogA2uiLitElement<ImageSupportedA
       src=${safeUrl ?? nothing}
       alt=${altText}
       aria-description=${getAccessibilityDescription(props.accessibility)}
-      style=${styleMap({objectFit: fit})}
+      ${cssomStyle({'object-fit': fit})}
       class="a2ui-image a2ui-image-${variant}"
     />`;
   }
