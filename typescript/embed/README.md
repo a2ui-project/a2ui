@@ -1,8 +1,16 @@
 # @a2ui/embed
 
+> **Experimental.** This package is in early alpha for dogfooding. Breaking
+> changes are expected (including `org.a2ui/ui` alignment). Pin an exact
+> version without `^` (for example, `"@a2ui/embed": "0.0.1-alpha.1"`), because
+> in npm semver `^0.0.1-alpha.1` also matches `0.0.1-alpha.2`.
+
 Embed A2UI in [MCP Apps](https://github.com/modelcontextprotocol/ext-apps): an MCP server returns A2UI v1.0 messages from its tools, and a single-file app renders them in any MCP Apps host, so the host needs no A2UI support.
 
-This package is under development. It currently provides the contract between the server and the app, the server API, the app's runtime, and the `@a2ui/embed/build` API that bundles the app.
+It provides the wire contract between the server and the app
+(`@a2ui/embed/contract`), the server API including `app.registerExpressTools`
+(`@a2ui/embed/mcp/server`), the bundled app runtime, and the
+`@a2ui/embed/build` API that packages the app into a single HTML file.
 
 ## Contract
 
