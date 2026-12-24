@@ -422,6 +422,18 @@ function fieldsRoundTrip(value: string, shifted: Date): boolean {
   );
 }
 
+/**
+ * Reads a number as milliseconds since the Unix epoch.
+ *
+ * An epoch number carries no written offset, so its wall-clock fields are the
+ * UTC ones. Returns null for a number outside the range a `Date` can hold.
+ */
+function parseEpochMilliseconds(value: number): {shifted: Date; instant: Date} | null {
+  const instant = new Date(value);
+  if (isNaN(instant.getTime())) return null;
+  return {shifted: instant, instant};
+}
+
 const pluralRulesCache = new Map<string, Intl.PluralRules>();
 
 export function getPluralRules(locale: string): Intl.PluralRules {
@@ -591,14 +603,20 @@ export function executeFormatCurrency(
   }
 }
 
-/** Formats a timestamp using TR35 pattern tokens, or emits an ISO timestamp. */
+/**
+ * Formats a timestamp using TR35 pattern tokens, or emits an ISO timestamp.
+ *
+ * The timestamp is an ISO 8601 string, or a number of milliseconds since the
+ * Unix epoch.
+ */
 export function executeFormatDate(
   value: unknown,
   formatPattern: string = 'yyyy-MM-dd',
   locale: string = DEFAULT_LOCALE,
 ): string {
-  if (!value) return '';
-  const parsed = parseTimestamp(String(value));
+  if (value === null || value === undefined || value === '') return '';
+  const parsed =
+    typeof value === 'number' ? parseEpochMilliseconds(value) : parseTimestamp(String(value));
   if (!parsed) return '';
 
   const {shifted, instant} = parsed;
