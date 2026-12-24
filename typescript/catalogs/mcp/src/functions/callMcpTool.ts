@@ -396,7 +396,12 @@ export function createCallMcpToolImplementation(
               uris.set(tool.name, declared);
             }
           }
-          cursor = nextCursor;
+          cursor = nextCursor ?? undefined;
+        }
+        if (cursor !== undefined && !requestedCursors.has(cursor)) {
+          console.warn(
+            `Reached maximum of ${MAX_TOOL_LIST_PAGES} tools/list pages; some tools may not be discovered.`,
+          );
         }
       } catch (err) {
         console.warn('Could not query MCP tool UI resources:', err);

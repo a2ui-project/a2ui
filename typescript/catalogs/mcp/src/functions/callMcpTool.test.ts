@@ -704,7 +704,8 @@ describe('callMcpTool', () => {
       assert.ok(processor.model.getSurface('test-surface'));
     });
 
-    it('stops listing tools when a server repeats a cursor', async () => {
+    it('stops listing tools when a server repeats a cursor', async t => {
+      const warn = t.mock.method(console, 'warn', () => {});
       const cursors: Array<string | undefined> = [];
       const client = await connectClient(cursor => {
         cursors.push(cursor);
@@ -716,9 +717,11 @@ describe('callMcpTool', () => {
       await invoke(client);
 
       assert.deepStrictEqual(cursors, [undefined, '', 'b']);
+      assert.strictEqual(warn.mock.callCount(), 0);
     });
 
-    it('stops listing tools after 100 pages when every cursor is new', async () => {
+    it('stops listing tools after 100 pages when every cursor is new', async t => {
+      const warn = t.mock.method(console, 'warn', () => {});
       let requests = 0;
       const client = await connectClient(() => {
         requests++;
@@ -730,6 +733,10 @@ describe('callMcpTool', () => {
       await invoke(client);
 
       assert.strictEqual(requests, 100);
+      assert.deepStrictEqual(
+        warn.mock.calls.map(call => call.arguments),
+        [['Reached maximum of 100 tools/list pages; some tools may not be discovered.']],
+      );
     });
 
     it('tolerates clients without tools/list and servers that fail it', async () => {
