@@ -3654,5 +3654,61 @@ describe('MessageProcessor component envelope mixins', () => {
       resolver?.dispose();
       proc.dispose();
     });
+
+    it('forwards path and functionCallId on model.onError and keeps fallback wire version consistent', () => {
+      const catId = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+      const cat = new Catalog(catId, '1.0', BASIC_COMPONENTS, BASIC_FUNCTIONS);
+      const handlerErrors: Array<{version: string; error: Record<string, unknown>}> = [];
+      const outboundErrors: Array<{version: string; error: Record<string, unknown>}> = [];
+      const modelErrors: Array<Record<string, unknown>> = [];
+      const proc = new MessageProcessor<ComponentApi>([cat], undefined, {
+        errorHandler: msg => {
+          handlerErrors.push(msg as {version: string; error: Record<string, unknown>});
+        },
+        outboundListener: msg => {
+          outboundErrors.push(msg as {version: string; error: Record<string, unknown>});
+        },
+        unifiedOutbound: true,
+      });
+      proc.model.onError.subscribe(err => {
+        modelErrors.push(err);
+      });
+
+      // 1. Empty envelope `{}` without a version header uses fallbackWireVersion()
+      //    ('1.0') consistently across return value, errorHandler, and outboundListener,
+      //    and preserves path: '/version' on model.onError.
+      const emptyReturned = proc.processMessagesWithErrors([{}]);
+      assert.strictEqual(emptyReturned.length, 1);
+      assert.strictEqual(emptyReturned[0].version, '1.0');
+      assert.strictEqual(emptyReturned[0].error.code, 'VALIDATION_FAILED');
+      assert.strictEqual(emptyReturned[0].error.path, '/version');
+      assert.strictEqual(handlerErrors[0].version, '1.0');
+      assert.strictEqual(outboundErrors[0].version, '1.0');
+      assert.strictEqual(modelErrors[0]['path'], '/version');
+
+      // 2. Unsupported version emits path: '/version' on model.onError and return value.
+      const unsupportedReturned = proc.processMessagesWithErrors([
+        {version: '9.9', deleteSurface: {surfaceId: 'main'}},
+      ]);
+      assert.strictEqual(unsupportedReturned.length, 1);
+      assert.strictEqual(unsupportedReturned[0].version, '1.0');
+      assert.strictEqual(unsupportedReturned[0].error.code, 'VALIDATION_FAILED');
+      assert.strictEqual(unsupportedReturned[0].error.surfaceId, 'main');
+      assert.strictEqual(unsupportedReturned[0].error.path, '/version');
+      assert.strictEqual(modelErrors[1]['path'], '/version');
+
+      // 3. Malformed callRendererFunction preserves functionCallId and omits surfaceId on model.onError.
+      const rpcReturned = proc.processMessagesWithErrors([
+        {version: '1.0', callRendererFunction: {functionCallId: 'call-99'}},
+      ]);
+      assert.strictEqual(rpcReturned.length, 1);
+      assert.strictEqual(rpcReturned[0].error.code, 'INVALID_FUNCTION_CALL');
+      assert.strictEqual(rpcReturned[0].error.functionCallId, 'call-99');
+      assert.strictEqual(modelErrors[2]['code'], 'INVALID_FUNCTION_CALL');
+      assert.strictEqual(modelErrors[2]['functionCallId'], 'call-99');
+      assert.strictEqual(modelErrors[2]['surfaceId'], undefined);
+
+      proc.dispose();
+    });
   });
 });
