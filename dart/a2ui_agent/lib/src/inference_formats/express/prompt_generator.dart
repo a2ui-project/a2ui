@@ -798,6 +798,7 @@ String _rules(
       _updateSurfaceRule
     else if (data)
       _dataSurfaceRule,
+    if (creates) data ? _statementOrderRule : _statementOrderRuleNoData,
   ];
   final buffer = StringBuffer(_contract);
   for (final (int i, String rule) in rules.indexed) {
@@ -823,8 +824,8 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 ## Grammar Rules''';
 
 const String _componentsRule = '''Component constructors can be assigned to variables or nested inline inside parent component arguments:
-header = ComponentA(prop1="val1")
 root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
+header = ComponentA(prop1="val1")
 
 Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported. Use `_` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass `null` as a placeholder.
 
@@ -924,3 +925,15 @@ surface("dashboard-surface-1", update=true)''';
 
 const String _dataSurfaceRule = '''Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:
 surface("dashboard-surface-1")''';
+
+const String _statementOrderRule =
+    'Statement order: define `root` before the components it contains, and '
+    'each component after the one that contains it. Data assignments can come '
+    'before `root`. A component can be referenced before it is defined. This '
+    'order lets the interface render while you write it.';
+
+const String _statementOrderRuleNoData =
+    'Statement order: define `root` before the components it contains, and '
+    'each component after the one that contains it. A component can be '
+    'referenced before it is defined. This order lets the interface render '
+    'while you write it.';
