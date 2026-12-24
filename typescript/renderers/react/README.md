@@ -173,7 +173,7 @@ export const MyProfile = createComponentImplementation(MyProfileApi, ({props, bu
       <p>{props.bio}</p>
 
       {props.isEditable && (
-        <button onClick={() => props.onEdit()} disabled={props.isValid === false}>
+        <button onClick={() => void props.onEdit()} disabled={props.isValid === false}>
           Edit Profile
         </button>
       )}
