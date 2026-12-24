@@ -1078,6 +1078,28 @@ void main() {
       );
     });
 
+    test('picks the form of a negative count by its absolute value', () {
+      expect(
+        _call(v10, 'pluralize', {
+          'value': -1,
+          'one': 'degree',
+          'other': 'degrees',
+        }),
+        'degree',
+      );
+      final _RendererCatalog polish = BasicCatalog.v1_0(locale: 'pl');
+      expect(
+        _call(polish, 'pluralize', {
+          'value': -3,
+          'one': 'stopień',
+          'few': 'stopnie',
+          'many': 'stopni',
+          'other': 'stopnia',
+        }),
+        'stopnie',
+      );
+    });
+
     test('uses locale plural rules', () {
       final _RendererCatalog polish = BasicCatalog.v1_0(locale: 'pl');
       expect(
