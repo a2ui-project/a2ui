@@ -31,9 +31,9 @@
 # API that belongs to another SDK, a design the SDK deliberately differs in, or
 # one of two cases that state one rule for two designs, where the harness runs
 # the other. Behavior the SDK is meant to have and lacks is a gap to fix, not an
-# entry to add — except temporary entries for staged cross-SDK suite rollouts
-# that cite a tracking issue (enforced for removal by UNUSED_ALLOWED_SKIP once
-# implemented).
+# entry to add — except temporary entries that cite a tracking issue, such as
+# for staged cross-SDK suite rollouts or a known gap the harness records as
+# skipped (enforced for removal by UNUSED_ALLOWED_SKIP once implemented).
 #
 # CI passes this file for every harness; a harness with no entries may skip
 # nothing.
@@ -133,21 +133,21 @@ lit:
       - core/adapter_conformance.yaml
     cases:
       - validation_results_error_disables_warning_allows
-    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
+    why: "The case expects a failed `info` validation result to show as a hint. The web basic catalog blocks on `isValid: false` and renders `validationErrors`, but does not render failed `warning` and `info` results as hints, which the framework adapter specification makes optional (SHOULD)."
 
 react:
   - suites:
       - core/adapter_conformance.yaml
     cases:
       - validation_results_error_disables_warning_allows
-    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
+    why: "The case expects a failed `info` validation result to show as a hint. The web basic catalog blocks on `isValid: false` and renders `validationErrors`, but does not render failed `warning` and `info` results as hints, which the framework adapter specification makes optional (SHOULD)."
 
 angular:
   - suites:
       - core/adapter_conformance.yaml
     cases:
       - validation_results_error_disables_warning_allows
-    why: The framework adapter specification says a control SHOULD be disabled by an error-severity validation result; the web basic catalog's TextField does not implement that optional rule.
+    why: "The case expects a failed `info` validation result to show as a hint. The web basic catalog blocks on `isValid: false` and renders `validationErrors`, but does not render failed `warning` and `info` results as hints, which the framework adapter specification makes optional (SHOULD)."
 
 markdown-it:
   - suites:
@@ -155,7 +155,7 @@ markdown-it:
     cases:
       - link_rendered_as_text_without_target
       - image_syntax_not_rendered_as_image
-    why: The cases state how a basic Text shows a link or an image, as its text only. "@a2ui/markdown-it" renders full Markdown for web clients, so it renders them as anchor and img elements by design.
+    why: Known gap (#4982). The basic catalog's Text supports Markdown without links or images, so the cases expect their text only; "@a2ui/markdown-it" renders them as anchor and img elements.
 
 ts-agent:
   - suites:

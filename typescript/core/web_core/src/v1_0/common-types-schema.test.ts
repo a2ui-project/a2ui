@@ -47,10 +47,20 @@ describe('v1.0 common type schemas are closed', () => {
     assert.strictEqual(parsed(FunctionCallSchema, {catalogId: 'c'}), undefined);
   });
 
+  it('FunctionCall rejects both @call and call', () => {
+    assert.deepStrictEqual(parsed(FunctionCallSchema, {call: 'x'}), {call: 'x'});
+    assert.strictEqual(parsed(FunctionCallSchema, {'@call': 'x', call: 'y'}), undefined);
+  });
+
   it('DataBinding rejects a key beside the path', () => {
     assert.deepStrictEqual(parsed(DataBindingSchema, {'@path': '/a'}), {'@path': '/a'});
     assert.strictEqual(parsed(DataBindingSchema, {'@path': '/a', extra: 1}), undefined);
     assert.strictEqual(parsed(DataBindingSchema, {}), undefined);
+  });
+
+  it('DataBinding rejects both @path and path', () => {
+    assert.deepStrictEqual(parsed(DataBindingSchema, {path: '/a'}), {path: '/a'});
+    assert.strictEqual(parsed(DataBindingSchema, {'@path': '/a', path: '/b'}), undefined);
   });
 
   it('IndexSystemFunction requires @call to be @index and closes args', () => {
@@ -72,6 +82,14 @@ describe('v1.0 common type schemas are closed', () => {
     );
   });
 
+  it('IndexSystemFunction rejects both @call and call', () => {
+    assert.deepStrictEqual(parsed(IndexSystemFunctionSchema, {call: '@index'}), {call: '@index'});
+    assert.strictEqual(
+      parsed(IndexSystemFunctionSchema, {'@call': '@index', call: '@index'}),
+      undefined,
+    );
+  });
+
   it('DynamicValue takes an object as a literal only when no key starts with a single @', () => {
     for (const literal of [{label: 'x'}, {path: '/a'}, {'@@path': '/a'}, {}]) {
       assert.deepStrictEqual(parsed(DynamicValueSchema, literal), literal);
@@ -82,6 +100,8 @@ describe('v1.0 common type schemas are closed', () => {
       {'@path': '/a', extra: 1},
       {'@call': 'now', '@path': '/a'},
       {'@call': 'now', '@path': '/a', extra: 1},
+      {'@path': '/a', path: '/b'},
+      {'@call': 'now', call: 'now'},
       {'@unknown': 1},
       {'@': 1},
     ]) {

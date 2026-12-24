@@ -165,11 +165,24 @@ jobs:
           persist-credentials: false
       - name: Run timing tests
         env:
+          A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
           A2UI_PERFORMANCE: "1"
           A2UI_RUN_TIMING: "1"
         run: >-
           swift test -c release -Xswiftc -enable-testing --enable-swift-testing
           --filter MessageProcessorScalingConformanceTests
+      # The test job excludes the scaling suite from its manifest check, so
+      # this job checks that every scaling case ran.
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+      - name: Check executed performance conformance cases
+        run: |
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness swift-core \
+            --corpus core \
+            --only core/message_processor_scaling.yaml \
+            --allowed-skips conformance/allowed_skips.yaml
 
   # Files an issue when the nightly run fails, or adds the run to the open
   # issue. A manual run does not file one, and neither does a run in a fork.

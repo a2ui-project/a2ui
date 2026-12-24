@@ -1165,9 +1165,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         callRendererFunction: {
           ...(op.surfaceId !== undefined ? {surfaceId: op.surfaceId} : {}),
           functionCallId: op.functionCallId,
-          // The message schema requires catalogId; an internal operation may
-          // leave it out to mean the surface catalog, which the RPC handler
-          // resolves.
+          // The message schema requires catalogId. An internal operation may
+          // leave it out, and RpcHandler then rejects the call with an error
+          // response.
           callFunction: {
             '@call': op.call,
             catalogId: op.catalogId,
@@ -1196,9 +1196,9 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         callRendererFunction: {
           ...(op.surfaceId !== undefined ? {surfaceId: op.surfaceId} : {}),
           functionCallId: op.functionCallId,
-          // The message schema requires catalogId; an internal operation may
-          // leave it out to mean the surface catalog, which the RPC handler
-          // resolves.
+          // The message schema requires catalogId. An internal operation may
+          // leave it out, and RpcHandler then rejects the call with an error
+          // response.
           callFunction: {
             '@call': op.call,
             catalogId: op.catalogId,

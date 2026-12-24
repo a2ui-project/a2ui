@@ -44,8 +44,8 @@ export const DataBindingSchema = z
     'path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
   })
   .strict()
-  .refine(data => data['@path'] !== undefined || data.path !== undefined, {
-    message: "Either '@path' or 'path' must be provided.",
+  .refine(data => (data['@path'] !== undefined) !== (data['path'] !== undefined), {
+    message: "Exactly one of '@path' or 'path' must be provided.",
   })
   .describe('REF:#/$defs/DataBinding');
 export type DataBinding = z.infer<typeof DataBindingSchema>;
@@ -83,8 +83,8 @@ export const FunctionCallSchema = z
       .optional(),
   })
   .strict()
-  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
-    message: "Either '@call' or 'call' must be provided.",
+  .refine(data => (data['@call'] !== undefined) !== (data['call'] !== undefined), {
+    message: "Exactly one of '@call' or 'call' must be provided.",
   })
   .describe(
     'REF:#/$defs/FunctionCall|Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog.',
@@ -222,8 +222,8 @@ export const IndexSystemFunctionSchema = z
     'args': z.object({'offset': DynamicNumberSchema.optional()}).strict().optional(),
   })
   .strict()
-  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
-    message: "Either '@call' or 'call' must be '@index'.",
+  .refine(data => (data['@call'] !== undefined) !== (data['call'] !== undefined), {
+    message: "Exactly one of '@call' or 'call' must be '@index'.",
   })
   .describe('REF:#/$defs/IndexSystemFunction');
 export type IndexSystemFunction = z.infer<typeof IndexSystemFunctionSchema>;

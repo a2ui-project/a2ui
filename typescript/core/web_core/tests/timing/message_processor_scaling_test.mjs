@@ -22,11 +22,19 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {loadConformanceSuite, measureGrowth, readRepositoryJson} from './timing.mjs';
+import {
+  loadConformanceSuite,
+  measureGrowth,
+  readRepositoryJson,
+  runRecordedCase,
+} from './timing.mjs';
 
 import {Catalog, MessageProcessor, RELAXED_VALIDATION} from '../../dist/src/index.js';
+import {createManifestRecorder} from '../conformance/manifest.mjs';
 
 const SUITE = 'core/message_processor_scaling.yaml';
+
+const recordCase = createManifestRecorder('web_core');
 
 /** The validation configs a case's `args.validation_config` names. */
 const VALIDATION_CONFIGS = {
@@ -64,6 +72,6 @@ describe(`conformance ${SUITE}`, () => {
   });
 
   for (const testCase of cases) {
-    it(testCase.name, () => runCase(testCase));
+    it(testCase.name, () => runRecordedCase(recordCase, SUITE, testCase, runCase));
   }
 });

@@ -212,9 +212,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace:
-          - "@a2ui/web_core"
-          - "@a2ui/agent"
+        include:
+          - workspace: "@a2ui/web_core"
+            harness: web_core
+            corpus: core
+            suites: core/message_processor_scaling.yaml
+          - workspace: "@a2ui/agent"
+            harness: ts-agent
+            corpus: agent
+            suites: agent/*/scaling.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -229,7 +235,23 @@ jobs:
       - name: Run timing cases
         run: yarn workspace "$WORKSPACE" run test:timing
         env:
+          A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
           WORKSPACE: ${{ matrix.workspace }}
+      # The ci-renderers job excludes the scaling suites from its manifest
+      # check, so this job checks that every scaling case ran.
+      - uses: ./.github/actions/setup-python
+      - name: Check executed timing cases
+        run: |
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness "$HARNESS" \
+            --corpus "$CORPUS" \
+            --only "$SUITES" \
+            --allowed-skips conformance/allowed_skips.yaml
+        env:
+          HARNESS: ${{ matrix.harness }}
+          CORPUS: ${{ matrix.corpus }}
+          SUITES: ${{ matrix.suites }}
 
   ci-tools:
     needs: changes

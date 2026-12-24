@@ -16,7 +16,6 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {isDeepStrictEqual} from 'node:util';
 
 import yaml from 'js-yaml';
 import {z} from 'zod';
@@ -67,6 +66,8 @@ import {CommonSchemas as V0_9_COMMON_SCHEMAS} from '../../dist/src/v0_9/schema/c
 import {CommonSchemas as V1_0_COMMON_SCHEMAS} from '../../dist/src/v1_0/schema/common-types.js';
 import {PayloadValidator} from '../../dist/src/validation/index.js';
 import {runNodeResolutionCase} from '../../dist/tests/conformance/node-resolution.js';
+
+import {createManifestRecorder} from './manifest.mjs';
 
 // Dedicated basic catalog component definitions per specification version
 const v0_8Components = V0_8_BASIC_COMPONENTS;
@@ -292,25 +293,7 @@ const UNIMPLEMENTED_ACTIONS = new Map([
 
 const UNSUPPORTED = UNIMPLEMENTED_ACTIONS;
 
-const MANIFEST_DIR = process.env.A2UI_CONFORMANCE_MANIFEST_DIR;
-const MANIFEST_FILE = MANIFEST_DIR
-  ? path.join(MANIFEST_DIR, `web_core-${process.pid}.jsonl`)
-  : null;
-if (MANIFEST_DIR) {
-  fs.mkdirSync(MANIFEST_DIR, {recursive: true});
-}
-
-function recordCase(suite, name, status, reason) {
-  if (!MANIFEST_FILE) return;
-  const entry = {
-    harness: 'web_core',
-    suite: suite.replaceAll('\\', '/'),
-    case: name,
-    status,
-    ...(reason ? {reason} : {}),
-  };
-  fs.appendFileSync(MANIFEST_FILE, `${JSON.stringify(entry)}\n`, 'utf8');
-}
+const recordCase = createManifestRecorder('web_core');
 
 function assertKnownKeys(obj, allowed, where) {
   if (obj === undefined || obj === null) return;
@@ -4297,13 +4280,6 @@ const VALIDATE_COMMON_TYPE_KNOWN_KEYS = {
   step: new Set(['expectError', 'value']),
 };
 
-/**
- * Step-level round-trip divergences in `validate_common_type` cases that are
- * not already skipped as a whole in `KNOWN_DIVERGENCES`. An entry whose step
- * round-trips cleanly fails the test so stale entries are caught.
- */
-const VALIDATE_COMMON_TYPE_ROUND_TRIP_DIVERGENCES = new Map([]);
-
 function validateCommonTypeTestCase(testCase) {
   assertKnownKeys(testCase, VALIDATE_COMMON_TYPE_KNOWN_KEYS.case, 'validate_common_type');
   assertKnownKeysList(
@@ -4342,21 +4318,11 @@ function validateCommonTypeTestCase(testCase) {
         true,
         `Step ${i}: expected ${testCase.definition} to accept ${JSON.stringify(step.value)}, got error: ${result.error?.message}`,
       );
-      const stepKey = `${testCase.name}#${i}`;
-      const divergence = VALIDATE_COMMON_TYPE_ROUND_TRIP_DIVERGENCES.get(stepKey);
-      if (divergence !== undefined) {
-        assert.strictEqual(
-          isDeepStrictEqual(result.data, step.value),
-          false,
-          `Step ${i} (${stepKey}): known round-trip divergence (${divergence}) passed unexpectedly`,
-        );
-      } else {
-        assert.deepStrictEqual(
-          result.data,
-          step.value,
-          `Step ${i}: expected ${testCase.definition} to round-trip ${JSON.stringify(step.value)}, got ${JSON.stringify(result.data)}`,
-        );
-      }
+      assert.deepStrictEqual(
+        result.data,
+        step.value,
+        `Step ${i}: expected ${testCase.definition} to round-trip ${JSON.stringify(step.value)}, got ${JSON.stringify(result.data)}`,
+      );
     }
   }
 }
