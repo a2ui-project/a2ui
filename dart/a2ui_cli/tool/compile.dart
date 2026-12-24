@@ -106,6 +106,23 @@ void main(List<String> args) {
     exit(64);
   }
 
+  final String analyticsMeasurementId =
+      (Platform.environment['A2UI_ANALYTICS_MEASUREMENT_ID'] ?? '').trim();
+  final String analyticsApiSecret =
+      (Platform.environment['A2UI_ANALYTICS_API_SECRET'] ?? '').trim();
+  final String envInstallChannel =
+      (Platform.environment['A2UI_INSTALL_CHANNEL'] ?? '').trim();
+  final installChannel = envInstallChannel.isEmpty
+      ? 'release_binary'
+      : envInstallChannel;
+  if (analyticsMeasurementId.isEmpty != analyticsApiSecret.isEmpty) {
+    stderr.writeln(
+      'Error: Both A2UI_ANALYTICS_MEASUREMENT_ID and '
+      'A2UI_ANALYTICS_API_SECRET must be set together.',
+    );
+    exit(64);
+  }
+
   final String version =
       nonEmptyOption('version') ?? readPubspecVersion(packageDir);
 
@@ -128,17 +145,29 @@ void main(List<String> args) {
   stdout.writeln('  Version:    $version');
   stdout.writeln('  Output:     $outputPath');
 
-  final compileArgs = [
+  final compileArgs = <String>[
     'compile',
     'exe',
     entrypoint,
     '-DCLI_VERSION=$version',
+    if (analyticsMeasurementId.isNotEmpty) ...<String>[
+      '-DA2UI_ANALYTICS_MEASUREMENT_ID=$analyticsMeasurementId',
+      '-DA2UI_ANALYTICS_API_SECRET=$analyticsApiSecret',
+    ],
+    '-DA2UI_INSTALL_CHANNEL=$installChannel',
     '-o',
     outputPath,
   ];
 
   final String dartExec = Platform.resolvedExecutable;
-  stdout.writeln('Running: $dartExec ${compileArgs.join(' ')}');
+  final List<String> loggedArgs = compileArgs
+      .map(
+        (String arg) => arg.startsWith('-DA2UI_ANALYTICS_API_SECRET=')
+            ? '-DA2UI_ANALYTICS_API_SECRET=<redacted>'
+            : arg,
+      )
+      .toList();
+  stdout.writeln('Running: $dartExec ${loggedArgs.join(' ')}');
   final ProcessResult result = Process.runSync(
     dartExec,
     compileArgs,
