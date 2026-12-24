@@ -179,28 +179,29 @@ def validate_messages(root_schema, example_files, refs=None, temp_dir="temp_val"
     if not file_map:
         return True
 
-    catalog_alias = next(
-        (ref for ref in refs if os.path.basename(ref) == "catalog.json"), None
-    )
+    catalog_aliases = [ref for ref in refs if os.path.basename(ref) == "catalog.json"]
 
     # Validate all example messages of a group in a single batched Ajv invocation
     groups = sorted({custom for _, _, custom in file_map})
     for group_index, custom_components in enumerate(groups):
         group_refs = refs
         if custom_components:
-            if not catalog_alias:
+            if not catalog_aliases:
                 print(
                     "  [FAIL] `customComponents` is only supported for versions with a"
                     " catalog"
                 )
                 return False
-            extended_path = os.path.join(temp_dir, f"catalog_custom_{group_index}.json")
-            extend_catalog_with_custom_components(
-                catalog_alias, custom_components, extended_path
-            )
-            group_refs = [
-                extended_path if ref == catalog_alias else ref for ref in refs
-            ]
+            replacements = {}
+            for alias_index, alias_path in enumerate(catalog_aliases):
+                extended_path = os.path.join(
+                    temp_dir, f"catalog_custom_{group_index}_{alias_index}.json"
+                )
+                extend_catalog_with_custom_components(
+                    alias_path, custom_components, extended_path
+                )
+                replacements[alias_path] = extended_path
+            group_refs = [replacements.get(ref, ref) for ref in refs]
 
         data_paths = [
             path
@@ -484,6 +485,84 @@ def compare_schemas(subset_path, standard_path):
     return success
 
 
+def write_catalog_aliases(catalog, schema_paths, temp_dir):
+    """Writes aliased copies of the merged catalog for each schema base URI.
+
+    For v0.9.1, common_types.json retains the v0.9 $id, so relative catalog.json
+    references resolve under both v0_9_1 and v0_9.
+    """
+    alias_ids = []
+    for schema_path in schema_paths:
+        with open(schema_path, "r", encoding="utf-8") as f:
+            schema_id = json.load(f)["$id"]
+        alias_id = f"{schema_id.rsplit('/', 1)[0]}/catalog.json"
+        if alias_id not in alias_ids:
+            alias_ids.append(alias_id)
+
+    alias_paths = []
+    for index, alias_id in enumerate(alias_ids):
+        aliased = dict(catalog)
+        if "$id" in aliased:
+            aliased["$id"] = alias_id
+        alias_dir = os.path.join(temp_dir, f"catalog_alias_{index}")
+        os.makedirs(alias_dir, exist_ok=True)
+        alias_path = os.path.join(alias_dir, "catalog.json")
+        with open(alias_path, "w", encoding="utf-8") as f:
+            json.dump(aliased, f)
+        alias_paths.append(alias_path)
+    return alias_paths
+
+
+def validate_catalog_parity(
+    base_version, base_config, target_version, target_config, repo_root
+):
+    """Checks that a mirrored catalog and its example filename set match its base.
+
+    Example file contents are intentionally not compared byte-for-byte because
+    v0.9.1 examples may update their message version field independently of v0.9.
+    """
+    success = True
+    base_catalog = os.path.join(repo_root, base_config["catalog"])
+    target_catalog = os.path.join(repo_root, target_config["catalog"])
+    with (
+        open(base_catalog, "r", encoding="utf-8") as base_file,
+        open(target_catalog, "r", encoding="utf-8") as target_file,
+    ):
+        if base_file.read() != target_file.read():
+            print(
+                f"  [FAIL] {target_config['catalog']} differs from"
+                f" {base_config['catalog']}"
+            )
+            success = False
+
+    base_examples = {
+        os.path.basename(path)
+        for path in glob.glob(os.path.join(repo_root, base_config["examples"]))
+    }
+    target_examples = {
+        os.path.basename(path)
+        for path in glob.glob(os.path.join(repo_root, target_config["examples"]))
+    }
+    missing = sorted(base_examples - target_examples)
+    extra = sorted(target_examples - base_examples)
+    if missing:
+        print(
+            f"  [FAIL] {target_version} is missing examples present in"
+            f" {base_version}: {', '.join(missing)}"
+        )
+        success = False
+    if extra:
+        print(
+            f"  [FAIL] {target_version} has extra examples not in"
+            f" {base_version}: {', '.join(extra)}"
+        )
+        success = False
+
+    if success:
+        print(f"  [PASS] Catalog and example set match {base_version}")
+    return success
+
+
 def main():
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
@@ -508,6 +587,16 @@ def main():
             ],
             "examples": "catalogs/basic/v0_9/examples/*.json",
         },
+        "v0_9_1": {
+            "root_schema": "specification/v0_9_1/json/server_to_client.json",
+            "catalog": "catalogs/basic/v0_9_1/catalog.json",
+            "refs": [
+                "specification/v0_9_1/json/common_types.json",
+                "catalogs/basic/v0_9_1/catalog.json",
+            ],
+            "examples": "catalogs/basic/v0_9_1/examples/*.json",
+            "parity_with": "v0_9",
+        },
         "v1_0": {
             "root_schema": "specification/v1_0/json/agent_to_renderer.json",
             "catalog": "specification/v1_0/catalogs/basic/catalog.json",
@@ -520,7 +609,6 @@ def main():
         # The MCP catalog extends a surface that also uses the basic catalog,
         # so its examples are validated against the union of the two catalogs.
         "mcp": {
-            "protocol_version": "v1_0",
             "root_schema": "specification/v1_0/json/agent_to_renderer.json",
             "catalog": "catalogs/basic/v1/catalog.json",
             "refs": [
@@ -557,18 +645,12 @@ def main():
                 refs.append(ref_path)
 
         if catalogs:
-            # The catalogs need aliasing to a single catalog.json, as expected by
-            # server_to_client.json and common_types.json of the protocol version.
-            protocol_version = config.get("protocol_version", version)
+            # Alias the merged catalog under each schema's base URI so relative
+            # catalog.json refs resolve when a schema shares another version's $id.
             catalog = merge_catalogs(catalogs)
-            if "$id" in catalog:
-                catalog["$id"] = (
-                    f"https://a2ui.org/specification/{protocol_version}/catalog.json"
-                )
-            alias_path = os.path.join(version_temp_dir, "catalog.json")
-            with open(alias_path, "w") as f:
-                json.dump(catalog, f)
-            refs.append(alias_path)
+            refs.extend(
+                write_catalog_aliases(catalog, [root_schema, *refs], version_temp_dir)
+            )
 
         example_pattern = os.path.join(repo_root, config["examples"])
         example_files = glob.glob(example_pattern)
@@ -581,6 +663,13 @@ def main():
         if "catalog" in config:
             catalog_path = os.path.join(repo_root, config["catalog"])
             if not validate_example_icons(catalog_path, example_files):
+                overall_success = False
+
+        if "parity_with" in config:
+            base_version = config["parity_with"]
+            if not validate_catalog_parity(
+                base_version, configs[base_version], version, config, repo_root
+            ):
                 overall_success = False
 
         if not example_files:
