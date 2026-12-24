@@ -19,8 +19,8 @@ import {classMap} from 'lit/directives/class-map.js';
 import {
   getAccessibilityDescription,
   getAccessibilityLabel,
-  getValidationErrorId,
-  renderValidationErrors,
+  getValidationMessageId,
+  renderValidationMessages,
 } from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
 import type {CheckBoxSupportedApis} from './supported_apis.js';
@@ -41,6 +41,7 @@ export class A2uiCheckBoxElement extends BasicCatalogA2uiLitElement<CheckBoxSupp
    * - `--a2ui-checkbox-border`: Border of the checkbox input. Defaults to `--a2ui-border`.
    * - `--a2ui-checkbox-border-radius`: Border radius of the checkbox input. Defaults to `4px`.
    * - `--a2ui-checkbox-color-error`: Label, outline, and error message color in the invalid state. Defaults to `red`.
+   * - `--a2ui-checkbox-color-warning`: Text color of warning hint messages. Defaults to `light-dark(#8a5300, #f0b44c)`.
    *
    * Global theme variables read by this component:
    *
@@ -49,7 +50,7 @@ export class A2uiCheckBoxElement extends BasicCatalogA2uiLitElement<CheckBoxSupp
    * - `--a2ui-label-font-size`: Fallback font size of the label. Defaults to `--a2ui-font-size-s`.
    * - `--a2ui-label-font-weight`: Fallback font weight of the label. Defaults to `bold`.
    * - `--a2ui-font-size-s`: Fallback label font size when `--a2ui-label-font-size` is unset.
-   * - `--a2ui-font-size-xs`: Font size of validation error messages.
+   * - `--a2ui-font-size-xs`: Font size of validation error and hint messages.
    * - `--a2ui-border`: Fallback border of the checkbox input.
    *
    * @nocollapse
@@ -93,6 +94,13 @@ export class A2uiCheckBoxElement extends BasicCatalogA2uiLitElement<CheckBoxSupp
       font-size: var(--a2ui-font-size-xs, 0.75rem);
       margin-top: 4px;
     }
+    .a2ui-hint-message {
+      font-size: var(--a2ui-font-size-xs, 0.75rem);
+      margin-top: 4px;
+    }
+    .a2ui-hint-warning {
+      color: var(--a2ui-checkbox-color-warning, light-dark(#8a5300, #f0b44c));
+    }
   `;
 
   override render() {
@@ -113,12 +121,12 @@ export class A2uiCheckBoxElement extends BasicCatalogA2uiLitElement<CheckBoxSupp
             aria-label=${getAccessibilityLabel(props.accessibility)}
             aria-description=${getAccessibilityDescription(props.accessibility)}
             aria-invalid=${isInvalid ? 'true' : nothing}
-            aria-describedby=${getValidationErrorId(this.domId, props)}
+            aria-describedby=${getValidationMessageId(this.domId, props)}
             @change=${(e: Event) => props.setValue?.((e.target as HTMLInputElement).checked)}
           />
           <span class="a2ui-check-box-text">${props.label}</span>
         </label>
-        ${renderValidationErrors(this.domId, props)}
+        ${renderValidationMessages(this.domId, props)}
       </div>
     `;
   }
