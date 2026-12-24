@@ -358,10 +358,15 @@ function getAccessToken(exec) {
 async function filterPublishablePackages(packages, {npmToken, exec, fetchFn}) {
   console.log(`\n${bold}Checking package versions${reset}\n`);
 
+  // The public registry lookups don't depend on each other, so run them at once.
+  const publicVersionsList = await Promise.all(
+    packages.map(pkg => getPublicNpmVersions(pkg, {fetchFn})),
+  );
+
   const packagesToPublish = [];
-  for (const pkg of packages) {
+  for (const [i, pkg] of packages.entries()) {
     const localVersion = pkg.version;
-    const publicVersions = await getPublicNpmVersions(pkg, {fetchFn});
+    const publicVersions = publicVersionsList[i];
     if (publicVersions?.has(localVersion)) {
       console.warn(
         `⚠️ ${pkg.name} version ${localVersion} is already published to npm. Skipping (not re-staging).`,
