@@ -380,6 +380,27 @@ describe('Slider component', () => {
     assert.equal(startInput.style.getPropertyValue('--a2ui-slider-fill-end'), '0%');
   });
 
+  it('picks a default step that fits the range', () => {
+    const {rootEl, updateComponents} = env.mountSurface([{id: 'root', component: 'Slider'}]);
+    const startInput = rootEl.querySelector('input[type="range"]') as HTMLInputElement;
+
+    for (const {variant, min, max, step} of [
+      {variant: 'standard', min: 0, max: 100, step: '1'},
+      {variant: 'standard', min: 1, max: 5, step: '1'},
+      {variant: 'standard', min: 0, max: 1, step: 'any'},
+      {variant: 'range', min: 0, max: 2.5, step: 'any'},
+      {variant: 'discrete', min: 0, max: 100, step: '10'},
+      {variant: 'discrete', min: 1, max: 5, step: '1'},
+      {variant: 'discrete', min: 0, max: 1, step: '0.1'},
+      // Float error in max - min must not leak into the step.
+      {variant: 'standard', min: 0.3, max: 2.3, step: '1'},
+      {variant: 'discrete', min: 0.1, max: 0.4, step: '0.03'},
+    ]) {
+      updateComponents([{id: 'root', component: 'Slider', variant, min, max}]);
+      assert.equal(startInput.step, step, `${variant} ${min}-${max}`);
+    }
+  });
+
   it('syncs data model on programmatic change event without a preceding input event before dispatching action', async () => {
     const {rootEl, processor, surfaceId, actions} = env.mountSurface(
       [
