@@ -70,7 +70,7 @@
     "@types/node": "^25.9.3",
     "eslint": "^10.4.1",
     "prettier": "^3.8.4",
-    "typescript": "5.9.3",
+    "typescript": "6.0.3",
     "vitest": "^4.1.8",
     "wireit": "^0.15.0-pre.2"
   }

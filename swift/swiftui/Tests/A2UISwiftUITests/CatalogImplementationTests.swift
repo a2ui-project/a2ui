@@ -14,6 +14,7 @@
 
 import A2UICore
 import A2UISwiftUI
+import BasicCatalog
 import JSONSchema
 import SwiftUI
 import Testing
@@ -138,6 +139,37 @@ struct SwiftUICatalogRenderingTests {
     )
     _ = Surface.render(node: node, using: ["mapsCatalog": catalog])
     #expect(builderCalled)
+  }
+
+  @Test func componentImplementationPropagatesStaticStringChildrenValidation() {
+    let genericList = ComponentImplementation(api: V10BasicCatalogComponents.list) { _ in
+      EmptyView()
+    }
+    let erasedBuilder: ComponentViewBuilder = { _ in AnyView(EmptyView()) }
+    let erasedRow = ComponentImplementation(
+      api: V10BasicCatalogComponents.row,
+      builder: erasedBuilder
+    )
+    let genericText = ComponentImplementation(api: V10BasicCatalogComponents.text) { _ in
+      EmptyView()
+    }
+
+    #expect(genericList.validatesStaticStringChildren)
+    #expect(genericList.usesStaticStringChildrenValidation)
+    #expect(erasedRow.validatesStaticStringChildren)
+    #expect(erasedRow.usesStaticStringChildrenValidation)
+    #expect(!genericText.validatesStaticStringChildren)
+    #expect(!genericText.usesStaticStringChildrenValidation)
+
+    let catalog = Catalog(
+      id: V10BasicCatalog.catalogURI,
+      protocolVersion: .v10,
+      components: [genericList, erasedRow, genericText]
+    )
+    let erasedCatalog = catalog.eraseToAnyCatalog()
+    #expect(erasedCatalog.components["List"]?.validatesStaticStringChildren == true)
+    #expect(erasedCatalog.components["Row"]?.validatesStaticStringChildren == true)
+    #expect(erasedCatalog.components["Text"]?.validatesStaticStringChildren == false)
   }
 
   @Test func catalogsEnvironmentDefaultsToEmpty() {
