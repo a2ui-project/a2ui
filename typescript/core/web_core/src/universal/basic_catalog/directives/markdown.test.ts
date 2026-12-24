@@ -107,4 +107,34 @@ describe('MarkdownDirective', () => {
     assert.strictEqual(span?.textContent, 'No Renderer Text');
     assert.ok(warnings.some(w => w.includes('[MarkdownDirective]')));
   });
+
+  it('memoizes renders when sanitizeUrl is unchanged and re-renders when it changes', async () => {
+    let calls = 0;
+    const customRenderer: MarkdownRenderer = async (text, options) => {
+      calls++;
+      const url = options?.sanitizeUrl?.('https://example.com', 'navigation') ?? 'blocked';
+      return `<a href="${url}">${text}</a>`;
+    };
+    const allow = (url: string) => url;
+    const block = () => undefined;
+    const renderLink = (sanitizeUrl: (url: string) => string | undefined) => {
+      render(html`<div>${markdown('Link', customRenderer, {sanitizeUrl})}</div>`, container);
+    };
+
+    renderLink(allow);
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(container.querySelector('a')?.getAttribute('href'), 'https://example.com');
+
+    // Re-rendering with the exact same sanitizeUrl reference hits the noChange fast path.
+    renderLink(allow);
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(calls, 1);
+
+    // Changing sanitizeUrl invalidates the memoized result and re-renders.
+    renderLink(block);
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(container.querySelector('a')?.getAttribute('href'), 'blocked');
+  });
 });

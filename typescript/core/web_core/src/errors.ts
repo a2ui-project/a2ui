@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type {UrlContext} from './security/url_security_policy.js';
+
 /** Internal extension of `ErrorConstructor` adding V8 `captureStackTrace` support. */
 interface V8ErrorConstructor extends ErrorConstructor {
   /** Captures a V8 stack trace onto the target object. */
@@ -148,6 +150,42 @@ export class A2uiExpressionError extends A2uiError {
     context?: A2uiErrorContext,
   ) {
     super(message, 'EXPRESSION_ERROR', context);
+  }
+}
+
+/**
+ * Error thrown when the URL security policy blocks a URL that a function was
+ * asked to open or fetch, such as the URL of `openUrl`. Surfaces report it with
+ * the code `URL_BLOCKED`.
+ *
+ * It extends `A2uiExpressionError`, so code that catches expression errors
+ * keeps catching it.
+ */
+export class A2uiUrlBlockedError extends A2uiExpressionError {
+  /** Always `'URL_BLOCKED'`. */
+  public override readonly code: string = 'URL_BLOCKED';
+  /** Redacted form of the blocked URL, safe for diagnostics. */
+  public readonly redactedUrl?: string;
+  /** URL context in which the URL was blocked (e.g. `'navigation'`). */
+  public readonly urlContext?: UrlContext;
+
+  /**
+   * Initializes a new `A2uiUrlBlockedError` instance.
+   *
+   * @param message Error description.
+   * @param functionName Name of the function whose URL was blocked.
+   * @param context Optional error context metadata.
+   * @param details Optional redacted URL and URL context metadata.
+   */
+  constructor(
+    message: string,
+    functionName?: string,
+    context?: A2uiErrorContext,
+    details?: {redactedUrl?: string; urlContext?: UrlContext},
+  ) {
+    super(message, functionName, undefined, context);
+    this.redactedUrl = details?.redactedUrl;
+    this.urlContext = details?.urlContext;
   }
 }
 

@@ -19,8 +19,8 @@ import {consume} from '@lit/context';
 import {getAccessibilityDescription, getAccessibilityLabel} from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
 import type {TextSupportedApis} from './supported_apis.js';
+import type {MarkdownRenderer, MarkdownRendererOptions} from '../../../common/markdown.js';
 import {Context} from '../context/context.js';
-import type {MarkdownRenderer} from '../context/markdown.js';
 import {markdown} from '../directives/directives.js';
 
 const NON_MARKDOWN_VARIANTS = new Set<string>(['h1', 'h2', 'h3', 'h4', 'h5', 'caption']);
@@ -114,6 +114,29 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
   @consume({context: Context.markdown, subscribe: true})
   markdownRenderer: MarkdownRenderer | undefined;
 
+  private lastSanitizeSurface?: unknown;
+  private lastSanitizeModel?: unknown;
+  private cachedSanitizeUrl?: MarkdownRendererOptions['sanitizeUrl'];
+
+  private getSanitizeUrl(): MarkdownRendererOptions['sanitizeUrl'] {
+    const ctx = this.context;
+    const surface = ctx?.dataContext?.surface;
+    const model = ctx?.componentModel;
+    if (
+      surface !== this.lastSanitizeSurface ||
+      model !== this.lastSanitizeModel ||
+      !this.cachedSanitizeUrl
+    ) {
+      this.lastSanitizeSurface = surface;
+      this.lastSanitizeModel = model;
+      this.cachedSanitizeUrl =
+        ctx && surface && model
+          ? (url, context) => ctx.sanitizeUrl(url, context, {propertyName: 'text'})
+          : undefined;
+    }
+    return this.cachedSanitizeUrl;
+  }
+
   override render() {
     const props = this.controller.props;
     if (!props) return nothing;
@@ -169,7 +192,11 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
       >`;
     }
 
-    const renderedMarkdown = markdown(text, this.markdownRenderer);
+    // Renderers that support links and images check each URL against the
+    // surface's URL security policy.
+    const renderedMarkdown = markdown(text, this.markdownRenderer, {
+      sanitizeUrl: this.getSanitizeUrl(),
+    });
     return html`<span
       class="a2ui-text a2ui-text-${variant}"
       style=${flexStyle}

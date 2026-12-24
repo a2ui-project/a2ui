@@ -1539,9 +1539,18 @@ describe('ComponentHostComponent', () => {
       expect(panelGlobal.querySelector('em')).toBeNull();
       expect(panelGlobal.querySelector('strong')).toBeNull();
 
-      expect(rendererA).toHaveBeenCalledWith('Alpha text', undefined);
-      expect(rendererB).toHaveBeenCalledWith('Beta text', undefined);
-      expect(globalRenderer).toHaveBeenCalledWith('Global text', undefined);
+      expect(rendererA).toHaveBeenCalledWith(
+        'Alpha text',
+        jasmine.objectContaining({sanitizeUrl: jasmine.any(Function)}),
+      );
+      expect(rendererB).toHaveBeenCalledWith(
+        'Beta text',
+        jasmine.objectContaining({sanitizeUrl: jasmine.any(Function)}),
+      );
+      expect(globalRenderer).toHaveBeenCalledWith(
+        'Global text',
+        jasmine.objectContaining({sanitizeUrl: jasmine.any(Function)}),
+      );
       expect(getMarkdownRenderer()).toBe(globalRenderer);
     });
 

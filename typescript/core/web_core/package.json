@@ -70,6 +70,10 @@
       "types": "./dist/src/rpc/index.d.ts",
       "default": "./dist/src/rpc/index.js"
     },
+    "./security": {
+      "types": "./dist/src/security/index.d.ts",
+      "default": "./dist/src/security/index.js"
+    },
     "./errors": {
       "types": "./dist/src/errors.d.ts",
       "default": "./dist/src/errors.js"
