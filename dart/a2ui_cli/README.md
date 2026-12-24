@@ -80,3 +80,45 @@ dart run dart/a2ui_cli/bin/a2ui.dart lint \
 ### Options
 
 Pass `--fatal-warnings` to treat warning findings as fatal and exit with code `1` in CI checks.
+
+## Verifying A2UI Clients
+
+Use `a2ui verify client` to start a standalone A2A `0.3.0` wire-level verifier server for A2UI v1.0 clients. The verifier embeds the canonical v1.0 JSON Schemas (`renderer_to_agent.json`, `renderer_capabilities.json`, `renderer_data_model.json`, and `common_types.json`), the 4 v1.0 scenarios from `conformance/e2e/`, and `conformance/core/error_responses.yaml`, so compiled binaries run without a repository checkout.
+
+Interactive run (listens on `http://127.0.0.1:10020/` by default):
+
+```bash
+a2ui verify client
+```
+
+Connect any A2A v1.0 client to the printed URL and send chat commands (`list`, `run auto`, `run <name>`, `next`, `status`, or a scenario opener). Control endpoints are exposed at `GET /.well-known/agent-card.json`, `GET /verify/scenarios`, `GET /verify/report`, and `POST /verify/reset`.
+
+Automated CI run (picks an ephemeral port when `--port` is omitted, sets `A2UI_VERIFIER_URL` for the child process, and exits `0` only when the command succeeds and every selected runnable case and handshake check passes):
+
+```bash
+a2ui verify client \
+  --mode auto \
+  --cmd "./my-client-driver" \
+  --report-json report.json \
+  --manifest-dir manifests
+```
+
+### Options
+
+- `--host` (default `127.0.0.1`) and `--port` (default `10020`, or `0` with `--cmd`): bind address and port.
+- `--scenario <name>`: repeatable exact case name filter.
+- `--mode <all|auto|interactive>` (default `all`): filter cases by interaction mode.
+- `--suite <dir>`: load conformance YAML files recursively from a local directory instead of the embedded bundle.
+- `--cmd <command>`, `--timeout <sec>` (default `120`), and `--probe-timeout <sec>` (default `5`): CI driver command and timeouts.
+- `--chunk-delay-ms <ms>` (default `0`): delay between streamed SSE `status-update` part groups.
+- `--report-json <path>`, `--manifest-dir <dir>`, and `--harness <name>` (default `verify-client`): write the JSON report and `<harness>.jsonl` records matching `conformance/executed_case_manifest.schema.json`.
+
+### Regenerating the Embedded Verifier Bundle
+
+After editing the embedded v1.0 schemas or conformance YAML files, regenerate `lib/src/verifier/verifier_bundle.g.dart` from `dart/a2ui_cli/`:
+
+```bash
+dart run tool/generate_verifier_bundle.dart
+```
+
+Pass `--check` to verify the checked-in bundle matches the source files without modifying it.
