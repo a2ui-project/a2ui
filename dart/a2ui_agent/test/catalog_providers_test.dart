@@ -84,13 +84,10 @@ void main() {
       }
     });
 
-    test('gives a document that states no version the provider\'s v1.0', () {
+    test('rejects a document that states no version given v1.0', () {
       expect(
-        InMemoryCatalogProvider(
-          document(id: 'a'),
-          protocolVersion: v1_0,
-        ).load().protocolVersion,
-        v1_0,
+        InMemoryCatalogProvider(document(id: 'a'), protocolVersion: v1_0).load,
+        throwsCatalogError,
       );
     });
 

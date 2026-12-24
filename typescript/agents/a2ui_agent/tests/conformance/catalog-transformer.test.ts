@@ -58,7 +58,7 @@ describeSuite(
     const doc = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>;
     let transformed = new FileSystemCatalogProvider(
       filePath,
-      typeof doc.protocolVersion === 'string' ? undefined : '1.0',
+      typeof doc.protocolVersion === 'string' ? undefined : 'v0.9',
       typeof doc.catalogId === 'string' ? undefined : args.catalog,
     ).load();
     for (const transformer of args.transformers ?? []) {

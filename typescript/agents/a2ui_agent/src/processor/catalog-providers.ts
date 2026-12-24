@@ -17,7 +17,7 @@
 import * as fs from 'fs';
 
 import {A2uiCatalogError} from '../errors.js';
-import {Catalog, CatalogApi} from '../internal/web-core.js';
+import {Catalog, CatalogApi, isAtLeastVersion} from '../internal/web-core.js';
 import {ProtocolVersion} from '../types.js';
 import {toReleaseLine, toWireProtocolVersion} from '../utils/protocol-version.js';
 
@@ -26,11 +26,12 @@ import {toReleaseLine, toWireProtocolVersion} from '../utils/protocol-version.js
  * the document leaves out.
  *
  * Older documents omit one or the other: v0.8 catalogs have no `catalogId`, and v0.9
- * catalogs have no `protocolVersion`. A provider's constructor arguments supply them. When
- * the document states a value too, the two must agree, so a provider never silently
- * overrides what the document says. When neither states a value the load fails, because a
- * catalog with no id cannot be addressed and one with no version would be validated
- * against the wrong protocol.
+ * catalogs have no `protocolVersion`. A provider's constructor arguments supply them for
+ * pre-1.0 documents; catalogs targeting 1.0 and later must declare `protocolVersion` in
+ * the document. When the document states a value too, the two must agree, so a provider
+ * never silently overrides what the document says. When neither states a value the load
+ * fails, because a catalog with no id cannot be addressed and one with no version would
+ * be validated against the wrong protocol.
  *
  * Only `catalogId` counts as the document's id. `$id` is the JSON Schema identifier of the
  * document, which is not the same thing and is often a URL for the file.
@@ -80,6 +81,11 @@ export function catalogFromDocument(
   if (version === undefined) {
     throw new A2uiCatalogError(
       `No protocol version for ${source}: the document has no protocolVersion and the provider was given none.`,
+    );
+  }
+  if (documentVersion === undefined && isAtLeastVersion(version, '1.0')) {
+    throw new A2uiCatalogError(
+      `No protocol version for ${source}: the document has no protocolVersion, which is required for protocol version ${version}.`,
     );
   }
 

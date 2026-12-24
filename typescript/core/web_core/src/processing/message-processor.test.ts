@@ -80,9 +80,8 @@ function assertConformsToV10CatalogDefinition(doc: Record<string, any>): void {
     assert.ok(allowedKeys.includes(key), `Unexpected top-level key '${key}'`);
   }
   assert.strictEqual(typeof doc.catalogId, 'string');
-  if (doc.protocolVersion !== undefined) {
-    assert.match(doc.protocolVersion, /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$/);
-  }
+  assert.strictEqual(typeof doc.protocolVersion, 'string');
+  assert.match(doc.protocolVersion, /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$/);
   assert.ok('anyComponent' in (doc.$defs ?? {}), 'Expected $defs.anyComponent');
   assert.ok('anyFunction' in (doc.$defs ?? {}), 'Expected $defs.anyFunction');
   assert.ok(!('Surface' in (doc.components ?? {})), "'Surface' is not a valid component name");

@@ -60,6 +60,14 @@ describe('Catalog Providers', () => {
       expect(() => provider.load()).toThrow(A2uiCatalogError);
     });
 
+    it('throws A2uiCatalogError when a document omits protocolVersion for v1.0', () => {
+      const provider = new InMemoryCatalogProvider(
+        {catalogId: 'no_version', components: {}},
+        '1.0',
+      );
+      expect(() => provider.load()).toThrow(A2uiCatalogError);
+    });
+
     it('loads successfully when protocolVersion is passed as 1.0 without v', () => {
       // Testing explicit string coercion behavior
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

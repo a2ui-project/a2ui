@@ -22,7 +22,7 @@ import json
 from typing import Any
 
 from a2ui.core import A2uiCatalogError, Catalog, CatalogApi
-from a2ui.core.common import to_protocol_version
+from a2ui.core.common import is_at_least_version, to_protocol_version
 from a2ui.core.schema import ProtocolVersion
 from a2ui.utils._paths import to_local_path
 
@@ -230,6 +230,11 @@ def _settle_protocol_version(
         return doc_pv
 
     if provider_pv is not None:
+        if is_at_least_version(provider_pv, ProtocolVersion.V1_0):
+            raise A2uiCatalogError(
+                f"{source} declares no 'protocolVersion', which is required"
+                f" for protocol version '{provider_pv.value}'."
+            )
         return provider_pv
 
     raise A2uiCatalogError(

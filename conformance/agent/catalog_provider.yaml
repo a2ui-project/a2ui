@@ -23,9 +23,11 @@
 #
 # A provider can be constructed with a catalog id and a protocol version. Each
 # is both a default and an assertion: when the document states the same field,
-# the two must agree or the load fails, and when the document states nothing,
-# the provider's value is used. A catalog whose id or version came from its
-# provider is no different from one that carried its own.
+# the two must agree or the load fails, and when a pre-1.0 document states
+# nothing, the provider's value is used. Catalogs targeting 1.0 and later must
+# declare `protocolVersion` in the document, so a provider asked for 1.0 fails
+# when the document states none. A catalog whose id or pre-1.0 version came
+# from its provider is no different from one that carried its own.
 #
 # Neither field has a fallback default. A load fails when nothing names the
 # catalog, because nothing could then address it in `supportedCatalogIds` or
@@ -89,16 +91,16 @@
 
 - name: test_provider_supplies_what_the_document_omits
   features: [F-AGT-13]
-  description: A document that states neither a catalogId nor a protocolVersion takes both from the provider it was read by, and is then a catalog like any other.
+  description: A pre-1.0 document that states neither a catalogId nor a protocolVersion takes both from the provider it was read by, and is then a catalog like any other.
   action: provide_catalog
   args:
     provider: file_system
     path: "test_data/catalogs/catalog_without_id.json"
     catalog_id: "conformance/provided"
-    protocol_version: "1.0"
+    protocol_version: "v0.9"
   expect:
     catalog_id: "conformance/provided"
-    protocol_version: "1.0"
+    protocol_version: "v0.9"
     components: ["Text"]
 
 - name: test_provider_id_agrees_with_document
@@ -125,12 +127,12 @@
     category: CatalogError
 
 - name: test_no_id_anywhere_is_an_error
-  description: A document with no id read by a provider with no id fails, because nothing can name the catalog. The provider states a version, so the missing id is the only thing wrong.
+  description: A document with no id read by a provider with no id fails, because nothing can name the catalog. The provider states a pre-1.0 version, so the missing id is the only thing wrong.
   action: provide_catalog
   args:
     provider: file_system
     path: "test_data/catalogs/catalog_without_id.json"
-    protocol_version: "1.0"
+    protocol_version: "v0.9"
   expect_error:
     category: CatalogError
 
@@ -165,5 +167,17 @@
     provider: file_system
     path: "test_data/catalogs/catalog_without_id.json"
     catalog_id: "conformance/provided"
+  expect_error:
+    category: CatalogError
+
+- name: test_v10_provider_rejects_undeclared_version
+  features: [F-AGT-13]
+  description: A document with no protocolVersion read by a provider asking for 1.0 fails, because catalogs targeting 1.0 and later must declare protocolVersion.
+  action: provide_catalog
+  args:
+    provider: file_system
+    path: "test_data/catalogs/catalog_without_id.json"
+    catalog_id: "conformance/provided"
+    protocol_version: "1.0"
   expect_error:
     category: CatalogError
