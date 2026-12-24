@@ -61,6 +61,15 @@ function generateCommonTypes() {
       : `REF:#/$defs/${name}`;
     rawDef.description = desc;
 
+    if (name === 'FunctionCall') {
+      // The specification closes FunctionCall through the catalog's
+      // `anyFunction` branch, which the generated schema omits, so close the
+      // object itself. `returnType` keeps its specification default out of the
+      // parsed value so a call round-trips as written.
+      rawDef.additionalProperties = false;
+      delete rawDef.properties.returnType.default;
+    }
+
     let code = compileDefToZod(rawDef, name, {lazyEdges, topologicalOrder});
 
     if (name === 'ComponentId') {

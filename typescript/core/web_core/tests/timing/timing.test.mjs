@@ -24,6 +24,7 @@ import {
   measureOverhead,
   median,
   readRepositoryJson,
+  runRecordedCase,
   writePayload,
 } from './timing.mjs';
 
@@ -203,6 +204,36 @@ describe('measureOverhead', () => {
         ),
       /stream against compile at 10: .*a ratio of 2\.50, above 2/,
     );
+  });
+});
+
+describe('runRecordedCase', () => {
+  it('records a case that passes', () => {
+    const records = [];
+    runRecordedCase(
+      (...record) => records.push(record),
+      'core/a.yaml',
+      {name: 'fast'},
+      () => {},
+    );
+    assert.deepEqual(records, [['core/a.yaml', 'fast', 'passed']]);
+  });
+
+  it('records a case that fails with its message and throws again', () => {
+    const records = [];
+    assert.throws(
+      () =>
+        runRecordedCase(
+          (...record) => records.push(record),
+          'core/a.yaml',
+          {name: 'slow'},
+          () => {
+            throw new Error('ratio above 2');
+          },
+        ),
+      /ratio above 2/,
+    );
+    assert.deepEqual(records, [['core/a.yaml', 'slow', 'failed', 'ratio above 2']]);
   });
 });
 

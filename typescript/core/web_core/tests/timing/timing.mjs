@@ -242,6 +242,29 @@ export function measureOverhead(testCase, prepareOperation, prepareBaseline, opt
   return {medianMs: [result.baselineMs, result.measuredMs], ratio: result.ratio};
 }
 
+/**
+ * Runs a timing case and records its outcome in the executed-case manifest.
+ *
+ * A failure is recorded with its message and then thrown again, so the test
+ * fails too.
+ *
+ * @param {(suite: string, name: string, status: string, reason?: string) => void} recordCase
+ *     The recorder `createManifestRecorder` in tests/conformance/manifest.mjs returns.
+ * @param {string} suite Path of the suite relative to `conformance/`.
+ * @param {Record<string, any>} testCase The case, as the suite holds it.
+ * @param {(testCase: Record<string, any>) => void} runCase Runs the case and
+ *     throws when it fails.
+ */
+export function runRecordedCase(recordCase, suite, testCase, runCase) {
+  try {
+    runCase(testCase);
+  } catch (err) {
+    recordCase(suite, testCase.name, 'failed', err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+  recordCase(suite, testCase.name, 'passed');
+}
+
 function assertRatio({measuredMs, baselineMs, ratio}, maxRatio, what) {
   assert.ok(
     ratio <= maxRatio,

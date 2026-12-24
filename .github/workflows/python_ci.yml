@@ -140,25 +140,33 @@ jobs:
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --harness python-core \
-            --corpus core
+            --corpus core \
+            --exclude "core/message_processor_scaling.yaml=performance: runs in the python-performance job with -m performance" \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus extensions \
             --only 'extensions/a2a/**' \
-            --harness python-a2a
+            --harness python-a2a \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus extensions \
             --only 'extensions/adk/**' \
-            --harness python-adk
+            --harness python-adk \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus agent \
-            --harness python-agent
+            --harness python-agent \
+            --exclude "agent/direct_json/scaling.yaml=performance: runs in the python-performance job with -m performance" \
+            --exclude "agent/express/scaling.yaml=performance: runs in the python-performance job with -m performance" \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus e2e \
-            --harness python-agent
+            --harness python-agent \
+            --allowed-skips conformance/allowed_skips.yaml
       - name: Verify Conformance Feature Coverage
         run: |
           uv run --project conformance python conformance/scripts/check_feature_coverage.py --static
@@ -199,7 +207,26 @@ jobs:
       - name: Install Dependencies
         run: uv sync --all-packages
       - name: Run Performance Tests
+        env:
+          A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
         run: uv run pytest -m performance python/a2ui_core/tests python/a2ui_agent/tests
+      # The python-ci job excludes the scaling suites from its manifest check,
+      # so this job checks that every scaling case ran.
+      - name: Check executed performance conformance cases
+        run: |
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness python-core \
+            --corpus core \
+            --only core/message_processor_scaling.yaml \
+            --allowed-skips conformance/allowed_skips.yaml
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness python-agent \
+            --corpus agent \
+            --only agent/direct_json/scaling.yaml \
+            --only agent/express/scaling.yaml \
+            --allowed-skips conformance/allowed_skips.yaml
 
   # Default python-ci stays on a2a-sdk 0.3: the root pyproject.toml constrains
   # the workspace to <0.4, so `uv sync --all-packages` cannot resolve 1.x. This
@@ -262,12 +289,14 @@ jobs:
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus extensions \
             --only 'extensions/a2a/**' \
-            --harness python-a2a
+            --harness python-a2a \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus extensions \
             --only 'extensions/adk/**' \
-            --harness python-adk
+            --harness python-adk \
+            --allowed-skips conformance/allowed_skips.yaml
 
   # Files an issue when the nightly run fails, or adds the run to the open
   # issue. A manual run does not file one, and neither does a run in a fork.

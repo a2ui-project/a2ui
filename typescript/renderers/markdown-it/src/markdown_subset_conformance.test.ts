@@ -46,11 +46,14 @@ interface ManifestRecord {
   reason?: string;
 }
 
+// Known gaps, tracked in #4982. They are recorded as skipped,
+// not as expected failures, so that conformance/allowed_skips.yaml can list
+// them until the issue is fixed.
 const KNOWN_GAPS: Record<string, string> = {
   link_rendered_as_text_without_target:
-    'markdown-it currently renders links as HTML anchor elements',
+    'markdown-it currently renders links as HTML anchor elements (#4982)',
   image_syntax_not_rendered_as_image:
-    'markdown-it currently renders image syntax as an img element rather than alt text',
+    'markdown-it currently renders image syntax as an img element rather than alt text (#4982)',
 };
 
 function writeManifestRecord(rec: ManifestRecord): void {
@@ -90,8 +93,8 @@ describe('Markdown Subset Conformance (adapter/markdown_subset.yaml)', () => {
           harness: 'markdown-it',
           suite: suiteRel,
           case: c.name,
-          status: 'xfailed',
-          reason: gapReason,
+          status: 'skipped',
+          reason: `Known gap: ${gapReason}`,
         });
         t.skip(`Known gap: ${gapReason}`);
         return;

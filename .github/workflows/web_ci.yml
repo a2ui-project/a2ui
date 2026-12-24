@@ -133,7 +133,12 @@ jobs:
       - uses: ./.github/actions/setup-python
       - name: Check web_core executed cases
         run: |
-          uv run --project conformance python conformance/scripts/check_executed_cases.py --manifest-dir "${{ runner.temp }}/a2ui-manifest" --harness web_core --corpus core
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness web_core \
+            --corpus core \
+            --exclude "core/message_processor_scaling.yaml=performance: runs in ci-timing via test:timing" \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_feature_coverage.py --manifest-dir "${{ runner.temp }}/a2ui-manifest" --harness web_core
       - name: Check adapter executed cases
         run: |
@@ -142,11 +147,13 @@ jobs:
               --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
               --corpus adapter \
               --harness "$h" \
-              --exclude adapter/markdown_subset.yaml="renderers render components, not raw markdown"
+              --exclude adapter/markdown_subset.yaml="renderers render components, not raw markdown" \
+              --allowed-skips conformance/allowed_skips.yaml
             uv run --project conformance python conformance/scripts/check_executed_cases.py \
               --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
               --corpus e2e \
-              --harness "$h"
+              --harness "$h" \
+              --allowed-skips conformance/allowed_skips.yaml
             uv run --project conformance python conformance/scripts/check_feature_coverage.py \
               --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
               --harness "$h"
@@ -155,12 +162,14 @@ jobs:
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus adapter \
             --harness web_core_universal \
-            --only core/accessibility.yaml
+            --only core/accessibility.yaml \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus adapter \
             --harness markdown-it \
-            --only adapter/markdown_subset.yaml
+            --only adapter/markdown_subset.yaml \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_feature_coverage.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --harness markdown-it
@@ -171,11 +180,13 @@ jobs:
             --corpus agent \
             --harness ts-agent \
             --exclude "agent/direct_json/scaling.yaml=performance: runs in ci-timing via test:timing" \
-            --exclude "agent/express/scaling.yaml=performance: runs in ci-timing via test:timing"
+            --exclude "agent/express/scaling.yaml=performance: runs in ci-timing via test:timing" \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_executed_cases.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --corpus e2e \
-            --harness ts-agent
+            --harness ts-agent \
+            --allowed-skips conformance/allowed_skips.yaml
           uv run --project conformance python conformance/scripts/check_feature_coverage.py \
             --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
             --harness ts-agent
@@ -201,9 +212,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workspace:
-          - "@a2ui/web_core"
-          - "@a2ui/agent"
+        include:
+          - workspace: "@a2ui/web_core"
+            harness: web_core
+            corpus: core
+            suites: core/message_processor_scaling.yaml
+          - workspace: "@a2ui/agent"
+            harness: ts-agent
+            corpus: agent
+            suites: agent/*/scaling.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -218,7 +235,23 @@ jobs:
       - name: Run timing cases
         run: yarn workspace "$WORKSPACE" run test:timing
         env:
+          A2UI_CONFORMANCE_MANIFEST_DIR: ${{ runner.temp }}/a2ui-manifest
           WORKSPACE: ${{ matrix.workspace }}
+      # The ci-renderers job excludes the scaling suites from its manifest
+      # check, so this job checks that every scaling case ran.
+      - uses: ./.github/actions/setup-python
+      - name: Check executed timing cases
+        run: |
+          uv run --project conformance python conformance/scripts/check_executed_cases.py \
+            --manifest-dir "${{ runner.temp }}/a2ui-manifest" \
+            --harness "$HARNESS" \
+            --corpus "$CORPUS" \
+            --only "$SUITES" \
+            --allowed-skips conformance/allowed_skips.yaml
+        env:
+          HARNESS: ${{ matrix.harness }}
+          CORPUS: ${{ matrix.corpus }}
+          SUITES: ${{ matrix.suites }}
 
   ci-tools:
     needs: changes
