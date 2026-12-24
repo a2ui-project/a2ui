@@ -58,12 +58,81 @@ public final class FormatDateFunction: FunctionImplementation, Sendable {
     guard let timeZone = TimeZone(secondsFromGMT: timestamp.offsetSeconds) else {
       return .string("")
     }
-    let formatter = DateFormatter()
-    formatter.dateFormat = format
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = timeZone
+    return .string(formatPattern(format, instant: timestamp.instant, timeZone: timeZone))
+  }
 
-    return .string(formatter.string(from: timestamp.instant))
+  /// Expands only the Basic Catalog `formatDate` tokens greedily, leaving any other letter or
+  /// quote untouched as literal text to match web_core, Python, and Dart.
+  nonisolated(unsafe) private static let tokenPattern =
+    /yyyy|yy|MMMM|MMM|MM|M|EEEE|E|dd|d|HH|H|hh|h|mm|ss|a/
+
+  private func formatPattern(_ pattern: String, instant: Date, timeZone: TimeZone) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = Locale(identifier: "en_US_POSIX")
+    calendar.timeZone = timeZone
+    let components = calendar.dateComponents(
+      [.year, .month, .day, .weekday], from: instant)
+    let year = components.year ?? 0
+    let month = components.month ?? 1
+    let day = components.day ?? 1
+    let weekday = components.weekday ?? 1
+    // Derive time-of-day directly from epoch seconds so dates before Julian Day 0
+    // (such as -8.64e12, the lower bound of JS Date) are not clamped to 12:00 by Calendar.
+    let shiftedSeconds =
+      Int64(floor(instant.timeIntervalSince1970)) + Int64(timeZone.secondsFromGMT(for: instant))
+    let secondsOfDay = Int(((shiftedSeconds % 86_400) + 86_400) % 86_400)
+    let hour = secondsOfDay / 3600
+    let hour12 = hour % 12 == 0 ? 12 : hour % 12
+    let minute = (secondsOfDay % 3600) / 60
+    let second = secondsOfDay % 60
+
+    return pattern.replacing(Self.tokenPattern) { match in
+      switch match.output {
+      case "yyyy":
+        return String(year)
+      case "yy":
+        return String(String(year).suffix(2))
+      case "MMMM":
+        let index = month - 1
+        return calendar.monthSymbols.indices.contains(index) ? calendar.monthSymbols[index] : ""
+      case "MMM":
+        let index = month - 1
+        return calendar.shortMonthSymbols.indices.contains(index)
+          ? calendar.shortMonthSymbols[index] : ""
+      case "MM":
+        return String(format: "%02d", month)
+      case "M":
+        return String(month)
+      case "EEEE":
+        let index = weekday - 1
+        return calendar.weekdaySymbols.indices.contains(index)
+          ? calendar.weekdaySymbols[index] : ""
+      case "E":
+        let index = weekday - 1
+        return calendar.shortWeekdaySymbols.indices.contains(index)
+          ? calendar.shortWeekdaySymbols[index] : ""
+      case "dd":
+        return String(format: "%02d", day)
+      case "d":
+        return String(day)
+      case "HH":
+        return String(format: "%02d", hour)
+      case "H":
+        return String(hour)
+      case "hh":
+        return String(format: "%02d", hour12)
+      case "h":
+        return String(hour12)
+      case "mm":
+        return String(format: "%02d", minute)
+      case "ss":
+        return String(format: "%02d", second)
+      case "a":
+        return hour < 12 ? calendar.amSymbol : calendar.pmSymbol
+      default:
+        return String(match.output)
+      }
+    }
   }
 }
 
