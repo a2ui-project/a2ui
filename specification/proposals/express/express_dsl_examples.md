@@ -79,7 +79,7 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 
 ## Positional Component Signatures
 
-Use these exact positional signatures to instantiate components. Do not output property keys:
+Use these exact signatures to instantiate components. Pass arguments in the order shown or by keyword (`param=value`):
 • AudioPlayer(url, description?, weight? (static))
   - url: The URL of the audio to be played.
   - description: A description of the audio, such as a title or summary.

@@ -104,7 +104,7 @@ describe('ExpressPromptGenerator', () => {
 
       const expected =
         '## Positional Component Signatures\n\n' +
-        'Use these exact positional signatures to instantiate components. Do not output property keys:\n' +
+        'Use these exact signatures to instantiate components. Pass arguments in the order shown or by keyword (`param=value`):\n' +
         '• Button(child (static), action (static))\n' +
         '  - Description: A control that emits an action when pressed.\n' +
         '• Card(child (static))\n' +
@@ -133,7 +133,7 @@ describe('ExpressPromptGenerator', () => {
 
       const expected =
         '## Positional Component Signatures\n\n' +
-        'Use these exact positional signatures to instantiate components. Do not output property keys:\n' +
+        'Use these exact signatures to instantiate components. Pass arguments in the order shown or by keyword (`param=value`):\n' +
         '• TextField(label, value?, placeholder?, checks? (static))\n' +
         "  - Description: A single line text input. It composes the protocol's Checkable mixin, so its validation checks travel in `@checks`.\n\n" +
         '## Positional Function Signatures\n\n' +
@@ -153,7 +153,7 @@ describe('ExpressPromptGenerator', () => {
 
       const expected =
         '## Positional Component Signatures\n\n' +
-        'Use these exact positional signatures to instantiate components. Do not output property keys:\n' +
+        'Use these exact signatures to instantiate components. Pass arguments in the order shown or by keyword (`param=value`):\n' +
         '• Chart(values (static), caption?)\n' +
         '  - Description: Plots a series of numbers.\n' +
         '• Gauge(value (static))\n' +

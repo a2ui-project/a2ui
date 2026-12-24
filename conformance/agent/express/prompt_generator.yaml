@@ -240,6 +240,18 @@
       - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
   expect_contains: ["Text(", "Button(", "Card(", "Column("]
 
+- name: test_express_snippet_does_not_forbid_keyword_arguments
+  features: [F-AGT-04, F-AGT-21]
+  description: The grammar rules allow keyword arguments, so the text introducing the component signatures must not tell the model to leave property keys out.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - "Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported."
+  expect_absent: ["Do not output property keys"]
+
 - name: test_express_snippet_teaches_raw_triple_quoted_strings_for_code
   features: [F-AGT-04, F-AGT-21]
   description: An Express snippet instructs the model to write code and long multi-line text as an inline raw triple-quoted string (`r"""..."""`), falling back to an escaped `"""..."""` string when the text contains `"""` or ends with `"`.
