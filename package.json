@@ -16,6 +16,7 @@
     "typescript/renderers/lit/*",
     "typescript/renderers/react/*",
     "typescript/utilities/*",
+    "typescript/utilities/storybook/*",
     "samples/simple_chat/a2ui/python_angular",
     "samples/simple_chat/a2ui/python_angular/renderer",
     "samples/simple_chat/a2ui/python_angular/shared",

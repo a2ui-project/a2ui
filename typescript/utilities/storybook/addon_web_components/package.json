@@ -1,0 +1,147 @@
+{
+  "name": "@a2ui/storybook-addon-web-components",
+  "version": "0.1.0",
+  "description": "Web Components adapter for @a2ui/storybook-addon.",
+  "homepage": "https://a2ui.org/",
+  "repository": {
+    "directory": "typescript/utilities/storybook/addon_web_components",
+    "type": "git",
+    "url": "git+https://github.com/a2ui-project/a2ui.git"
+  },
+  "bugs": {
+    "url": "https://github.com/a2ui-project/a2ui/issues"
+  },
+  "keywords": [
+    "a2ui",
+    "storybook",
+    "storybook-addon",
+    "web-components",
+    "catalog",
+    "ai",
+    "agent",
+    "ui"
+  ],
+  "author": "Google",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "prepublishOnly": "node ../../../scripts/check-publish-dir.mjs",
+    "publish:package": "node ../../../scripts/publish-package.mjs",
+    "build": "wireit",
+    "build:tsc": "wireit",
+    "test": "wireit",
+    "test:types": "wireit",
+    "test:unit": "wireit",
+    "lint": "wireit",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "clean": "wireit"
+  },
+  "wireit": {
+    "build:tsc": {
+      "command": "tsc -b --pretty",
+      "dependencies": [
+        "../../../core/web_core:build",
+        "../../../renderers/lit:build",
+        "../addon:build"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "!src/**/*.test.ts",
+        "tsconfig.json"
+      ],
+      "output": [
+        "dist/**",
+        "tsconfig.tsbuildinfo"
+      ],
+      "clean": "if-file-deleted"
+    },
+    "build": {
+      "dependencies": [
+        "build:tsc"
+      ]
+    },
+    "test:types": {
+      "command": "tsc -p tsconfig.test.json --pretty",
+      "dependencies": [
+        "build:tsc"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "vitest.config.ts",
+        "tsconfig.json",
+        "tsconfig.test.json"
+      ],
+      "output": []
+    },
+    "test:unit": {
+      "command": "vitest run",
+      "dependencies": [
+        "build:tsc"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "vitest.config.ts",
+        "tsconfig.json"
+      ],
+      "output": []
+    },
+    "test": {
+      "dependencies": [
+        "test:types",
+        "test:unit"
+      ]
+    },
+    "lint": {
+      "command": "eslint .",
+      "dependencies": [
+        "build:tsc"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "*.mjs",
+        "vitest.config.ts",
+        "tsconfig.json",
+        "tsconfig.test.json",
+        "../../../../eslint.preset.mjs"
+      ],
+      "output": []
+    },
+    "clean": {
+      "command": "rm -rf dist .wireit tsconfig.tsbuildinfo"
+    }
+  },
+  "peerDependencies": {
+    "@a2ui/lit": "workspace:*",
+    "@a2ui/storybook-addon": "workspace:*",
+    "@a2ui/web_core": "workspace:*",
+    "storybook": "^11.0.0"
+  },
+  "devDependencies": {
+    "@a2ui/lit": "workspace:*",
+    "@a2ui/storybook-addon": "workspace:*",
+    "@a2ui/web_core": "workspace:*",
+    "@types/node": "^25.9.3",
+    "eslint": "^10.4.1",
+    "gts": "^7.0.0",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.8.4",
+    "storybook": "^11.0.0",
+    "typescript": "6.0.3",
+    "vitest": "^4.1.8",
+    "wireit": "^0.15.0-pre.2"
+  }
+}
