@@ -67,13 +67,5 @@
         }
       }
     }
-  },
-  "theme": {
-    "type": "object",
-    "properties": {
-      "primaryColor": {
-        "type": "string"
-      }
-    }
   }
 }

@@ -100,8 +100,10 @@ chmod 600 ~/.config/a2ui-triage/deploy.env
 `SESSION_SECRET` encrypts the cookies that hold the triagers' tokens. Without
 the OAuth App settings, the triage UI only offers **Use a token**.
 
-If other team members deploy too, share the file with them securely, so that
-everyone deploys the same `SESSION_SECRET`. A new one signs everyone out.
+Other deployers don't need the file. Without it, or without `SESSION_SECRET`
+in it, `deploy.sh` keeps the secrets of the deployed service, and never reads
+them. Only whoever changes a secret needs a file with all of them: a new
+`SESSION_SECRET` signs everyone out.
 
 ## 4. Deploy
 
@@ -142,7 +144,8 @@ Options: `--service` for another service name, which also names its service
 account, so it must have 6 to 30 characters, `--region` (default
 `us-west1`), `--env-file` for another secrets file, and `--skip-build` to
 deploy an image that was built for the current commit before, for example
-after changing only the secrets.
+after changing only the secrets, and `--skip-setup` to skip the one-time setup
+(see [Updating](#updating)).
 
 Earlier versions of `deploy.sh` granted the default compute service account
 `roles/storage.admin` and `roles/artifactregistry.writer` on the whole
@@ -175,7 +178,15 @@ done
 ## Updating
 
 To deploy new code, commit it and run `deploy.sh` again. Each deployment is a
-new Cloud Run revision. To go back to the previous one:
+new Cloud Run revision.
+
+Once the service is deployed, other deployers can add `--skip-setup`. It skips
+the one-time setup: the APIs, the image repository, the Cloud Build bucket, the
+roles of the default compute service account and the service's service account.
+The setup changes IAM policies, so it needs roles such as
+`roles/artifactregistry.admin` that a deployer otherwise doesn't need.
+
+To go back to the previous revision:
 
 ```bash
 gcloud run revisions list --service=a2ui-triage --project=<project ID> --region=us-west1

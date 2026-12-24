@@ -25,10 +25,3 @@ String age(DateTime time, {DateTime? now}) {
     _ => '$days days',
   };
 }
-
-/// The time of day of [time], as "14:03:07".
-String clockTime(DateTime time) => [
-  time.hour,
-  time.minute,
-  time.second,
-].map((int n) => n.toString().padLeft(2, '0')).join(':');

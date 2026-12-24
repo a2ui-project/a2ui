@@ -68,7 +68,7 @@ def test_extract_metrics_from_log_valid() -> None:
         "samples": [
             {
                 "id": 1,
-                "metadata": {"evaluation_duration_seconds": 1.5},
+                "metadata": {"inference_duration_seconds": 1.5},
                 "events": [{
                     "event": "model",
                     "usage": {"input_tokens": 100, "output_tokens": 50},
@@ -76,7 +76,7 @@ def test_extract_metrics_from_log_valid() -> None:
             },
             {
                 "id": 2,
-                "metadata": {"evaluation_duration_seconds": 2.5},
+                "metadata": {"inference_duration_seconds": 2.5},
                 "events": [{
                     "event": "model",
                     "usage": {"input_tokens": 200, "output_tokens": 150},
@@ -92,6 +92,40 @@ def test_extract_metrics_from_log_valid() -> None:
     assert metrics["avg_input_tokens"] == 150.0
     assert metrics["avg_output_tokens"] == 100.0
     assert metrics["total_samples"] == 2
+
+
+def test_run_evaluation_rejects_non_dev_split() -> None:
+    from utils.runner import run_evaluation
+
+    with pytest.raises(ValueError, match="split='dev'"):
+        run_evaluation(
+            "express", "google/gemini-3.6-flash", None, False, "/tmp", split="held_out"
+        )
+    with pytest.raises(ValueError, match="split='dev'"):
+        run_evaluation(
+            "express", "google/gemini-3.6-flash", None, False, "/tmp", split="all"
+        )
+
+
+def test_extract_metrics_supports_three_stage_scorers() -> None:
+    log_data: dict[str, Any] = {
+        "results": {
+            "scores": [
+                {
+                    "name": "stage1_schema_scorer",
+                    "metrics": {"accuracy": {"value": 0.9}},
+                },
+                {
+                    "name": "stage3_rubric_judge",
+                    "metrics": {"accuracy": {"value": 0.85}},
+                },
+            ]
+        },
+        "samples": [],
+    }
+    metrics = extract_metrics_from_log(log_data)
+    assert metrics["algo_accuracy"] == 0.9
+    assert metrics["overall_accuracy"] == 0.85
 
 
 def test_extract_metrics_from_log_no_metadata_latency() -> None:

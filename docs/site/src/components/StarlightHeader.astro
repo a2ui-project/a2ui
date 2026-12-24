@@ -552,7 +552,11 @@ if (project.trailingSlash === 'never') dataAttributes['data-strip-trailing-slash
       startOnLoad: false,
       securityLevel: 'strict',
       theme: isDark ? 'dark' : 'default',
-      fontFamily: 'inherit',
+      // Mermaid sizes each box by measuring its label. Give it the page's real
+      // font and a fixed size so the measured text matches the rendered text;
+      // with 'inherit', labels render wider than their boxes and overflow.
+      fontFamily: getComputedStyle(document.body).fontFamily || 'sans-serif',
+      fontSize: 14,
     });
 
     for (let i = 0; i < blocks.length; i++) {

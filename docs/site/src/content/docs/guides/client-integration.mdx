@@ -3,7 +3,7 @@ title: 'How to Integrate A2UI into a Client'
 description: 'Step-by-step guide to integrating A2UI client renderers into Flutter, React, Lit, Angular, SwiftUI, and Jetpack Compose apps.'
 ---
 
-import {Aside, Tabs, TabItem} from '@astrojs/starlight/components';
+import {Tabs, TabItem} from '@astrojs/starlight/components';
 import SchemaChips from '../../../components/docs/common/SchemaChips.astro';
 
 Integrate an A2UI [renderer](../../concepts/glossary/#renderer) into a Flutter, React, Lit, Angular, SwiftUI, or Jetpack Compose application using the [Renderer SDKs](../../concepts/sdks/#renderer-sdk) to display interactive UIs from an AI agent and send user actions back.
@@ -483,7 +483,7 @@ import {A2uiRendererService, SurfaceComponent} from '@a2ui/angular';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @for (surfaceId of surfaceIds(); track surfaceId) {
-      <a2ui-v09-surface [surfaceId]="surfaceId" />
+      <a2ui-surface [surfaceId]="surfaceId" />
     }
   `,
 })
@@ -508,13 +508,6 @@ export class AgentSurfacesComponent {
   }
 }
 ```
-
-<Aside type="caution" title="Angular surface selector name">
-  In `@a2ui/angular`, `SurfaceComponent` currently uses the `<a2ui-v09-surface>` selector for A2UI
-  `v1.0` surfaces (tracked in [#4009](https://github.com/a2ui-project/a2ui/issues/4009)). The
-  unversioned `<a2ui-surface>` selector in `@a2ui/angular/v0_8` belongs only to the legacy `v0.8`
-  renderer.
-</Aside>
 
   </TabItem>
   <TabItem label="SwiftUI">

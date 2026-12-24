@@ -1,6 +1,6 @@
 {
   "name": "@a2ui/angular",
-  "version": "0.17.0",
+  "version": "0.20.1",
   "license": "Apache-2.0",
   "homepage": "https://a2ui.org/",
   "repository": {
@@ -54,6 +54,7 @@
     }
   },
   "devDependencies": {
+    "@a2ui/catalog-foundation": "workspace:*",
     "@a2ui/markdown-it": "workspace:*",
     "@angular/build": "^22.2.3",
     "@angular/cli": "^22.2.3",
@@ -142,7 +143,8 @@
     "test:unit": {
       "command": "ng test lib --watch=false --browsers=ChromeHeadless",
       "dependencies": [
-        "build"
+        "build",
+        "../../catalogs/foundation:build"
       ],
       "files": [
         "src/**/*",

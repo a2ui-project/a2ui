@@ -1,0 +1,204 @@
+{
+  "name": "@a2ui/catalog-foundation",
+  "version": "0.1.0",
+  "description": "A2UI Foundation Catalog — standard Web Components with design-system-agnostic CSS tokens",
+  "homepage": "https://a2ui.org/",
+  "repository": {
+    "directory": "typescript/catalogs/foundation",
+    "type": "git",
+    "url": "git+https://github.com/a2ui-project/a2ui.git"
+  },
+  "bugs": {
+    "url": "https://github.com/a2ui-project/a2ui/issues"
+  },
+  "keywords": [
+    "a2ui",
+    "foundation",
+    "catalog",
+    "web-components",
+    "ai",
+    "agent",
+    "ui"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./v1": {
+      "types": "./dist/v1/index.d.ts",
+      "default": "./dist/v1/index.js"
+    },
+    "./v1/catalog.json": "./dist/v1/catalog.json",
+    "./styles.css": "./dist/styles.css"
+  },
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "prepublishOnly": "node ../../scripts/check-publish-dir.mjs",
+    "publish:package": "node ../../scripts/publish-package.mjs",
+    "generate-apis": "wireit",
+    "generate-css-module": "wireit",
+    "generate-icons": "wireit",
+    "build": "wireit",
+    "build:tsc": "wireit",
+    "test": "wireit",
+    "test:types": "wireit",
+    "test:node": "wireit",
+    "lint": "wireit",
+    "lint:fix": "yarn generate-apis && yarn generate-css-module && yarn generate-icons && eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "clean": "wireit"
+  },
+  "wireit": {
+    "generate-apis": {
+      "command": "node scripts/generate-apis.js",
+      "files": [
+        "../../../catalogs/foundation/v1/catalog.json",
+        "scripts/generate-apis.js"
+      ],
+      "output": [
+        "src/v1/catalog.json",
+        "src/v1/generated_apis.ts"
+      ]
+    },
+    "generate-css-module": {
+      "command": "node scripts/generate-css-module.js",
+      "files": [
+        "src/**/*.css",
+        "scripts/generate-css-module.js"
+      ],
+      "output": [
+        "src/styles/foundation_css.ts"
+      ]
+    },
+    "generate-icons": {
+      "command": "node scripts/generate-icons.js",
+      "files": [
+        "../../../catalogs/foundation/v1/catalog.json",
+        "scripts/generate-icons.js",
+        "THIRD_PARTY_LICENSES",
+        "package.json"
+      ],
+      "output": [
+        "src/icons/generated_icons.ts"
+      ]
+    },
+    "build": {
+      "command": "node scripts/generate-css-module.js --dist-css && node -e \"import('node:fs').then(fs => fs.copyFileSync('THIRD_PARTY_LICENSES', 'dist/THIRD_PARTY_LICENSES'))\"",
+      "dependencies": [
+        "build:tsc"
+      ],
+      "files": [
+        "src/**/*.css",
+        "scripts/generate-css-module.js",
+        "THIRD_PARTY_LICENSES"
+      ],
+      "output": [
+        "dist/styles.css",
+        "dist/THIRD_PARTY_LICENSES"
+      ]
+    },
+    "build:tsc": {
+      "command": "tsc -b --pretty",
+      "dependencies": [
+        "generate-apis",
+        "generate-css-module",
+        "generate-icons",
+        "../../core/web_core:build"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "!src/**/*.test.ts",
+        "!src/**/testing/**",
+        "src/**/*.json",
+        "tsconfig.json"
+      ],
+      "output": [
+        "dist/**",
+        "!dist/styles.css",
+        "!dist/THIRD_PARTY_LICENSES",
+        "tsconfig.tsbuildinfo"
+      ],
+      "clean": "if-file-deleted"
+    },
+    "test:types": {
+      "command": "tsc -p tsconfig.test.json --pretty",
+      "dependencies": [
+        "build:tsc"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "src/**/*.json",
+        "tsconfig.json",
+        "tsconfig.test.json"
+      ],
+      "output": []
+    },
+    "test:node": {
+      "command": "node --import tsx --test \"src/**/*.test.ts\"",
+      "dependencies": [
+        "build"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "src/**/*.json",
+        "package.json",
+        "../../../catalogs/foundation/v1/catalog.json"
+      ],
+      "output": []
+    },
+    "test": {
+      "dependencies": [
+        "test:types",
+        "test:node"
+      ]
+    },
+    "lint": {
+      "command": "eslint .",
+      "dependencies": [
+        "../../core/web_core:build",
+        "build:tsc"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "src/**/*.json",
+        "scripts/**",
+        "*.mjs",
+        "tsconfig.json",
+        "tsconfig.test.json",
+        "../../../eslint.preset.mjs"
+      ],
+      "output": []
+    },
+    "clean": {
+      "command": "rm -rf dist src/v1/catalog.json src/v1/generated_apis.ts src/styles/foundation_css.ts src/icons/generated_icons.ts tsconfig.tsbuildinfo .wireit"
+    }
+  },
+  "author": "Google",
+  "license": "Apache-2.0",
+  "peerDependencies": {
+    "@a2ui/web_core": "workspace:*"
+  },
+  "devDependencies": {
+    "@a2ui/web_core": "workspace:*",
+    "@types/jsdom": "^28.0.3",
+    "@types/node": "^25.9.3",
+    "esbuild": "^0.28.1",
+    "eslint": "^10.4.1",
+    "jsdom": "^29.1.1",
+    "lucide": "^0.525.0",
+    "prettier": "^3.8.4",
+    "tsx": "^4.22.4",
+    "typescript": "6.0.3",
+    "wireit": "^0.15.0-pre.2"
+  }
+}

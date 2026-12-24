@@ -124,6 +124,9 @@ void _runCase(ConformanceTestCase testCase) {
     if (defs != null && defs.containsKey('Extensions')) {
       defs['Extensions'] = <String, Object?>{'type': 'object'};
     }
+    if (defs != null && defs.containsKey('ComponentId')) {
+      defs['ComponentId'] = <String, Object?>{'type': 'string'};
+    }
   }
 
   final Map<String, Object?> resolved = resolveSchemaRefs(
@@ -192,19 +195,37 @@ bool _isValidCommonType({
   if (errors.isNotEmpty) return false;
   if (!isV1) return true;
 
+  if (definition == 'ComponentId' || definition == 'Child') {
+    return value is String && isValidUax31Identifier(value);
+  }
+  if (definition == 'ChildList') {
+    if (value is List) {
+      return value.every(
+        (Object? item) => item is String && isValidUax31Identifier(item),
+      );
+    }
+    if (value is Map) {
+      final Object? componentId = value['componentId'];
+      return componentId is String && isValidUax31Identifier(componentId);
+    }
+  }
   if (definition == 'Extensions' && value is Map) {
     return value.keys.every(
       (Object? key) => key is String && isValidUax31Identifier(key),
     );
   }
-  if (definition == 'ComponentCommon' &&
-      value is Map &&
-      value['@metadata'] is Map) {
-    final Object? extensions = (value['@metadata']! as Map)['extensions'];
-    if (extensions is Map) {
-      return extensions.keys.every(
-        (Object? key) => key is String && isValidUax31Identifier(key),
-      );
+  if (definition == 'ComponentCommon' && value is Map) {
+    final Object? id = value['id'];
+    if (id is! String || !isValidUax31Identifier(id)) {
+      return false;
+    }
+    if (value['@metadata'] is Map) {
+      final Object? extensions = (value['@metadata']! as Map)['extensions'];
+      if (extensions is Map) {
+        return extensions.keys.every(
+          (Object? key) => key is String && isValidUax31Identifier(key),
+        );
+      }
     }
   }
   return true;

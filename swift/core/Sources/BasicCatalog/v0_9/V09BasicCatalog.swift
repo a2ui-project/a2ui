@@ -37,7 +37,8 @@ public enum V09BasicCatalog: Sendable {
             "pattern": "^#[0-9a-fA-F]{6}$"
           },
           "iconUrl": {
-            "type": "string"
+            "type": "string",
+            "x-a2ui-url-context": "media"
           },
           "agentDisplayName": {
             "type": "string"

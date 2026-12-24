@@ -43,7 +43,8 @@ export class A2uiRequestProcessor {
 
   /**
    * @param catalogs The negotiated catalogs active for this request.
-   * @param _examples Prompt examples, keyed by name.
+   * @param _examples Prompt examples, keyed by catalog id. Express includes the examples of
+   *   the active catalogs; Direct JSON includes all of them.
    * @param formatFactory The inference format. Express by default.
    * @param options The renderer state to bind, if any.
    * @throws {A2uiCatalogError} If `options.state` holds other catalogs than `catalogs`.

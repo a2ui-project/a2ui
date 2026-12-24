@@ -59,10 +59,10 @@ const customGridApi = {
             <div class="cell-badge">Slot {{ $index + 1 }}</div>
             @if (child) {
               <div class="cell-content">
-                <a2ui-v09-component-host
+                <a2ui-component-host
                   [surfaceId]="surfaceId()"
                   [componentKey]="child"
-                ></a2ui-v09-component-host>
+                ></a2ui-component-host>
               </div>
             } @else {
               <div class="empty-placeholder">
