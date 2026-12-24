@@ -570,14 +570,41 @@ void main() {
     });
 
     group('raises on the chunk whose component', () {
-      ResponseStream streaming() {
+      final CatalogApi layout = Catalog.fromJson({
+        'catalogId': 'https://example.com/layout.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'Column': {
+            'type': 'object',
+            'properties': {
+              'children': {r'$ref': r'common_types.json#/$defs/ChildList'},
+            },
+          },
+          'Cell': {
+            'type': 'object',
+            'allowedParents': ['Row'],
+          },
+          'Group': {
+            'type': 'object',
+            'properties': {
+              'components': {
+                'type': 'array',
+                'items': {'type': 'string'},
+              },
+            },
+          },
+        },
+      });
+
+      ResponseStream streaming([CatalogApi? catalog]) {
+        catalog ??= basic;
         final ResponseStream stream = const DirectJsonFormatFactory()
-            .createFormat([basic])
+            .createFormat([catalog])
             .createParser()
             .openStream();
         stream.feed(
           '<a2ui-json>[{"version": "1.0", "createSurface": {"surfaceId": '
-          '"s", "catalogId": "${basic.id}"}}, {"version": "1.0", '
+          '"s", "catalogId": "${catalog.id}"}}, {"version": "1.0", '
           '"updateComponents": {"surfaceId": "s", "components": [',
         );
         return stream;
@@ -597,6 +624,63 @@ void main() {
               'message',
               contains('Duplicate component ID: root'),
             ),
+          ),
+        );
+      });
+
+      test('follows an entry that is not a component', () {
+        final ResponseStream stream = streaming();
+        expect(
+          stream.feed('{"id": "root", "component": "Text", "text": "A"}, '),
+          [isA<A2uiPart>()],
+        );
+        expect(
+          () => stream.feed(
+            '3, {"id": "root", "component": "Text", "text": "B"}',
+          ),
+          throwsA(
+            isA<A2uiValidationError>().having(
+              (e) => e.code,
+              'code',
+              'VALIDATION_FAILED',
+            ),
+          ),
+        );
+      });
+
+      test('may not have the parent an earlier chunk gave', () {
+        final ResponseStream stream = streaming(layout);
+        expect(
+          stream.feed(
+            '{"id": "root", "component": "Column", "children": ["a"]}, ',
+          ),
+          [isA<A2uiPart>()],
+        );
+        expect(
+          () => stream.feed('{"id": "a", "component": "Cell"}'),
+          throwsA(
+            isA<A2uiValidationError>()
+                .having((e) => e.code, 'code', 'UNALLOWED_PARENT')
+                .having((e) => e.path, 'path', '/components/1')
+                .having((e) => e.errors.single.path, 'detail', '/components/1'),
+          ),
+        );
+      });
+
+      test('has errors in a property of its own named components', () {
+        final ResponseStream stream = streaming(layout);
+        stream.feed('{"id": "root", "component": "Column"}, ');
+        expect(
+          () => stream.feed(
+            '{"id": "a", "component": "Group", "components": [1, 2]}',
+          ),
+          throwsA(
+            isA<A2uiValidationError>()
+                .having((e) => e.path, 'path', '/components/1')
+                .having((e) => [for (final d in e.errors) d.path], 'details', [
+                  '/components/0',
+                  '/components/1',
+                ]),
           ),
         );
       });

@@ -520,15 +520,17 @@ abstract class _DirectJsonStream<P extends StreamPart>
     }
     if (kept == components.length) return null;
     final List<Object?> added = components.sublist(kept);
-    checkDuplicateComponentIds([
-      for (final Object? component in added)
-        if (component is Map<String, Object?>) component,
-    ], earlier: earlier);
-    final delta = reader.read({
-      ...envelope,
-      growing.key: {...body, 'components': added},
-    }) as UpdateComponentsMessage;
-    _applyMessage(delta);
+    final UpdateComponentsMessage delta;
+    try {
+      delta = reader.read({
+        ...envelope,
+        growing.key: {...body, 'components': added},
+      }) as UpdateComponentsMessage;
+      checkDuplicateComponentIds(delta.components, earlier: earlier);
+      _applyMessage(delta);
+    } on A2uiValidationError catch (error, stackTrace) {
+      Error.throwWithStackTrace(_shiftComponentIndex(error, kept), stackTrace);
+    }
     final previous = growing.message as UpdateComponentsMessage;
     final message = UpdateComponentsMessage(
       version: delta.version,
@@ -588,6 +590,39 @@ abstract class _DirectJsonStream<P extends StreamPart>
   /// Applies [message] to the state and records the surfaces it touched.
   void _applyMessage(AgentToRendererMessage message) =>
       _touched.addAll(state.apply([message]));
+}
+
+/// Returns [error] with [offset] added to the component index its path starts
+/// with, so that `/components/0/text` for [offset] 2 is `/components/2/text`.
+///
+/// Returns [error] itself if its path does not start with a component index,
+/// or if its class does not survive [A2uiValidationError.withContext].
+A2uiValidationError _shiftComponentIndex(
+  A2uiValidationError error,
+  int offset,
+) {
+  final String? shiftedPath = error.path?.replaceFirstMapped(
+    RegExp(r'^/components/(\d+)'),
+    (match) => '/components/${int.parse(match[1]!) + offset}',
+  );
+  if (shiftedPath == null || shiftedPath == error.path) return error;
+  final A2uiValidationError shifted = error.withContext(
+    path: shiftedPath,
+    errors: switch (error.errors) {
+      // A composition error repeats its path here. The paths of a schema error
+      // are relative to the component.
+      [final A2uiErrorDetail detail] when detail.path == error.path => [
+        A2uiErrorDetail(
+          path: shiftedPath,
+          code: detail.code,
+          message: detail.message,
+          surfaceId: detail.surfaceId,
+        ),
+      ],
+      _ => null,
+    },
+  );
+  return shifted.runtimeType == error.runtimeType ? shifted : error;
 }
 
 /// The message of the open block that is still growing, as far as the state
