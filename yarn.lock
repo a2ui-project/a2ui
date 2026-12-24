@@ -190,14 +190,22 @@ __metadata:
     "@a2ui/catalog-foundation": "workspace:*"
     "@a2ui/lit": "workspace:*"
     "@a2ui/markdown-it": "workspace:*"
+    "@a2ui/storybook-addon": "workspace:*"
+    "@a2ui/storybook-addon-web-components": "workspace:*"
     "@a2ui/web_core": "workspace:*"
+    "@storybook/addon-a11y": "npm:^11.0.0"
+    "@storybook/addon-docs": "npm:^11.0.0"
+    "@storybook/addon-vitest": "npm:^11.0.0"
+    "@storybook/web-components-vite": "npm:^11.0.0"
     "@tailwindcss/postcss": "npm:^4.3.0"
     "@types/node": "npm:^25.9.3"
+    "@vitest/browser": "npm:^4.1.8"
+    "@vitest/browser-playwright": "npm:4.1.8"
     basecoat-css: "npm:^1.4.5"
     eslint: "npm:^10.4.1"
-    jsdom: "npm:^29.1.1"
-    lit: "npm:^3.3.3"
+    playwright: "npm:1.58.1"
     prettier: "npm:^3.8.4"
+    storybook: "npm:^11.0.0"
     tailwindcss: "npm:^4.3.0"
     typescript: "npm:6.0.3"
     vite: "npm:^8.1.7"
@@ -664,7 +672,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui/storybook-addon-web-components@workspace:typescript/utilities/storybook/addon_web_components":
+"@a2ui/storybook-addon-web-components@workspace:*, @a2ui/storybook-addon-web-components@workspace:typescript/utilities/storybook/addon_web_components":
   version: 0.0.0-use.local
   resolution: "@a2ui/storybook-addon-web-components@workspace:typescript/utilities/storybook/addon_web_components"
   dependencies:
@@ -9073,6 +9081,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@storybook/addon-a11y@npm:^11.0.0":
+  version: 11.0.7
+  resolution: "@storybook/addon-a11y@npm:11.0.7"
+  dependencies:
+    axe-core: "npm:^4.2.0"
+  peerDependencies:
+    storybook: ^11.0.7
+  checksum: 10c0/9a6cd3ff7aef02f46656a2b345722b014ee909388760024005f5ed03d15e5ba9a3b698a34e13eadcfcb51f9499cefcceb9a49b14a680651cdd06d6610426b20b
+  languageName: node
+  linkType: hard
+
 "@storybook/addon-docs@npm:^11.0.0":
   version: 11.0.7
   resolution: "@storybook/addon-docs@npm:11.0.7"
@@ -9092,6 +9111,37 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@storybook/addon-vitest@npm:^11.0.0":
+  version: 11.0.7
+  resolution: "@storybook/addon-vitest@npm:11.0.7"
+  dependencies:
+    "@storybook/icons": "npm:^2.0.2"
+  peerDependencies:
+    "@vitest/browser": ^4.0.0 || ^5.0.0
+    "@vitest/browser-playwright": ^4.0.0 || ^5.0.0
+    storybook: ^11.0.7
+    vitest: ^4.0.0 || ^5.0.0
+  peerDependenciesMeta:
+    "@vitest/browser":
+      optional: true
+    "@vitest/browser-playwright":
+      optional: true
+    vitest:
+      optional: true
+  checksum: 10c0/75a41ec493d776deb274d70bda09d7d19d615ba6c55db82efafa453b5db98331db56f5cf171297e624ac056125583680d4477dfd38e83511512f1743be77d209
+  languageName: node
+  linkType: hard
+
+"@storybook/builder-vite@npm:11.0.7":
+  version: 11.0.7
+  resolution: "@storybook/builder-vite@npm:11.0.7"
+  peerDependencies:
+    storybook: ^11.0.7
+    vite: ^6.3.0 || ^7.0.0 || ^8.0.0
+  checksum: 10c0/1736629315f4c1dd780e1987fc9099276e5eee12e635a8a67ac62a4e4fd940898537c9093bb6eabb3baf66aee171b06c7826d27dca9ad7226b95b97347bc48ee
+  languageName: node
+  linkType: hard
+
 "@storybook/global@npm:^5.0.0":
   version: 5.0.0
   resolution: "@storybook/global@npm:5.0.0"
@@ -9105,6 +9155,37 @@ __metadata:
   peerDependencies:
     react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
   checksum: 10c0/ff0eabc01f0ded465b0f80e9bdeabd9827b8e6753c3ea6cee6c0c08c6f04d17b0a1e94621edf3364dc17b4807465de602978e490d722677c7cb0f4c0c029e974
+  languageName: node
+  linkType: hard
+
+"@storybook/web-components-vite@npm:^11.0.0":
+  version: 11.0.7
+  resolution: "@storybook/web-components-vite@npm:11.0.7"
+  dependencies:
+    "@storybook/builder-vite": "npm:11.0.7"
+    "@storybook/web-components": "npm:11.0.7"
+  peerDependencies:
+    storybook: ^11.0.7
+    typescript: ^5.9.0 || ^6.0.0 || ^7.0.0
+    vite: ^6.3.0 || ^7.0.0 || ^8.0.0
+  checksum: 10c0/d44d7c90577707954f25da690f528378c49f0d4298c27f922fca6704dec30c4f4f17afbc36aabcbab0ddd68cb7cebe982fe8c3b0331c1be4ed88d55c789ad35e
+  languageName: node
+  linkType: hard
+
+"@storybook/web-components@npm:11.0.7":
+  version: 11.0.7
+  resolution: "@storybook/web-components@npm:11.0.7"
+  dependencies:
+    "@wc-toolkit/cem-generator": "npm:^0.2.1"
+    "@wc-toolkit/cem-generator-lit": "npm:^0.1.16"
+    custom-elements-manifest: "npm:^2.1.0"
+    tiny-invariant: "npm:^1.3.1"
+    ts-dedent: "npm:^2.2.0"
+  peerDependencies:
+    lit: ^2.0.0 || ^3.0.0
+    storybook: ^11.0.7
+    typescript: ^5.9.0 || ^6.0.0 || ^7.0.0
+  checksum: 10c0/19d9d97e0909911ec55702aa11fd470cc3e6b93a2df362f209ee518e025f3c7c71f0285da628383b6f83e918b8e9620de72cc87a90b2a14858685ebaea63926d
   languageName: node
   linkType: hard
 
@@ -10618,7 +10699,24 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@vitest/browser@npm:^4.1.8":
+"@vitest/browser-playwright@npm:4.1.8":
+  version: 4.1.8
+  resolution: "@vitest/browser-playwright@npm:4.1.8"
+  dependencies:
+    "@vitest/browser": "npm:4.1.8"
+    "@vitest/mocker": "npm:4.1.8"
+    tinyrainbow: "npm:^3.1.0"
+  peerDependencies:
+    playwright: "*"
+    vitest: 4.1.8
+  peerDependenciesMeta:
+    playwright:
+      optional: false
+  checksum: 10c0/aa2a9b7a9614f6a4860271e1eef76873a1970a534e59c5ffc7147d13611cbcab38f57f1de418ebaeb89b2c3e675be3b4f17425ac6d0198a1eecf68fe9e517857
+  languageName: node
+  linkType: hard
+
+"@vitest/browser@npm:4.1.8, @vitest/browser@npm:^4.1.8":
   version: 4.1.8
   resolution: "@vitest/browser@npm:4.1.8"
   dependencies:
@@ -10715,6 +10813,37 @@ __metadata:
     convert-source-map: "npm:^2.0.0"
     tinyrainbow: "npm:^3.1.0"
   checksum: 10c0/acda9d3d640c1ebc81afb358ac30589d7d7d583af81e2d09419f0af9cbe41f3ce0b90527326943bf0da51614be5fc31afcd32259f6beb32b3417999d6ef380f3
+  languageName: node
+  linkType: hard
+
+"@wc-toolkit/cem-generator-lit@npm:^0.1.16":
+  version: 0.1.27
+  resolution: "@wc-toolkit/cem-generator-lit@npm:0.1.27"
+  dependencies:
+    "@wc-toolkit/cem-generator": "npm:0.2.10"
+    "@wc-toolkit/cem-generator-utils": "npm:0.1.8"
+    typescript: "npm:6.0.3"
+  checksum: 10c0/3b29bf522639467cb7778f90423d0e72e12890dad8c4d869f0668c1c1f994eb966176c2e039a4900ff9aa9752ec33f115ab371dcf6399400c335c02941627a8b
+  languageName: node
+  linkType: hard
+
+"@wc-toolkit/cem-generator-utils@npm:0.1.8":
+  version: 0.1.8
+  resolution: "@wc-toolkit/cem-generator-utils@npm:0.1.8"
+  dependencies:
+    typescript: "npm:6.0.3"
+  checksum: 10c0/97a21ae1c4d96163a099f939923a3fffb0ce35680987b949e349b5821d45d71a12ba94074b2e16bcf45dc295a593e1eb8bc238a63674ba623b5665f773005c00
+  languageName: node
+  linkType: hard
+
+"@wc-toolkit/cem-generator@npm:0.2.10, @wc-toolkit/cem-generator@npm:^0.2.1":
+  version: 0.2.10
+  resolution: "@wc-toolkit/cem-generator@npm:0.2.10"
+  dependencies:
+    "@wc-toolkit/cem-generator-utils": "npm:0.1.8"
+    postcss: "npm:^8.5.6"
+    typescript: "npm:6.0.3"
+  checksum: 10c0/de5ba3e3972dd9d993d93f9caf19ed5902da41a077c4ec4c5d9d9774cd80fcca20e196b20bcd0a4276f292fd77a20caf676b0e3c9fdc8ea6769242d813574013
   languageName: node
   linkType: hard
 
@@ -11432,6 +11561,13 @@ __metadata:
   version: 4.14.0
   resolution: "axe-core@npm:4.14.0"
   checksum: 10c0/8aaa0bf748e0dcf202e8f837951a37b28b4b62d639bed58c07a6890bf035ed6a11ede9f4006db9ca8041db821dc80476c27cff08fd70afa9195ee58fb995a958
+  languageName: node
+  linkType: hard
+
+"axe-core@npm:^4.2.0":
+  version: 4.14.1
+  resolution: "axe-core@npm:4.14.1"
+  checksum: 10c0/6b36ab43136ee603ff56f2f3d8a983b67a6d1e973d59ff61c62be4a3d855641f918595ce8b6d2a52c97dee9a80a3925a35d7a812f3ab3bd48d474fb6ad9080ca
   languageName: node
   linkType: hard
 
@@ -12611,6 +12747,13 @@ __metadata:
   version: 3.2.3
   resolution: "csstype@npm:3.2.3"
   checksum: 10c0/cd29c51e70fa822f1cecd8641a1445bed7063697469d35633b516e60fe8c1bde04b08f6c5b6022136bb669b64c63d4173af54864510fbb4ee23281801841a3ce
+  languageName: node
+  linkType: hard
+
+"custom-elements-manifest@npm:^2.1.0":
+  version: 2.1.0
+  resolution: "custom-elements-manifest@npm:2.1.0"
+  checksum: 10c0/cc671f8b9f7bdcc481a3f20c24a5532f61c7f879f59ff652b1edd3923c99f35a5cf942b842380f34d1f123a9037e93ef8ecd4264b043ac40a27fd6b1835d6062
   languageName: node
   linkType: hard
 
@@ -24629,6 +24772,13 @@ __metadata:
   version: 1.0.3
   resolution: "tiny-inflate@npm:1.0.3"
   checksum: 10c0/fab687537254f6ec44c9a2e880048fe70da3542aba28f73cda3e74c95cabf342a339372f2a6c032e322324f01accc03ca26c04ba2bad9b3eb8cf3ee99bba7f9b
+  languageName: node
+  linkType: hard
+
+"tiny-invariant@npm:^1.3.1":
+  version: 1.3.3
+  resolution: "tiny-invariant@npm:1.3.3"
+  checksum: 10c0/65af4a07324b591a059b35269cd696aba21bef2107f29b9f5894d83cc143159a204b299553435b03874ebb5b94d019afa8b8eff241c8a4cfee95872c2e1c1c4a
   languageName: node
   linkType: hard
 

@@ -1,3 +1,4 @@
 dist
 .wireit
 node_modules
+.storybook/storybook.lock
