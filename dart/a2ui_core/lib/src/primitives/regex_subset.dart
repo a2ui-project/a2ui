@@ -33,6 +33,26 @@ const int _surrogateEnd = 0xDFFF;
 const int _maxQuantifierBound = 65535;
 const int _compiledRegexCacheLimit = 256;
 
+/// Maximum repetition count allowed on a zero-width body (e.g. `(?:){N}`).
+const int _maxZeroWidthRepeat = 16;
+
+/// Literal/anchor run length charged as one unit before scaling with backtrack.
+const int _unitLiteralRunChunk = 16;
+
+/// Maximum variable span (`max - min`) allowed next to an overlapping repeat.
+const int _maxAdjacentBoundedSpan = 64;
+
+/// Maximum cumulative bounded-only backtracking choice factor.
+const int _maxBoundedChoices = maxRegexValueCodePoints;
+
+/// Choice multiplier charged when an unbounded quantifier precedes bounded
+/// ones.
+const int _unboundedBoundedChoiceFactor = 16;
+
+/// Maximum worst-case backtracking work budget (`4 * N^2`).
+const int _maxBacktrackWork =
+    4 * maxRegexValueCodePoints * maxRegexValueCodePoints;
+
 /// Inclusive `[lo, hi]` Unicode code-point range (`0 <= lo <= hi <= 0x10FFFF`).
 class CodePointRange {
   /// Creates an inclusive [lo]..[hi] code-point range.
@@ -425,6 +445,7 @@ class _Parser {
 
   final List<String> _cps;
   int _pos = 0;
+  int _lookaheadDepth = 0;
 
   bool get atEnd => _pos >= _cps.length;
 
@@ -620,6 +641,28 @@ class _Parser {
     }
   }
 
+  RegexNode _parseLookahead({
+    required bool positive,
+    required int startOffset,
+  }) {
+    if (_lookaheadDepth > 0) {
+      throw RegexSyntaxError('Nested lookahead is not supported', startOffset);
+    }
+    next();
+    _lookaheadDepth++;
+    final RegexNode body;
+    try {
+      body = _parseAlternation();
+    } finally {
+      _lookaheadDepth--;
+    }
+    if (peek() != ')') {
+      throw RegexSyntaxError("Unclosed lookahead '('", startOffset);
+    }
+    next();
+    return LookaheadRegexNode(positive: positive, body: body);
+  }
+
   RegexNode _parseGroup() {
     final int startOffset = _pos;
     next(); // consume '('
@@ -636,13 +679,7 @@ class _Parser {
         return GroupRegexNode(capturing: false, body: body);
       }
       if (mod == '=' || mod == '!') {
-        next();
-        final RegexNode body = _parseAlternation();
-        if (peek() != ')') {
-          throw RegexSyntaxError("Unclosed lookahead '('", startOffset);
-        }
-        next();
-        return LookaheadRegexNode(positive: mod == '=', body: body);
+        return _parseLookahead(positive: mod == '=', startOffset: startOffset);
       }
       throw RegexSyntaxError(
         "Unsupported group construct '(?${mod ?? ''}'",
@@ -942,6 +979,31 @@ List<CodePointRange> _concatFirstSet(List<RegexNode> items) {
   return acc;
 }
 
+List<CodePointRange> _lastSet(RegexNode node) => switch (node) {
+  EmptyRegexNode() ||
+  AnchorRegexNode() ||
+  LookaheadRegexNode() => const <CodePointRange>[],
+  CharSetRegexNode(:final List<CodePointRange> ranges) => ranges,
+  GroupRegexNode(:final RegexNode body) => _lastSet(body),
+  AltRegexNode(:final List<RegexNode> branches) =>
+    branches.fold<List<CodePointRange>>(
+      const <CodePointRange>[],
+      (acc, branch) => _unionRanges(acc, _lastSet(branch)),
+    ),
+  RepeatRegexNode(:final int? max, :final RegexNode body) =>
+    max == 0 ? const <CodePointRange>[] : _lastSet(body),
+  ConcatRegexNode(:final List<RegexNode> items) => _concatLastSet(items),
+};
+
+List<CodePointRange> _concatLastSet(List<RegexNode> items) {
+  var acc = const <CodePointRange>[];
+  for (int i = items.length - 1; i >= 0; i--) {
+    acc = _unionRanges(acc, _lastSet(items[i]));
+    if (!isNullable(items[i])) break;
+  }
+  return acc;
+}
+
 /// Returns the union of all code points consumed anywhere inside [node]
 /// (ignoring lookahead assertions).
 List<CodePointRange> charsSet(RegexNode node) => switch (node) {
@@ -964,9 +1026,6 @@ List<CodePointRange> charsSet(RegexNode node) => switch (node) {
     max == 0 ? const <CodePointRange>[] : charsSet(body),
 };
 
-bool _isRepeatingQuantifier(RepeatRegexNode node) =>
-    node.max == null || node.max! > 1;
-
 bool _hasUnbounded(RegexNode node) => switch (node) {
   EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
   GroupRegexNode(:final RegexNode body) ||
@@ -977,20 +1036,353 @@ bool _hasUnbounded(RegexNode node) => switch (node) {
     max == null || _hasUnbounded(body),
 };
 
-bool _hasNestedQuantifier(RegexNode node) => switch (node) {
+int _satAdd(int a, int b, int limit) {
+  final int sum = a + b;
+  return sum > limit ? limit + 1 : sum;
+}
+
+int _satMul(int a, int b, int limit) {
+  if (a == 0 || b == 0) return 0;
+  if (a > limit || b > limit || a > limit ~/ b) {
+    return limit + 1;
+  }
+  return a * b;
+}
+
+int _satPow(int base, int exp, int limit) {
+  if (base <= 1 || exp <= 0) return 1;
+  var result = 1;
+  var factor = base;
+  var power = exp;
+  while (power > 0) {
+    if (power.isOdd) {
+      result = _satMul(result, factor, limit);
+      if (result > limit) return result;
+    }
+    power ~/= 2;
+    if (power > 0) {
+      factor = _satMul(factor, factor, limit);
+    }
+  }
+  return result;
+}
+
+bool _hasNestedLookahead(RegexNode node, bool insideLookahead) =>
+    switch (node) {
+      EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
+      GroupRegexNode(:final RegexNode body) ||
+      RepeatRegexNode(
+        :final RegexNode body,
+      ) => _hasNestedLookahead(body, insideLookahead),
+      LookaheadRegexNode(:final RegexNode body) =>
+        insideLookahead || _hasNestedLookahead(body, true),
+      ConcatRegexNode(:final List<RegexNode> items) => items.any(
+        (item) => _hasNestedLookahead(item, insideLookahead),
+      ),
+      AltRegexNode(:final List<RegexNode> branches) => branches.any(
+        (branch) => _hasNestedLookahead(branch, insideLookahead),
+      ),
+    };
+
+bool _concatHasLeadingLookahead(List<RegexNode> items) {
+  for (final item in items) {
+    if (_hasLeadingLookahead(item)) return true;
+    if (!isNullable(item)) break;
+  }
+  return false;
+}
+
+bool _hasLeadingLookahead(RegexNode node) => switch (node) {
   EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
-  GroupRegexNode(:final RegexNode body) ||
-  LookaheadRegexNode(:final RegexNode body) => _hasNestedQuantifier(body),
-  ConcatRegexNode(:final List<RegexNode> items) => items.any(
-    _hasNestedQuantifier,
-  ),
+  LookaheadRegexNode() => true,
+  GroupRegexNode(:final RegexNode body) => _hasLeadingLookahead(body),
+  RepeatRegexNode(:final int? max, :final RegexNode body) =>
+    max != 0 && _hasLeadingLookahead(body),
   AltRegexNode(:final List<RegexNode> branches) => branches.any(
-    _hasNestedQuantifier,
+    _hasLeadingLookahead,
   ),
-  RepeatRegexNode(:final RegexNode body) =>
-    (_isRepeatingQuantifier(node) && _hasUnbounded(body)) ||
-        _hasNestedQuantifier(body),
+  ConcatRegexNode(:final List<RegexNode> items) => _concatHasLeadingLookahead(
+    items,
+  ),
 };
+
+bool _concatHasStartAnchor(List<RegexNode> items) {
+  for (final item in items) {
+    if (item is EmptyRegexNode) continue;
+    return _hasStartAnchor(item);
+  }
+  return false;
+}
+
+bool _hasStartAnchor(RegexNode node) => switch (node) {
+  AnchorRegexNode(:final AnchorKind anchor) => anchor == AnchorKind.caret,
+  EmptyRegexNode() || CharSetRegexNode() || LookaheadRegexNode() => false,
+  GroupRegexNode(:final RegexNode body) => _hasStartAnchor(body),
+  RepeatRegexNode(:final int min, :final RegexNode body) =>
+    min > 0 && _hasStartAnchor(body),
+  AltRegexNode(:final List<RegexNode> branches) => branches.every(
+    _hasStartAnchor,
+  ),
+  ConcatRegexNode(:final List<RegexNode> items) => _concatHasStartAnchor(items),
+};
+
+enum _EdgeDirection { leading, trailing }
+
+enum _EdgeExtractor { unbounded, leadingLargeBounded, trailingLargeBounded }
+
+/// Per-invocation memoization keyed by AST node identity.
+final class _AnalysisCache {
+  final Map<RegexNode, bool> _nullable = Map<RegexNode, bool>.identity();
+  final Map<RegexNode, List<CodePointRange>> _first =
+      Map<RegexNode, List<CodePointRange>>.identity();
+  final Map<RegexNode, List<CodePointRange>> _last =
+      Map<RegexNode, List<CodePointRange>>.identity();
+  final Map<RegexNode, List<CodePointRange>> _chars =
+      Map<RegexNode, List<CodePointRange>>.identity();
+  final Map<RegexNode, bool> _leadingLookahead =
+      Map<RegexNode, bool>.identity();
+  final Map<(RegexNode, _EdgeDirection, _EdgeExtractor), List<CodePointRange>>
+  _edgeChars =
+      <(RegexNode, _EdgeDirection, _EdgeExtractor), List<CodePointRange>>{};
+
+  bool isNullableNode(RegexNode node) =>
+      _nullable.putIfAbsent(node, () => _computeNullable(node));
+
+  bool _computeNullable(RegexNode node) => switch (node) {
+    EmptyRegexNode() || AnchorRegexNode() || LookaheadRegexNode() => true,
+    CharSetRegexNode() => false,
+    GroupRegexNode(:final RegexNode body) => isNullableNode(body),
+    ConcatRegexNode(:final List<RegexNode> items) => items.every(
+      isNullableNode,
+    ),
+    AltRegexNode(:final List<RegexNode> branches) => branches.any(
+      isNullableNode,
+    ),
+    RepeatRegexNode(:final int min, :final RegexNode body) =>
+      min == 0 || isNullableNode(body),
+  };
+
+  List<CodePointRange> firstSetOf(RegexNode node) =>
+      _first.putIfAbsent(node, () => _computeFirst(node));
+
+  List<CodePointRange> _computeFirst(RegexNode node) => switch (node) {
+    EmptyRegexNode() ||
+    AnchorRegexNode() ||
+    LookaheadRegexNode() => const <CodePointRange>[],
+    CharSetRegexNode(:final List<CodePointRange> ranges) => ranges,
+    GroupRegexNode(:final RegexNode body) => firstSetOf(body),
+    RepeatRegexNode(:final int? max, :final RegexNode body) =>
+      max == 0 ? const <CodePointRange>[] : firstSetOf(body),
+    AltRegexNode(:final List<RegexNode> branches) =>
+      branches.fold<List<CodePointRange>>(
+        const <CodePointRange>[],
+        (acc, b) => _unionRanges(acc, firstSetOf(b)),
+      ),
+    ConcatRegexNode(:final List<RegexNode> items) => _computeConcatFirst(items),
+  };
+
+  List<CodePointRange> _computeConcatFirst(List<RegexNode> items) {
+    var acc = const <CodePointRange>[];
+    for (final item in items) {
+      acc = _unionRanges(acc, firstSetOf(item));
+      if (!isNullableNode(item)) break;
+    }
+    return acc;
+  }
+
+  List<CodePointRange> lastSetOf(RegexNode node) =>
+      _last.putIfAbsent(node, () => _computeLast(node));
+
+  List<CodePointRange> _computeLast(RegexNode node) => switch (node) {
+    EmptyRegexNode() ||
+    AnchorRegexNode() ||
+    LookaheadRegexNode() => const <CodePointRange>[],
+    CharSetRegexNode(:final List<CodePointRange> ranges) => ranges,
+    GroupRegexNode(:final RegexNode body) => lastSetOf(body),
+    RepeatRegexNode(:final int? max, :final RegexNode body) =>
+      max == 0 ? const <CodePointRange>[] : lastSetOf(body),
+    AltRegexNode(:final List<RegexNode> branches) =>
+      branches.fold<List<CodePointRange>>(
+        const <CodePointRange>[],
+        (acc, b) => _unionRanges(acc, lastSetOf(b)),
+      ),
+    ConcatRegexNode(:final List<RegexNode> items) => _computeConcatLast(items),
+  };
+
+  List<CodePointRange> _computeConcatLast(List<RegexNode> items) {
+    var acc = const <CodePointRange>[];
+    for (int i = items.length - 1; i >= 0; i--) {
+      acc = _unionRanges(acc, lastSetOf(items[i]));
+      if (!isNullableNode(items[i])) break;
+    }
+    return acc;
+  }
+
+  List<CodePointRange> charsSetOf(RegexNode node) =>
+      _chars.putIfAbsent(node, () => _computeChars(node));
+
+  List<CodePointRange> _computeChars(RegexNode node) => switch (node) {
+    EmptyRegexNode() ||
+    AnchorRegexNode() ||
+    LookaheadRegexNode() => const <CodePointRange>[],
+    CharSetRegexNode(:final List<CodePointRange> ranges) => ranges,
+    GroupRegexNode(:final RegexNode body) => charsSetOf(body),
+    RepeatRegexNode(:final int? max, :final RegexNode body) =>
+      max == 0 ? const <CodePointRange>[] : charsSetOf(body),
+    ConcatRegexNode(:final List<RegexNode> items) =>
+      items.fold<List<CodePointRange>>(
+        const <CodePointRange>[],
+        (acc, item) => _unionRanges(acc, charsSetOf(item)),
+      ),
+    AltRegexNode(:final List<RegexNode> branches) =>
+      branches.fold<List<CodePointRange>>(
+        const <CodePointRange>[],
+        (acc, branch) => _unionRanges(acc, charsSetOf(branch)),
+      ),
+  };
+
+  bool hasLeadingLookahead(RegexNode node) =>
+      _leadingLookahead.putIfAbsent(node, () => _computeLeadingLookahead(node));
+
+  bool _computeLeadingLookahead(RegexNode node) => switch (node) {
+    LookaheadRegexNode() => true,
+    EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
+    GroupRegexNode(:final RegexNode body) => hasLeadingLookahead(body),
+    RepeatRegexNode(:final int? max, :final RegexNode body) =>
+      max != 0 && hasLeadingLookahead(body),
+    AltRegexNode(:final List<RegexNode> branches) => branches.any(
+      hasLeadingLookahead,
+    ),
+    ConcatRegexNode(:final List<RegexNode> items) =>
+      _computeConcatLeadingLookahead(items),
+  };
+
+  bool _computeConcatLeadingLookahead(List<RegexNode> items) {
+    for (final item in items) {
+      if (hasLeadingLookahead(item)) return true;
+      if (!isNullableNode(item)) break;
+    }
+    return false;
+  }
+
+  List<CodePointRange>? _extractRepeat(
+    _EdgeExtractor extractor,
+    int min,
+    int? max,
+    RegexNode body,
+  ) => switch (extractor) {
+    _EdgeExtractor.unbounded => max == null ? charsSetOf(body) : null,
+    _EdgeExtractor.leadingLargeBounded =>
+      max == null
+          ? const <CodePointRange>[]
+          : (max - min > _maxAdjacentBoundedSpan ? firstSetOf(body) : null),
+    _EdgeExtractor.trailingLargeBounded =>
+      max == null
+          ? const <CodePointRange>[]
+          : (max - min > _maxAdjacentBoundedSpan ? lastSetOf(body) : null),
+  };
+
+  List<CodePointRange> edgeQuantifiedChars(
+    RegexNode node,
+    _EdgeDirection direction,
+    _EdgeExtractor extractor,
+  ) {
+    final key = (node, direction, extractor);
+    final List<CodePointRange>? cached = _edgeChars[key];
+    if (cached != null) return cached;
+    final List<CodePointRange> res = _computeEdgeQuantifiedChars(
+      node,
+      direction,
+      extractor,
+    );
+    _edgeChars[key] = res;
+    return res;
+  }
+
+  List<CodePointRange> _computeEdgeQuantifiedChars(
+    RegexNode node,
+    _EdgeDirection direction,
+    _EdgeExtractor extractor,
+  ) => switch (node) {
+    EmptyRegexNode() ||
+    CharSetRegexNode() ||
+    AnchorRegexNode() ||
+    LookaheadRegexNode() => const <CodePointRange>[],
+    GroupRegexNode(:final RegexNode body) => edgeQuantifiedChars(
+      body,
+      direction,
+      extractor,
+    ),
+    RepeatRegexNode(:final int min, :final int? max, :final RegexNode body) =>
+      max == 0
+          ? const <CodePointRange>[]
+          : (_extractRepeat(extractor, min, max, body) ??
+                edgeQuantifiedChars(body, direction, extractor)),
+    AltRegexNode(:final List<RegexNode> branches) =>
+      branches.fold<List<CodePointRange>>(
+        const <CodePointRange>[],
+        (acc, branch) => _unionRanges(
+          acc,
+          edgeQuantifiedChars(branch, direction, extractor),
+        ),
+      ),
+    ConcatRegexNode(:final List<RegexNode> items) =>
+      _computeConcatEdgeQuantifiedChars(items, direction, extractor),
+  };
+
+  List<CodePointRange> _computeConcatEdgeQuantifiedChars(
+    List<RegexNode> items,
+    _EdgeDirection direction,
+    _EdgeExtractor extractor,
+  ) {
+    var acc = const <CodePointRange>[];
+    if (direction == _EdgeDirection.leading) {
+      for (final item in items) {
+        acc = _unionRanges(
+          acc,
+          edgeQuantifiedChars(item, direction, extractor),
+        );
+        if (!isNullableNode(item)) break;
+      }
+    } else {
+      for (int i = items.length - 1; i >= 0; i--) {
+        acc = _unionRanges(
+          acc,
+          edgeQuantifiedChars(items[i], direction, extractor),
+        );
+        if (!isNullableNode(items[i])) break;
+      }
+    }
+    return acc;
+  }
+}
+
+bool _isUnsafeRepeat(RepeatRegexNode node, _AnalysisCache cache) {
+  final int? max = node.max;
+  if (max != null && max <= 1) return false;
+  if (_hasUnbounded(node.body)) return true;
+  final RegexNode inner = _unwrapSingle(node.body);
+  if (!cache.isNullableNode(inner)) return false;
+  if (cache.firstSetOf(inner).isNotEmpty) return true;
+  return max == null || max > _maxZeroWidthRepeat;
+}
+
+bool _hasNestedQuantifier(RegexNode node, _AnalysisCache cache) =>
+    switch (node) {
+      EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
+      GroupRegexNode(:final RegexNode body) ||
+      LookaheadRegexNode(
+        :final RegexNode body,
+      ) => _hasNestedQuantifier(body, cache),
+      ConcatRegexNode(:final List<RegexNode> items) => items.any(
+        (item) => _hasNestedQuantifier(item, cache),
+      ),
+      AltRegexNode(:final List<RegexNode> branches) => branches.any(
+        (branch) => _hasNestedQuantifier(branch, cache),
+      ),
+      RepeatRegexNode(:final RegexNode body) =>
+        _isUnsafeRepeat(node, cache) || _hasNestedQuantifier(body, cache),
+    };
 
 RegexNode _unwrapSingle(RegexNode node) {
   var cur = node;
@@ -1000,9 +1392,9 @@ RegexNode _unwrapSingle(RegexNode node) {
   return cur;
 }
 
-bool _branchesOverlap(List<RegexNode> branches) {
+bool _branchesOverlap(List<RegexNode> branches, _AnalysisCache cache) {
   final firstSets = <List<CodePointRange>>[
-    for (final b in branches) firstSet(_unwrapSingle(b)),
+    for (final b in branches) cache.firstSetOf(_unwrapSingle(b)),
   ];
   for (var i = 0; i < firstSets.length; i++) {
     for (int j = i + 1; j < firstSets.length; j++) {
@@ -1012,59 +1404,666 @@ bool _branchesOverlap(List<RegexNode> branches) {
   return false;
 }
 
-bool _hasOverlappingAlternationInRepeat(RegexNode node) => switch (node) {
+bool _altExceedsBranchBudget(int branchCount, int? repeatMultiplier) {
+  if (repeatMultiplier == null) return true;
+  return repeatMultiplier > 1 &&
+      _satPow(branchCount, repeatMultiplier, _maxBoundedChoices) >
+          _maxBoundedChoices;
+}
+
+bool _hasOverlappingAlternationInRepeat(
+  RegexNode node,
+  int? repeatMultiplier,
+  _AnalysisCache cache,
+) => switch (node) {
   EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
   GroupRegexNode(:final RegexNode body) ||
   LookaheadRegexNode(
     :final RegexNode body,
-  ) => _hasOverlappingAlternationInRepeat(body),
+  ) => _hasOverlappingAlternationInRepeat(body, repeatMultiplier, cache),
+  RepeatRegexNode(:final int? max, :final RegexNode body) =>
+    max == 0
+        ? false
+        : _hasOverlappingAlternationInRepeat(
+            body,
+            (max == null || repeatMultiplier == null)
+                ? null
+                : _satMul(repeatMultiplier, max, _maxBoundedChoices),
+            cache,
+          ),
   ConcatRegexNode(:final List<RegexNode> items) => items.any(
-    _hasOverlappingAlternationInRepeat,
+    (item) => _hasOverlappingAlternationInRepeat(item, repeatMultiplier, cache),
   ),
-  AltRegexNode(:final List<RegexNode> branches) => branches.any(
-    _hasOverlappingAlternationInRepeat,
-  ),
-  RepeatRegexNode(:final int? max, :final RegexNode body) => () {
-    final RegexNode inner = _unwrapSingle(body);
-    if (max == null &&
-        inner is AltRegexNode &&
-        _branchesOverlap(inner.branches)) {
-      return true;
-    }
-    return _hasOverlappingAlternationInRepeat(body);
-  }(),
+  AltRegexNode(:final List<RegexNode> branches) =>
+    (_branchesOverlap(branches, cache) &&
+            _altExceedsBranchBudget(branches.length, repeatMultiplier)) ||
+        branches.any(
+          (branch) => _hasOverlappingAlternationInRepeat(
+            branch,
+            repeatMultiplier,
+            cache,
+          ),
+        ),
 };
 
-bool _concatHasAdjacentOverlap(List<RegexNode> items) {
+bool _containsOverlappingAlt(RegexNode node, _AnalysisCache cache) =>
+    switch (node) {
+      EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
+      GroupRegexNode(:final RegexNode body) ||
+      LookaheadRegexNode(:final RegexNode body) ||
+      RepeatRegexNode(
+        :final RegexNode body,
+      ) => _containsOverlappingAlt(body, cache),
+      ConcatRegexNode(:final List<RegexNode> items) => items.any(
+        (item) => _containsOverlappingAlt(item, cache),
+      ),
+      AltRegexNode(:final List<RegexNode> branches) =>
+        _branchesOverlap(branches, cache) ||
+            branches.any((branch) => _containsOverlappingAlt(branch, cache)),
+    };
+
+final class _WorkEstimate {
+  const _WorkEstimate({
+    required this.work,
+    required this.backtrack,
+    required this.boundedChoices,
+    required this.ambiguousRepeat,
+    required this.singleQuantifierOverflow,
+    required this.unitSteps,
+  });
+
+  /// Worst-case steps spent evaluating `node` once from a starting position.
+  final int work;
+
+  /// Distinct ending positions / retries `node` can feed into what follows it.
+  final int backtrack;
+
+  /// Bounded-only backtracking choice factor, saturated at
+  /// `_maxBoundedChoices + 1`.
+  final int boundedChoices;
+
+  /// Whether a repeating quantifier amplifies backtracking choices in its body
+  /// beyond the safe budget (e.g. `(a{1,2})+` or `(a{1,2}){30}`).
+  final bool ambiguousRepeat;
+
+  /// Rejection reason when a single repeating quantifier's own choice or span
+  /// budget overflows (e.g. `^(?:a|ab){11,12}a$`).
+  final RegexRejection? singleQuantifierOverflow;
+
+  /// Exact step count for deterministic unit subexpressions (literals, anchors,
+  /// empties, and deterministic groups/concats/disjoint alternations of them),
+  /// or `null` otherwise.
+  final int? unitSteps;
+}
+
+const _WorkEstimate _unitEstimate = _WorkEstimate(
+  work: 1,
+  backtrack: 1,
+  boundedChoices: 1,
+  ambiguousRepeat: false,
+  singleQuantifierOverflow: null,
+  unitSteps: 1,
+);
+
+const _WorkEstimate _zeroRepeatEstimate = _WorkEstimate(
+  work: 1,
+  backtrack: 1,
+  boundedChoices: 1,
+  ambiguousRepeat: false,
+  singleQuantifierOverflow: null,
+  unitSteps: 0,
+);
+
+RegexRejection? _firstOverflow(List<_WorkEstimate> estimates) {
+  for (final est in estimates) {
+    if (est.singleQuantifierOverflow != null) {
+      return est.singleQuantifierOverflow;
+    }
+  }
+  return null;
+}
+
+_WorkEstimate _analyzeAltAmbiguous(
+  List<_WorkEstimate> estimates,
+  bool ambiguousRepeat,
+  RegexRejection? singleOverflow,
+) {
+  var work = 0;
+  var backtrack = 0;
+  var boundedChoices = 0;
+  for (final est in estimates) {
+    work = _satAdd(work, est.work, _maxBacktrackWork);
+    backtrack = _satAdd(backtrack, est.backtrack, _maxBacktrackWork);
+    boundedChoices = _satAdd(
+      boundedChoices,
+      est.boundedChoices,
+      _maxBoundedChoices,
+    );
+  }
+  return _WorkEstimate(
+    work: work,
+    backtrack: backtrack,
+    boundedChoices: boundedChoices,
+    ambiguousRepeat: ambiguousRepeat,
+    singleQuantifierOverflow: singleOverflow,
+    unitSteps: null,
+  );
+}
+
+_WorkEstimate _analyzeAltDisjoint(
+  List<_WorkEstimate> estimates,
+  bool ambiguousRepeat,
+  RegexRejection? singleOverflow,
+) {
+  var work = 1;
+  var backtrack = 1;
+  var boundedChoices = 1;
+  var allUnit = true;
+  var totalUnitSteps = 0;
+  for (final est in estimates) {
+    if (est.work > work) work = est.work;
+    if (est.backtrack > backtrack) backtrack = est.backtrack;
+    if (est.boundedChoices > boundedChoices) {
+      boundedChoices = est.boundedChoices;
+    }
+    final int? steps = est.unitSteps;
+    if (steps == null) {
+      allUnit = false;
+    } else {
+      totalUnitSteps += steps;
+    }
+  }
+  final int unitWork = _unitRunWork(totalUnitSteps, 1);
+  return _WorkEstimate(
+    work: unitWork > work ? unitWork : work,
+    backtrack: backtrack,
+    boundedChoices: boundedChoices,
+    ambiguousRepeat: ambiguousRepeat,
+    singleQuantifierOverflow: singleOverflow,
+    unitSteps: allUnit ? totalUnitSteps : null,
+  );
+}
+
+_WorkEstimate _analyzeAltWork(
+  AltRegexNode node,
+  List<CodePointRange> follow,
+  bool followHasLookahead,
+  _AnalysisCache cache,
+) {
+  final estimates = <_WorkEstimate>[
+    for (final b in node.branches)
+      _analyzeWork(b, follow, followHasLookahead, cache),
+  ];
+  var nullableCount = 0;
+  for (final RegexNode b in node.branches) {
+    if (cache.isNullableNode(b)) nullableCount++;
+  }
+  final bool ambiguousRepeat = estimates.any((e) => e.ambiguousRepeat);
+  final RegexRejection? singleOverflow = _firstOverflow(estimates);
+  final bool ambiguous =
+      _branchesOverlap(node.branches, cache) ||
+      nullableCount > 1 ||
+      (nullableCount > 0 &&
+          (_rangesIntersect(cache.firstSetOf(node), follow) ||
+              followHasLookahead));
+  if (ambiguous) {
+    return _analyzeAltAmbiguous(estimates, ambiguousRepeat, singleOverflow);
+  }
+  return _analyzeAltDisjoint(estimates, ambiguousRepeat, singleOverflow);
+}
+
+({List<List<CodePointRange>> follows, List<bool> lookaheads})
+_computeConcatFollows(
+  List<RegexNode> items,
+  List<CodePointRange> follow,
+  bool followHasLookahead,
+  _AnalysisCache cache,
+) {
+  final int len = items.length;
+  final itemFollows = List<List<CodePointRange>>.filled(
+    len,
+    const <CodePointRange>[],
+  );
+  final itemLookaheads = List<bool>.filled(len, false);
+  var suffixFirst = const <CodePointRange>[];
+  var suffixNullable = true;
+  var suffixHasLookahead = false;
+  for (int i = len - 1; i >= 0; i--) {
+    final RegexNode item = items[i];
+    itemFollows[i] = suffixNullable
+        ? _unionRanges(suffixFirst, follow)
+        : suffixFirst;
+    itemLookaheads[i] =
+        suffixHasLookahead || (suffixNullable && followHasLookahead);
+    final bool itemLook = cache.hasLeadingLookahead(item);
+    if (cache.isNullableNode(item)) {
+      suffixFirst = _unionRanges(cache.firstSetOf(item), suffixFirst);
+      suffixHasLookahead = itemLook || suffixHasLookahead;
+    } else {
+      suffixFirst = cache.firstSetOf(item);
+      suffixNullable = false;
+      suffixHasLookahead = itemLook;
+    }
+  }
+  return (follows: itemFollows, lookaheads: itemLookaheads);
+}
+
+int _unitRunWork(int unitRunLen, int prefixBacktrack) {
+  if (unitRunLen == 0) return 0;
+  final int chunks = unitRunLen ~/ _unitLiteralRunChunk;
+  return chunks > 0 ? _satMul(prefixBacktrack, chunks, _maxBacktrackWork) : 1;
+}
+
+_WorkEstimate _analyzeConcatWork(
+  ConcatRegexNode node,
+  List<CodePointRange> follow,
+  bool followHasLookahead,
+  _AnalysisCache cache,
+) {
+  final (:List<List<CodePointRange>> follows, :List<bool> lookaheads) =
+      _computeConcatFollows(node.items, follow, followHasLookahead, cache);
+  var totalWork = 0;
+  var prefixBacktrack = 1;
+  var boundedChoices = 1;
+  var ambiguousRepeat = false;
+  RegexRejection? singleOverflow;
+  var unitRunLen = 0;
+  var allUnit = true;
+  var totalUnitSteps = 0;
+  for (var i = 0; i < node.items.length; i++) {
+    final _WorkEstimate est = _analyzeWork(
+      node.items[i],
+      follows[i],
+      lookaheads[i],
+      cache,
+    );
+    if (est.unitSteps != null) {
+      unitRunLen += est.unitSteps!;
+      totalUnitSteps += est.unitSteps!;
+      continue;
+    }
+    allUnit = false;
+    totalWork = _satAdd(
+      totalWork,
+      _unitRunWork(unitRunLen, prefixBacktrack),
+      _maxBacktrackWork,
+    );
+    unitRunLen = 0;
+    totalWork = _satAdd(
+      totalWork,
+      _satMul(prefixBacktrack, est.work, _maxBacktrackWork),
+      _maxBacktrackWork,
+    );
+    prefixBacktrack = _satMul(
+      prefixBacktrack,
+      est.backtrack,
+      _maxBacktrackWork,
+    );
+    boundedChoices = _satMul(
+      boundedChoices,
+      est.boundedChoices,
+      _maxBoundedChoices,
+    );
+    if (est.ambiguousRepeat) ambiguousRepeat = true;
+    singleOverflow ??= est.singleQuantifierOverflow;
+  }
+  totalWork = _satAdd(
+    totalWork,
+    _unitRunWork(unitRunLen, prefixBacktrack),
+    _maxBacktrackWork,
+  );
+  return _WorkEstimate(
+    work: totalWork > 1 ? totalWork : 1,
+    backtrack: prefixBacktrack,
+    boundedChoices: boundedChoices,
+    ambiguousRepeat: ambiguousRepeat,
+    singleQuantifierOverflow: singleOverflow,
+    unitSteps: allUnit ? totalUnitSteps : null,
+  );
+}
+
+_WorkEstimate _analyzeUnboundedRepeatWork(
+  _WorkEstimate childEst,
+  bool canBacktrackToSuffix,
+) {
+  const int n = maxRegexValueCodePoints;
+  if (childEst.backtrack > 1 || childEst.boundedChoices > 1) {
+    return _WorkEstimate(
+      work: _maxBacktrackWork + 1,
+      backtrack: _maxBacktrackWork + 1,
+      boundedChoices: _maxBoundedChoices + 1,
+      ambiguousRepeat: true,
+      singleQuantifierOverflow: childEst.singleQuantifierOverflow,
+      unitSteps: null,
+    );
+  }
+  return _WorkEstimate(
+    work: _satMul(n, childEst.work, _maxBacktrackWork),
+    backtrack: canBacktrackToSuffix ? n : 1,
+    boundedChoices: canBacktrackToSuffix ? _unboundedBoundedChoiceFactor : 1,
+    ambiguousRepeat: childEst.ambiguousRepeat,
+    singleQuantifierOverflow: childEst.singleQuantifierOverflow,
+    unitSteps: null,
+  );
+}
+
+_WorkEstimate _analyzeBoundedRepeatWork(
+  RepeatRegexNode node,
+  int maxCount,
+  _WorkEstimate childEst,
+  bool canBacktrackToSuffix,
+  _AnalysisCache cache,
+) {
+  const int n = maxRegexValueCodePoints;
+  final bool repeatsMultiple = maxCount > 1;
+  final int bodyBacktrack = _satPow(
+    childEst.backtrack,
+    maxCount,
+    _maxBacktrackWork,
+  );
+  final int bodyBounded = _satPow(
+    childEst.boundedChoices,
+    maxCount,
+    _maxBoundedChoices,
+  );
+  final int bodyWork = childEst.backtrack > 1
+      ? _satMul(bodyBacktrack, childEst.work, _maxBacktrackWork)
+      : _satMul(maxCount < n ? maxCount : n, childEst.work, _maxBacktrackWork);
+  final int rawSpan = node.min < maxCount ? maxCount - node.min + 1 : 1;
+  final span = rawSpan < n ? rawSpan : n;
+  final quantBacktrack = canBacktrackToSuffix ? span : 1;
+  final int backtrack = _satMul(
+    bodyBacktrack,
+    quantBacktrack,
+    _maxBacktrackWork,
+  );
+  final int boundedChoices = _satMul(
+    bodyBounded,
+    quantBacktrack,
+    _maxBoundedChoices,
+  );
+  final selfWork = bodyWork > backtrack ? bodyWork : backtrack;
+  final bool selfAmbiguous =
+      repeatsMultiple &&
+      (bodyBounded > _maxBoundedChoices || bodyBacktrack > _maxBacktrackWork);
+  RegexRejection? singleOverflow = childEst.singleQuantifierOverflow;
+  if (singleOverflow == null &&
+      repeatsMultiple &&
+      childEst.boundedChoices <= _maxBoundedChoices &&
+      childEst.work <= _maxBacktrackWork &&
+      (boundedChoices > _maxBoundedChoices || selfWork > _maxBacktrackWork)) {
+    singleOverflow = _containsOverlappingAlt(node.body, cache)
+        ? RegexRejection.overlappingAlternation
+        : RegexRejection.nestedQuantifier;
+  }
+  return _WorkEstimate(
+    work: selfWork,
+    backtrack: backtrack,
+    boundedChoices: boundedChoices,
+    ambiguousRepeat: childEst.ambiguousRepeat || selfAmbiguous,
+    singleQuantifierOverflow: singleOverflow,
+    unitSteps: (node.min == 1 && maxCount == 1) ? childEst.unitSteps : null,
+  );
+}
+
+_WorkEstimate _analyzeRepeatWork(
+  RepeatRegexNode node,
+  List<CodePointRange> follow,
+  bool followHasLookahead,
+  _AnalysisCache cache,
+) {
+  final int? maxCount = node.max;
+  if (maxCount == 0) return _zeroRepeatEstimate;
+  final bool repeatsMultiple = maxCount == null || maxCount > 1;
+  final List<CodePointRange> childFollow = repeatsMultiple
+      ? _unionRanges(cache.firstSetOf(node.body), follow)
+      : follow;
+  final bool childFollowHasLookahead =
+      (repeatsMultiple && cache.hasLeadingLookahead(node.body)) ||
+      followHasLookahead;
+  final _WorkEstimate childEst = _analyzeWork(
+    node.body,
+    childFollow,
+    childFollowHasLookahead,
+    cache,
+  );
+  final bool canBacktrackToSuffix =
+      _rangesIntersect(cache.charsSetOf(node.body), follow) ||
+      followHasLookahead;
+  if (maxCount == null) {
+    return _analyzeUnboundedRepeatWork(childEst, canBacktrackToSuffix);
+  }
+  return _analyzeBoundedRepeatWork(
+    node,
+    maxCount,
+    childEst,
+    canBacktrackToSuffix,
+    cache,
+  );
+}
+
+_WorkEstimate _analyzeWork(
+  RegexNode node,
+  List<CodePointRange> follow,
+  bool followHasLookahead,
+  _AnalysisCache cache,
+) => switch (node) {
+  EmptyRegexNode() || AnchorRegexNode() || CharSetRegexNode() => _unitEstimate,
+  GroupRegexNode(:final RegexNode body) => _analyzeWork(
+    body,
+    follow,
+    followHasLookahead,
+    cache,
+  ),
+  LookaheadRegexNode(:final RegexNode body) => () {
+    final _WorkEstimate inner = _analyzeWork(
+      body,
+      const <CodePointRange>[],
+      false,
+      cache,
+    );
+    return _WorkEstimate(
+      work: inner.work,
+      backtrack: 1,
+      boundedChoices: inner.boundedChoices > _maxBoundedChoices
+          ? _maxBoundedChoices + 1
+          : 1,
+      ambiguousRepeat: inner.ambiguousRepeat,
+      singleQuantifierOverflow: inner.singleQuantifierOverflow,
+      unitSteps: null,
+    );
+  }(),
+  AltRegexNode() => _analyzeAltWork(node, follow, followHasLookahead, cache),
+  ConcatRegexNode() => _analyzeConcatWork(
+    node,
+    follow,
+    followHasLookahead,
+    cache,
+  ),
+  RepeatRegexNode() => _analyzeRepeatWork(
+    node,
+    follow,
+    followHasLookahead,
+    cache,
+  ),
+};
+
+bool _itemOverlapsTrailing(
+  List<CodePointRange> xTrailUnbounded,
+  List<CodePointRange> xTrailLargeBounded,
+  RegexNode item,
+  _AnalysisCache cache,
+) {
+  final List<CodePointRange> yLeadUnbounded = cache.edgeQuantifiedChars(
+    item,
+    _EdgeDirection.leading,
+    _EdgeExtractor.unbounded,
+  );
+  if (xTrailUnbounded.isNotEmpty) {
+    if (yLeadUnbounded.isNotEmpty &&
+        _rangesIntersect(xTrailUnbounded, yLeadUnbounded)) {
+      return true;
+    }
+    final List<CodePointRange> yLeadLargeBounded = cache.edgeQuantifiedChars(
+      item,
+      _EdgeDirection.leading,
+      _EdgeExtractor.leadingLargeBounded,
+    );
+    if (yLeadLargeBounded.isNotEmpty &&
+        _rangesIntersect(xTrailUnbounded, yLeadLargeBounded)) {
+      return true;
+    }
+  }
+  return xTrailLargeBounded.isNotEmpty &&
+      yLeadUnbounded.isNotEmpty &&
+      _rangesIntersect(xTrailLargeBounded, yLeadUnbounded);
+}
+
+bool _tailHasAdjacentOverlap(
+  List<CodePointRange> xTrailUnbounded,
+  List<CodePointRange> xTrailLargeBounded,
+  List<RegexNode> items,
+  int startIndex,
+  _AnalysisCache cache,
+) {
+  for (var j = startIndex; j < items.length; j++) {
+    if (_itemOverlapsTrailing(
+      xTrailUnbounded,
+      xTrailLargeBounded,
+      items[j],
+      cache,
+    )) {
+      return true;
+    }
+    if (!cache.isNullableNode(items[j])) break;
+  }
+  return false;
+}
+
+bool _concatHasAdjacentOverlap(List<RegexNode> items, _AnalysisCache cache) {
   for (var i = 0; i < items.length; i++) {
-    final RegexNode ux = _unwrapSingle(items[i]);
-    if (ux is! RepeatRegexNode || ux.max != null) continue;
-    final List<CodePointRange> cx = charsSet(ux.body);
-    for (int j = i + 1; j < items.length; j++) {
-      final RegexNode uy = _unwrapSingle(items[j]);
-      if (uy is RepeatRegexNode && uy.max == null) {
-        final List<CodePointRange> cy = charsSet(uy.body);
-        if (_rangesIntersect(cx, cy)) return true;
-      }
-      if (!isNullable(items[j])) break;
+    final List<CodePointRange> xTrailUnbounded = cache.edgeQuantifiedChars(
+      items[i],
+      _EdgeDirection.trailing,
+      _EdgeExtractor.unbounded,
+    );
+    final List<CodePointRange> xTrailLargeBounded = cache.edgeQuantifiedChars(
+      items[i],
+      _EdgeDirection.trailing,
+      _EdgeExtractor.trailingLargeBounded,
+    );
+    if (xTrailUnbounded.isEmpty && xTrailLargeBounded.isEmpty) continue;
+    if (_tailHasAdjacentOverlap(
+      xTrailUnbounded,
+      xTrailLargeBounded,
+      items,
+      i + 1,
+      cache,
+    )) {
+      return true;
     }
   }
   return false;
 }
 
-bool _hasAdjacentOverlap(RegexNode node) => switch (node) {
+bool _hasAdjacentOverlap(RegexNode node, _AnalysisCache cache) =>
+    switch (node) {
+      EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
+      GroupRegexNode(:final RegexNode body) ||
+      LookaheadRegexNode(:final RegexNode body) ||
+      RepeatRegexNode(
+        :final RegexNode body,
+      ) => _hasAdjacentOverlap(body, cache),
+      AltRegexNode(:final List<RegexNode> branches) => branches.any(
+        (branch) => _hasAdjacentOverlap(branch, cache),
+      ),
+      ConcatRegexNode(:final List<RegexNode> items) =>
+        _concatHasAdjacentOverlap(items, cache) ||
+            items.any((item) => _hasAdjacentOverlap(item, cache)),
+    };
+
+bool _hasAnyQuantifier(RegexNode node) => switch (node) {
   EmptyRegexNode() || CharSetRegexNode() || AnchorRegexNode() => false,
   GroupRegexNode(:final RegexNode body) ||
-  LookaheadRegexNode(:final RegexNode body) ||
-  RepeatRegexNode(:final RegexNode body) => _hasAdjacentOverlap(body),
+  LookaheadRegexNode(:final RegexNode body) => _hasAnyQuantifier(body),
+  RepeatRegexNode(:final int min, :final int? max, :final RegexNode body) =>
+    max == 0
+        ? false
+        : ((min == 1 && max == 1) ? _hasAnyQuantifier(body) : true),
+  ConcatRegexNode(:final List<RegexNode> items) => items.any(_hasAnyQuantifier),
   AltRegexNode(:final List<RegexNode> branches) => branches.any(
-    _hasAdjacentOverlap,
+    _hasAnyQuantifier,
   ),
-  ConcatRegexNode(:final List<RegexNode> items) =>
-    _concatHasAdjacentOverlap(items) || items.any(_hasAdjacentOverlap),
 };
 
-/// Checks the four static safety rules against [pattern] and its parsed [tree].
+({int count, RepeatRegexNode? repeat}) _countConcatRepeats(
+  List<RegexNode> items,
+) {
+  var total = 0;
+  RepeatRegexNode? found;
+  for (final item in items) {
+    final (:int count, :RepeatRegexNode? repeat) = _countTopLevelRepeats(item);
+    total += count;
+    if (total > 1) return (count: 2, repeat: null);
+    if (repeat != null) found = repeat;
+  }
+  return (count: total, repeat: found);
+}
+
+({int count, RepeatRegexNode? repeat}) _countAltRepeats(
+  List<RegexNode> branches,
+) {
+  var maxCount = 0;
+  RepeatRegexNode? candidate;
+  for (final branch in branches) {
+    final (:int count, :RepeatRegexNode? repeat) = _countTopLevelRepeats(
+      branch,
+    );
+    if (count > maxCount) {
+      maxCount = count;
+      candidate = repeat;
+    }
+  }
+  return (
+    count: maxCount > 2 ? 2 : maxCount,
+    repeat: maxCount == 1 ? candidate : null,
+  );
+}
+
+({int count, RepeatRegexNode? repeat}) _countTopLevelRepeats(
+  RegexNode node,
+) => switch (node) {
+  EmptyRegexNode() ||
+  CharSetRegexNode() ||
+  AnchorRegexNode() => (count: 0, repeat: null),
+  GroupRegexNode(:final RegexNode body) ||
+  LookaheadRegexNode(:final RegexNode body) => _countTopLevelRepeats(body),
+  RepeatRegexNode(:final int min, :final int? max, :final RegexNode body) =>
+    max == 0
+        ? (count: 0, repeat: null)
+        : ((min == 1 && max == 1)
+              ? _countTopLevelRepeats(body)
+              : (count: 1, repeat: node)),
+  ConcatRegexNode(:final List<RegexNode> items) => _countConcatRepeats(items),
+  AltRegexNode(:final List<RegexNode> branches) => _countAltRepeats(branches),
+};
+
+RegexRejection? _singleQuantifierBudgetReason(
+  RegexNode node,
+  _AnalysisCache cache,
+) {
+  final (:int count, :RepeatRegexNode? repeat) = _countTopLevelRepeats(node);
+  if (count != 1 || repeat == null) return null;
+  if (_containsOverlappingAlt(repeat.body, cache)) {
+    return RegexRejection.overlappingAlternation;
+  }
+  if (_hasAnyQuantifier(repeat.body)) {
+    return RegexRejection.nestedQuantifier;
+  }
+  return null;
+}
+
+/// Checks the static safety rules against [pattern] and its parsed [tree].
 ///
 /// Returns `null` when the pattern is safe, or the [RegexRejection] reason
 /// token when rejected.
@@ -1072,14 +2071,37 @@ RegexRejection? checkRegexSafety(String pattern, RegexNode tree) {
   if (countCodePoints(pattern) > maxRegexPatternCodePoints) {
     return RegexRejection.patternTooLong;
   }
-  if (_hasNestedQuantifier(tree)) {
+  if (_hasNestedLookahead(tree, false)) {
+    return RegexRejection.unsupportedSyntax;
+  }
+  final cache = _AnalysisCache();
+  if (_hasNestedQuantifier(tree, cache)) {
     return RegexRejection.nestedQuantifier;
   }
-  if (_hasOverlappingAlternationInRepeat(tree)) {
+  if (_hasOverlappingAlternationInRepeat(tree, 1, cache)) {
     return RegexRejection.overlappingAlternation;
   }
-  if (_hasAdjacentOverlap(tree)) {
+  final _WorkEstimate rootEst = _analyzeWork(
+    tree,
+    const <CodePointRange>[],
+    false,
+    cache,
+  );
+  if (rootEst.ambiguousRepeat) {
+    return RegexRejection.nestedQuantifier;
+  }
+  if (rootEst.singleQuantifierOverflow != null) {
+    return rootEst.singleQuantifierOverflow;
+  }
+  if (_hasAdjacentOverlap(tree, cache)) {
     return RegexRejection.adjacentOverlap;
+  }
+  final int startFactor = _hasStartAnchor(tree) ? 1 : maxRegexValueCodePoints;
+  final int totalWork = _satMul(startFactor, rootEst.work, _maxBacktrackWork);
+  if (rootEst.boundedChoices > _maxBoundedChoices ||
+      totalWork > _maxBacktrackWork) {
+    return _singleQuantifierBudgetReason(tree, cache) ??
+        RegexRejection.adjacentOverlap;
   }
   return null;
 }
