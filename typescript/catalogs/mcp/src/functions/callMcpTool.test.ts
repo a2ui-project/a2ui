@@ -24,7 +24,17 @@ import {
   MessageProcessor,
   createFunctionImplementation,
 } from '@a2ui/web_core/v0_9';
-import type {CallToolResult, ReadResourceResult} from '@modelcontextprotocol/sdk/types.js';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
+import {Server} from '@modelcontextprotocol/sdk/server/index.js';
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+  type CallToolResult,
+  type ListToolsResult,
+  type ReadResourceResult,
+} from '@modelcontextprotocol/sdk/types.js';
 import {z} from 'zod';
 import {MCP_CATALOG_ID} from '../catalog.js';
 import {configureMcpCatalog, resetMcpCatalogConfig} from '../mcp_catalog_config.js';
@@ -131,8 +141,8 @@ interface FakeClient {
   listTools?(): Promise<{tools: any[]}>;
 }
 
-/** Casts a `FakeClient` to `McpToolClient`. */
-const asClient = (client: FakeClient) => client as McpToolClient;
+/** Casts a test client to `McpToolClient`. */
+const asClient = (client: FakeClient | Client) => client as McpToolClient;
 
 function createFakeClient(options: FakeClientOptions = {}): FakeClient {
   const calls: RecordedCall[] = [];
@@ -173,6 +183,21 @@ function createFakeClient(options: FakeClientOptions = {}): FakeClient {
   return client;
 }
 
+/** Connects an SDK client to an SDK server that answers `tools/list` with `listTools`. */
+async function connectClient(listTools: (cursor?: string) => ListToolsResult): Promise<Client> {
+  const server = new Server(
+    {name: 'test-server', version: '1.0.0'},
+    {capabilities: {tools: {}, resources: {}}},
+  );
+  server.setRequestHandler(ListToolsRequestSchema, ({params}) => listTools(params?.cursor));
+  server.setRequestHandler(CallToolRequestSchema, () => ({content: []}));
+  server.setRequestHandler(ReadResourceRequestSchema, () => uiResource);
+  const client = new Client({name: 'test-client', version: '1.0.0'});
+  const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return client;
+}
+
 const createTestDataContext = (model: DataModel, catalog: Catalog<any>, path = '/') => {
   const mockSurface = {
     dataModel: model,
@@ -187,7 +212,7 @@ describe('callMcpTool', () => {
   let processor: MessageProcessor<any>;
 
   /** Creates a test catalog bound to `client`. */
-  const catalogFor = (client: FakeClient) =>
+  const catalogFor = (client: FakeClient | Client) =>
     new Catalog<any>(
       MCP_CATALOG_ID,
       '0.9',
@@ -501,7 +526,7 @@ describe('callMcpTool', () => {
   });
 
   describe('result handling', () => {
-    const invoke = (client: FakeClient, toolName = 'get_sample_data') => {
+    const invoke = (client: FakeClient | Client, toolName = 'get_sample_data') => {
       const catalog = catalogFor(client);
       return catalog.invoker(
         'callMcpTool',
@@ -637,6 +662,81 @@ describe('callMcpTool', () => {
       await catalog.invoker('callMcpTool', {name: 'get_sample_data'}, context);
 
       assert.strictEqual(client.listToolsCount, 1);
+    });
+
+    it('finds a UI resource declared on a later tools/list page', async () => {
+      const inputSchema = {type: 'object' as const};
+      const declaringTool = {
+        name: 'get_sample_data',
+        inputSchema,
+        _meta: {ui: {resourceUri: UI_RESOURCE_URI}},
+      };
+      const client = await connectClient(cursor =>
+        cursor === 'page-2'
+          ? {tools: [declaringTool]}
+          : {tools: [{name: 'other_tool', inputSchema}], nextCursor: 'page-2'},
+      );
+
+      await invoke(client);
+
+      assert.ok(processor.model.getSurface('test-surface'));
+    });
+
+    it('keeps the UI resources it found when a later tools/list page fails', async () => {
+      const client = await connectClient(cursor => {
+        if (cursor !== undefined) {
+          throw new Error('Tool list error');
+        }
+        return {
+          tools: [
+            {
+              name: 'get_sample_data',
+              inputSchema: {type: 'object'},
+              _meta: {ui: {resourceUri: UI_RESOURCE_URI}},
+            },
+          ],
+          nextCursor: 'page-2',
+        };
+      });
+
+      await invoke(client);
+
+      assert.ok(processor.model.getSurface('test-surface'));
+    });
+
+    it('stops listing tools when a server repeats a cursor', async t => {
+      const warn = t.mock.method(console, 'warn', () => {});
+      const cursors: Array<string | undefined> = [];
+      const client = await connectClient(cursor => {
+        cursors.push(cursor);
+        // Fails the listing instead of hanging the test run when nothing stops it.
+        assert.ok(cursors.length < 5, 'tools/list was requested too many times');
+        return {tools: [], nextCursor: cursor === '' ? 'b' : ''};
+      });
+
+      await invoke(client);
+
+      assert.deepStrictEqual(cursors, [undefined, '', 'b']);
+      assert.strictEqual(warn.mock.callCount(), 0);
+    });
+
+    it('stops listing tools after 100 pages when every cursor is new', async t => {
+      const warn = t.mock.method(console, 'warn', () => {});
+      let requests = 0;
+      const client = await connectClient(() => {
+        requests++;
+        // Fails the listing instead of hanging the test run when nothing stops it.
+        assert.ok(requests < 200, 'tools/list was requested too many times');
+        return {tools: [], nextCursor: `page-${requests}`};
+      });
+
+      await invoke(client);
+
+      assert.strictEqual(requests, 100);
+      assert.deepStrictEqual(
+        warn.mock.calls.map(call => call.arguments),
+        [['Reached maximum of 100 tools/list pages; some tools may not be discovered.']],
+      );
     });
 
     it('tolerates clients without tools/list and servers that fail it', async () => {
