@@ -48,7 +48,7 @@ describe('Angular SurfaceComponent + @a2ui/catalog-foundation (v1)', () => {
         },
         A2uiRendererService,
       ],
-      template: '<a2ui-v09-surface surfaceId="ng-foundation" />',
+      template: '<a2ui-surface surfaceId="ng-foundation" />',
     })
     class TestFoundationHostComponent {
       readonly renderer = inject(A2uiRendererService);

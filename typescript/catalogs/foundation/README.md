@@ -105,7 +105,7 @@ const template = surface ? html`<a2ui-surface .surface=${surface}></a2ui-surface
 
 ### Angular (`@a2ui/angular`)
 
-Import `@a2ui/catalog-foundation/styles.css` in your global stylesheet (or the `styles` array in `angular.json`), register `foundationV1Catalog` in `app.config.ts` with `provideA2Ui`, and render `<a2ui-v09-surface>`:
+Import `@a2ui/catalog-foundation/styles.css` in your global stylesheet (or the `styles` array in `angular.json`), register `foundationV1Catalog` in `app.config.ts` with `provideA2Ui`, and render `<a2ui-surface>`:
 
 ```ts
 // app.config.ts
@@ -132,7 +132,7 @@ import {FOUNDATION_V1_CATALOG_ID} from '@a2ui/catalog-foundation';
 @Component({
   selector: 'app-root',
   imports: [SurfaceComponent],
-  template: '<a2ui-v09-surface surfaceId="main" />',
+  template: '<a2ui-surface surfaceId="main" />',
 })
 export class AppComponent {
   private readonly renderer = inject(A2uiRendererService);
