@@ -31,7 +31,11 @@ import {
   healProgressiveFragment,
   splitCompleteStatements,
 } from '../../../../src/inference-formats/express/response-stream.js';
-import {AgentToRendererMessage} from '../../../../src/internal/web-core.js';
+import {
+  AgentToRendererMessage,
+  Catalog,
+  MessageProcessor,
+} from '../../../../src/internal/web-core.js';
 import {ResponsePart} from '../../../../src/parser/response-part.js';
 import {RendererState} from '../../../../src/utils/renderer-state.js';
 import {loadBasicCatalog} from '../../../helpers/basic-catalogs.js';
@@ -556,5 +560,145 @@ describe('ExpressResponseStream unit tests', () => {
       },
     ]);
     expect(unwrapped.close()).toEqual([]);
+  });
+
+  it('restores a v0.9 healed component without v1.0 envelope keys and syncs remote MessageProcessor', () => {
+    const parser = new ExpressParser([v09Catalog]);
+    const state = new RendererState([v09Catalog]);
+    const client = new MessageProcessor([v09Catalog]);
+    const send = (parts: readonly {type: string; a2ui?: AgentToRendererMessage[]}[]) => {
+      for (const part of parts) {
+        if (part.type === 'a2ui' && part.a2ui) {
+          client.processMessages(part.a2ui);
+        }
+      }
+    };
+
+    const seed = parser.openStream({state});
+    send(
+      seed.feed(
+        '<a2ui>\nsurface("s1")\nroot = Column([greeting])\ngreeting = Text("Hello")\n</a2ui>',
+      ),
+    );
+    send(seed.close());
+
+    const stream = parser.openStream({state, afterRejectedBlock: 'continue'});
+    send(stream.feed('<a2ui>\nsurface("s1", update=true)\ngreeting = Text("Partial'));
+    expect(client.model.getSurface('s1')?.componentsModel.get('greeting')?.properties['text']).toBe(
+      'Partial',
+    );
+
+    const rejected = stream.feed(' text", "invalidVariant")\n</a2ui>');
+    expect(rejected.map(p => p.type)).toEqual(['a2ui', 'error']);
+    const restoreMsg = (rejected[0] as {type: 'a2ui'; a2ui: AgentToRendererMessage[]})
+      .a2ui[0] as unknown as {
+      version: string;
+      updateComponents: {surfaceId: string; components: Record<string, unknown>[]};
+    };
+    expect(restoreMsg.version).toBe('v0.9');
+    expect(restoreMsg.updateComponents.components).toEqual([
+      {id: 'greeting', component: 'Text', text: 'Hello'},
+    ]);
+    expect(restoreMsg.updateComponents.components[0]).not.toHaveProperty('@catalogId');
+    expect(restoreMsg.updateComponents.components[0]).not.toHaveProperty('@metadata');
+
+    send(rejected);
+    expect(state.getSurface('s1')?.componentsModel.get('greeting')?.properties['text']).toBe(
+      'Hello',
+    );
+    expect(client.model.getSurface('s1')?.componentsModel.get('greeting')?.properties['text']).toBe(
+      'Hello',
+    );
+  });
+
+  it('restores a v1.0 healed component preserving @metadata and non-default @catalogId', () => {
+    const extraCatalog = Catalog.fromJson({
+      catalogId: 'https://example.com/extra/v1',
+      protocolVersion: '1.0',
+      components: {
+        Badge: {
+          type: 'object',
+          properties: {
+            component: {const: 'Badge'},
+            text: {type: 'string'},
+            tone: {type: 'string', enum: ['info', 'warn']},
+          },
+          required: ['component', 'text'],
+        },
+      },
+    });
+    const catalogs = [v10Catalog, extraCatalog];
+    const parser = new ExpressParser(catalogs);
+    const state = new RendererState(catalogs);
+    const client = new MessageProcessor(catalogs);
+    const send = (parts: readonly {type: string; a2ui?: AgentToRendererMessage[]}[]) => {
+      for (const part of parts) {
+        if (part.type === 'a2ui' && part.a2ui) {
+          client.processMessages(part.a2ui);
+        }
+      }
+    };
+
+    const seed = parser.openStream({state});
+    send(
+      seed.feed(
+        '<a2ui>\nsurface("s1")\nroot = Column([badge])\n' +
+          'badge = Badge("Initial", extensions={tag: "orig"})\n</a2ui>',
+      ),
+    );
+    send(seed.close());
+
+    const stream = parser.openStream({state, afterRejectedBlock: 'continue'});
+    send(stream.feed('<a2ui>\nsurface("s1", update=true)\nbadge = Badge("Specul'));
+    expect(client.model.getSurface('s1')?.componentsModel.get('badge')?.properties['text']).toBe(
+      'Specul',
+    );
+
+    const rejected = stream.feed('ative", "badTone")\n</a2ui>');
+    expect(rejected.map(p => p.type)).toEqual(['a2ui', 'error']);
+    const restoreMsg = (rejected[0] as {type: 'a2ui'; a2ui: AgentToRendererMessage[]})
+      .a2ui[0] as unknown as {
+      version: string;
+      updateComponents: {surfaceId: string; components: Record<string, unknown>[]};
+    };
+    expect(restoreMsg.version).toBe('1.0');
+    expect(restoreMsg.updateComponents.components).toEqual([
+      {
+        id: 'badge',
+        component: 'Badge',
+        text: 'Initial',
+        '@catalogId': 'https://example.com/extra/v1',
+        '@metadata': {extensions: {tag: 'orig'}},
+      },
+    ]);
+
+    send(rejected);
+    const restoredClient = client.model.getSurface('s1')?.componentsModel.get('badge');
+    expect(restoredClient?.properties['text']).toBe('Initial');
+    expect(restoredClient?.catalog.id).toBe('https://example.com/extra/v1');
+    expect(restoredClient?.metadata).toEqual({extensions: {tag: 'orig'}});
+  });
+
+  it('does not emit a restore update for a brand-new component added by a rejected healed block', () => {
+    const parser = new ExpressParser([v10Catalog]);
+    const state = new RendererState([v10Catalog]);
+
+    const seed = parser.openStream({state});
+    seed.feed(
+      '<a2ui>\nsurface("s1")\nroot = Column([greeting])\ngreeting = Text("Hello")\n</a2ui>',
+    );
+    seed.close();
+
+    const stream = parser.openStream({state, afterRejectedBlock: 'continue'});
+    const healed1 = stream.feed('<a2ui>\nsurface("s1", update=true)\nfresh = Text("Brand');
+    expect(healed1.map(p => p.type)).toEqual(['a2ui']);
+    const healed2 = stream.feed(' new');
+    expect(healed2.map(p => p.type)).toEqual(['a2ui']);
+
+    const rejected = stream.feed('", "h1")\n</a2ui>');
+    expect(rejected.map(p => p.type)).toEqual(['error']);
+    expect(state.getSurface('s1')?.componentsModel.get('fresh')?.properties['text']).toBe(
+      'Brand new',
+    );
   });
 });
