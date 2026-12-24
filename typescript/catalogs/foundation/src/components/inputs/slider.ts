@@ -50,7 +50,7 @@ interface SliderRenderState {
   disabled: boolean;
   min: number;
   max: number;
-  step: number;
+  step: number | 'any';
   value: number;
   endValue: number;
 }
@@ -96,6 +96,25 @@ function setRangeTrackFill(
 }
 
 /**
+ * Picks the step for a slider that sets none: 10 for `discrete` and 1 otherwise, unless the range
+ * is too small or fractional for that step to reach its values.
+ *
+ * @return A step, or `'any'` for a continuous slider.
+ */
+function getDefaultStep(variant: string, rawSpan: number): number | 'any' {
+  // Drop float error: 2.3 - 0.3 is 1.9999999999999998, and a step rounded up can't reach max.
+  const span = Number(rawSpan.toPrecision(12));
+  const isDiscrete = variant === 'discrete';
+  if (span <= 0 || (isDiscrete && span > 10)) {
+    return isDiscrete ? 10 : 1;
+  }
+  if (Number.isInteger(span) && span > 1) {
+    return 1;
+  }
+  return isDiscrete ? Number((span / 10).toPrecision(12)) : 'any';
+}
+
+/**
  * Extracts and normalizes numeric bounds, step, values, and layout props for rendering.
  *
  * @return The resolved slider render state with defaults applied.
@@ -112,9 +131,7 @@ function resolveSliderState(props: Record<string, unknown>): SliderRenderState {
   const step =
     typeof rawStep === 'number' && Number.isFinite(rawStep) && rawStep > 0
       ? rawStep
-      : variant === 'discrete'
-        ? 10
-        : 1;
+      : getDefaultStep(variant, max - min);
   const value =
     typeof props['value'] === 'number' && Number.isFinite(props['value'])
       ? props['value']
@@ -306,11 +323,12 @@ export class A2uiFoundationSliderElement extends A2uiFoundationElement {
     wrapEl.setAttribute('data-orientation', state.orientation);
     wrapEl.setAttribute('data-f-size', state.size);
 
-    const stepCount = state.step > 0 ? (state.max - state.min) / state.step : 0;
+    const step = state.step === 'any' ? 0 : state.step;
+    const stepCount = step > 0 ? (state.max - state.min) / step : 0;
     if (state.variant === 'discrete' && stepCount >= 2 && stepCount <= 50) {
       wrapEl.style.setProperty(
         '--a2ui-slider-step-pct',
-        `${(state.step / (state.max - state.min)) * 100}%`,
+        `${(step / (state.max - state.min)) * 100}%`,
       );
     } else {
       wrapEl.style.removeProperty('--a2ui-slider-step-pct');
