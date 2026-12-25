@@ -773,6 +773,33 @@ def test_stage2_written_data_paths_count_as_bindings() -> None:
     ]
 
 
+def test_stage2_written_paths_use_json_pointer_tokens() -> None:
+    messages = [
+        {
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "main",
+                "catalogId": "cat",
+                "dataModel": {"items": [{"a/b~1": "A"}, {"name": "B"}]},
+            },
+        },
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": "main",
+                "path": "/cart~1id",
+                "value": [[{"sku": "C"}]],
+            },
+        },
+    ]
+    paths = ["/items/0", "/items/0/a~1b~01", "/items/1/name", "/cart~1id/0/0/sku"]
+    assert evaluate_stage2_assertions(messages, {"required_bindings": paths}) == []
+    for missing in ("/items/0/a/b~1", "/items/0/name", "/items/2"):
+        assert evaluate_stage2_assertions(
+            messages, {"required_bindings": [missing]}
+        ) == [f"Missing required bindings: {missing}"]
+
+
 def test_stage2_semantic_predicates() -> None:
     messages = [{
         "version": "1.0",
