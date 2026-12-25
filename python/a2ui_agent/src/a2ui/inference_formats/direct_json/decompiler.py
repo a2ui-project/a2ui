@@ -31,6 +31,7 @@ class DirectJsonDecompiler:
         return json.dumps(dicts, indent=2)
 
     def wrap_decompiled_blocks(self, blocks: list[str]) -> str:
-        """Wraps JSON string blocks within <a2ui-json> tags."""
-        full_json = "\n".join(blocks)
-        return f"{A2UI_OPEN_TAG}\n{full_json}\n{A2UI_CLOSE_TAG}"
+        """Keeps each decompiled message array in its own JSON block."""
+        return "\n".join(
+            f"{A2UI_OPEN_TAG}\n{block}\n{A2UI_CLOSE_TAG}" for block in blocks
+        )
