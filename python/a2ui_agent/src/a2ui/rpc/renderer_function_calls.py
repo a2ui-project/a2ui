@@ -329,18 +329,14 @@ class RendererFunctionCalls:
             call_id = _raw_call_id(message)
             if not call_id:
                 return False
-            pending = self.is_pending(call_id)
-            self._on_loop(
+            return self._on_loop(
                 call_id,
                 self._fail_malformed,
                 call_id,
                 f"Malformed rendererFunctionResponse: {e}",
             )
-            return pending
         call_id = response.renderer_function_response.function_call_id
-        pending = self.is_pending(call_id)
-        self._on_loop(call_id, self._settle, response)
-        return pending
+        return self._on_loop(call_id, self._settle, response)
 
     def is_pending(self, function_call_id: str) -> bool:
         """Whether a call with this ID is waiting for its response.
@@ -440,24 +436,33 @@ class RendererFunctionCalls:
             )
         return loop
 
-    def _on_loop(self, call_id: str, callback: Callable[..., None], *args: Any) -> None:
-        """Runs `callback(*args)` on the instance's loop, now if this is it."""
+    def _on_loop(self, call_id: str, callback: Callable[..., None], *args: Any) -> bool:
+        """Dispatches a reply only to the call pending when it arrived."""
         loop = self._loop
-        if loop is None:
+        pending = self._pending.get(call_id)
+        if loop is None or self._disposed or pending is None or pending.future.done():
             logger.debug(
-                "Ignoring rendererFunctionResponse %s: no call was made.", call_id
+                "Ignoring rendererFunctionResponse %s: no pending call.", call_id
             )
-            return
+            return False
         if _running_loop() is loop:
             callback(*args)
-            return
+            return True
+
+        def settle_if_current() -> None:
+            # The loop may settle the call and reuse its ID before this runs.
+            if self._pending.get(call_id) is pending:
+                callback(*args)
+
         try:
-            loop.call_soon_threadsafe(callback, *args)
+            loop.call_soon_threadsafe(settle_if_current)
         except RuntimeError:
             logger.debug(
                 "Ignoring rendererFunctionResponse %s: the event loop is closed.",
                 call_id,
             )
+            return False
+        return True
 
     def _fail_malformed(self, call_id: str, reason: str) -> None:
         if self._disposed:

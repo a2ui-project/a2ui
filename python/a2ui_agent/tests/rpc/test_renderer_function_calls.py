@@ -789,6 +789,30 @@ class TestResolve:
         assert await _settle(future) == "from thread"
         assert calls.pending_count == 0
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("malformed", [False, True])
+    async def test_queued_reply_cannot_settle_a_reused_id(
+        self, malformed: bool
+    ) -> None:
+        calls = RendererFunctionCalls()
+        _, first = calls.call(catalog_id=CATALOG, name="now", function_call_id="c1")
+        reply = _value("c1", "queued")
+        if malformed:
+            del reply["rendererFunctionResponse"]["value"]
+        thread = threading.Thread(target=calls.resolve, args=(reply,))
+        thread.start()
+        thread.join()
+
+        # The event loop receives another reply before it runs the queued one.
+        assert calls.resolve(_value("c1", "first"))
+        assert first.result() == "first"
+        _, second = calls.call(catalog_id=CATALOG, name="now", function_call_id="c1")
+        await asyncio.sleep(0)
+
+        assert not second.done()
+        assert calls.resolve(_value("c1", "second"))
+        assert second.result() == "second"
+
 
 class TestTimeouts:
 
