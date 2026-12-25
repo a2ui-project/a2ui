@@ -32,6 +32,13 @@ import {A2uiRequestProcessor, A2uiRequestProcessorOptions} from './processor.js'
 export class A2uiGenerator {
   private readonly factory: InferenceFormatFactory;
 
+  /**
+   * @param catalogs Every catalog the agent supports.
+   * @param examples Prompt examples, keyed by catalog id. Express includes the examples of
+   *   the active catalogs; Direct JSON includes all of them. `createProcessor` checks every
+   *   list of messages against the active catalogs.
+   * @param inferenceFormatFactory The inference format. Express by default.
+   */
   constructor(
     private readonly catalogs: CatalogConfig[],
     private readonly examples?: Record<string, AgentToRendererMessage[] | string>,
@@ -71,13 +78,13 @@ export class A2uiGenerator {
     const activeCatalogs = resolveCatalogs(this.catalogs, rendererCapabilities);
 
     if (this.examples) {
-      for (const [exampleName, msgs] of Object.entries(this.examples)) {
+      for (const [catalogId, msgs] of Object.entries(this.examples)) {
         // Preformatted text examples are not parsed here.
         if (typeof msgs === 'string') continue;
         for (const msg of msgs) {
           if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) {
             throw new A2uiValidationError(
-              `Example '${exampleName}' contains a message that is not an object`,
+              `The examples for catalog '${catalogId}' contain a message that is not an object`,
             );
           }
         }
@@ -86,7 +93,7 @@ export class A2uiGenerator {
         } catch (e) {
           if (!(e instanceof A2uiValidationError)) throw e;
           throw new A2uiValidationError(
-            `Example '${exampleName}' is invalid for the negotiated catalogs: ${e.message}`,
+            `The examples for catalog '${catalogId}' are invalid for the negotiated catalogs: ${e.message}`,
             e.details,
           );
         }

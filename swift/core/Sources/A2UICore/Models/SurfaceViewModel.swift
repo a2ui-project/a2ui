@@ -29,8 +29,14 @@ public final class SurfaceViewModel: ObservableObject {
   // MARK: - Properties
 
   public let surfaceID: String
-  public let catalogs: [String: AnyCatalog]
+  public private(set) var catalogs: [String: AnyCatalog]
   public let defaultCatalogID: String?
+
+  /// Adds a version-compatible catalog to this surface and its node resolver.
+  package func addCatalog(_ catalog: AnyCatalog) {
+    catalogs[catalog.id] = catalog
+    nodeResolver.addCatalog(catalog)
+  }
 
   /// The default catalog of this surface, or an empty catalog when it has none.
   ///
@@ -136,7 +142,8 @@ public final class SurfaceViewModel: ObservableObject {
     metadata: [String: JSONValue]? = nil,
     actionHandler: (any ActionHandling)? = nil,
     sendDataModel: Bool = false,
-    protocolVersion: A2UIProtocolVersion? = nil
+    protocolVersion: A2UIProtocolVersion? = nil,
+    maxNodes: Int = GraphTopologyValidator.maxExpandedNodes
   ) {
     self.surfaceID = surfaceID
     let compatibleCatalogs = catalogs.filterCompatible(with: protocolVersion)
@@ -164,7 +171,8 @@ public final class SurfaceViewModel: ObservableObject {
       componentsModel: self.componentsModel,
       dataModel: self.dataModel,
       actionHandler: actionHandler,
-      protocolVersion: explicitVersion
+      protocolVersion: explicitVersion,
+      maxNodes: maxNodes
     )
 
     setUpSubscriptions()
@@ -178,7 +186,8 @@ public final class SurfaceViewModel: ObservableObject {
     metadata: [String: JSONValue]? = nil,
     actionHandler: (any ActionHandling)? = nil,
     sendDataModel: Bool = false,
-    protocolVersion: A2UIProtocolVersion? = nil
+    protocolVersion: A2UIProtocolVersion? = nil,
+    maxNodes: Int = GraphTopologyValidator.maxExpandedNodes
   ) {
     let anyCatalogs = catalogs.map { $0.eraseToAnyCatalog() }
     let dict = Dictionary(anyCatalogs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -190,7 +199,8 @@ public final class SurfaceViewModel: ObservableObject {
       metadata: metadata,
       actionHandler: actionHandler,
       sendDataModel: sendDataModel,
-      protocolVersion: protocolVersion
+      protocolVersion: protocolVersion,
+      maxNodes: maxNodes
     )
   }
 
@@ -201,7 +211,8 @@ public final class SurfaceViewModel: ObservableObject {
     metadata: [String: JSONValue]? = nil,
     actionHandler: (any ActionHandling)? = nil,
     sendDataModel: Bool = false,
-    protocolVersion: A2UIProtocolVersion? = nil
+    protocolVersion: A2UIProtocolVersion? = nil,
+    maxNodes: Int = GraphTopologyValidator.maxExpandedNodes
   ) {
     let anyCatalog = catalog.eraseToAnyCatalog()
     self.init(
@@ -212,13 +223,50 @@ public final class SurfaceViewModel: ObservableObject {
       metadata: metadata,
       actionHandler: actionHandler,
       sendDataModel: sendDataModel,
-      protocolVersion: protocolVersion
+      protocolVersion: protocolVersion,
+      maxNodes: maxNodes
     )
   }
 
   /// Resolves a catalog by ID, falling back to the surface default catalog if nil.
   public func getCatalog(id: String? = nil) -> AnyCatalog? {
     nodeResolver.getCatalog(id: id)
+  }
+
+  /// Dispatches an A2UI action payload (event or local function call) on this surface.
+  ///
+  /// Event actions whose `context` or `userMessage` trigger pending agent function calls settle
+  /// asynchronously after `dispatchAction` returns. Runtime failures (`INVALID_ACTION`,
+  /// `EXPRESSION_ERROR`, `EXECUTION_ERROR`) are reported to `actionHandler` instead of thrown
+  /// (`throws` covers only ``A2UIValidationError`` on action or call-site metadata).
+  /// Component-level `checks` are not evaluated, and for `functionCall` actions `metadata` is
+  /// validated but not attached to local function execution.
+  ///
+  /// - Parameters:
+  ///   - payload: The raw action payload (`event`, `functionCall`, or shorthand `{"name": ...}`).
+  ///   - sourceComponentID: The ID of the component originating the action.
+  ///   - scope: The JSON Pointer data context scope for relative bindings (defaults to `"/"`).
+  ///   - index: Optional list item index when dispatching from inside a template scope.
+  ///   - metadata: Optional call-site metadata envelope merged with payload metadata.
+  ///   - userActivation: Whether the action runs within a user activation context
+  ///     (defaults to `false`).
+  /// - Throws: ``A2UIValidationError`` when action or call-site metadata fails validation.
+  public func dispatchAction(
+    _ payload: JSONValue,
+    sourceComponentID: String,
+    scope: String = "/",
+    index: Int? = nil,
+    metadata: [String: JSONValue]? = nil,
+    userActivation: Bool = false
+  ) throws {
+    try nodeResolver.dispatchAction(
+      payload,
+      sourceComponentID: sourceComponentID,
+      scope: scope,
+      index: index,
+      metadata: metadata,
+      userActivation: userActivation
+    )
   }
 
   /// Sends a function call to the agent through ``agentFunctionCaller``.

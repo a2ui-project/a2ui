@@ -1347,3 +1347,97 @@
     - 'catalogId="conformance/cat_b"'
     - 'extensions={source: "agent"}'
   expect_round_trip: true
+
+- name: test_decompile_express_multiline_code_writes_raw_triple_quoted_string
+  features: [F-AGT-21, F-AGT-47]
+  description: A multi-line string writes out as a raw triple-quoted string (r"""..."""), so code inside it reads as written. Backslashes, quotes, template literals, comment markers, sentinel tags and lines that look like Express statements are all kept verbatim, and the value recompiles byte for byte.
+  action: decompile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  messages:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "s1"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text: |
+
+              // comment -- not Express /* block */ # hash
+              const re = /^\d+\t\n$/, tag = "<a2ui></a2ui>";
+              surface("no")
+              root = Text("no")
+              const s = `v=${x} $/path`, q = 'it\'s "ok"';
+  expect_contains:
+    - "root = Text(r\"\"\"\n// comment -- not Express /* block */ # hash"
+    - 'const re = /^\d+\t\n$/, tag = "<a2ui></a2ui>";'
+    - 'surface("no")'
+    - 'root = Text("no")'
+    - "const s = `v=${x} $/path`, q = 'it\\'s \"ok\"';\n\"\"\")"
+  expect_round_trip: true
+
+- name: test_decompile_express_multiline_raw_boundaries
+  features: [F-AGT-21, F-AGT-47]
+  description: Multi-line strings are written raw even without backslashes (preserving literal tabs), when ending in a backslash, and when containing `\r\n` or bare `\r`, and each round-trips byte for byte.
+  action: decompile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  messages:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "s1"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "plain"
+            component: "Text"
+            text: "Say \"hello\"\n\tthen wave"
+          - id: "trail"
+            component: "Text"
+            text: "dir C:\\temp\nC:\\"
+          - id: "cr"
+            component: "Text"
+            text: "first\r\nsecond\rthird \\d"
+          - id: "root"
+            component: "Column"
+            children: ["plain", "trail", "cr"]
+  expect_contains:
+    - "plain = Text(r\"\"\"Say \"hello\"\n\tthen wave\"\"\")"
+    - "trail = Text(r\"\"\"dir C:\\temp\nC:\\\"\"\")"
+    - "cr = Text(r\"\"\"first\r\nsecond\rthird \\d\"\"\")"
+  expect_round_trip: true
+
+- name: test_decompile_express_multiline_escaped_fallback
+  features: [F-AGT-21, F-AGT-47]
+  description: Multi-line values that end in `"` or contain `"""` fall back to escaped triple-quoted strings, doubling backslashes (including a trailing `\`), escaping every `"` before another `"` or the true end of string (not before a trailing newline), and round-tripping byte for byte.
+  action: decompile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  messages:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "s1"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "end_quote"
+            component: "Text"
+            text: "path = C:\\temp\nlabel = \"done\""
+          - id: "triple_nl"
+            component: "Text"
+            text: "def f():\n    \"\"\"doc\"\"\"\n"
+          - id: "triple_bs"
+            component: "Text"
+            text: "\"\"\"\nC:\\"
+          - id: "root"
+            component: "Column"
+            children: ["end_quote", "triple_nl", "triple_bs"]
+  expect_contains:
+    - "end_quote = Text(\"\"\"path = C:\\\\temp\nlabel = \"done\\\"\"\"\")"
+    - "triple_nl = Text(\"\"\"def f():\n    \\\"\\\"\"doc\\\"\\\"\"\n\"\"\")"
+    - "triple_bs = Text(\"\"\"\\\"\\\"\"\nC:\\\\\"\"\")"
+  expect_absent:
+    - 'Text(r"""'
+  expect_round_trip: true

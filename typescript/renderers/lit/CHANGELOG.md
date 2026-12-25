@@ -1,11 +1,30 @@
-## Unreleased
+## 0.17.3
 
+<!-- release-notes: lit 0.17.3 range npm/lit/v0.17.2..8a9b6594f24a6b98f9d99b4f83433f60e51fbd46 -->
+
+- Fix the `zod` runtime dependency range from `^4.6.6` back to `^3.25.76`, matching `@a2ui/web_core` `0.19.1` ([#4941](https://github.com/a2ui-project/a2ui/issues/4941), [#4942](https://github.com/a2ui-project/a2ui/pull/4942)).
+
+## 0.17.2
+
+<!-- release-notes: lit 0.17.2 range npm/lit/v0.17.1..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0` and `@a2ui/markdown-it: ^0.2.7`.
+
+## 0.17.1
+
+<!-- release-notes: lit 0.17.1 range npm/lit/v0.17.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.18.0` and `@a2ui/markdown-it: ^0.2.6`.
+
+## 0.17.0
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.17.0`.
 - (v0_8) Fix `Text` `additionalStyles` detection so complete 7-key and partial hinted style maps apply without requiring `h6`. A partial map that omits the active `usageHint` applies no inline styles ([#602](https://github.com/a2ui-project/a2ui/issues/602), [#4355](https://github.com/a2ui-project/a2ui/pull/4355)).
+- `Modal` (from `@a2ui/web_core`) shows its overlay in a native `<dialog>` opened with `showModal()`, so it renders in the browser's top layer and is no longer covered by host UI when an ancestor of the surface creates a stacking context. It also closes on Escape. [#3807](https://github.com/a2ui-project/a2ui/issues/3807)
 
 ## 0.16.0
 
 - (v0_9) Import `Catalog` and `ComponentApi` from `@a2ui/web_core` instead of `@a2ui/web_core/v0_9` in the v0.9 basic catalog barrel. [#4182](https://github.com/a2ui-project/a2ui/pull/4182)
-- `Modal` (from `@a2ui/web_core`) shows its overlay in a native `<dialog>` opened with `showModal()`, so it renders in the browser's top layer and is no longer covered by host UI when an ancestor of the surface creates a stacking context. It also closes on Escape. [#3807](https://github.com/a2ui-project/a2ui/issues/3807)
 
 ## 0.15.0
 

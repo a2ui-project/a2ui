@@ -142,9 +142,10 @@ final class HostedViewDriver {
     private var fallbackOpenModalIDs: Set<String> = []
   #endif
 
-  init(surface: Surface) {
+  /// Hosts `surface`, first passing it through `decorate`, for example to set a component style.
+  init(surface: Surface, decorate: (Surface) -> AnyView = { AnyView($0) }) {
     self.surface = surface
-    let rootView = AnyView(surface.frame(width: 800, height: 600))
+    let rootView = AnyView(decorate(surface).frame(width: 800, height: 600))
     #if canImport(AppKit)
       let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
       let hosting = NSHostingView(rootView: rootView)

@@ -1,6 +1,6 @@
 {
   "name": "@a2ui/react",
-  "version": "0.16.1",
+  "version": "0.17.3",
   "license": "Apache-2.0",
   "description": "React renderer for A2UI (Agent-to-User Interface)",
   "homepage": "https://a2ui.org/",
@@ -71,11 +71,12 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "prepublishOnly": "node -e \"if(!process.cwd().endsWith('dist')) { console.error('Error: This package must be published from the dist/ directory. Run `yarn build` then `cd dist && yarn npm publish`'); process.exit(1); }\"",
-    "publish:package": "yarn build && node ../../scripts/prepare-publish.mjs && cd dist && touch yarn.lock && yarn install && yarn npm publish --access public",
+    "prepublishOnly": "node ../../scripts/check-publish-dir.mjs",
+    "publish:package": "node ../../scripts/publish-package.mjs",
     "build": "wireit",
     "demo": "yarn workspace @a2ui/react-explorer dev",
     "test": "wireit",
+    "test:ci": "wireit",
     "test:unit": "wireit",
     "test:integration": "wireit",
     "test:react17": "./scripts/test-react17.sh",
@@ -101,6 +102,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@a2ui/catalog-foundation": "workspace:*",
     "@eslint/js": "^10.0.1",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
@@ -126,7 +128,7 @@
     "tsx": "^4.22.4",
     "typescript": "6.0.3",
     "typescript-eslint": "^8.61.0",
-    "vite": "^8.0.16",
+    "vite": "^8.1.7",
     "vitest": "^4.1.8",
     "wireit": "^0.15.0-pre.2"
   },
@@ -155,7 +157,8 @@
       "dependencies": [
         "build",
         "../../core/web_core:build",
-        "../markdown-it:build"
+        "../markdown-it:build",
+        "../../catalogs/foundation:build"
       ],
       "files": [
         "src/**/*",
@@ -167,14 +170,20 @@
     "test": {
       "dependencies": [
         "typecheck",
-        "test:unit",
+        "test:unit"
+      ]
+    },
+    "test:ci": {
+      "dependencies": [
+        "test",
         "test:integration"
       ]
     },
     "test:unit": {
       "command": "vitest run",
       "dependencies": [
-        "build"
+        "build",
+        "../../catalogs/foundation:build"
       ],
       "files": [
         "src/**/*",
@@ -187,7 +196,10 @@
       ]
     },
     "test:integration": {
-      "command": "yarn workspace @a2ui/react-explorer test:ci"
+      "command": "yarn workspace @a2ui/react-explorer test:ci",
+      "dependencies": [
+        "build"
+      ]
     },
     "clean": {
       "command": "rm -rf dist .tsbuildinfo .wireit"

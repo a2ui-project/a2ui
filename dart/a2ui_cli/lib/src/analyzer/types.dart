@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'package:a2ui_core/a2ui_core.dart' show A2uiReturnType;
+
 enum PrimitiveKind { string, integer, float, boolean, any }
 
 sealed class TypeDescriptor {
@@ -25,7 +27,7 @@ class PrimitiveType extends TypeDescriptor {
 
 class EnumType extends TypeDescriptor {
   final String name;
-  final List<String> values;
+  final List<Object> values;
   final String? description;
 
   const EnumType({required this.name, required this.values, this.description});
@@ -52,6 +54,10 @@ class ActionType extends TypeDescriptor {
 
 class DataBindingType extends TypeDescriptor {
   const DataBindingType();
+}
+
+class FunctionCallType extends TypeDescriptor {
+  const FunctionCallType();
 }
 
 class CheckRuleType extends TypeDescriptor {
@@ -95,6 +101,11 @@ class PropertyDescriptor {
   final String? description;
   final dynamic defaultValue;
   final bool isRequired;
+  final bool isNullable;
+  final num? minimum;
+  final num? maximum;
+  final int? minItems;
+  final int? maxItems;
 
   const PropertyDescriptor({
     required this.name,
@@ -102,6 +113,11 @@ class PropertyDescriptor {
     this.description,
     this.defaultValue,
     required this.isRequired,
+    this.isNullable = false,
+    this.minimum,
+    this.maximum,
+    this.minItems,
+    this.maxItems,
   });
 }
 
@@ -127,6 +143,7 @@ class AnalysedFunctionApi {
   final Map<String, PropertyDescriptor> parameters;
   final List<String> requiredParameters;
   final TypeDescriptor? returnType;
+  final A2uiReturnType returnKind;
 
   const AnalysedFunctionApi({
     required this.name,
@@ -134,6 +151,7 @@ class AnalysedFunctionApi {
     required this.parameters,
     required this.requiredParameters,
     this.returnType,
+    this.returnKind = A2uiReturnType.any,
   });
 }
 

@@ -30,4 +30,92 @@ void main() {
       expect(isBot(null), isFalse);
     });
   });
+
+  group('isApprovedByTeam', () {
+    Contribution review(
+      String state,
+      int hour, {
+      String login = 'ann',
+      String association = 'MEMBER',
+    }) => Contribution(
+      createdAt: DateTime.utc(2026, 6, 1, hour),
+      association: association,
+      user: User(login: login, type: 'User'),
+      reviewState: state,
+    );
+
+    test('is true when a team member approved', () {
+      expect(isApprovedByTeam([review('APPROVED', 1)]), isTrue);
+    });
+
+    test('is false without reviews, or with comments only', () {
+      expect(isApprovedByTeam([]), isFalse);
+      expect(
+        isApprovedByTeam([
+          Contribution(
+            createdAt: DateTime.utc(2026, 6, 1),
+            association: 'MEMBER',
+          ),
+          review('COMMENTED', 1),
+        ]),
+        isFalse,
+      );
+    });
+
+    test("takes each reviewer's latest verdict, whatever the order", () {
+      expect(
+        isApprovedByTeam([
+          review('APPROVED', 2),
+          review('CHANGES_REQUESTED', 1),
+        ]),
+        isTrue,
+      );
+      expect(
+        isApprovedByTeam([
+          review('CHANGES_REQUESTED', 2),
+          review('APPROVED', 1),
+        ]),
+        isFalse,
+      );
+    });
+
+    test('keeps an approval after a review that only comments', () {
+      expect(
+        isApprovedByTeam([review('APPROVED', 1), review('COMMENTED', 2)]),
+        isTrue,
+      );
+    });
+
+    test('drops a dismissed approval', () {
+      expect(
+        isApprovedByTeam([review('APPROVED', 1), review('DISMISSED', 2)]),
+        isFalse,
+      );
+    });
+
+    test("is false while another team member's latest review requests "
+        'changes', () {
+      expect(
+        isApprovedByTeam([
+          review('APPROVED', 2),
+          review('CHANGES_REQUESTED', 1, login: 'bob'),
+        ]),
+        isFalse,
+      );
+    });
+
+    test('ignores reviews from outside the team', () {
+      expect(
+        isApprovedByTeam([review('APPROVED', 1, association: 'CONTRIBUTOR')]),
+        isFalse,
+      );
+      expect(
+        isApprovedByTeam([
+          review('APPROVED', 1),
+          review('CHANGES_REQUESTED', 2, login: 'eve', association: 'NONE'),
+        ]),
+        isTrue,
+      );
+    });
+  });
 }

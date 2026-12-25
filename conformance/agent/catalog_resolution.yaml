@@ -18,12 +18,14 @@
 #
 # A case lists the registrations the agent made, the capabilities object as it
 # arrives on the wire, and whether the agent accepts inline catalogs. The result
-# is `active_catalog_ids`, compared without regard to order, because nothing in
-# the protocol gives the sequence a meaning. Per catalog assertions are matched
-# to it by id. Name lists in those assertions are exhaustive.
+# is `active_catalog_ids`. Although `supportedCatalogIds` is ordered by renderer
+# preference (preferred first) in `renderer_capabilities.json`, conformance
+# runners compare `active_catalog_ids` as an unordered set here. Per catalog
+# assertions are matched to it by id. Name lists in those assertions are
+# exhaustive.
 #
 # Capabilities are keyed by protocol version, so a v1.0 renderer sends its under
-# `v1.0`. Inside the key are the required `supportedCatalogIds` and the optional
+# `"1.0"`. Inside the key are the required `supportedCatalogIds` and the optional
 # `inlineCatalogs`.
 #
 # The rules the cases encode:

@@ -22,7 +22,12 @@ import {isAtLeastVersion, toCanonicalVersion} from '../common/semver.js';
 import {isAgentFunction} from './agent_function_brand.js';
 import {exclusiveUnionOverride} from './exclusive_union.js';
 import {loadedDefinition} from './json_entries.js';
-import {getSpecAnnotation, type JsonSchemaObject} from './spec_annotations.js';
+import {
+  getSpecAnnotation,
+  specUrlContextPostProcess,
+  URL_CONTEXT_KEYWORD,
+  type JsonSchemaObject,
+} from './spec_annotations.js';
 import {
   DEFAULT_COMMON_TYPES_URI,
   isSpecComponentSchema,
@@ -73,7 +78,7 @@ type JsonObject = Record<string, unknown>;
  * Returns a deep copy of a JSON value.
  *
  * @param value JSON-compatible value to copy.
- * @returns A structurally equal copy that shares no objects with `value`.
+ * @return A structurally equal copy that shares no objects with `value`.
  */
 export function deepCopyJson<V>(value: V): V {
   if (value === undefined) return value;
@@ -84,7 +89,7 @@ export function deepCopyJson<V>(value: V): V {
  * Freezes a JSON value and everything it contains, in place.
  *
  * @param value JSON-compatible value.
- * @returns `value`.
+ * @return `value`.
  */
 export function deepFreeze<V>(value: V): V {
   if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
@@ -192,13 +197,14 @@ export function isFunctionListItem(definition: JsonSchemaObject): boolean {
  * @param after The entries of the derived catalog.
  * @param extensionFields The document's other top-level fields, whose
  *     references keep definitions too.
- * @returns `defs` itself when nothing is dropped.
+ * @return `defs` itself when nothing is dropped.
  */
 export function retainedDefs(
   defs: Readonly<JsonObject> | undefined,
   before: ReadonlyArray<ComponentApi | FunctionApi>,
   after: ReadonlyArray<ComponentApi | FunctionApi>,
   extensionFields?: Readonly<JsonObject>,
+  beforeExtraRoots?: ReadonlyArray<unknown>,
 ): Readonly<JsonObject> | undefined {
   if (!defs) return defs;
   const definitions = (entries: ReadonlyArray<ComponentApi | FunctionApi>) =>
@@ -208,7 +214,10 @@ export function retainedDefs(
           entryDefinition(entry, defs) ?? (isAgentFunction(entry) ? entry.jsonSchema : undefined),
       )
       .filter(d => d !== undefined);
-  const reachedBefore = reachableDefs(definitions(before), defs);
+  const reachedBefore = reachableDefs(
+    [...definitions(before), ...(beforeExtraRoots ?? [extensionFields])],
+    defs,
+  );
   const unconditional = Object.keys(defs).filter(name => !reachedBefore.has(name));
   const reachedAfter = reachableDefs(
     [...definitions(after), extensionFields, ...unconditional.map(name => defs[name])],
@@ -223,7 +232,8 @@ export function retainedDefs(
       dropped = true;
     }
   }
-  return dropped ? kept : defs;
+  if (!dropped) return defs;
+  return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
 /**
@@ -252,6 +262,7 @@ function rewriteRefMarkers(
     const ref = pipeIndex === -1 ? content : content.substring(0, pipeIndex);
     const desc = pipeIndex === -1 ? '' : content.substring(pipeIndex + 1);
     const savedDefault = node.default;
+    const savedUrlContext = node[URL_CONTEXT_KEYWORD];
     for (const key of Object.keys(node)) delete node[key];
     // The first segment names the definition; a deeper pointer into it, such as
     // `/oneOf/0`, is kept whole.
@@ -264,6 +275,7 @@ function rewriteRefMarkers(
           ? ref
           : `${commonTypesUri}#/$defs/${pointer}`;
     if (savedDefault !== undefined) node.default = savedDefault;
+    if (savedUrlContext !== undefined) node[URL_CONTEXT_KEYWORD] = savedUrlContext;
     if (desc) node.description = desc;
     return;
   }
@@ -291,6 +303,7 @@ function zodToUnbundledJson(
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
     override: exclusiveUnionOverride,
+    postProcess: specUrlContextPostProcess,
   }) as JsonObject;
   delete json.definitions;
   delete json.$defs;
@@ -545,8 +558,14 @@ function buildDocumentModel(catalog: SerializableCatalog): CatalogDocumentModel 
       defs[defName] = shaper.defSchema(defModel, computedDefs);
     }
   }
+  const isAtLeastV10 = isAtLeastVersion(catalog.protocolVersion, '1.0');
   const extensionFields: JsonObject = {...catalog.extensionFields};
-  if (catalog.themeLocation === 'styles' && catalog.themeSchema && !hasAuthoredTheme(catalog)) {
+  if (
+    !isAtLeastV10 &&
+    catalog.themeLocation === 'styles' &&
+    catalog.themeSchema &&
+    !hasAuthoredTheme(catalog)
+  ) {
     const theme = shaper.defSchema(catalog.themeSchema);
     extensionFields['styles'] = isObject(theme['properties']) ? theme['properties'] : {};
   }
@@ -589,7 +608,7 @@ function hasAuthoredTheme(catalog: {
  * catalog's model. See `Catalog.toJson` for the full contract.
  *
  * @param catalog The catalog to serialize.
- * @returns A fresh catalog document that shares no objects with the catalog.
+ * @return A fresh catalog document that shares no objects with the catalog.
  */
 export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObject {
   const isAtLeastV10 = isAtLeastVersion(catalog.protocolVersion, '1.0');
@@ -665,8 +684,9 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
     doc.functions = functions;
   }
 
-  // Any other top-level keys of the document, such as a v0.8 `styles` theme.
+  // Any other top-level keys of the document, such as a v0.8 `styles` theme or v1.0 `metadata`.
   for (const [key, value] of Object.entries(model.extensionFields)) {
+    if (isAtLeastV10 && (THEME_DOCUMENT_KEYS as readonly string[]).includes(key)) continue;
     if (!(key in doc)) doc[key] = deepCopyJson(value);
   }
 
@@ -674,7 +694,8 @@ export function serializeCatalogDocument(catalog: SerializableCatalog): JsonObje
   // theme generated from Zod for a catalog defined in code, and the computed
   // unions.
   const defs: JsonObject = deepCopyJson({...model.defs});
-  const themeLocation = catalog.themeLocation ?? (isAtLeastV10 ? undefined : 'defs');
+  if (isAtLeastV10) delete defs.theme;
+  const themeLocation = isAtLeastV10 ? undefined : (catalog.themeLocation ?? 'defs');
   if (themeLocation === 'defs' && catalog.themeSchema && !hasAuthoredTheme(model)) {
     defs.theme = getSpecAnnotation(catalog.themeSchema)
       ? new SpecShaper(catalog.protocolVersion, catalog.commonTypesUri).defSchema(

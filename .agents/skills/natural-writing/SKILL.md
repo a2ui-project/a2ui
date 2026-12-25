@@ -137,7 +137,7 @@ Do not use inline-header lists (such as `* **Header:** Description...`). Instead
 
 Avoid excessive bolding of keywords, "key takeaways," or names in the body text, except for the first mention in the lead.
 
-Use numbered lists (`1.`, `2.`) instead of bullets, so readers can refer to an item by its number, as in "see point 3" (except in changelogs, which use `-` bullets; see [`update-changelog`](../update-changelog/SKILL.md)). Do not use emojis (🚀, 🧠) as list markers.
+Use numbered lists (`1.`, `2.`) instead of bullets, so readers can refer to an item by its number, as in "see point 3" (except in changelogs, which use `-` bullets). Do not use emojis (🚀, 🧠) as list markers.
 
 Avoid creating tables for simple information that easily fits in a sentence.
 
@@ -172,6 +172,11 @@ Link everything the reader may want to open: files, functions, test and conforma
 2. In long-lived documents, such as READMEs, documentation, skills, and code comments, link to the file or its section, without line ranges. A line range in one long-lived document has to be updated every time the document it points to changes.
 3. Link only to what the reader can see at the link target. If your change is not pushed yet, link to the current version, or post the text after the push.
 4. Before posting, check that every link resolves.
+
+A file path is a link, not a bare path in backticks, in every text posted to GitHub: issues, PR descriptions, and comments. Keep the path as the link text, so the reader sees where the file is and can open it with one click. A path stays in backticks only when there is nothing to open: the file does not exist yet, or it is build output. Before posting, search the text for a backticked path, such as with ``grep -nE '`[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`'``, and turn every match into a link.
+
+- Instead of: "The prompt is built in `dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart`."
+- Write: "The prompt is built in [dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart](https://github.com/a2ui-project/a2ui/blob/35351bb756ca4fc4184d3f7a92cf6fc7263e794e/dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart)."
 
 ## 6. Communication (chat context)
 

@@ -20,6 +20,7 @@ import '../model/analysis_draft.dart';
 import '../model/triage_controller.dart';
 import '../model/triage_item.dart';
 import 'dates.dart';
+import 'item_list.dart';
 import 'label_colors.dart';
 import 'links.dart';
 import 'triage_scope.dart';
@@ -27,15 +28,15 @@ import 'triage_scope.dart';
 /// What the triager should know about [item], in this order:
 ///
 /// 1. What GitHub says: its title, age, author, labels, assignees and
-///    milestone, notices about its state, and why the flagger flagged it.
+///    milestone, the lines and files that a PR changes, notices about its
+///    state, and why the flagger flagged it.
 /// 2. The triage bot's analysis, apart from the facts, since an agent
 ///    wrote it: the TL;DR, summary and suggestion.
 /// 3. The comment for the team, and the related items.
 /// 4. The item's description and comments, as GitHub shows them, so that
 ///    the triager can check the analysis without opening GitHub.
 ///
-/// The details show it in their left column, next to the editable
-/// analysis.
+/// The details show it in the item's column, above the editable analysis.
 class ItemInfo extends StatelessWidget {
   const ItemInfo({super.key, required this.item});
 
@@ -60,6 +61,10 @@ class ItemInfo extends StatelessWidget {
           children: [
             Text('Age: ${age(item.createdAt)}.'),
             Text('Author: ${item.author ?? 'a deleted account'}.'),
+            if (item.isPullRequest) ...[
+              Text(item.changes.linesLine),
+              Text(item.changes.filesLine),
+            ],
             Wrap(
               spacing: 6,
               runSpacing: 4,
@@ -561,14 +566,10 @@ class _RelatedItem extends StatelessWidget {
     // GitHub redirects the issue URL of a PR to the PR.
     final String url = pr ?? false ? pullRequestUrl(ref) : issueUrl(ref);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    Color shade(MaterialColor color) => dark ? color.shade300 : color.shade700;
-    final (String? state, Color? color) = switch (related) {
-      null => (null, null),
-      TriageItem(isOpen: true) => ('Open', shade(Colors.green)),
-      TriageItem(isMerged: true) => ('Merged', shade(Colors.purple)),
-      TriageItem(isPullRequest: true) => ('Closed', shade(Colors.red)),
-      TriageItem() => ('Closed', shade(Colors.purple)),
-    };
+    final (String? state, Color? color) = related == null
+        ? (null, null)
+        : closedStyle(context, related) ??
+              ('Open', dark ? Colors.green.shade300 : Colors.green.shade700);
     return Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 2,

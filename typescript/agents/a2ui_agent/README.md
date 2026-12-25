@@ -2,7 +2,7 @@
 
 A2UI Agent SDK for TypeScript and Node.js.
 
-This package targets A2UI protocol **v0.9** and **v1.0**, and supports the **Direct JSON** and **Express** inference formats.
+This package targets A2UI protocol **v0.9**, **v0.9.1** (a patch release that shares the v0.9 schemas) and **v1.0**, and supports the **Direct JSON** and **Express** inference formats.
 
 ## Getting started
 
@@ -59,6 +59,8 @@ canvas.parseResponse(thirdReply);
 
 A response parsed whole is applied to the state all or nothing. To check one payload with no record of earlier ones, such as the argument of a tool call, use `validatePayload(catalogs, messages)`.
 
+A sub-agent that updates a surface another agent created can make its state with `new RendererState(catalogs, {assumeUnknownSurfaces: true})`. That state accepts updates to surfaces it never saw created, and still checks their components. If several catalogs are active, pass the catalog of each of those surfaces in `surfaceCatalogIds`. Otherwise the state picks the first catalog that fits and keeps it.
+
 ## Streaming
 
 Both Express and Direct JSON responses can be read as they arrive. `openStream` returns a `ResponseStream` for one response: pass each chunk to `feed` and call `close` after the last one. Each message the stream emits has been checked and applied to the state, so a canvas state matches what the client received even when a response fails part way.
@@ -92,6 +94,7 @@ In `wrapped: true` mode, `openStream` strips Markdown code fences and inline bac
 An app that calls the model and renders its answer itself, such as a chat in the browser, checks and renders each message once by giving the stream a state on the processor it renders from:
 
 ```ts
+import {RendererState} from '@a2ui/agent';
 import {MessageProcessor} from '@a2ui/web_core';
 
 const renderer = new MessageProcessor([catalog], undefined, {

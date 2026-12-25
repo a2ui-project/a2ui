@@ -1,0 +1,405 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * A2UI Foundation Catalog (v1) semantic token mappings and shared base styles.
+ * Component stylesheets are imported below and bundled into `dist/styles.css`
+ * and `src/styles/foundation_css.ts` at build time via esbuild.
+ */
+
+/* Layout */
+@import '../components/layout/column.css';
+@import '../components/layout/row.css';
+@import '../components/layout/divider.css';
+
+/* Content */
+@import '../components/content/text.css';
+@import '../components/content/icon.css';
+@import '../components/content/image.css';
+@import '../components/content/badge.css';
+@import '../components/content/progress_indicator.css';
+
+/* Actions (button.css must precede icon_button.css and button_group.css) */
+@import '../components/actions/button.css';
+@import '../components/actions/icon_button.css';
+@import '../components/actions/button_group.css';
+@import '../components/actions/segmented_button.css';
+
+/* Inputs (field.css must precede individual input stylesheets) */
+@import '../components/inputs/field.css';
+@import '../components/inputs/chips.css';
+@import '../components/inputs/checkbox.css';
+@import '../components/inputs/radio_button.css';
+@import '../components/inputs/switch.css';
+@import '../components/inputs/option_selector.css';
+@import '../components/inputs/text_field.css';
+@import '../components/inputs/search.css';
+@import '../components/inputs/slider.css';
+@import '../components/inputs/datepicker.css';
+@import '../components/inputs/timepicker.css';
+
+/* Surfaces */
+@import '../components/surfaces/banner.css';
+@import '../components/surfaces/card.css';
+@import '../components/surfaces/dialog.css';
+@import '../components/surfaces/list.css';
+
+:where(.dark, .a2ui-dark) {
+  color-scheme: dark;
+}
+
+:where(.light, .a2ui-light) {
+  color-scheme: light;
+}
+
+:where(:root) {
+  --a2ui-foundation-styles-loaded: 1;
+  --a2ui-contrast-medium: 0;
+  --a2ui-contrast-high: 0;
+
+  /* Spacing Scale */
+  --a2ui-spacing-none: 0px;
+  --a2ui-spacing-extra-extra-small: 0.125rem;
+  --a2ui-spacing-extra-small: 0.25rem;
+  --a2ui-spacing-small: 0.5rem;
+  --a2ui-spacing-medium: 0.75rem;
+  --a2ui-spacing-large: 1rem;
+  --a2ui-spacing-extra-large: 1.5rem;
+  --a2ui-spacing-extra-extra-large: 2rem;
+
+  /* Container Padding */
+  --a2ui-padding-none: 0px;
+  --a2ui-padding-compact: 0.75rem;
+  --a2ui-padding-roomy: 1.5rem;
+
+  /* Shape Tokens (derived from optional --a2ui-host-radius* adapter tokens when present) */
+  --a2ui-sys-shape-none: 0px;
+  --a2ui-sys-shape-small: var(
+    --a2ui-host-radius-sm,
+    max(0px, calc(var(--a2ui-host-radius, 0.625rem) - 0.25rem))
+  );
+  --a2ui-sys-shape-medium: var(
+    --a2ui-host-radius-md,
+    max(0px, calc(var(--a2ui-host-radius, 0.625rem) - 0.125rem))
+  );
+  --a2ui-sys-shape-large: var(
+    --a2ui-host-radius-xl,
+    calc(var(--a2ui-host-radius, 0.625rem) + 0.25rem)
+  );
+  --a2ui-sys-shape-full: 9999px;
+}
+
+/* Automatic high contrast when OS prefers-contrast: more is active */
+@media (prefers-contrast: more) {
+  :where(:root) {
+    --a2ui-contrast-medium: 0;
+    --a2ui-contrast-high: 1;
+  }
+}
+
+/* Explicit contrast classes (.a2ui-standard-contrast, .a2ui-medium-contrast, .a2ui-high-contrast) */
+:where(.a2ui-standard-contrast) {
+  --a2ui-contrast-medium: 0;
+  --a2ui-contrast-high: 0;
+}
+
+:where(.a2ui-medium-contrast) {
+  --a2ui-contrast-medium: 1;
+  --a2ui-contrast-high: 0;
+}
+
+:where(.a2ui-high-contrast) {
+  --a2ui-contrast-medium: 0;
+  --a2ui-contrast-high: 1;
+}
+
+/*
+ * Semantic Color Tokens.
+ * Contrast tiers are blended via inherited --a2ui-contrast-medium / --a2ui-contrast-high
+ * flags so the nearest contrast ancestor always wins even across nested .dark/.light scopes.
+ */
+:where(
+  :root,
+  .dark,
+  .light,
+  .a2ui-dark,
+  .a2ui-light,
+  [data-theme],
+  .a2ui-standard-contrast,
+  .a2ui-medium-contrast,
+  .a2ui-high-contrast
+) {
+  /* Semantic Color Tokens mapped to optional --a2ui-host-* tokens with light-dark() fallbacks */
+  --a2ui-sys-color-background: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-background, light-dark(#ffffff, #0a0a0a)),
+      light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-foreground: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-foreground, light-dark(#0a0a0a, #fafafa)),
+      light-dark(#000000, #ffffff) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#000000, #ffffff) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-foreground-muted: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-foreground-muted, light-dark(#737373, #a3a3a3)),
+      light-dark(#404040, #d4d4d4) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#1f1f1f, #ededed) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-surface: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-surface, light-dark(#ffffff, #171717)),
+      light-dark(#ffffff, #121212) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-surface-muted: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-surface-muted, light-dark(#f5f5f5, #262626)),
+      light-dark(#e5e5e5, #262626) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#e5e5e5, #1f1f1f) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-primary: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-primary, light-dark(#171717, #e5e5e5)),
+      light-dark(#0a0a0a, #f5f5f5) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#000000, #ffffff) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-primary-foreground: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-primary-foreground, light-dark(#fafafa, #171717)),
+      light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-brand: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-brand, light-dark(#2563eb, #60a5fa)),
+      light-dark(#1d4ed8, #93c5fd) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#1e3a8a, #bfdbfe) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-brand-foreground: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-brand-foreground, light-dark(#ffffff, #09090b)),
+      light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-outline: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-outline, light-dark(#e5e5e5, rgba(255, 255, 255, 0.14))),
+      light-dark(#737373, #a3a3a3) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#000000, #ffffff) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-info: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-info, light-dark(#0369a1, #38bdf8)),
+      light-dark(#075985, #7dd3fc) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#0c4a6e, #bae6fd) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-info-foreground: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-info-foreground, light-dark(#ffffff, #082f49)),
+      light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-success: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-success, light-dark(#15803d, #4ade80)),
+      light-dark(#166534, #86efac) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#14532d, #bbf7d0) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-success-foreground: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-success-foreground, light-dark(#ffffff, #052e16)),
+      light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-warning: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-warning, light-dark(#b45309, #fbbf24)),
+      light-dark(#92400e, #fcd34d) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#78350f, #fde68a) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-warning-foreground: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-warning-foreground, light-dark(#ffffff, #451a03)),
+      light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-danger: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-danger, light-dark(#dc2626, #f87171)),
+      light-dark(#b91c1c, #fca5a5) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#7f1d1d, #fecaca) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+  --a2ui-sys-color-danger-foreground: color-mix(
+    in srgb,
+    color-mix(
+      in srgb,
+      var(--a2ui-host-danger-foreground, light-dark(#ffffff, #450a0a)),
+      light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-medium, 0) * 100%)
+    ),
+    light-dark(#ffffff, #000000) calc(var(--a2ui-contrast-high, 0) * 100%)
+  );
+}
+
+/* Host element defaults (single consolidated selector using CSS nesting) */
+:where(
+  a2ui-foundation-column,
+  a2ui-foundation-row,
+  a2ui-foundation-divider,
+  a2ui-foundation-text,
+  a2ui-foundation-icon,
+  a2ui-foundation-image,
+  a2ui-foundation-badge,
+  a2ui-foundation-progress-indicator,
+  a2ui-foundation-banner,
+  a2ui-foundation-card,
+  a2ui-foundation-dialog,
+  a2ui-foundation-list,
+  a2ui-foundation-button,
+  a2ui-foundation-button-group,
+  a2ui-foundation-icon-button,
+  a2ui-foundation-segmented-button,
+  a2ui-foundation-checkbox,
+  a2ui-foundation-chips,
+  a2ui-foundation-datepicker,
+  a2ui-foundation-option-selector,
+  a2ui-foundation-radio-button,
+  a2ui-foundation-search,
+  a2ui-foundation-slider,
+  a2ui-foundation-switch,
+  a2ui-foundation-text-field,
+  a2ui-foundation-timepicker
+) {
+  box-sizing: border-box;
+  font-family: var(
+    --a2ui-font-family-body,
+    var(--a2ui-host-font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif)
+  );
+  color: var(--a2ui-sys-color-foreground);
+
+  &[hidden] {
+    display: none !important;
+  }
+
+  & :where(*, *::before, *::after) {
+    box-sizing: border-box;
+  }
+}
+
+/* Ensure internal flex/grid Foundation slots honor the HTML [hidden] attribute */
+[class*='a2ui-f-'][hidden] {
+  display: none !important;
+}
+
+:where(
+  .a2ui-f-btn,
+  .a2ui-f-segment-btn,
+  .a2ui-f-chip,
+  .a2ui-f-input-wrap,
+  .a2ui-f-control,
+  .a2ui-f-select-option
+) {
+  font-family: inherit;
+}
+
+/* Typography roles */
+.a2ui-f-sys-typescale-headline {
+  font-family: var(--a2ui-font-family-title, inherit);
+  font-size: 1.5rem;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.a2ui-f-sys-typescale-title {
+  font-family: var(--a2ui-font-family-title, inherit);
+  font-size: 1.125rem;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.a2ui-f-sys-typescale-body {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+.a2ui-f-sys-typescale-label {
+  font-size: 0.875rem;
+  line-height: 1.4;
+  font-weight: 500;
+}
+
+.a2ui-f-sys-typescale-caption {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  font-weight: 400;
+  color: var(--a2ui-text-color, var(--a2ui-sys-color-foreground-muted));
+}

@@ -154,8 +154,8 @@ void main() {
     expect(github.calls, ['close {"id":"PR_13"}']);
   });
 
-  test('assigning a PR for triage requests a review from its assignees, '
-      'even unassigned ones, except the author', () async {
+  test('assigning a PR for triage requests a review from the assignees it '
+      'will have, except the author', () async {
     final ApplyResult result = await apply(
       15,
       const TriageAnalysis(
@@ -170,12 +170,12 @@ void main() {
       'Add labels: $assignedForTriageLabel',
       'Unassign: hubot',
       'Assign: octocat',
-      'Request review: hubot, monalisa, octocat',
+      'Request review: monalisa, octocat',
     ]);
     expect(
       github.calls.last,
       'POST pulls/15/requested_reviewers '
-      '{"reviewers":["hubot","monalisa","octocat"]}',
+      '{"reviewers":["monalisa","octocat"]}',
     );
   });
 
@@ -208,6 +208,19 @@ void main() {
         ),
       ),
       ['hubot', 'monalisa'],
+    );
+    // So are the people the analysis unassigns, whatever the case of their
+    // logins.
+    expect(
+      reviewersToRequest(
+        item(15),
+        const TriageAnalysis(
+          addedLabels: [assignedForTriageLabel],
+          newAssignees: ['octocat'],
+          removedAssignees: ['Hubot', 'monalisa'],
+        ),
+      ),
+      ['octocat'],
     );
   });
 

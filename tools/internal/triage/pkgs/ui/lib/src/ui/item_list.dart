@@ -29,7 +29,7 @@ Color _shade(BuildContext context, MaterialColor color) =>
 ///
 /// Issues are green and PRs are orange. An item without linked items has
 /// an icon that shows the missing link: an empty circle for an issue, a
-/// broken link for a PR.
+/// broken link for a PR. An approved PR has a thumbs-up.
 (String, IconData, Color) kindStyle(BuildContext context, ItemKind kind) {
   Color shade(MaterialColor color) => _shade(context, color);
   return switch (kind) {
@@ -52,6 +52,45 @@ Color _shade(BuildContext context, MaterialColor color) =>
       'PR without issues',
       Icons.link_off,
       shade(Colors.orange),
+    ),
+    ItemKind.approvedPr => (
+      'Approved PR',
+      Icons.thumb_up_outlined,
+      shade(Colors.orange),
+    ),
+  };
+}
+
+/// How the tool shows that [item] is closed, or null while it is open: the
+/// name of its state, and the color that GitHub gives the state, which is
+/// purple once the item is merged, or closed for an issue, and red for a PR
+/// closed without merging.
+(String, Color)? closedStyle(BuildContext context, TriageItem item) =>
+    switch (item) {
+      TriageItem(isOpen: true) => null,
+      TriageItem(isMerged: true) => ('Merged', _shade(context, Colors.purple)),
+      TriageItem(isPullRequest: true) => (
+        'Closed',
+        _shade(context, Colors.red),
+      ),
+      TriageItem() => ('Closed', _shade(context, Colors.purple)),
+    };
+
+/// How the tool shows [item]: as [kindStyle] shows its kind, while the item
+/// is open. Once the item is closed, the name says so, and the color is the
+/// one of its state (see [closedStyle]), so that the triager sees it on the
+/// item's icon.
+(String, IconData, Color) itemStyle(BuildContext context, TriageItem item) {
+  final (String kind, IconData icon, Color color) = kindStyle(
+    context,
+    item.kind,
+  );
+  return switch (closedStyle(context, item)) {
+    null => (kind, icon, color),
+    (final String state, final Color stateColor) => (
+      '$kind, ${state.toLowerCase()}',
+      icon,
+      stateColor,
     ),
   };
 }
@@ -273,6 +312,7 @@ class _ItemListState extends State<ItemList> {
           ItemKind.issueWithoutPrs => 'Issues without open PRs',
           ItemKind.prWithIssues => 'PRs with issues',
           ItemKind.prWithoutIssues => 'PRs without issues',
+          ItemKind.approvedPr => 'Approved PRs',
         }} (${_progress(TriageScope.of(context), items)})',
         expanded: expanded,
         indent: 24,
@@ -371,10 +411,12 @@ class _ItemTile extends StatelessWidget {
     final bool sentToTeam = controller.session.isSentToTeam(item.ref);
     // The triager is on another item by the time an apply fails.
     final failed = controller.lastResult(item.ref)?.succeeded == false;
-    final (String kind, IconData icon, Color color) = kindStyle(
+    final (String kind, IconData icon, Color iconColor) = itemStyle(
       context,
-      item.kind,
+      item,
     );
+    // The background keeps the color of the kind when the item is closed.
+    final (_, _, Color kindColor) = kindStyle(context, item.kind);
     final bool selected =
         controller.selected?.ref == item.ref &&
             controller.selectedGroup == group ||
@@ -404,7 +446,7 @@ class _ItemTile extends StatelessWidget {
     // Every tile has the border's width, so that the text does not move when
     // the selection does.
     final tile = ListTile(
-      tileColor: kindBackground(color),
+      tileColor: kindBackground(kindColor),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(6),
         side: BorderSide(
@@ -414,15 +456,11 @@ class _ItemTile extends StatelessWidget {
       ),
       leading: Tooltip(
         message: kind,
-        child: Icon(icon, color: color, semanticLabel: kind),
+        child: Icon(icon, color: iconColor, semanticLabel: kind),
       ),
       // The same size as the rest of the text, not ListTile's larger title.
       titleTextStyle: theme.textTheme.bodyMedium,
-      title: Text(
-        '${item.shortName} ${item.title}',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(item.longName, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: flags.isEmpty
           ? null
           : Padding(

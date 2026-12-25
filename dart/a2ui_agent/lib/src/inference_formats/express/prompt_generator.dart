@@ -239,16 +239,70 @@ String? _express(
   }
 }
 
+const String _commonPropertiesIntro =
+    'Properties shared across components (listed in component signatures '
+    'below when supported; component-specific notes override these):';
+
+typedef _ComponentSignatureEntry = ({
+  String name,
+  String? description,
+  List<String> arguments,
+  List<(String, String)> propDetails,
+  Set<String> undocumentedProps,
+  bool isCheckable,
+});
+
+Map<String, String> _selectCommonPropertyDetails(
+  List<_ComponentSignatureEntry> entries,
+) {
+  final int total = entries.length;
+  if (total < 2) return const {};
+  final countsByProp = <String, Map<String, int>>{};
+  final undocumentedProps = <String>{};
+  for (final entry in entries) {
+    undocumentedProps.addAll(entry.undocumentedProps);
+    for (final (String propName, String detail) in entry.propDetails) {
+      final Map<String, int> detailCounts = countsByProp.putIfAbsent(
+        propName,
+        () => <String, int>{},
+      );
+      detailCounts[detail] = (detailCounts[detail] ?? 0) + 1;
+    }
+  }
+  final promoted = <String, String>{};
+  final List<String> sortedNames = countsByProp.keys.toList()..sort();
+  for (final propName in sortedNames) {
+    if (undocumentedProps.contains(propName)) continue;
+    for (final MapEntry<String, int> item in countsByProp[propName]!.entries) {
+      if (item.value * 2 > total) {
+        promoted[propName] = item.key;
+        break;
+      }
+    }
+  }
+  return promoted;
+}
+
 String _catalogSection(
   CatalogSchemaHelper helper,
   String heading, {
   String? instructions,
 }) {
-  final buffer = StringBuffer(
+  final ({List<String> commonDetails, String signatures}) components =
+      _componentSignatures(helper);
+  final buffer = StringBuffer();
+  if (components.commonDetails.isNotEmpty) {
+    buffer.write(
+      '$heading Common Component Properties\n\n'
+      '$_commonPropertiesIntro\n'
+      '${components.commonDetails.join('\n')}\n\n',
+    );
+  }
+  buffer.write(
     '$heading Positional Component Signatures\n\n'
     'Use these exact positional signatures to instantiate components. Do not '
     'output property keys:\n'
-    '${_componentSignatures(helper)}\n\n'
+    '${components.signatures}\n\n'
     '$heading Positional Function Signatures\n\n'
     'Use these exact positional signatures to instantiate check rules or '
     'logic functions:\n'
@@ -260,17 +314,20 @@ String _catalogSection(
   return buffer.toString();
 }
 
-String _componentSignatures(CatalogSchemaHelper helper) {
+({List<String> commonDetails, String signatures}) _componentSignatures(
+  CatalogSchemaHelper helper,
+) {
   final bool isV1 =
       helper.catalog.protocolVersion?.isAtLeast(A2uiProtocolVersion.v1_0) ??
       false;
   final pathKey = isV1 ? '@path' : 'path';
   final callKey = isV1 ? '@call' : 'call';
-  final signatures = <String>[];
+  final entries = <_ComponentSignatureEntry>[];
   for (final String name in helper.catalog.components.keys.toList()..sort()) {
     final List<String> required = helper.requiredProperties(name);
     final arguments = <String>[];
-    final details = <String>[];
+    final propDetails = <(String, String)>[];
+    final undocumentedProps = <String>{};
     for (final String property in helper.properties(name)) {
       final Map<String, Object?>? schema = helper.propertySchema(
         name,
@@ -287,25 +344,51 @@ String _componentSignatures(CatalogSchemaHelper helper) {
       arguments.add('$property$optional$annotation');
       if (_propertyDetail(property, schema, pathKey: pathKey, callKey: callKey)
           case final String detail) {
-        details.add(detail);
+        propDetails.add((property, detail));
+      } else {
+        undocumentedProps.add(property);
       }
     }
-    if (helper.isCheckable(name)) {
+    final bool checkable = helper.isCheckable(name);
+    if (checkable) {
       arguments.add('checks?');
-      details.add(
-        '  - checks: Validation checks on the value, e.g. [?required, ?email].',
-      );
     }
-    final signature = StringBuffer('• $name(${arguments.join(', ')})');
-    if (helper.componentDescription(name) case final String description) {
+    entries.add((
+      name: name,
+      description: helper.componentDescription(name),
+      arguments: arguments,
+      propDetails: propDetails,
+      undocumentedProps: undocumentedProps,
+      isCheckable: checkable,
+    ));
+  }
+
+  final Map<String, String> commonMap = _selectCommonPropertyDetails(entries);
+  final signatures = <String>[];
+  for (final entry in entries) {
+    final signature = StringBuffer(
+      '• ${entry.name}(${entry.arguments.join(', ')})',
+    );
+    if (entry.description case final String description) {
       signature.write('\n  - Description: ${_indent(description)}');
     }
-    for (final detail in details) {
-      signature.write('\n$detail');
+    for (final (String propName, String detail) in entry.propDetails) {
+      if (commonMap[propName] != detail) {
+        signature.write('\n$detail');
+      }
+    }
+    if (entry.isCheckable) {
+      signature.write(
+        '\n  - checks: Validation checks on the value, '
+        'e.g. [?required, ?email].',
+      );
     }
     signatures.add(signature.toString());
   }
-  return signatures.join('\n');
+  return (
+    commonDetails: commonMap.values.toList(),
+    signatures: signatures.join('\n'),
+  );
 }
 
 const Set<String> _commonTypeDefNames = {
@@ -693,7 +776,8 @@ String _rules(
   required List<String> callable,
 }) {
   final bool creates = allowed.contains('createSurface');
-  final bool components = creates || allowed.contains('updateComponents');
+  final bool updates = allowed.contains('updateComponents');
+  final bool components = creates || updates;
   final bool data = allowed.contains('updateDataModel');
   final rules = <String>[
     if (components) _componentsRule,
@@ -706,8 +790,14 @@ String _rules(
     if (allowed.contains('callRendererFunction') && callable.isNotEmpty)
       _rendererCallRule(callable),
     if (components) ..._argumentRules,
-    if (components || data)
-      creates ? '$_surfaceRule\nroot = ComponentB(...)' : _surfaceRule,
+    if (creates && updates)
+      _createAndUpdateSurfaceRule
+    else if (creates)
+      _createSurfaceRule
+    else if (updates)
+      _updateSurfaceRule
+    else if (data)
+      _dataSurfaceRule,
   ];
   final buffer = StringBuffer(_contract);
   for (final (int i, String rule) in rules.indexed) {
@@ -724,7 +814,7 @@ String _rules(
 
 const String _contract = '''# A2UI Express DSL Output Contract
 
-You must output the user interface using A2UI Express.
+When your response includes a user interface, output it using A2UI Express. You may include conversational text around A2UI Express blocks, or reply in plain text when no user interface is needed.
 
 IMPORTANT: You MUST always surround the entire A2UI Express block with the literal sentinel tags `<a2ui>` and `</a2ui>` (always include both the opening and closing tags; do NOT wrap the tags in backticks or replace the opening tag with a markdown code fence such as ```a2ui).
 
@@ -736,7 +826,7 @@ const String _componentsRule = '''Component constructors can be assigned to vari
 header = ComponentA(prop1="val1")
 root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
 
-Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported.
+Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported. Use `_` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass `null` as a placeholder.
 
 Variable names MUST start with a letter or underscore, and only contain letters, digits, and underscores.''';
 
@@ -748,6 +838,10 @@ const List<String> _valueRules = [
   r'''Primitives:
 - Strings: Quoted with `"` or `"""`. Support for `\n`, `\t`, `\\`, and `\"` escapes.
   Raw Strings: Prefaced by `r` (e.g., `r"..."` or `r"""..."""`), with no escape processing.
+  For code or long multi-line text, write a raw triple-quoted string inline as the argument. Nothing inside it is escaped, and it must never contain `"""` or end with `"` (use a standard `"""..."""` string with `\"` and `\\` escapes instead):
+  snippet = ComponentA(r"""if (ok) {
+    log("saved\n");
+  }""")
 - Numbers: write as integers or decimals, e.g., 42
 - Booleans: write true or false
 - Null values: write null
@@ -774,7 +868,7 @@ const List<String> _callRulesV1 = [
 ];
 
 const String _validationRule =
-    r'''Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits").''';
+    r'''Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use `_` to skip optional positional arguments before the message (never pass `null`).''';
 
 const String _actionEventsRuleV0_9 =
     r'''Action events: represent server-side actions using the Event helper:
@@ -814,5 +908,19 @@ const List<String> _argumentRules = [
   '''Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.''',
 ];
 
-const String _surfaceRule = '''Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:
+const String _createAndUpdateSurfaceRule = '''Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:
+surface("dashboard-surface-1")
+root = ComponentB(...)
+# Update an existing surface:
+surface("dashboard-surface-1", update=true)
+root = ...''';
+
+const String _createSurfaceRule = '''Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface:
+surface("dashboard-surface-1")
+root = ComponentB(...)''';
+
+const String _updateSurfaceRule = '''Surface targeting: Output `surface(surfaceId, update=true)` to update an existing surface (including `root`), or `surface(surfaceId)` when updating components without defining `root`:
+surface("dashboard-surface-1", update=true)''';
+
+const String _dataSurfaceRule = '''Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:
 surface("dashboard-surface-1")''';

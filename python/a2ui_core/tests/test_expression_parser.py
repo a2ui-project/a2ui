@@ -14,7 +14,7 @@
 
 import pytest
 from a2ui.core.exceptions import A2uiExpressionError
-from a2ui.core.expressions.expression_parser import ExpressionParser
+from a2ui.core.expressions.expression_parser import ExpressionParser, Scanner
 
 
 @pytest.fixture
@@ -138,3 +138,23 @@ def test_parses_non_ascii_identifiers_and_paths(parser):
         "args": {"número": 10, "日本": 20},
         "returnType": "any",
     }
+
+
+def test_scan_identifier_preserves_xid_continue_starts(parser):
+    # Public helper used by subclasses such as ElementalExpressionParser.
+    assert parser.scan_identifier(Scanner("0a: 1")) == "0a"
+    assert parser.scan_identifier(Scanner("1: 2")) == "1"
+    with pytest.raises(A2uiExpressionError, match="after argument name"):
+        parser.parse_expression("add(0a: 1)")
+    with pytest.raises(A2uiExpressionError, match="after argument name"):
+        parser.parse_expression("add(1: 2)")
+
+
+def test_parses_null_keyword_literal_and_function_argument(parser):
+    assert parser.parse_expression("null") is None
+    assert parser.parse_expression("fn(x: null)") == {
+        "call": "fn",
+        "args": {"x": None},
+        "returnType": "any",
+    }
+    assert parser.parse_expression("nullable") == {"path": "nullable"}

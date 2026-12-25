@@ -972,6 +972,30 @@
                     args:
                       url: "https://a2ui.org"
 
+- name: test_compile_express_function_call_in_action_slot_declared_beside_additional_properties
+  description: A list item that declares its action in an allOf member still has an action slot there, even with additionalProperties next to it, since additionalProperties only covers the fields nothing else declares.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/list_item_action_catalog_v1_0.json"
+  input: |-
+    root = Menu([{label: "Docs", action: openUrl("https://a2ui.org")}])
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/list_item_action"
+        components:
+          - id: "root"
+            component: "Menu"
+            entries:
+              - label: "Docs"
+                action:
+                  functionCall:
+                    "@call": "openUrl"
+                    args:
+                      url: "https://a2ui.org"
+
 - name: test_compile_express_data_model_assignment
   features: [F-AGT-23]
   description: A data path assignment beside a root fills the surface's initial data model.
@@ -2610,3 +2634,58 @@
             component: "ToggleGroup"
             options:
               "@path": "/choices"
+
+- name: test_compile_express_raw_triple_quoted_code_is_kept_byte_exact
+  features: [F-AGT-21]
+  description: A raw triple-quoted string compiles to exactly the characters between its quotes, including the line break after the opening quotes. Nothing inside it is unescaped, and backslashes, quotes, template literals, comment markers, sentinel tags and lines that look like Express statements are not read as Express.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    code = Text(r"""
+    // comment -- not Express /* block */ # hash
+    const re = /^\d+\t\n$/, tag = "<a2ui></a2ui>";
+    surface("no")
+    root = Text("no")
+    const s = `v=${x} $/path`, q = 'it\'s "ok"';
+    """)
+    root = Card(code)
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "code"
+            component: "Text"
+            text: |
+
+              // comment -- not Express /* block */ # hash
+              const re = /^\d+\t\n$/, tag = "<a2ui></a2ui>";
+              surface("no")
+              root = Text("no")
+              const s = `v=${x} $/path`, q = 'it\'s "ok"';
+          - id: "root"
+            component: "Card"
+            child: "code"
+
+- name: test_compile_express_escaped_triple_quoted_string_with_quotes
+  features: [F-AGT-21]
+  description: An escaped triple-quoted string resolves `\"` and `\\`, so it can carry `"""` and end with a quote, which a raw triple-quoted string cannot.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Text("""say \"\"\"hi\"\"\"
+    to C:\\temp \"you\"""")
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text: "say \"\"\"hi\"\"\"\nto C:\\temp \"you\""

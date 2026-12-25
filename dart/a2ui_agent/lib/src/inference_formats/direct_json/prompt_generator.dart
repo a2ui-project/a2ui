@@ -19,7 +19,6 @@ import 'package:a2ui_core/a2ui_core.dart';
 
 import '../../prompt/generator.dart';
 import '../../utils/catalogs.dart';
-import 'server_to_client.g.dart';
 
 const String _defaultWorkflowRules = '''
 
@@ -33,6 +32,13 @@ The generated response MUST follow these rules:
     - Parent components MUST appear before their child components.
     This specific ordering allows the streaming parser to yield and render the UI incrementally as it arrives.
 ''';
+
+/// Workflow rule added for protocol v1.0 and later, whose validators require
+/// component IDs to be UAX #31 identifiers. Matches the other SDKs.
+const String _v1ComponentIdRule =
+    '- Component IDs MUST be identifiers made of letters, digits and '
+    'underscores, not starting with a digit (UAX #31): `price_label` or '
+    '`priceLabel` are valid, `price-label` and `1st_item` are NOT.';
 
 const String _schemaBlockStart = '---BEGIN A2UI JSON SCHEMA---';
 const String _schemaBlockEnd = '---END A2UI JSON SCHEMA---';
@@ -77,7 +83,7 @@ class DirectJsonPromptGenerator extends PromptGenerator {
       );
     }
     final A2uiProtocolVersion version = catalogsProtocolVersion(catalogs);
-    Map<String, Object?> a2rSchema = _loadAgentToRendererSchema(version);
+    Map<String, Object?> a2rSchema = AgentToRendererMessage.schemaFor(version);
     if (allowedMessages != null) {
       a2rSchema = _pruneMessagesSchema(a2rSchema, allowedMessages!);
     }
@@ -97,7 +103,10 @@ class DirectJsonPromptGenerator extends PromptGenerator {
         '### Common Types Schema:\n${jsonEncode(commonTypesSchema)}',
       );
     }
-    return '$_defaultWorkflowRules\n\n${_schemaBlock(protocolSections)}';
+    final String rules = version.isAtLeast(A2uiProtocolVersion.v1_0)
+        ? '$_defaultWorkflowRules$_v1ComponentIdRule\n'
+        : _defaultWorkflowRules;
+    return '$rules\n\n${_schemaBlock(protocolSections)}';
   }
 
   /// The schema block of [catalog], or of each of [catalogs].
@@ -139,33 +148,6 @@ Map<String, Object?> _exampleMessageJson(AgentToRendererMessage message) {
     }
   }
   return json;
-}
-
-Map<String, Object?> _loadAgentToRendererSchema(A2uiProtocolVersion version) {
-  switch (version) {
-    case A2uiProtocolVersion.v0_9:
-      return jsonDecode(serverToClientV0_9Json) as Map<String, Object?>;
-    case A2uiProtocolVersion.v0_9_1:
-      final schema = jsonDecode(serverToClientV0_9Json) as Map<String, Object?>;
-      schema[r'$id'] =
-          'https://a2ui.org/specification/v0_9_1/server_to_client.json';
-      final Object? defs = schema[r'$defs'];
-      if (defs is Map) {
-        for (final Object? defSchema in defs.values) {
-          if (defSchema is Map) {
-            final Object? props = defSchema['properties'];
-            if (props is Map && props.containsKey('version')) {
-              props['version'] = {
-                'enum': ['v0.9', 'v0.9.1'],
-              };
-            }
-          }
-        }
-      }
-      return schema;
-    case A2uiProtocolVersion.v1_0:
-      return jsonDecode(agentToRendererV1_0Json) as Map<String, Object?>;
-  }
 }
 
 Set<String> _collectRefs(Object? node) {

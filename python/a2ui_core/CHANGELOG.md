@@ -1,4 +1,31 @@
-## Unreleased
+## 0.10.0
+
+<!-- release-notes: a2ui-core 0.10.0 range python/a2ui-core/v0.9.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- **BREAKING CHANGE**: `MessageProcessor.add_catalog` now propagates newly registered catalogs to existing protocol-compatible surfaces via the new `SurfaceModel.add_catalog` method. Migration: do not rely on active surfaces remaining isolated from compatible catalogs added later via `add_catalog` ([#4801](https://github.com/a2ui-project/a2ui/pull/4801)).
+- **BREAKING CHANGE**: `ExpressionParser` now parses the `null` keyword literal as `None` instead of `""`, so expressions and function-call arguments such as `${f(x: null)}` pass `None`. Migration: handle `None` in custom functions invoked with `null` arguments (`val == ""` -> `val is None`) ([#4801](https://github.com/a2ui-project/a2ui/pull/4801)).
+- Add optional `schema.v1_0.A2uiRendererAction.catalog_id` (`catalogId`) and emit it on outbound event actions in `SurfaceModel.dispatch_action` when the originating component's catalog differs from the surface's default catalog (or on defaultless surfaces) ([#4802](https://github.com/a2ui-project/a2ui/pull/4802), [#4798](https://github.com/a2ui-project/a2ui/pull/4798)).
+- Add `Catalog.metadata`, validate v1.0+ catalog-root and component `metadata` (raising `A2uiCatalogError` on invalid metadata), and omit `theme` from v1.0+ catalogs ([#4803](https://github.com/a2ui-project/a2ui/pull/4803)).
+- Add `MAX_EXPANDED_NODES` (default `10_000`), `ValidationConfig.max_expanded_nodes`, and optional `max_nodes` on `NodeResolver.__init__` to cap expanded component node counts during topology validation and node resolution, with deferred `MAX_NODES_EXCEEDED` reporting after depth-0 recovery and deterministic insertion-ordered truncated-parent recovery ([#4880](https://github.com/a2ui-project/a2ui/pull/4880), [#4885](https://github.com/a2ui-project/a2ui/pull/4885)).
+- (v1_0) Add `schema.v1_0.Child`, `schema.v1_0.ChildList`, `schema.v1_0.TemplateChildList`, `schema.v1_0.ComponentId` (enforcing UAX #31 identifier pattern validation inside `$defs.ComponentId`), and `schema.v1_0.FunctionDefinition.deprecated` / `schema.v1_0.FunctionDefinition.x_deprecated_reason`, and align `schema.v1_0.Component`, `schema.v1_0.FunctionCall.model_config`, and `schema.v1_0.CallAgentFunction.call_function` with the v1.0 wire specification ([#4798](https://github.com/a2ui-project/a2ui/pull/4798), [#4840](https://github.com/a2ui-project/a2ui/pull/4840), [#4886](https://github.com/a2ui-project/a2ui/pull/4886)).
+- (v0_9, v1_0) Add `x-a2ui-url-context` metadata annotations to built-in basic catalog media URL fields (`Image.url`, `Video.url`, `Video.posterUrl`, `AudioPlayer.url`, and v0.9 theme URL schemas) ([#4102](https://github.com/a2ui-project/a2ui/pull/4102)).
+- (v1_0) Update `basic_catalog.v1_0.LengthApi.description` and the `length()` argument schema to accept arrays in addition to strings, and update `basic_catalog.v1_0.PluralizeApi.description` to document explicit `zero`/`one`/`two` precedence ([#4743](https://github.com/a2ui-project/a2ui/pull/4743), [#4798](https://github.com/a2ui-project/a2ui/pull/4798)).
+- Fix `GenericBinder` to coerce resolved primitive `bool` and numeric values (and JSON-serialize `dict`/`list` values) bound to `DynamicString` component properties to strings ([#4804](https://github.com/a2ui-project/a2ui/pull/4804)).
+- Fix `DataModel.set` to validate the full path before mutating containers so failed writes leave no partial state, and guard array index parsing in `DataModel` against Python's integer string digit limit and trailing newlines ([#4633](https://github.com/a2ui-project/a2ui/pull/4633), [#4764](https://github.com/a2ui-project/a2ui/pull/4764)).
+
+## 0.9.0
+
+<!-- release-notes: a2ui-core 0.9.0 range python/a2ui-core/v0.8.0..cc11933abe4e2ede2c099c6f04ad415751241b29 -->
+
+- **BREAKING CHANGE**: A check rule whose condition resolves to a dict with a non-boolean `valid` member (such as `{"valid": "yes"}` or `{"valid": 1}`) now fails in `GenericBinder` instead of coercing truthy values via Pydantic. Recommended migration: return a boolean `valid` value from check conditions ([#3175](https://github.com/a2ui-project/a2ui/issues/3175), [#4395](https://github.com/a2ui-project/a2ui/pull/4395)).
+- **BREAKING CHANGE**: `MessageProcessor.catalogs` is now a read-only property that returns a copy of the processor's catalogs in priority order, so changing the list no longer changes the processor. Recommended migration: add a catalog with `add_catalog` instead of assigning to or mutating `catalogs` ([#4584](https://github.com/a2ui-project/a2ui/pull/4584)).
+- **BREAKING CHANGE**: `ValidationConfig.root_id` is now `str | None = None` instead of `str = "root"` (so `STRICT_VALIDATION.root_id` and `RELAXED_VALIDATION.root_id` are `None`), and `SurfaceComponentsModel.validate_components_update` overrides `surface.root_id` whenever `config.root_id is not None`. Recommended migration: callers that read `ValidationConfig().root_id` or `STRICT_VALIDATION.root_id` as the default root component ID should use `ROOT_ID` from `a2ui.core.schema`, `"root"`, or `surface.root_id` instead ([#4507](https://github.com/a2ui-project/a2ui/issues/4507), [#4556](https://github.com/a2ui-project/a2ui/pull/4556)).
+- **BREAKING CHANGE**: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by `XID_Continue`), raising `A2uiExpressionError` for path characters (`/`, `.`, `-`), digits or non-`XID_Start` starts, and empty argument names before `:`. Recommended migration: rename custom expression function and argument names to start with `XID_Start` or `_` and drop `/`, `.`, and `-` from function names ([#2838](https://github.com/a2ui-project/a2ui/issues/2838), [#4448](https://github.com/a2ui-project/a2ui/pull/4448)).
+- Reject non-finite values (`NaN`, `Infinity`, `-Infinity`) in the basic catalog's `numeric`, `formatNumber`, `formatCurrency`, and `pluralize` functions, and return `""` (or `other` for `pluralize`) instead of raising `ValueError` when bound strings cannot be parsed as numbers ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
+- (v0_8) Topology checks no longer read a plain string property as a child reference because it equals the id of a component on the surface. A v0.8 child is referenced only through a child property (`child`, `children`, `explicitList`, `entryPointChild`, `contentChild`, `template.componentId`, and similar) ([#3344](https://github.com/a2ui-project/a2ui/pull/3344), [#4581](https://github.com/a2ui-project/a2ui/pull/4581)).
+- Add `ExecutionContext.validation_config`, the validation rules for one `process_messages`, `process_messages_with_errors`, `process_messages_async`, `process_operation`, or `process_operation_async` call in place of the processor's own. Rules it leaves out are strict, and the processor's own rules apply again to the next call that passes none ([#4584](https://github.com/a2ui-project/a2ui/pull/4584)).
+
+## 0.8.0 (2026-12-02)
 
 - **BREAKING CHANGE**: (v0_9_1) `get_agent_to_renderer_schema_map` and
   `get_agent_to_renderer_schema_json` give the v0.9.1 schema the `$id`
@@ -16,6 +43,7 @@
 - **BREAKING CHANGE**: `BaseVersionAdapter.extract_operations` counts each message's depth from `0` inside batch lists and `{"messages": [...]}` wrappers, rejects containers nested deeper than `MAX_GLOBAL_DEPTH` with `A2uiRecursionError`, and checks keys beside `messages` on a wrapper for depth and `path` syntax. Recommended migration: remove invalid values beside `messages` ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
 - Add an optional `start_depth` parameter to `validate_recursion_and_paths`, a non-negative integer that defaults to `0`, for checking a value held by a container whose depth is already counted ([#4296](https://github.com/a2ui-project/a2ui/pull/4296)).
 - Emit `ComponentNode.on_updated` when check-only validation attributes (`is_valid`, `validation_errors`, or `validation_results`) change in `NodeResolver`, including asynchronous `callAgentFunction` check settlement ([#4307](https://github.com/a2ui-project/a2ui/issues/4307), [#4308](https://github.com/a2ui-project/a2ui/pull/4308)).
+- Avoid repeated `Catalog.validation_schema` deep copies during internal payload validation and component reference resolution ([#4314](https://github.com/a2ui-project/a2ui/issues/4314), [#4326](https://github.com/a2ui-project/a2ui/pull/4326)).
 
 ## 0.7.1 (2026-11-23)
 
@@ -28,7 +56,6 @@
   appends to; the sequence passed to the constructor is not changed
   ([#3303](https://github.com/a2ui-project/a2ui/issues/3303),
   [#3304](https://github.com/a2ui-project/a2ui/pull/3304)).
-- Avoid repeated `Catalog.validation_schema` deep copies during internal payload validation and component reference resolution ([#4314](https://github.com/a2ui-project/a2ui/issues/4314), [#4326](https://github.com/a2ui-project/a2ui/pull/4326)).
 
 ## 0.7.0 (2026-11-17)
 

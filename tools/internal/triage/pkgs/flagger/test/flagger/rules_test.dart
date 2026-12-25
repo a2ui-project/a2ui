@@ -189,7 +189,7 @@ void main() {
           );
         });
 
-        // On a team member's issue, though, the reply settles step 4.
+        // On a team member's issue, though, the reply settles step 5.
         test("does not flag a team member's issue once the external comment "
             'is answered', () {
           final Item item = issue(assignees: assignees, comments: 2);
@@ -483,7 +483,7 @@ void main() {
     final List<Ping> expired = [ping(assignment, assignment.graceDays + 0.5)];
 
     // An external P3 issue matches no other rule, so any flag comes from
-    // steps 2 and 3.
+    // steps 3 and 4.
     Item handedOut({
       List<String> labels = const ['P3', assignedForTriageLabel],
       int assignees = 1,
@@ -577,7 +577,7 @@ void main() {
       );
     });
 
-    // Step 3 decides alone: a fresh assignment holds back every later step.
+    // Step 4 decides alone: a fresh assignment holds back every later step.
     // The item below would be flagged without the label.
     test(
       'does not flag a fresh assignment, whatever else is wrong with it',
@@ -636,7 +636,7 @@ void main() {
       );
     });
 
-    // Steps 2 and 3 run before step 4, so an assignment is checked whoever
+    // Steps 3 and 4 run before step 5, so an assignment is checked whoever
     // opened the item, even with no out-of-team input.
     test('checks an assignment on a team item with no out-of-team input', () {
       final Item item = handedOut(association: 'MEMBER');
@@ -742,6 +742,115 @@ void main() {
       user: contributor,
     );
 
+    // 4 hours is 1/6 of a day.
+    const moreThan4Hours = 0.17;
+    const lessThan4Hours = 0.16;
+
+    test('flags an approved external PR with no update for more than 4 '
+        'hours, whoever is assigned', () {
+      for (final assignees in [0, 1]) {
+        expect(
+          flagReason(pr(createdAt: daysAgo(5), assignees: assignees), [
+            memberReview('APPROVED', moreThan4Hours),
+          ], now),
+          flaggedFor('approved, and has had no update for more than 4 hours'),
+        );
+      }
+    });
+
+    test('leaves an approved PR updated in the last 4 hours to the other '
+        'steps', () {
+      expect(
+        flagReason(pr(createdAt: daysAgo(5), assignees: 1), [
+          memberReview('APPROVED', lessThan4Hours),
+        ], now),
+        isNull,
+      );
+      // A later comment is an update too.
+      expect(
+        flagReason(pr(createdAt: daysAgo(5), assignees: 1), [
+          memberReview('APPROVED', 1),
+          prComment(lessThan4Hours),
+        ], now),
+        isNull,
+      );
+      // Unassigned, it is flagged anyway.
+      expect(
+        flagReason(pr(createdAt: daysAgo(5)), [
+          memberReview('APPROVED', lessThan4Hours),
+        ], now),
+        flaggedFor('no assignee'),
+      );
+    });
+
+    test('a bot comment is not an update of an approved PR', () {
+      expect(
+        flagReason(pr(createdAt: daysAgo(5), assignees: 1), [
+          memberReview('APPROVED', 1),
+          botComment(0),
+        ], now),
+        flaggedFor('approved'),
+      );
+    });
+
+    test('flags an approved PR assigned for triage', () {
+      expect(
+        flagReason(
+          pr(
+            labels: [assignedForTriageLabel],
+            assignees: 1,
+            createdAt: daysAgo(5),
+          ),
+          [memberReview('APPROVED', 1)],
+          now,
+          assignedForTriageSince: daysAgo(1),
+        ),
+        flaggedFor('approved'),
+      );
+    });
+
+    test('does not flag an assigned external PR whose approval was '
+        'dismissed or followed by a request for changes', () {
+      for (final later in ['DISMISSED', 'CHANGES_REQUESTED']) {
+        expect(
+          flagReason(pr(createdAt: daysAgo(5), assignees: 1), [
+            memberReview('APPROVED', 2),
+            memberReview(later, 1),
+          ], now),
+          isNull,
+        );
+      }
+    });
+
+    test('does not flag an approved PR that is parked, a draft, or a team '
+        "member's", () {
+      final List<Contribution> approved = [memberReview('APPROVED', 1)];
+      expect(
+        flagReason(
+          pr(
+            labels: [waitingForAuthorResponseLabel],
+            assignees: 1,
+            createdAt: daysAgo(5),
+          ),
+          approved,
+          now,
+        ),
+        isNull,
+      );
+      expect(
+        flagReason(pr(draft: true, createdAt: daysAgo(5)), approved, now),
+        isNull,
+      );
+      expect(
+        flagReason(
+          pr(association: 'MEMBER', user: maintainer, createdAt: daysAgo(5)),
+          approved,
+          now,
+        ),
+        isNull,
+      );
+    });
+
     test('flags an unassigned external PR', () {
       final Item item = pr(createdAt: daysAgo(5), comments: 1);
       expect(flagReason(item, [prComment(2)], now), flaggedFor('no assignee'));
@@ -769,7 +878,7 @@ void main() {
 
     test('does not flag a fresh assigned external PR, whoever spoke last', () {
       final Item item = pr(
-        createdAt: daysAgo(prStaleDays),
+        createdAt: daysAgo(StaleCase.externalPrInactive.days),
         assignees: 1,
         comments: 1,
       );
@@ -820,54 +929,6 @@ void main() {
           pings: [ping(staleCase, staleCase.graceDays + 0.5)],
         ),
         flaggedFor('did not act on the staleness ping'),
-      );
-    });
-
-    // Step 4 keeps a team member's PR off the queue until someone outside
-    // the team is left waiting on it.
-    test("flags a team member's assigned PR only while an out-of-team "
-        'comment is unanswered', () {
-      final Item item = pr(
-        createdAt: daysAgo(prStaleDays + 10),
-        assignees: 1,
-        association: 'MEMBER',
-        comments: 1,
-      );
-      expect(flagReason(item, [], now), isNull);
-      expect(flagReason(item, [memberComment(prStaleDays + 1)], now), isNull);
-      expect(
-        flagReason(item, [prComment(prStaleDays + 1)], now),
-        flaggedFor('no human activity'),
-      );
-    });
-
-    // Reviews and review comments arrive as contributions too.
-    test("measures a team member's assigned PR from its latest human "
-        'contribution', () {
-      final Item item = pr(
-        createdAt: daysAgo(prStaleDays + 10),
-        assignees: 1,
-        association: 'MEMBER',
-        comments: 1,
-      );
-      expect(flagReason(item, [prComment(prStaleDays)], now), isNull);
-      expect(
-        flagReason(item, [prComment(prStaleDays + 1)], now),
-        flaggedFor('no human activity'),
-      );
-    });
-
-    test("does not let a bot comment reset the clock on a team member's "
-        'assigned PR', () {
-      final Item item = pr(
-        createdAt: daysAgo(prStaleDays + 10),
-        assignees: 1,
-        association: 'MEMBER',
-        comments: 2,
-      );
-      expect(
-        flagReason(item, [prComment(prStaleDays + 1), botComment(0)], now),
-        flaggedFor('no human activity'),
       );
     });
 
@@ -926,18 +987,48 @@ void main() {
       }
     });
 
-    test('flags an unassigned maintainer-authored PR with an unanswered '
-        'out-of-team comment', () {
-      final Item item = pr(
-        createdAt: daysAgo(5),
-        association: 'MEMBER',
-        comments: 1,
-      );
-      expect(flagReason(item, [prComment(1)], now), flaggedFor('no assignee'));
+    // Step 0 runs before every other step, so nothing below flags a team
+    // member's PR.
+    test("never flags a team member's PR, whatever else would flag it", () {
+      const StaleCase assignment = StaleCase.assignedForTriage;
+      for (final association in ['OWNER', 'MEMBER', 'COLLABORATOR']) {
+        Item teamPr({List<String> labels = const [], int assignees = 0}) => pr(
+          createdAt: daysAgo(30),
+          association: association,
+          labels: labels,
+          assignees: assignees,
+        );
+
+        // Regression: an out-of-team comment flagged the PR for having no
+        // assignee.
+        expect(
+          flagReason(teamPr(), [prComment(1)], now),
+          isNull,
+          reason: '$association, unassigned',
+        );
+        expect(
+          flagReason(teamPr(labels: [assignedForTriageLabel]), [], now),
+          isNull,
+          reason: '$association, assigned for triage to nobody',
+        );
+        expect(
+          flagReason(
+            teamPr(labels: [assignedForTriageLabel], assignees: 1),
+            [],
+            now,
+            assignedForTriageSince: daysAgo(
+              assignment.days + assignment.graceDays + 1,
+            ),
+            pings: [ping(assignment, assignment.graceDays + 0.5)],
+          ),
+          isNull,
+          reason: '$association, expired ping',
+        );
+      }
     });
   });
 
-  // Step 4: a team member's item is triage work only while a comment from
+  // Step 5: a team member's item is triage work only while a comment from
   // outside the team is unanswered.
   group('flagReason, team items', () {
     test('does not flag a team issue with no out-of-team input, whatever '
@@ -1055,7 +1146,7 @@ void main() {
       }
     });
 
-    // Step 4 only looks at who opened the item and who spoke last.
+    // Step 5 only looks at who opened the item and who spoke last.
     test('judges an item opened outside the team whoever spoke last', () {
       expect(
         flagReason(externalIssue(comments: 1), [memberComment(0)], now),

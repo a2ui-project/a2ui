@@ -84,13 +84,36 @@ interface CheckRuleResult {
  * - OBJECT / ARRAY: Recursive traversal nodes for complex nested schemas.
  */
 export type BehaviorNode =
-  | {type: 'DYNAMIC'; isBoolean?: boolean}
+  | {type: 'DYNAMIC'; isBoolean?: boolean; isString?: boolean}
   | {type: 'ACTION'}
   | {type: 'STRUCTURAL'}
   | {type: 'CHECKABLE'}
   | {type: 'STATIC'}
   | {type: 'OBJECT'; shape: Record<string, BehaviorNode>; catchall?: BehaviorNode}
   | {type: 'ARRAY'; element: BehaviorNode; templateFallback?: boolean};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function coerceDynamicString(value: unknown): unknown {
+  if (typeof value === 'boolean') {
+    return value ? 'true' : 'false';
+  }
+  if (typeof value === 'number') {
+    return String(value);
+  }
+  if (Array.isArray(value) || isPlainObject(value)) {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
 
 type ObjectBehaviorNode = Extract<BehaviorNode, {type: 'OBJECT'}>;
 
@@ -211,7 +234,7 @@ const AT_CHECKS = '@checks';
  *
  * @param schema Zod schema to inspect.
  * @param options Optional child-reference analysis options forwarded to ref extraction.
- * @returns Root BehaviorNode describing schema properties.
+ * @return Root BehaviorNode describing schema properties.
  */
 export function scrapeSchemaBehavior(
   schema: z.ZodTypeAny | undefined,
@@ -455,6 +478,13 @@ function isBooleanOrNullishOption(option: z.ZodTypeAny): boolean {
   });
 }
 
+function isStringOrNullishOption(option: z.ZodTypeAny): boolean {
+  return somePipelineLeaf(option, leaf => {
+    const typeName = leaf?._def?.typeName as string | undefined;
+    return typeName === 'ZodString' || typeName === 'ZodNull' || typeName === 'ZodUndefined';
+  });
+}
+
 function flattenUnionOptions(
   unionOptions: readonly z.ZodTypeAny[],
   visited = new Set<z.ZodTypeAny>(),
@@ -504,6 +534,13 @@ function hasBooleanLeaf(option: z.ZodTypeAny): boolean {
   );
 }
 
+function hasStringLeaf(option: z.ZodTypeAny): boolean {
+  return somePipelineLeaf(
+    option,
+    leaf => (leaf?._def?.typeName as string | undefined) === 'ZodString',
+  );
+}
+
 function matchUnionBehavior(
   unionOptions: z.ZodTypeAny[],
   options?: ChildRefAnalysisOptions,
@@ -523,7 +560,17 @@ function matchUnionBehavior(
       ) || literalOptions.some(hasBooleanLeaf);
     const isBoolean =
       !hasNonBooleanDynamic && hasBooleanSource && literalOptions.every(isBooleanOrNullishOption);
-    return isBoolean ? {type: 'DYNAMIC', isBoolean: true} : {type: 'DYNAMIC'};
+    if (isBoolean) return {type: 'DYNAMIC', isBoolean: true};
+    const hasNonStringDynamic = dynamicOptions.some(opt => {
+      const refDef = getRefDefName(opt);
+      return refDef.startsWith('Dynamic') && refDef !== 'DynamicString';
+    });
+    const hasStringSource =
+      dynamicOptions.some(opt => getRefDefName(opt) === 'DynamicString') ||
+      literalOptions.some(hasStringLeaf);
+    const isString =
+      !hasNonStringDynamic && hasStringSource && literalOptions.every(isStringOrNullishOption);
+    return isString ? {type: 'DYNAMIC', isString: true} : {type: 'DYNAMIC'};
   }
   if (
     flatOptions.some(opt => isChildListOption(opt, options)) ||
@@ -608,9 +655,13 @@ function mergeIntersectedBehaviors(left: BehaviorNode, right: BehaviorNode): Beh
       : {type: 'ARRAY', element};
   }
   if (left.type === 'DYNAMIC' && right.type === 'DYNAMIC') {
-    return left.isBoolean || right.isBoolean
-      ? {type: 'DYNAMIC', isBoolean: true}
-      : {type: 'DYNAMIC'};
+    if (left.isBoolean || right.isBoolean) {
+      return {type: 'DYNAMIC', isBoolean: true};
+    }
+    if (left.isString || right.isString) {
+      return {type: 'DYNAMIC', isString: true};
+    }
+    return {type: 'DYNAMIC'};
   }
   if (!hasActiveBehavior(left) && hasActiveBehavior(right)) {
     return right;
@@ -633,9 +684,13 @@ function mergeUnionPropertyBehaviors(left: BehaviorNode, right: BehaviorNode): B
         : {type: 'ARRAY', element};
     }
     if (left.type === 'DYNAMIC' && right.type === 'DYNAMIC') {
-      return left.isBoolean && right.isBoolean
-        ? {type: 'DYNAMIC', isBoolean: true}
-        : {type: 'DYNAMIC'};
+      if (left.isBoolean && right.isBoolean) {
+        return {type: 'DYNAMIC', isBoolean: true};
+      }
+      if (left.isString && right.isString) {
+        return {type: 'DYNAMIC', isString: true};
+      }
+      return {type: 'DYNAMIC'};
     }
     return left === CHILD_REF_STATIC_NODE || right === CHILD_REF_STATIC_NODE
       ? CHILD_REF_STATIC_NODE
@@ -898,7 +953,7 @@ function scrapeObjectShape(
  * @param type Zod schema to inspect.
  * @param visited Set of already visited schemas on the current branch for cycle detection.
  * @param options Optional child-reference analysis options.
- * @returns Behavior node representing runtime handling for the schema.
+ * @return Behavior node representing runtime handling for the schema.
  */
 function getFieldBehavior(
   type: z.ZodTypeAny | undefined,
@@ -950,9 +1005,13 @@ function getFieldBehavior(
   const typeName = current._def.typeName as string;
 
   if (isDynamicDef(defName, typeName)) {
-    return isDynamicBooleanSchema(type) || defName === 'DynamicBoolean'
-      ? {type: 'DYNAMIC', isBoolean: true}
-      : {type: 'DYNAMIC'};
+    if (isDynamicBooleanSchema(type) || defName === 'DynamicBoolean') {
+      return {type: 'DYNAMIC', isBoolean: true};
+    }
+    if (defName === 'DynamicString') {
+      return {type: 'DYNAMIC', isString: true};
+    }
+    return {type: 'DYNAMIC'};
   }
 
   if (typeName === 'ZodPipeline') {
@@ -1228,7 +1287,7 @@ export interface ResolvedAccessibility {
  * @param mirrorsAccessibility Whether the component's schema leaves
  *   `accessibility` free for the mirror, by declaring no custom property of
  *   that name.
- * @returns The finalized resolved props.
+ * @return The finalized resolved props.
  */
 function finalizeResolvedProps(
   resolved: unknown,
@@ -1361,8 +1420,13 @@ export class GenericBinder<T> {
     path: string[],
     isSync: boolean,
     isBoolean?: boolean,
+    isString?: boolean,
   ): unknown {
-    const coerce = isBoolean ? coerceDynamicBoolean : (v: unknown) => v;
+    const coerce = isBoolean
+      ? coerceDynamicBoolean
+      : isString
+        ? coerceDynamicString
+        : (v: unknown) => v;
     const bound = this.context.dataContext.subscribeDynamicValue(value, newVal => {
       this.updateDeepValue(path, coerce(newVal));
       this.notify();
@@ -1384,7 +1448,7 @@ export class GenericBinder<T> {
    *
    * @param val Raw value, nested object, or dynamic expression to evaluate.
    * @param depth Current recursion depth, bounded by MAX_DYNAMIC_VALUE_DEPTH.
-   * @returns Evaluated data structure with dynamic expressions resolved.
+   * @return Evaluated data structure with dynamic expressions resolved.
    */
   private resolveDeepSync(val: unknown, depth = 0): unknown {
     if (typeof val !== 'object' || val === null) return val;
@@ -1511,7 +1575,7 @@ export class GenericBinder<T> {
             ? String(customMessage)
             : fallbackMessage;
       return {
-        valid: Boolean(rec.valid),
+        valid: rec.valid === true,
         message,
         ...(code !== undefined ? {code} : {}),
         severity,
@@ -1792,7 +1856,7 @@ export class GenericBinder<T> {
 
     switch (behavior.type) {
       case 'DYNAMIC':
-        return this.bindDynamicValue(value, path, isSync, behavior.isBoolean);
+        return this.bindDynamicValue(value, path, isSync, behavior.isBoolean, behavior.isString);
 
       case 'ACTION':
         if (typeof value !== 'object' || Array.isArray(value)) return value;
@@ -1882,7 +1946,7 @@ export class GenericBinder<T> {
    * Subscribes to prop change notifications.
    *
    * @param listener Callback invoked whenever resolved properties update.
-   * @returns A subscription object to unsubscribe.
+   * @return A subscription object to unsubscribe.
    */
   subscribe(listener: (props: T) => void) {
     if (this.propsListeners.length === 0) {
@@ -1913,7 +1977,7 @@ export class GenericBinder<T> {
  *
  * @param a First value to compare.
  * @param b Second value to compare.
- * @returns Whether the two values are structurally equal.
+ * @return Whether the two values are structurally equal.
  */
 function jsonEquals(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;

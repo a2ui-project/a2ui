@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import A2UICore
+import Foundation
 import JSONSchema
 import OrderedJSON
 import SwiftUI
@@ -32,6 +33,8 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
   /// The JSON Schema validating the component's properties.
   public let schema: Schema
 
+  package private(set) var validatesStaticStringChildren = false
+
   /// Allowed parent component names. If nil, any parent is allowed.
   public let allowedParents: [String]?
 
@@ -43,6 +46,10 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
 
   /// The closure that constructs a SwiftUI view from a resolved engine node.
   public let builder: ComponentViewBuilder
+
+  /// Per-instance identity used by ``CatalogRegistry`` to diff catalog maps without comparing
+  /// view builder closures.
+  let identity = UUID()
 
   /// Creates a new component implementation with a type name, schema, and view builder.
   ///
@@ -78,14 +85,8 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
     api: any ComponentAPI,
     builder: @escaping @MainActor (Node) -> Content
   ) {
-    self.init(
-      name: api.name,
-      schema: api.schema,
-      allowedParents: api.allowedParents,
-      allowedChildren: api.allowedChildren,
-      metadata: api.metadata,
-      builder: builder
-    )
+    let erasedBuilder: ComponentViewBuilder = { node in AnyView(builder(node)) }
+    self.init(api: api, builder: erasedBuilder)
   }
 
   /// Creates a new component implementation from an existing API definition and erased view builder.
@@ -102,6 +103,9 @@ public struct ComponentImplementation: ComponentAPI, @unchecked Sendable {
     self.allowedParents = api.allowedParents
     self.allowedChildren = api.allowedChildren
     self.metadata = api.metadata
+    self.validatesStaticStringChildren = api.usesStaticStringChildrenValidation
     self.builder = builder
   }
 }
+
+extension ComponentImplementation: StaticStringChildrenValidation {}

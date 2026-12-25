@@ -23,6 +23,7 @@
 
 import {ExpressionParser} from '../expressions/expression_parser.js';
 import {computed, isSignal, getValue, Signal} from '../reactivity/signals.js';
+import {withStringValue} from '../catalog/runtime_schema.js';
 import {createFunctionImplementation, FunctionImplementation} from '../catalog/types.js';
 import {coerceDynamicBoolean} from '../catalog/validation_result_coercion.js';
 import {A2uiExpressionError} from '../errors.js';
@@ -54,7 +55,7 @@ export const DEFAULT_LOCALE = 'en-US';
  *   module promises never to depend on.
  *
  * @param locale Optional BCP 47 language tag.
- * @returns A tag `Intl` both accepts and has data for.
+ * @return A tag `Intl` both accepts and has data for.
  */
 export function resolveLocale(locale?: string): string {
   if (!locale) return DEFAULT_LOCALE;
@@ -85,7 +86,7 @@ export interface ValidationResult {
  * - Objects and arrays: stringified as compact JSON.
  *
  * @param value The value to coerce.
- * @returns The string representation.
+ * @return The string representation.
  */
 export function coerceToString(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -192,10 +193,31 @@ export function validateLength(val: unknown, min?: number, max?: number): Valida
   };
 }
 
+const DECIMAL_NUMBER_REGEX = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+
+/**
+ * Parses a numeric value from a number or decimal numeric string.
+ *
+ * Blank or whitespace-only strings, non-decimal numeric literals (such as
+ * `0x10`, `0b10`, `0o10`, or `1_000`), `null`, `undefined`, and non-numeric
+ * values return `NaN` rather than coercing to `0`.
+ */
+export function parseNumericValue(val: unknown): number {
+  if (typeof val === 'number') return val;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    return DECIMAL_NUMBER_REGEX.test(trimmed) ? Number(trimmed) : Number.NaN;
+  }
+  return Number.NaN;
+}
+
+export {withStringValue};
+
 /** Validates that a numeric value falls within an optional range. */
 export function validateNumeric(val: unknown, min?: number, max?: number): ValidationResult {
-  const num = Number(val);
-  if (isNaN(num)) {
+  const num = parseNumericValue(val);
+  if (!Number.isFinite(num)) {
     return {valid: false, message: 'Value must be a valid number.'};
   }
   let isValid = true;
@@ -564,27 +586,29 @@ export function executeFormatString(
 
 /** Formats a number with configured precision and grouping. */
 export function executeFormatNumber(
-  value: number,
+  value: unknown,
   decimals?: number,
   grouping?: boolean,
   locale: string = DEFAULT_LOCALE,
 ): string {
-  if (isNaN(value)) return '';
-  return getNumberFormat(locale, decimals, grouping).format(value);
+  const num = parseNumericValue(value);
+  if (!Number.isFinite(num)) return '';
+  return getNumberFormat(locale, decimals, grouping).format(num);
 }
 
 /** Formats a number as currency. */
 export function executeFormatCurrency(
-  value: number,
+  value: unknown,
   currencyInput: string,
   decimals: number = 2,
   grouping?: boolean,
   locale: string = DEFAULT_LOCALE,
 ): string {
-  if (isNaN(value)) return '';
+  const num = parseNumericValue(value);
+  if (!Number.isFinite(num)) return '';
   const currency = String(currencyInput).toUpperCase();
   try {
-    return getCurrencyFormat(locale, currency, decimals, grouping).format(value);
+    return getCurrencyFormat(locale, currency, decimals, grouping).format(num);
   } catch {
     // Intl throws only for a malformed code, meaning one that is not three
     // ASCII letters. A well-formed but unassigned code such as `XYZ` does
@@ -595,7 +619,7 @@ export function executeFormatCurrency(
     // same layout by formatting a placeholder currency as a code and
     // substituting, which keeps the two engines byte-identical.
     return getCurrencyCodeFormat(locale, decimals, grouping)
-      .formatToParts(value)
+      .formatToParts(num)
       .map(part => (part.type === 'currency' ? currency : part.value))
       .join('');
   }
@@ -664,15 +688,17 @@ export function executeFormatDate(
 
 /** Selects the appropriate plural form for a quantity. */
 export function executePluralize(
-  value: number,
+  value: unknown,
   forms: Record<string, unknown>,
   locale: string = DEFAULT_LOCALE,
 ): string {
+  const num = parseNumericValue(value);
   let category: string;
-  if (value === 0 && forms['zero'] !== undefined) category = 'zero';
-  else if (value === 1 && forms['one'] !== undefined) category = 'one';
-  else if (value === 2 && forms['two'] !== undefined) category = 'two';
-  else category = getPluralRules(locale).select(value);
+  if (num === 0 && forms['zero'] !== undefined) category = 'zero';
+  else if (num === 1 && forms['one'] !== undefined) category = 'one';
+  else if (num === 2 && forms['two'] !== undefined) category = 'two';
+  else if (!Number.isFinite(num)) category = 'other';
+  else category = getPluralRules(locale).select(num);
 
   return String(forms[category] ?? forms['other'] ?? '');
 }
@@ -750,8 +776,10 @@ export function createFormatNumberImplementation(
   locale?: string,
 ): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
-  return createFunctionImplementation(api, args =>
-    executeFormatNumber(args.value, args.decimals, args.grouping, resolvedLocale),
+  return withStringValue(
+    createFunctionImplementation(api, args =>
+      executeFormatNumber(args.value, args.decimals, args.grouping, resolvedLocale),
+    ),
   );
 }
 
@@ -760,13 +788,15 @@ export function createFormatCurrencyImplementation(
   locale?: string,
 ): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
-  return createFunctionImplementation(api, args =>
-    executeFormatCurrency(
-      args.value,
-      args.currency,
-      args.decimals ?? 2,
-      args.grouping,
-      resolvedLocale,
+  return withStringValue(
+    createFunctionImplementation(api, args =>
+      executeFormatCurrency(
+        args.value,
+        args.currency,
+        args.decimals ?? 2,
+        args.grouping,
+        resolvedLocale,
+      ),
     ),
   );
 }
@@ -780,8 +810,10 @@ export function createFormatDateImplementation(api: any, locale?: string): Funct
 
 export function createPluralizeImplementation(api: any, locale?: string): FunctionImplementation {
   const resolvedLocale = resolveLocale(locale);
-  return createFunctionImplementation(api, args =>
-    executePluralize(args.value, args as Record<string, unknown>, resolvedLocale),
+  return withStringValue(
+    createFunctionImplementation(api, args =>
+      executePluralize(args.value, args as Record<string, unknown>, resolvedLocale),
+    ),
   );
 }
 

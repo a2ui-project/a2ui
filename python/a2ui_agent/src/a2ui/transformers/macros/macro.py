@@ -48,6 +48,17 @@ from a2ui.core import (
     to_protocol_version,
 )
 from a2ui.core.schema import ProtocolVersion
+from a2ui.core.schema.v0_9 import (
+    AccessibilityAttributes as _CoreAccessibilityV09,
+    ActionEvent as _CoreActionEventV09,
+    CheckRule as _CoreCheckRuleV09,
+)
+from a2ui.core.schema.v1_0 import (
+    AccessibilityAttributes as _CoreAccessibilityV10,
+    ActionEvent as _CoreActionEventV10,
+    CheckRule as _CoreCheckRuleV10,
+    FunctionCall as _CoreFunctionCallV10,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +76,7 @@ _DATA_BINDING_TYPES: tuple[type, ...] = (
 _FUNCTION_CALL_TYPES: tuple[type, ...] = (
     builder_v0_9.FunctionCall,
     builder_v1_0.FunctionCall,
+    _CoreFunctionCallV10,
 )
 _ACTION_TYPES: tuple[type, ...] = (
     builder_v0_9.Action,
@@ -73,10 +85,14 @@ _ACTION_TYPES: tuple[type, ...] = (
 _CHECK_RULE_TYPES: tuple[type, ...] = (
     builder_v0_9.CheckRule,
     builder_v1_0.CheckRule,
+    _CoreCheckRuleV09,
+    _CoreCheckRuleV10,
 )
 _ACCESSIBILITY_TYPES: tuple[type, ...] = (
     builder_v0_9.AccessibilityAttributes,
     builder_v1_0.AccessibilityAttributes,
+    _CoreAccessibilityV09,
+    _CoreAccessibilityV10,
 )
 _DYNAMIC_CHILD_LIST_TYPES: tuple[type, ...] = (
     builder_v0_9.DynamicChildList,
@@ -111,6 +127,10 @@ _V1_0_MODEL_TYPES: tuple[type, ...] = (
     builder_v1_0.DataBinding,
     builder_v1_0.DynamicChildList,
     builder_v1_0.FunctionCall,
+    _CoreAccessibilityV10,
+    _CoreActionEventV10,
+    _CoreCheckRuleV10,
+    _CoreFunctionCallV10,
 )
 _V0_9_MODEL_TYPES: tuple[type, ...] = (
     builder_v0_9.AccessibilityAttributes,
@@ -120,6 +140,9 @@ _V0_9_MODEL_TYPES: tuple[type, ...] = (
     builder_v0_9.DataBinding,
     builder_v0_9.DynamicChildList,
     builder_v0_9.FunctionCall,
+    _CoreAccessibilityV09,
+    _CoreActionEventV09,
+    _CoreCheckRuleV09,
 )
 
 
@@ -767,6 +790,8 @@ class _MacroMetadata:
     func: Callable[..., Any]
     parameters: dict[str, _MacroParameter]
     return_type: Any
+    allowed_parents: tuple[str, ...] = ()
+    allowed_children: tuple[str, ...] = ()
     target_version: MacroVersionFamily | None = field(init=False)
 
     def __post_init__(self) -> None:
@@ -817,17 +842,64 @@ class _MacroMetadata:
             schema["required"] = required
         if self.description:
             schema["description"] = self.description
+        if effective_v1_0 and self.allowed_parents:
+            schema["allowedParents"] = list(self.allowed_parents)
+        if effective_v1_0 and self.allowed_children:
+            schema["allowedChildren"] = list(self.allowed_children)
         return schema
+
+
+def _normalize_component_names(
+    values: Sequence[str] | None, param_name: str
+) -> tuple[str, ...]:
+    """Validates and deduplicates a sequence of component names."""
+    if values is None:
+        return ()
+    if isinstance(values, (str, bytes, bytearray)):
+        raise TypeError(
+            f"{param_name} must be a sequence of component names, not a string."
+        )
+    normalized: list[str] = []
+    for item in values:
+        if not isinstance(item, str):
+            raise TypeError(
+                f"{param_name} entries must be strings, got {type(item).__name__}."
+            )
+        if not is_valid_uax31_identifier(item):
+            raise ValueError(
+                f"{param_name} entries must be valid component identifiers, got"
+                f" {item!r}."
+            )
+        if param_name == "allowed_children" and item == "Surface":
+            raise ValueError(
+                "allowed_children cannot contain 'Surface'; 'Surface' is only"
+                " valid in allowed_parents."
+            )
+        normalized.append(item)
+    return tuple(dict.fromkeys(normalized))
 
 
 def macro(
     name: str | Callable[..., Any] | None = None,
     description: str | None = None,
+    *,
+    allowed_parents: Sequence[str] | None = (),
+    allowed_children: Sequence[str] | None = (),
 ) -> Any:
     """Decorator to define an A2UI macro.
 
     Can be used bare (@macro), with an explicit name (@macro("SalaryCard")),
     or with keyword arguments (@macro(name="SalaryCard", description="...")).
+
+    Args:
+        name: Optional explicit macro name or the decorated callable when used bare.
+        description: Optional macro description overriding the callable docstring.
+        allowed_parents: Advisory placement hint listing component names this
+            macro may be placed under; emitted as `allowedParents` in v1.0
+            macro schemas when non-empty (not enforced at expansion time).
+        allowed_children: Advisory placement hint listing component names this
+            macro may contain; emitted as `allowedChildren` in v1.0 macro
+            schemas when non-empty (not enforced at expansion time).
 
     Example:
         @macro
@@ -924,6 +996,12 @@ def macro(
             func=func,
             parameters=params,
             return_type=ret_type,
+            allowed_parents=_normalize_component_names(
+                allowed_parents, "allowed_parents"
+            ),
+            allowed_children=_normalize_component_names(
+                allowed_children, "allowed_children"
+            ),
         )
         func.__a2ui_macro__ = meta  # type: ignore[attr-defined]
         return func

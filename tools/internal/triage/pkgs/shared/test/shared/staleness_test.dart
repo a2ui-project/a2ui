@@ -88,6 +88,14 @@ void main() {
         ),
         ('draft PR', item(pullRequest: true, draft: true)),
         ("team member's PR", item(pullRequest: true, association: 'MEMBER')),
+        (
+          "team member's PR, assigned for triage",
+          item(
+            pullRequest: true,
+            association: 'MEMBER',
+            labels: [assignedForTriageLabel],
+          ),
+        ),
         ('P2 issue', item(labels: ['P2'])),
         ('issue without priority', item()),
       ]) {
@@ -137,6 +145,36 @@ void main() {
       );
       expect(staleness?.since, daysAgo(15));
       expect(staleness?.isStale(now), isTrue);
+    });
+
+    test('has no clock for an approved PR', () {
+      Contribution review(num days, String state) => Contribution(
+        createdAt: daysAgo(days),
+        association: 'MEMBER',
+        user: member,
+        reviewState: state,
+      );
+      for (final List<String> labels in [
+        <String>[],
+        [assignedForTriageLabel],
+      ]) {
+        expect(
+          stalenessOf(item(pullRequest: true, labels: labels), [
+            review(20, 'APPROVED'),
+          ], assignedForTriageSince: daysAgo(20)),
+          isNull,
+          reason: '$labels',
+        );
+        // A dismissed approval no longer stops the clock.
+        expect(
+          stalenessOf(item(pullRequest: true, labels: labels), [
+            review(20, 'APPROVED'),
+            review(19, 'DISMISSED'),
+          ], assignedForTriageSince: daysAgo(20))?.isStale(now),
+          isTrue,
+          reason: '$labels',
+        );
+      }
     });
 
     test('is stale only past the days of its case', () {

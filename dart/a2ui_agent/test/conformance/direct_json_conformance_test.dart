@@ -151,12 +151,9 @@ const Set<String> _v1OnlyCases = {
   'test_stream_second_block_calling_renderer_only_function_fails_v10',
 };
 
-/// Whether the catalogs of [testCase] target v1.0, as most cases' do.
+/// Whether the catalogs of [testCase] target v1.0 or later, as most cases' do.
 bool _targetsV1(Map<String, Object?> testCase) =>
-    switch (caseCatalogVersion(testCase['args']! as Map<String, Object?>)) {
-      null || '1.0' => true,
-      _ => false,
-    };
+    !caseTargetsPreV1(testCase['args']! as Map<String, Object?>);
 
 /// Why a case is skipped in [version], or null when it runs.
 String? _skipReason(Map<String, Object?> testCase, SuiteVersion version) {
