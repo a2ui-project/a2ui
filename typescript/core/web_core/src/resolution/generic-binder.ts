@@ -1097,7 +1097,7 @@ function getFieldBehavior(
 }
 
 /** Types recognized as dynamic data bindings or expression function calls. */
-type DynamicTypes =
+export type DynamicTypes =
   | DataBinding
   | FunctionCall
   | {'@path': string}

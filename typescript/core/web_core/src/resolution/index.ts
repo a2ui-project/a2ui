@@ -40,6 +40,7 @@ export {
   scrapeComponentBehavior,
   scrapeSchemaBehavior,
   type BehaviorNode,
+  type DynamicTypes,
   type GenerateSetters,
   type ResolveA2uiProp,
   type ResolveA2uiProps,
