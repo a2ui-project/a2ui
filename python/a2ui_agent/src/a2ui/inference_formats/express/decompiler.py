@@ -198,11 +198,20 @@ def _flatten_data_model(data_dict: dict[str, Any]) -> list[tuple[str, Any]]:
     results = []
 
     def recurse(current: Any, path: str) -> None:
-        if isinstance(current, dict) and current:
+        # Express paths accept only ASCII letters, digits and underscores in
+        # each segment. A numeric segment can create an array instead of a map.
+        if (
+            isinstance(current, dict)
+            and current
+            and all(
+                re.fullmatch(r"[a-zA-Z0-9_]+", key) and not key.isdigit()
+                for key in current
+            )
+        ):
             for k, v in current.items():
                 recurse(v, f"{path}/{k}")
         else:
-            results.append((path, current))
+            results.append((path or "/", current))
 
     recurse(data_dict, "")
     return results
@@ -578,7 +587,7 @@ class ExpressDecompiler:
         data_model = create_surface.get("dataModel", {})
         if data_model:
             for path, val in sorted(_flatten_data_model(data_model)):
-                val_str = self._decompile_value(val, {}, False, catalog_id)
+                val_str = self._decompile_data_value(val)
                 dsl_lines.append(f"${path} = {val_str}")
 
         dsl_lines.extend(
@@ -622,7 +631,7 @@ class ExpressDecompiler:
             )
         else:
             raw_path = body.get("path") or "/"
-            val_str = self._decompile_value(body.get("value"), {}, False, catalog_id)
+            val_str = self._decompile_data_value(body.get("value"))
             dsl_lines.append(f"{_decompile_path(raw_path)} = {val_str}")
         return "\n".join(dsl_lines)
 
@@ -930,6 +939,18 @@ class ExpressDecompiler:
         if write_cat_id is not None:
             args_reprs.append(f"catalogId={_decompile_string(write_cat_id)}")
         return f"{name}({', '.join(args_reprs)})"
+
+    def _decompile_data_value(self, value: Any) -> str:
+        """Writes literal data, even when a map has keys like event or child."""
+        if isinstance(value, dict):
+            entries = (
+                f"{_decompile_key(k)}: {self._decompile_data_value(v)}"
+                for k, v in value.items()
+            )
+            return "{" + ", ".join(entries) + "}"
+        if isinstance(value, list):
+            return "[" + ", ".join(map(self._decompile_data_value, value)) + "]"
+        return self._decompile_value(value, {}, False, None)
 
     def _decompile_value(
         self,
