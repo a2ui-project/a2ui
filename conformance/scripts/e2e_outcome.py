@@ -212,6 +212,14 @@ def _structural_outbound_summary(env: dict[str, Any]) -> dict[str, Any]:
         summary["kind"] = "error"
         summary["code"] = env["error"].get("code")
         summary["surfaceId"] = env["error"].get("surfaceId")
+    elif isinstance(env.get("callAgentFunction"), dict):
+        summary["kind"] = "callAgentFunction"
+        summary["surfaceId"] = env["callAgentFunction"].get("surfaceId")
+    elif isinstance(env.get("rendererFunctionResponse"), dict):
+        summary["kind"] = "rendererFunctionResponse"
+        error = env["rendererFunctionResponse"].get("error")
+        if isinstance(error, dict):
+            summary["code"] = error.get("code")
     else:
         summary["kind"] = "other"
     return summary
