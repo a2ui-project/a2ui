@@ -61,6 +61,27 @@ class TestAssembleCatalog(unittest.TestCase):
         self.assertTrue(any("basic_catalog_Text" in k for k in defs_keys))
         self.assertTrue(any("component1_CustomHeader" in k for k in defs_keys))
 
+    @patch("assemble_catalog.urllib.request.urlopen")
+    def test_http_schema_references_keep_host_and_query(self, mock_urlopen):
+        target = "https://example.org/types.json?version=2"
+        for base, ref in [
+            (str(self.component1_path), target),
+            ("https://example.org/widgets/entry.json", "../types.json?version=2"),
+        ]:
+            with self.subTest(base=base):
+                mock_urlopen.reset_mock()
+                mock_urlopen.return_value.__enter__.return_value.read.return_value = (
+                    b'{"$defs": {"Size": {"type": "number"}}}'
+                )
+                assembler = CatalogAssembler(version="1.0")
+                result = assembler.process_schema({"$ref": ref + "#/$defs/Size"}, base)
+
+                self.assertEqual(mock_urlopen.call_args.args[0].full_url, target)
+                self.assertEqual(result, {"$ref": "#/$defs/types_Size"})
+                self.assertEqual(
+                    assembler.definitions["types_Size"], {"type": "number"}
+                )
+
     def test_custom_catalog_id(self):
         assembler = CatalogAssembler(
             version="0.9", local_basic_catalog_path=str(self.basic_catalog_path)
