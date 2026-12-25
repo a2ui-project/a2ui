@@ -562,11 +562,11 @@ export function executeFormatNumber(
   return getNumberFormat(locale, decimals, grouping).format(num);
 }
 
-/** Formats a number as currency. */
+/** Formats a number as currency, with the currency's own number of decimals by default. */
 export function executeFormatCurrency(
   value: unknown,
   currencyInput: string,
-  decimals: number = 2,
+  decimals?: number,
   grouping?: boolean,
   locale: string = DEFAULT_LOCALE,
 ): string {
@@ -759,7 +759,7 @@ export function createFormatCurrencyImplementation(
       executeFormatCurrency(
         args.value,
         args.currency,
-        args.decimals ?? 2,
+        args.decimals,
         args.grouping,
         resolvedLocale,
       ),

@@ -47,7 +47,12 @@ from .function_apis import (
 
 from ...expressions.expression_parser import ExpressionParser
 from ..locale_formatting import apply_currency_spacing, get_locale
-from babel.numbers import format_decimal, format_currency, get_currency_symbol
+from babel.numbers import (
+    format_decimal,
+    format_currency,
+    get_currency_precision,
+    get_currency_symbol,
+)
 import re as _re
 
 
@@ -272,7 +277,11 @@ def create_format_currency_implementation(
         if not math.isfinite(val):
             return ""
         currency = str(args.get("currency", "USD")).upper()
-        decimals = int(args["decimals"]) if args.get("decimals") is not None else 2
+        decimals = (
+            int(args["decimals"])
+            if args.get("decimals") is not None
+            else get_currency_precision(currency)
+        )
         grouping = True if args.get("grouping") is None else bool(args["grouping"])
 
         loc = get_locale(locale)

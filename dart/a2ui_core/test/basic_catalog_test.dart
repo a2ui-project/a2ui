@@ -959,6 +959,17 @@ void main() {
       );
     });
 
+    test('uses the decimals of the currency by default', () {
+      expect(
+        _call(v10, 'formatCurrency', {'value': 1234.56, 'currency': 'JPY'}),
+        '¥1,235',
+      );
+      expect(
+        _call(v10, 'formatCurrency', {'value': 1234.56, 'currency': 'BHD'}),
+        endsWith('1,234.560'),
+      );
+    });
+
     test('formats with symbol, decimals and grouping', () {
       expect(
         _call(v10, 'formatCurrency', {
