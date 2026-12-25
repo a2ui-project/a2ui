@@ -37,6 +37,7 @@ from a2ui_eval.scorers import (
     stage3_rubric_judge,
 )
 from a2ui_eval.strategies import get_solver, validate_decision_url
+from a2ui_eval.thinking_scorer import thinking_scorer
 
 
 def dataset_protocol_version(dataset_name: str) -> str | None:
@@ -203,6 +204,7 @@ def build_task(
                 grader_version=GRADER_VERSION,
                 score_all=score_all_stage3,
             ),
+            thinking_scorer(),
         ],
         metadata={
             "strategy": strategy,

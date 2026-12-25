@@ -1696,6 +1696,58 @@ final prunedGenerator = A2uiGenerator(
   </TabItem>
 </Tabs>
 
+### Show the model's thinking
+
+Filter the model's thoughts before your client shows them, so the user reads about their request and not about A2UI.
+
+If your client shows the model's thinking while the answer is on its way, much of that thinking is about A2UI: the code the model plans to write, its [data model](../../concepts/glossary/#data-model), and the checks it runs. Pass each thought through `removeA2uiThinking` (`remove_a2ui_thinking` in Python) from the [Core SDK](../../concepts/sdks/#core-sdk) before sending it to the client. The function removes every sentence with inline code, a data path such as `$/form/name`, or a protocol term such as A2UI, JSON, or data model. When nothing but whitespace is left, do not send the thought:
+
+<Tabs syncKey="sdk-lang">
+  <TabItem label="TypeScript">
+
+```typescript
+import {removeA2uiThinking} from '@a2ui/web_core';
+
+const shown = removeA2uiThinking(thought);
+if (shown.trim()) {
+  sendToClient(shown);
+}
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+from a2ui.core import remove_a2ui_thinking
+
+shown = remove_a2ui_thinking(thought)
+if shown.strip():
+  send_to_client(shown)
+```
+
+  </TabItem>
+  <TabItem label="Dart">
+
+```dart
+import 'package:a2ui_core/a2ui_core.dart';
+
+final shown = removeA2uiThinking(thought);
+if (shown.trim().isNotEmpty) {
+  sendToClient(shown);
+}
+```
+
+  </TabItem>
+</Tabs>
+
+Here `thought` is the text of one thought from the model, and `sendToClient` (`send_to_client` in Python) is your own code that sends text to the client. `A2uiEventConverter` in `a2ui-adk[a2a]` (see [Google ADK](#google-adk)) already filters every thought it sends over A2A. The Swift Core SDK has the same function, named `removeA2UIThinking`, so a Swift client can filter the thinking it shows.
+
+<Aside type="caution" title="Agents whose users ask about code">
+  The protocol terms also match a sentence about the user's own code or JSON, so an agent whose
+  users ask about code should show the thinking unfiltered. To turn the filter off in
+  `A2uiEventConverter`, pass `filter_thinking=False`.
+</Aside>
+
 ---
 
 ## Connect to agent frameworks and transports
