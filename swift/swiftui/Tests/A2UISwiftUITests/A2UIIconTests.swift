@@ -36,13 +36,13 @@ struct A2UIIconTests {
     _ = view.body
   }
 
-  @Test(arguments: ["mail", "menu", "moreVert", "moreHoriz"])
+  @Test(arguments: ["mail", "menu", "moreVert", "more_vert", "moreHoriz", "more_horiz"])
   func iconNamesThatStartWithMAreSymbols(name: String) {
     let node = Node(id: "icon", type: "Icon", properties: ["name": name])
     #expect(A2UIIcon(node: node).iconSource == .sfSymbol(name))
   }
 
-  @Test(arguments: ["mail", "menu", "moreVert", "moreHoriz"])
+  @Test(arguments: ["mail", "menu", "moreVert", "more_vert", "moreHoriz", "more_horiz"])
   func iconDataBoundNamesThatStartWithMAreSymbols(name: String) {
     let node = Node(
       id: "icon",
