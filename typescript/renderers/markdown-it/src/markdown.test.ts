@@ -111,4 +111,35 @@ describe('renderMarkdown', () => {
     assert.match(html, /<h1 class="text-h1 bold">Heading<\/h1>/);
     assert.match(html, /<p class="body-text">Paragraph text<\/p>/);
   });
+
+  it('renders links and images by default', async () => {
+    const html = await renderMarkdown(
+      'Visit [Documentation](https://example.com) and see ![photo](https://example.com/pic.png).',
+    );
+
+    assert.match(html, /<a href="https:\/\/example\.com">Documentation<\/a>/);
+    assert.match(html, /<img src="https:\/\/example\.com\/pic\.png" alt="photo"/);
+  });
+
+  it('renders links as text and images as escaped alt text in basic catalog mode', async () => {
+    const html = await renderMarkdown(
+      'Visit [Documentation](https://example.com) and see ![a < b & c](https://example.com/pic.png).',
+      {mode: 'basicCatalog'},
+    );
+
+    assert.match(html, /Visit Documentation and see a &lt; b &amp; c\./);
+    assert.doesNotMatch(html, /<a\b/);
+    assert.doesNotMatch(html, /<img\b/);
+  });
+
+  it('keeps other markdown and tag classes in basic catalog mode', async () => {
+    const html = await renderMarkdown('# Heading\n\n**bold** and *italic*', {
+      mode: 'basicCatalog',
+      tagClassMap: {h1: ['text-h1']},
+    });
+
+    assert.match(html, /<h1 class="text-h1">Heading<\/h1>/);
+    assert.match(html, /<strong>bold<\/strong>/);
+    assert.match(html, /<em>italic<\/em>/);
+  });
 });

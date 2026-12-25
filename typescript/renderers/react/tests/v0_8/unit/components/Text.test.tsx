@@ -334,9 +334,12 @@ describe('Text Component', () => {
       });
     });
 
-    it('should render links', async () => {
+    it('should render links and images as their text', async () => {
       const messages = createSimpleMessages('text-1', 'Text', {
-        text: {literalString: 'Visit [Google](https://google.com)'},
+        text: {
+          literalString:
+            'Visit [Google](https://google.com) ![Chart](https://example.com/chart.png)',
+        },
         usageHint: 'body',
       });
 
@@ -347,10 +350,8 @@ describe('Text Component', () => {
       );
 
       await waitFor(() => {
-        const link = container.querySelector('a');
-        expect(link).toBeInTheDocument();
-        expect(link?.getAttribute('href')).toBe('https://google.com');
-        expect(link?.textContent).toBe('Google');
+        expect(container.querySelector('a, img')).toBeNull();
+        expect(container.textContent).toContain('Visit Google Chart');
       });
     });
 

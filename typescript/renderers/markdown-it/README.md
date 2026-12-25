@@ -4,6 +4,11 @@ This is used across all JS renderers, so the configuration is consistent. This
 package provides a pre-configured `renderMarkdown` function that is injected
 into the respective Markdown Renderer service of each renderer.
 
+`renderMarkdown` defaults to full Markdown, including links and images. The
+basic catalog's `Text` calls the renderer with `{mode: 'basicCatalog'}`, which
+renders links as their text and images as their alt text, matching the
+catalog's Markdown subset.
+
 (See the `samples` directory for examples and the README of each renderer on
 how to use this package.)
 
