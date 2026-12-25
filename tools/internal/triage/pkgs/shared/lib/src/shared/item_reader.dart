@@ -145,6 +145,8 @@ Contribution? _contributionFromJson(Map<String, Object?> json) {
     association: json['author_association']! as String,
     user: _userFromJson(json['user']),
     body: json['body'] as String?,
+    // Only reviews have a state.
+    reviewState: json['state'] as String?,
   );
 }
 
@@ -152,6 +154,10 @@ IssueEvent _issueEventFromJson(Map<String, Object?> json) => IssueEvent(
   event: json['event']! as String,
   label: switch (json['label']) {
     {'name': final String name} => name,
+    _ => null,
+  },
+  assignee: switch (json['assignee']) {
+    {'login': final String login} => login,
     _ => null,
   },
   createdAt: DateTime.parse(json['created_at']! as String),

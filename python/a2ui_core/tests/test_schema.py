@@ -343,3 +343,57 @@ def test_payload_validator_honors_validation_schema_overrides() -> None:
             validator.validate_component(
                 {"id": "b1", "component": "Badge", "count": "three"}
             )
+
+
+def test_v1_0_call_agent_function_validates_call_name_pattern() -> None:
+    from a2ui.core.schema.v1_0 import CallAgentFunction, CallAgentFunctionMessage
+
+    valid_with_catalog = {
+        "version": "1.0",
+        "callAgentFunction": {
+            "surfaceId": "main",
+            "functionCallId": "call-1",
+            "callFunction": {
+                "@call": "lookupPrice",
+                "catalogId": (
+                    "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+                ),
+                "args": {"sku": "A-100"},
+            },
+        },
+    }
+    parsed = CallAgentFunctionMessage.model_validate(valid_with_catalog)
+    assert parsed.call_agent_function.call_function.call == "lookupPrice"
+
+    valid_without_catalog = {
+        "version": "1.0",
+        "callAgentFunction": {
+            "surfaceId": "main",
+            "functionCallId": "call-2",
+            "callFunction": {"@call": "lookupPrice"},
+        },
+    }
+    parsed_no_catalog = CallAgentFunctionMessage.model_validate(valid_without_catalog)
+    assert parsed_no_catalog.call_agent_function.call_function.catalog_id is None
+
+    for bad_call in ("@index", "@custom", ""):
+        invalid_message = {
+            "version": "1.0",
+            "callAgentFunction": {
+                "surfaceId": "main",
+                "functionCallId": "call-3",
+                "callFunction": {
+                    "@call": bad_call,
+                    "catalogId": (
+                        "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+                    ),
+                },
+            },
+        }
+        with pytest.raises(ValidationError):
+            CallAgentFunctionMessage.model_validate(invalid_message)
+
+    schema = CallAgentFunction.model_json_schema(by_alias=True)
+    call_fn_schema = schema["properties"]["callFunction"]
+    assert "allOf" in call_fn_schema
+    assert call_fn_schema["allOf"][1]["properties"]["@call"]["pattern"] == "^[^@]"

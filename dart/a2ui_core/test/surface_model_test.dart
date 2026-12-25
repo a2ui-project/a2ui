@@ -290,6 +290,66 @@ void main() {
       );
     });
 
+    test(
+      'addCatalog enforces constructor duplicate-id and version invariants',
+      () {
+        final Catalog<ComponentApi, FunctionImplementation> basic =
+            catalogNamed('basic', protocolVersion: A2uiProtocolVersion.v1_0);
+        final Catalog<ComponentApi, FunctionImplementation> custom =
+            catalogNamed('custom', protocolVersion: A2uiProtocolVersion.v1_0);
+        final surface = SurfaceModel<ComponentApi>(
+          's1',
+          protocolVersion: '1.0',
+          defaultCatalog: basic,
+        );
+
+        surface.addCatalog(custom);
+        expect(surface.availableCatalogs['custom'], same(custom));
+
+        // Re-adding the identical catalog instance is a no-op.
+        surface.addCatalog(custom);
+
+        // Adding a different instance with an existing id throws.
+        expect(
+          () => surface.addCatalog(
+            catalogNamed('basic', protocolVersion: A2uiProtocolVersion.v1_0),
+          ),
+          throwsA(
+            catalogError(
+              "Surface 's1' was given two catalogs with id 'basic'.",
+              catalogId: 'basic',
+            ),
+          ),
+        );
+
+        // Adding an incompatible protocol version throws.
+        expect(
+          () => surface.addCatalog(
+            catalogNamed('old', protocolVersion: A2uiProtocolVersion.v0_9),
+          ),
+          throwsA(
+            catalogError(
+              "Protocol version mismatch: cannot mix catalog 'old' (v0.9) with "
+              'surface version 1.0.',
+              catalogId: 'old',
+            ),
+          ),
+        );
+
+        // Adding an unversioned catalog to a v1.0 surface throws.
+        expect(
+          () => surface.addCatalog(catalogNamed('unversioned')),
+          throwsA(
+            catalogError(
+              'Protocol version mismatch: cannot mix unversioned catalog '
+              "'unversioned' with surface version 1.0.",
+              catalogId: 'unversioned',
+            ),
+          ),
+        );
+      },
+    );
+
     test('accepts catalogs of compatible protocol versions', () {
       final surface = SurfaceModel<ComponentApi>(
         's1',
@@ -363,23 +423,109 @@ void main() {
       );
     });
 
-    test('dispatchAction carries the catalogId of the action', () async {
+    test(
+      'dispatchAction ignores explicit catalogId on the action payload',
+      () async {
+        final surface = SurfaceModel<ComponentApi>(
+          's1',
+          defaultCatalog: catalogNamed('a'),
+        );
+        final dispatched = <A2uiRendererAction>[];
+        surface.onAction.subscribe(dispatched.add);
+
+        await surface.dispatchAction({
+          'event': {'name': 'wrapped', 'catalogId': 'b'},
+        }, 'c1');
+        await surface.dispatchAction({
+          'name': 'direct',
+          'catalogId': 'c',
+        }, 'c1');
+        await surface.dispatchAction({
+          'event': {'name': 'plain'},
+        }, 'c1');
+
+        expect(dispatched.map((a) => a.catalogId), [null, null, null]);
+      },
+    );
+
+    test('dispatchAction emits non-default component catalogId', () async {
       final surface = SurfaceModel<ComponentApi>(
         's1',
         defaultCatalog: catalogNamed('a'),
+        availableCatalogs: [catalogNamed('b')],
+      );
+      surface.componentsModel.addComponent(
+        ComponentModel('implicit_btn', 'Button', const {}),
+      );
+      surface.componentsModel.addComponent(
+        ComponentModel('default_btn', 'Button', const {}, catalog: 'a'),
+      );
+      surface.componentsModel.addComponent(
+        ComponentModel('custom_btn', 'Button', const {}, catalog: 'b'),
       );
       final dispatched = <A2uiRendererAction>[];
       surface.onAction.subscribe(dispatched.add);
 
       await surface.dispatchAction({
-        'event': {'name': 'wrapped', 'catalogId': 'b'},
-      }, 'c1');
-      await surface.dispatchAction({'name': 'direct', 'catalogId': 'c'}, 'c1');
+        'event': {'name': 'tap_implicit'},
+      }, 'implicit_btn');
       await surface.dispatchAction({
-        'event': {'name': 'plain'},
-      }, 'c1');
+        'event': {'name': 'tap_default'},
+      }, 'default_btn');
+      await surface.dispatchAction({
+        'event': {'name': 'tap_custom'},
+      }, 'custom_btn');
 
-      expect(dispatched.map((a) => a.catalogId), ['b', 'c', null]);
+      expect(dispatched.map((a) => a.catalogId), [null, null, 'b']);
+    });
+
+    test(
+      'dispatchAction emits component catalogId on a defaultless surface',
+      () async {
+        final surface = SurfaceModel<ComponentApi>(
+          's2',
+          availableCatalogs: [catalogNamed('b')],
+        );
+        surface.componentsModel.addComponent(
+          ComponentModel('b_btn', 'Button', const {}, catalog: 'b'),
+        );
+        final dispatched = <A2uiRendererAction>[];
+        surface.onAction.subscribe(dispatched.add);
+
+        await surface.dispatchAction({
+          'event': {'name': 'tap_b'},
+        }, 'b_btn');
+
+        expect(dispatched.map((a) => a.catalogId), ['b']);
+      },
+    );
+
+    test('ComponentContext.dispatchAction preserves firing component catalogId '
+        'if the component is replaced before dispatch completes', () async {
+      final surface = SurfaceModel<ComponentApi>(
+        's3',
+        defaultCatalog: catalogNamed('a'),
+        availableCatalogs: [catalogNamed('b')],
+      );
+      final btn = ComponentModel('btn', 'Button', const {}, catalog: 'b');
+      surface.componentsModel.addComponent(btn);
+      final ctx = ComponentContext(surface, btn);
+      final dispatched = <A2uiRendererAction>[];
+      surface.onAction.subscribe(dispatched.add);
+
+      // Replace `btn` with a default-catalog component before dispatching
+      // (matching what happens while an async agent call in action context
+      // is pending).
+      surface.componentsModel.removeComponent('btn');
+      surface.componentsModel.addComponent(
+        ComponentModel('btn', 'Button', const {}, catalog: 'a'),
+      );
+
+      await ctx.dispatchAction({
+        'event': {'name': 'checkout', 'catalogId': 'ignored-override'},
+      });
+
+      expect(dispatched.map((a) => a.catalogId), ['b']);
     });
 
     test('delivers warnings stamped with the surface id', () async {

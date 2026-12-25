@@ -79,14 +79,19 @@ bool applySelection(TriageController controller) {
   return true;
 }
 
-/// **Apply**, which acts on all of [items] together, with what keeps it
-/// disabled, or what it will change on each item. Each item's **Revert** is
-/// in its **Edit** tab.
+/// **Apply**, in the center, which acts on all of [items] together, with
+/// [leading] to the left of it, and below them, from the left edge, what
+/// keeps **Apply** disabled, or what it will change on each item. Each
+/// item's **Revert** is in its editor.
 class GroupActions extends StatelessWidget {
-  const GroupActions({super.key, required this.items});
+  const GroupActions({super.key, required this.items, this.leading});
 
-  /// The item that the triager selected, and the items linked to it.
+  /// The items in the details' columns, or the items that the triager
+  /// selected together.
   final List<TriageItem> items;
+
+  /// Another button that acts on all of [items], if any.
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -104,43 +109,60 @@ class GroupActions extends StatelessWidget {
             : 'Ctrl+Enter';
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-          child: Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Column(
+            spacing: 8,
             children: [
-              Tooltip(
-                message:
-                    'Post the replies, change the labels, assignees and '
-                    'milestones, and close $all on GitHub, as set in the '
-                    'tabs ($shortcut)',
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _applyColor,
-                    foregroundColor: Colors.white,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  ?leading,
+                  Tooltip(
+                    message:
+                        'Post the replies, change the labels, assignees and '
+                        'milestones, and close $all on GitHub, as set above '
+                        '($shortcut)',
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _applyColor,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: status.problems.isEmpty && !status.busy
+                          ? () => controller.applyAll(items)
+                          : null,
+                      child: Text(
+                        changed > 1 ? 'Apply to $changed items' : 'Apply',
+                      ),
+                    ),
                   ),
-                  onPressed: status.problems.isEmpty && !status.busy
-                      ? () => controller.applyAll(items)
-                      : null,
-                  child: Text(
-                    changed > 1 ? 'Apply to $changed items' : 'Apply',
-                  ),
-                ),
+                ],
               ),
               if (status.busy)
                 const SizedBox.square(
                   dimension: 20,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              else ...[
-                for (final String problem in status.problems) Text(problem),
-                for (final (TriageItem item, List<DraftChange> changes)
-                    in status.changes)
-                  Text(
-                    '${item.shortName}: ${changes.map(_summary).join(', ')}',
-                    style: Theme.of(context).textTheme.bodySmall,
+              else
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 16,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final String problem in status.problems)
+                        Text(problem),
+                      for (final (TriageItem item, List<DraftChange> changes)
+                          in status.changes)
+                        Text(
+                          '${item.shortName}: '
+                          '${changes.map(_summary).join(', ')}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
                   ),
-              ],
+                ),
             ],
           ),
         );

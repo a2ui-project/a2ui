@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import JSONSchema
+import OrderedJSON
 
 /// A protocol representing a catalog containing component schemas, functions, and an
 /// optional theme schema.
@@ -35,6 +36,9 @@ public protocol CatalogProtocol: Sendable {
 
   /// Optional theme schema for this catalog.
   var themeSchema: Schema? { get }
+
+  /// Optional catalog-level metadata (`extensions` bag).
+  var metadata: [String: JSONValue]? { get }
 
   /// Optional Markdown design guidelines for this catalog, which agents add to the prompt
   /// alongside its components and functions.
@@ -67,6 +71,9 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   /// Optional theme schema for this catalog.
   public var themeSchema: Schema?
 
+  /// Optional catalog-level metadata (`extensions` bag).
+  public var metadata: [String: JSONValue]?
+
   /// Optional Markdown design guidelines for this catalog, which agents add to the prompt
   /// alongside its components and functions.
   public var instructions: String?
@@ -78,19 +85,22 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   ///   - protocolVersion: Optional protocol version this catalog conforms to.
   ///   - components: Array of component definitions conforming to ``ComponentAPI``.
   ///   - functions: Array of function implementations (defaults to empty).
-  ///   - themeSchema: Optional theme schema (defaults to nil).
+  ///   - themeSchema: Optional theme schema (defaults to nil; omitted for v1.0 and later catalogs).
   ///   - instructions: Optional Markdown design guidelines for agents (defaults to nil).
+  ///   - metadata: Optional catalog-level metadata (`extensions` bag, defaults to nil).
   public init(
     id: String,
     protocolVersion: String? = nil,
     components: [Component],
     functions: [any FunctionImplementation] = [],
     themeSchema: Schema? = nil,
-    instructions: String? = nil
+    instructions: String? = nil,
+    metadata: [String: JSONValue]? = nil
   ) {
     self.id = id
     self.protocolVersion = protocolVersion
     self.instructions = instructions
+    self.metadata = metadata
     self.components = Dictionary(
       components.map { ($0.name, $0) },
       uniquingKeysWith: { _, last in last }
@@ -101,9 +111,12 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     )
     self.themeSchema = themeSchema
     self.functions = functionMap
-    if self.isAtLeastV10 && self.functions["@index"] == nil {
-      functionMap["@index"] = IndexFunction()
-      self.functions = functionMap
+    if self.isAtLeastV10 {
+      self.themeSchema = nil
+      if self.functions["@index"] == nil {
+        functionMap["@index"] = IndexFunction()
+        self.functions = functionMap
+      }
     }
   }
 
@@ -123,17 +136,20 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       id: id,
       protocolVersion: protocolVersion,
       components: components.values.map {
-        AnyComponentAPI(
+        var component = AnyComponentAPI(
           name: $0.name,
           schema: $0.schema,
           allowedParents: $0.allowedParents,
           allowedChildren: $0.allowedChildren,
           metadata: $0.metadata
         )
+        component.validatesStaticStringChildren = $0.usesStaticStringChildrenValidation
+        return component
       },
       functions: Array(functions.values),
       themeSchema: themeSchema,
-      instructions: instructions
+      instructions: instructions,
+      metadata: metadata
     )
   }
 
@@ -149,10 +165,11 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
   /// )
   /// ```
   ///
-  /// The derived catalog keeps this catalog's protocol version and theme schema. It does not
-  /// keep this catalog's ``instructions``, which describe this catalog: instructions often name
-  /// its ID and its components in their examples, so they would teach a model to write messages
-  /// for the wrong catalog. `instructions` are the derived catalog's own.
+  /// The derived catalog keeps this catalog's protocol version, metadata, and (for pre-v1.0
+  /// catalogs) theme schema; v1.0 and later catalogs omit `themeSchema`. It does not keep this
+  /// catalog's ``instructions``, which describe this catalog: instructions often name its ID and
+  /// its components in their examples, so they would teach a model to write messages for the wrong
+  /// catalog. `instructions` are the derived catalog's own.
   ///
   /// - Parameters:
   ///   - id: The derived catalog's ID.
@@ -202,7 +219,8 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       components: derivedComponents ?? Array(self.components.values),
       functions: derivedFunctions ?? Array(self.functions.values),
       themeSchema: themeSchema,
-      instructions: instructions
+      instructions: instructions,
+      metadata: metadata
     )
   }
 
@@ -213,7 +231,8 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
     components: [Component],
     functions: [any FunctionImplementation] = [],
     themeSchema: Schema? = nil,
-    instructions: String? = nil
+    instructions: String? = nil,
+    metadata: [String: JSONValue]? = nil
   ) {
     self.init(
       id: id,
@@ -221,7 +240,8 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
       components: components,
       functions: functions,
       themeSchema: themeSchema,
-      instructions: instructions
+      instructions: instructions,
+      metadata: metadata
     )
   }
 }
@@ -229,6 +249,9 @@ public struct Catalog<Component: ComponentAPI>: CatalogProtocol, Sendable {
 extension CatalogProtocol {
   /// No instructions, for a conforming type that does not declare its own.
   public var instructions: String? { nil }
+
+  /// No metadata, for a conforming type that does not declare its own.
+  public var metadata: [String: JSONValue]? { nil }
 
   /// The protocol version of this catalog as an `A2UIProtocolVersion` enum, if recognized.
   public var a2uiProtocolVersion: A2UIProtocolVersion? {

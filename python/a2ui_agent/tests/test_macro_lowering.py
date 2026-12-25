@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import pytest
 
-from a2ui.builder.v1_0 import Card, Column, Text
+from a2ui.builder.v1_0 import Card, Column, Text, basic
 from a2ui.core import (
     A2uiCatalogError,
     A2uiError,
@@ -36,7 +36,7 @@ from a2ui.utils.experimental import CatalogSchemaInspector
 
 def _basic_v1_catalog() -> Catalog:
     return Catalog.from_json({
-        "catalogId": "https://a2ui.org/catalogs/basic/v1",
+        "catalogId": basic.CATALOG_ID,
         "protocolVersion": "1.0",
         "components": {
             "Card": {

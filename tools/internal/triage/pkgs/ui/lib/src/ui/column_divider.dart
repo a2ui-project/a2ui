@@ -21,10 +21,19 @@ const double minColumnWidth = 240;
 /// so that it and the column on the right are at least [minColumnWidth] wide
 /// in [maxWidth]. When [maxWidth] is too narrow for both, the left column
 /// gets half of it.
-double clampColumnWidth(double width, double maxWidth) {
-  if (maxWidth < 2 * minColumnWidth) return maxWidth / 2;
-  return width.clamp(minColumnWidth, maxWidth - minColumnWidth);
-}
+double clampColumnWidth(double width, double maxWidth) =>
+    _clamp(width, maxWidth, minColumnWidth);
+
+/// The lowest that a row next to a [RowDivider] can be.
+const double minRowHeight = 120;
+
+/// The height of the row above a [RowDivider], as [clampColumnWidth] is the
+/// width of the column on the left of a [ColumnDivider].
+double clampRowHeight(double height, double maxHeight) =>
+    _clamp(height, maxHeight, minRowHeight);
+
+double _clamp(double size, double max, double min) =>
+    max < 2 * min ? max / 2 : size.clamp(min, max - min);
 
 /// A vertical divider between two columns, which the triager drags to resize
 /// them.
@@ -51,6 +60,36 @@ class ColumnDivider extends StatelessWidget {
           width: 9,
           child: VerticalDivider(width: 9, thickness: 1),
         ),
+      ),
+    ),
+  );
+}
+
+/// A horizontal divider between two rows, which the triager drags to resize
+/// them.
+class RowDivider extends StatelessWidget {
+  const RowDivider({super.key, required this.label, required this.onDrag});
+
+  /// What dragging the divider does, for screen readers.
+  final String label;
+
+  /// Called with how far the divider moved down.
+  final void Function(double delta) onDrag;
+
+  /// The height that the divider takes.
+  static const double height = 9;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    // A node of its own, so that the label does not merge into an ancestor.
+    container: true,
+    label: label,
+    child: MouseRegion(
+      cursor: SystemMouseCursors.resizeRow,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragUpdate: (DragUpdateDetails d) => onDrag(d.delta.dy),
+        child: const Divider(height: height, thickness: 1),
       ),
     ),
   );

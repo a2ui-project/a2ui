@@ -29,7 +29,7 @@ Color _shade(BuildContext context, MaterialColor color) =>
 ///
 /// Issues are green and PRs are orange. An item without linked items has
 /// an icon that shows the missing link: an empty circle for an issue, a
-/// broken link for a PR.
+/// broken link for a PR. An approved PR has a thumbs-up.
 (String, IconData, Color) kindStyle(BuildContext context, ItemKind kind) {
   Color shade(MaterialColor color) => _shade(context, color);
   return switch (kind) {
@@ -51,6 +51,11 @@ Color _shade(BuildContext context, MaterialColor color) =>
     ItemKind.prWithoutIssues => (
       'PR without issues',
       Icons.link_off,
+      shade(Colors.orange),
+    ),
+    ItemKind.approvedPr => (
+      'Approved PR',
+      Icons.thumb_up_outlined,
       shade(Colors.orange),
     ),
   };
@@ -307,6 +312,7 @@ class _ItemListState extends State<ItemList> {
           ItemKind.issueWithoutPrs => 'Issues without open PRs',
           ItemKind.prWithIssues => 'PRs with issues',
           ItemKind.prWithoutIssues => 'PRs without issues',
+          ItemKind.approvedPr => 'Approved PRs',
         }} (${_progress(TriageScope.of(context), items)})',
         expanded: expanded,
         indent: 24,
@@ -454,11 +460,7 @@ class _ItemTile extends StatelessWidget {
       ),
       // The same size as the rest of the text, not ListTile's larger title.
       titleTextStyle: theme.textTheme.bodyMedium,
-      title: Text(
-        '${item.shortName} ${item.title}',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(item.longName, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: flags.isEmpty
           ? null
           : Padding(

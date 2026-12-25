@@ -154,7 +154,9 @@ def generate_basic_catalog_components(
     for def_name in sorted_leaf_defs:
         def_spec = custom_leaf_defs[def_name]
         py_sym = codegen.local_def_symbols[def_name]
-        base_py_type = codegen.map_json_type_to_python(def_name, def_spec)
+        base_py_type = codegen.with_published_keywords(
+            codegen.map_json_type_to_python(def_name, def_spec), def_spec
+        )
         field_kwargs: list[str] = []
         if "description" in def_spec:
             field_kwargs.append(
@@ -543,15 +545,7 @@ def generate_basic_catalog_styles(
     codegen = PydanticCodegen(version)
     codegen.schema_defaults = spec_fidelity
     codegen.spec_fidelity = spec_fidelity
-    style_blocks = [
-        (
-            f"{FILE_HEADER}\n"
-            "from typing import Any\n"
-            "from pydantic import BaseModel, Field, ConfigDict\n"
-            "from ...schema.common_types import StrictBaseModel"
-        ),
-    ]
-
+    body_blocks: list[str] = []
     if styles_spec and isinstance(styles_spec, dict):
         # v0.8 styles: map of style name to schema definition (e.g. font, primaryColor)
         styles_props_schema = {
@@ -563,16 +557,29 @@ def generate_basic_catalog_styles(
                 else ""
             ),
         }
-        style_blocks.append(
+        body_blocks.append(
             codegen.compile_object_def(
                 "Styles", styles_props_schema, base_class="BaseModel"
             )
         )
-        style_blocks.append("Theme = Styles")
+        body_blocks.append("Theme = Styles")
     elif style_theme_def is not None:
-        style_blocks.append(codegen.compile_object_def("Theme", defs[style_theme_def]))
+        body_blocks.append(codegen.compile_object_def("Theme", defs[style_theme_def]))
 
-    return "\n\n\n".join(b.strip() for b in style_blocks if b.strip()) + "\n"
+    body_text = "\n\n\n".join(b.strip() for b in body_blocks if b.strip())
+    typing_imports = ["Any"]
+    if "Annotated[" in body_text:
+        typing_imports.insert(0, "Annotated")
+    header_lines = [
+        FILE_HEADER,
+        f"from typing import {', '.join(typing_imports)}",
+        "from pydantic import BaseModel, Field, ConfigDict",
+        "from ...schema.common_types import StrictBaseModel",
+    ]
+    if codegen.used_helpers:
+        header_lines.append(_helpers_import(codegen.used_helpers).strip())
+
+    return "\n".join(header_lines) + "\n\n\n" + body_text + "\n"
 
 
 def _common_types_uris(node: Any) -> set[str]:

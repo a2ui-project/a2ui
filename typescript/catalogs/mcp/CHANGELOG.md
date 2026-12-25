@@ -1,3 +1,15 @@
+## 0.3.2
+
+<!-- release-notes: catalog-mcp 0.3.2 range npm/catalog-mcp/v0.3.1..8a9b6594f24a6b98f9d99b4f83433f60e51fbd46 -->
+
+- Fix the `zod` runtime dependency range from `^4.6.6` back to `^3.25.76`, matching `@a2ui/web_core` `0.19.1` ([#4941](https://github.com/a2ui-project/a2ui/issues/4941), [#4942](https://github.com/a2ui-project/a2ui/pull/4942)).
+
+## 0.3.1
+
+<!-- release-notes: catalog-mcp 0.3.1 range npm/catalog-mcp/v0.3.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0` and `@a2ui/sandbox: ^0.1.1`.
+
 ## 0.3.0
 
 <!-- release-notes: catalog-mcp 0.3.0 range npm/catalog-mcp/v0.2.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->

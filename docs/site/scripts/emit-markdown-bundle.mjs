@@ -146,10 +146,67 @@ function splitByCodeFences(markdown) {
   return segments;
 }
 
-export function cleanMdxOutsideFences(markdown) {
-  const out = [];
+// Components with their own Markdown rendering below; every other Astro component
+// imported by a page is an interactive diagram that has no Markdown form.
+const COMPONENTS_WITH_MARKDOWN = new Set(['AgentPrompt', 'SchemaExplorer']);
 
-  for (const segment of splitByCodeFences(markdown)) {
+function importedDiagramComponents(segments) {
+  const components = new Map();
+  for (const segment of segments) {
+    if (segment.inFence) {
+      continue;
+    }
+    for (const match of segment.text.matchAll(
+      /^[ \t]*import\s+([A-Z]\w*)\s+from\s+['"]([^'"]+\.astro)['"];?[ \t]*$/gm,
+    )) {
+      if (!COMPONENTS_WITH_MARKDOWN.has(match[1])) {
+        components.set(match[1], match[2]);
+      }
+    }
+  }
+  return components;
+}
+
+// A diagram built on DiagramCard declares its graph as `const mermaid = \`...\``.
+// Returns that graph so the bundle can carry it, or null for any other component.
+function diagramMermaid(importPath, sourceDir) {
+  let filePath;
+  if (importPath.startsWith('@components/')) {
+    filePath = path.join(siteRoot, 'src/components', importPath.slice('@components/'.length));
+  } else if (sourceDir && importPath.startsWith('.')) {
+    filePath = path.resolve(sourceDir, importPath);
+  } else {
+    return null;
+  }
+  let source;
+  try {
+    source = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+  const match = /^const mermaid = `([^`$]*)`;?\s*$/m.exec(source);
+  return match ? match[1].trim() : null;
+}
+
+function replaceDiagramComponents(text, components, sourceDir) {
+  let result = text;
+  for (const [name, importPath] of components) {
+    const mermaid = diagramMermaid(importPath, sourceDir);
+    const replacement = mermaid ? `\n\`\`\`mermaid\n${mermaid}\n\`\`\`\n` : '';
+    result = result.replace(
+      new RegExp(String.raw`^\s*<${name}(?:\s[\s\S]*?)?\/>\s*$`, 'gm'),
+      () => replacement,
+    );
+  }
+  return result;
+}
+
+export function cleanMdxOutsideFences(markdown, sourceDir = null) {
+  const out = [];
+  const segments = splitByCodeFences(markdown);
+  const diagramComponents = importedDiagramComponents(segments);
+
+  for (const segment of segments) {
     if (segment.inFence) {
       out.push(segment.text);
       continue;
@@ -171,10 +228,22 @@ export function cleanMdxOutsideFences(markdown) {
           'Or follow the [step-by-step walkthrough](/quickstart/step-by-step/).',
         ].join('\n'),
       )
+      .replace(
+        /^\s*<AgentPrompt\s+prompts=\{DECISION_PROMPTS\}[\s\S]*?\/>\s*$/gm,
+        [
+          '',
+          'Paste one of these prompts into your coding agent:',
+          '',
+          '- **Card Dealer (quick):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/card-dealer.md to run the A2UI decision models quickstart with the Card Dealer sample and explain it to me.`',
+          '- **Typeahead (full tour):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/typeahead.md to run the A2UI decision models quickstart with the Typeahead sample and explain it to me.`',
+          '',
+        ].join('\n'),
+      )
       .replace(/^\s*<ArchitecturePipelineOverview(?:\s[\s\S]*?)?\/>\s*$/gm, '');
+    const withoutDiagrams = replaceDiagramComponents(stripped, diagramComponents, sourceDir);
 
     const segmentOut = [];
-    for (const line of stripped.split('\n')) {
+    for (const line of withoutDiagrams.split('\n')) {
       // Replace <SchemaExplorer version="..." alias="..." /> with raw schema URL
       const schemaMatch =
         /^\s*<SchemaExplorer\s+version=["']([^"']+)["']\s+alias=["']([^"']+)["']\s*\/>\s*$/.exec(
@@ -264,7 +333,7 @@ export function buildMarkdownPages() {
     );
 
     const expanded = expandIncludes(body);
-    const cleaned = cleanMdxOutsideFences(expanded).replace(
+    const cleaned = cleanMdxOutsideFences(expanded, path.dirname(absFile)).replace(
       /(\[[^\]]+\]\()(\.\.?\/[^)\s]+)(\))/g,
       (_m, open, relUrl, close) => {
         try {
