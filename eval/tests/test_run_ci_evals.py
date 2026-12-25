@@ -17,6 +17,7 @@
 import argparse
 import os
 from pathlib import Path
+import subprocess
 import sys
 from typing import Any
 
@@ -474,7 +475,7 @@ def test_generate_markdown_summary_fails_on_stage1_threshold(tmp_path: Any) -> N
                     "95",
                 ],
             ),
-            patch.object(run_ci_evals.subprocess, "run", side_effect=fake_run),
+            patch.object(subprocess, "run", side_effect=fake_run),
             pytest.raises(SystemExit) as exc_info,
         ):
             run_ci_evals.main()
@@ -487,3 +488,38 @@ def test_generate_markdown_summary_fails_on_stage1_threshold(tmp_path: Any) -> N
     assert "- `s9`: stage=1, bucket=schema" in written
     assert "SECRET_STAGE1_DETAIL" not in written
     assert "SECRET_VAL" not in written
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_ci_checks_runner_exit_even_with_passing_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int
+) -> None:
+    import run_ci_evals
+
+    def run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        log_dir = Path(cmd[cmd.index("--log-dir") + 1])
+        (log_dir / "direct.eval").touch()
+        return subprocess.CompletedProcess(cmd, returncode)
+
+    log = _log_for("1.0", "direct")
+    log["samples"] = [{
+        "id": "s1",
+        "scores": {
+            "stage1_schema_scorer": {"value": 1.0},
+            "stage2_assertions_scorer": {"value": 1.0},
+            "stage3_rubric_judge": {"value": 1.0},
+        },
+    }]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(run_ci_evals, "__file__", str(tmp_path / "bin/run_ci_evals.py"))
+    monkeypatch.setattr(run_ci_evals, "load_log_data", lambda _: log)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(sys, "argv", ["run_ci_evals.py", "--threshold", "85"])
+
+    with pytest.raises(SystemExit) as exc:
+        run_ci_evals.main()
+
+    assert exc.value.code == returncode
+    summary = (tmp_path / "eval_summary.md").read_text(encoding="utf-8")
+    assert "strategy=direct" in summary
+    assert ("Results may be incomplete" in summary) == (returncode != 0)
