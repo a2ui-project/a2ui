@@ -42,16 +42,9 @@ interface ManifestRecord {
   harness: string;
   suite: string;
   case: string;
-  status: 'passed' | 'failed' | 'skipped' | 'xfailed';
+  status: 'passed' | 'failed';
   reason?: string;
 }
-
-const KNOWN_GAPS: Record<string, string> = {
-  link_rendered_as_text_without_target:
-    'markdown-it currently renders links as HTML anchor elements',
-  image_syntax_not_rendered_as_image:
-    'markdown-it currently renders image syntax as an img element rather than alt text',
-};
 
 function writeManifestRecord(rec: ManifestRecord): void {
   const manifestDir = process.env.A2UI_CONFORMANCE_MANIFEST_DIR;
@@ -83,22 +76,9 @@ describe('Markdown Subset Conformance (adapter/markdown_subset.yaml)', () => {
   const cases = yaml.load(yamlContent) as MarkdownSubsetCase[];
 
   for (const c of cases) {
-    it(c.name, async t => {
-      const gapReason = KNOWN_GAPS[c.name];
-      if (gapReason) {
-        writeManifestRecord({
-          harness: 'markdown-it',
-          suite: suiteRel,
-          case: c.name,
-          status: 'xfailed',
-          reason: gapReason,
-        });
-        t.skip(`Known gap: ${gapReason}`);
-        return;
-      }
-
+    it(c.name, async () => {
       try {
-        const html = await renderMarkdown(c.markdown);
+        const html = await renderMarkdown(c.markdown, {mode: 'basicCatalog'});
         const dom = new JSDOM(html);
         const doc = dom.window.document;
         const body = doc.body;

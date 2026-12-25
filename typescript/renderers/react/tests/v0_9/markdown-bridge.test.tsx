@@ -54,7 +54,7 @@ describe('A2uiSurface markdown bridge', () => {
       </MarkdownContext.Provider>,
     );
     expect(await screen.findByText('hello', {selector: 'em'})).toBeInTheDocument();
-    expect(renderMarkdown).toHaveBeenCalledWith('hello', undefined);
+    expect(renderMarkdown).toHaveBeenCalledWith('hello', {mode: 'basicCatalog'});
   });
 
   it('renders plain text when no renderer is configured anywhere', async () => {
@@ -75,9 +75,13 @@ describe('A2uiSurface markdown bridge', () => {
 const Emphasis = createContext('em');
 
 /** Renders markdown as a React element the test can find. */
-function ChatMarkdown({markdown}: MarkdownComponentProps) {
+function ChatMarkdown({markdown, mode}: MarkdownComponentProps) {
   const Tag = useContext(Emphasis) as 'em' | 'strong';
-  return <Tag data-testid="chat-markdown">{markdown}</Tag>;
+  return (
+    <Tag data-testid="chat-markdown" data-mode={mode}>
+      {markdown}
+    </Tag>
+  );
 }
 
 describe('A2uiSurface markdown component', () => {
@@ -91,6 +95,7 @@ describe('A2uiSurface markdown component', () => {
     const rendered = await screen.findByTestId('chat-markdown');
     expect(rendered.tagName).toBe('EM');
     expect(rendered).toHaveTextContent('hello');
+    expect(rendered).toHaveAttribute('data-mode', 'basicCatalog');
     expect(rendered.closest('a2ui-basic-text')).not.toBeNull();
   });
 

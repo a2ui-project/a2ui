@@ -74,6 +74,19 @@ describe('MarkdownDirective', () => {
     assert.strictEqual(strong?.textContent, 'Hello World');
   });
 
+  it('re-renders when only the markdown mode changes', async () => {
+    const renderer: MarkdownRenderer = async (text, options) =>
+      options?.mode === 'basicCatalog' ? `<em>${text}</em>` : `<strong>${text}</strong>`;
+
+    render(html`<div>${markdown('Docs', renderer, {mode: 'basicCatalog'})}</div>`, container);
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(container.querySelector('em')?.textContent, 'Docs');
+
+    render(html`<div>${markdown('Docs', renderer, {mode: 'full'})}</div>`, container);
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(container.querySelector('strong')?.textContent, 'Docs');
+  });
+
   it('uses global markdown renderer when no explicit renderer is provided', async () => {
     const defaultRenderer: MarkdownRenderer = async text => `<h3>${text} (Default)</h3>`;
     setMarkdownRenderer(defaultRenderer);

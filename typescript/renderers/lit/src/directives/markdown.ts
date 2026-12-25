@@ -23,18 +23,25 @@ import type {MarkdownRenderer, MarkdownRendererOptions} from '@a2ui/web_core';
 class MarkdownDirective extends Directive {
   private lastValue: string | null = null;
   private lastTagClassMap: string | null = null;
+  private lastMode: MarkdownRendererOptions['mode'] = undefined;
 
   override update(
     _part: Part,
     [value, markdownRenderer, markdownOptions]: DirectiveParameters<this>,
   ) {
     const jsonTagClassMap = JSON.stringify(markdownOptions?.tagClassMap);
-    if (this.lastValue === value && jsonTagClassMap === this.lastTagClassMap) {
+    const mode = markdownOptions?.mode;
+    if (
+      this.lastValue === value &&
+      jsonTagClassMap === this.lastTagClassMap &&
+      mode === this.lastMode
+    ) {
       return noChange;
     }
 
     this.lastValue = value;
     this.lastTagClassMap = jsonTagClassMap;
+    this.lastMode = mode;
     return this.render(value, markdownRenderer, markdownOptions);
   }
 

@@ -15,7 +15,9 @@
  */
 
 import markdownit from 'markdown-it';
-import type {MarkdownRendererTagClassMap} from '@a2ui/web_core';
+import type {MarkdownRendererOptions, MarkdownRendererTagClassMap} from '@a2ui/web_core';
+
+type MarkdownMode = NonNullable<MarkdownRendererOptions['mode']>;
 
 /**
  * A pre-configured instance of markdown-it to render markdown in A2UI web.
@@ -25,8 +27,20 @@ import type {MarkdownRendererTagClassMap} from '@a2ui/web_core';
 export class MarkdownItRenderer {
   private markdownIt = markdownit();
 
-  constructor() {
+  constructor(mode: MarkdownMode = 'full') {
     this.registerTagClassMapRules();
+    if (mode === 'basicCatalog') {
+      this.restrictLinksAndImages();
+    }
+  }
+
+  private restrictLinksAndImages() {
+    this.markdownIt.renderer.rules.link_open = () => '';
+    this.markdownIt.renderer.rules.link_close = () => '';
+    this.markdownIt.renderer.rules.image = (tokens, idx, options, env, self) => {
+      const alt = self.renderInlineAsText(tokens[idx].children ?? [], options, env);
+      return this.markdownIt.utils.escapeHtml(alt);
+    };
   }
 
   /**
@@ -90,3 +104,5 @@ export class MarkdownItRenderer {
  * This renderer does not perform any sanitization of the outgoing HTML.
  */
 export const rawMarkdownRenderer = new MarkdownItRenderer();
+
+export const rawBasicCatalogMarkdownRenderer = new MarkdownItRenderer('basicCatalog');

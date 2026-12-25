@@ -35,6 +35,7 @@ class MarkdownDirective extends AsyncDirective {
   private lastValue: string | null = null;
   private lastRenderer: MarkdownRenderer | undefined = undefined;
   private lastTagClassMap: string | null = null;
+  private lastMode: MarkdownRendererOptions['mode'] = undefined;
 
   /** @internal For testing purposes only */
   static resetWarningForTesting(): void {
@@ -47,10 +48,12 @@ class MarkdownDirective extends AsyncDirective {
   ) {
     const effectiveRenderer = markdownRenderer ?? getMarkdownRenderer();
     const jsonTagClassMap = JSON.stringify(markdownOptions?.tagClassMap);
+    const mode = markdownOptions?.mode;
     if (
       this.lastValue === value &&
       this.lastRenderer === effectiveRenderer &&
-      jsonTagClassMap === this.lastTagClassMap
+      jsonTagClassMap === this.lastTagClassMap &&
+      mode === this.lastMode
     ) {
       return noChange;
     }
@@ -58,6 +61,7 @@ class MarkdownDirective extends AsyncDirective {
     this.lastValue = value;
     this.lastRenderer = effectiveRenderer;
     this.lastTagClassMap = jsonTagClassMap;
+    this.lastMode = mode;
     return this.render(value, effectiveRenderer, markdownOptions);
   }
 

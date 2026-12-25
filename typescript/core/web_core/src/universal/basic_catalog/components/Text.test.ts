@@ -123,7 +123,11 @@ describe('Text Component', () => {
   });
 
   it('should render formatted markdown when a markdown renderer is configured', async () => {
-    setMarkdownRenderer(async text => `<strong>${text}</strong>`);
+    let options: unknown;
+    setMarkdownRenderer(async (text, renderOptions) => {
+      options = renderOptions;
+      return `<strong>${text}</strong>`;
+    });
 
     const el = document.createElement('a2ui-basic-text') as A2uiWebComponentElement;
     element = el;
@@ -139,6 +143,7 @@ describe('Text Component', () => {
     const strong = el.querySelector('strong');
     assert.notStrictEqual(strong, null);
     assert.strictEqual(strong?.textContent?.trim(), 'Hello static text');
+    assert.deepStrictEqual(options, {mode: 'basicCatalog'});
 
     setMarkdownRenderer(undefined);
   });

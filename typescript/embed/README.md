@@ -176,7 +176,7 @@ When the user changes the data model of a surface created with `sendDataModel: t
 
 The basic catalog renders body `Text` as markdown with the `markdown` renderer, which receives the text and returns HTML. Without one, the app shows the text as typed. The app HTML built by `@a2ui/embed/build` passes `renderMarkdown` from `@a2ui/markdown-it` unless the config sets `markdown: false`.
 
-Tool results are untrusted, so the renderer must sanitize the HTML it returns. `renderMarkdown` does: it leaves raw HTML in the markdown as text, drops `javascript:` and other script links, and sanitizes the result with DOMPurify. Images still follow the host's content security policy, which by default only loads `data:` and `blob:` images.
+Tool results are untrusted, so the renderer must sanitize the HTML it returns. `renderMarkdown` does: in the basic catalog mode `Text` requests, it renders links as their text and images as their alt text, leaves raw HTML in the markdown as text, and sanitizes the result with DOMPurify.
 
 ### Theming
 

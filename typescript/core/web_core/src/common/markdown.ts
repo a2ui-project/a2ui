@@ -34,6 +34,11 @@ export interface MarkdownRendererOptions {
   tagClassMap?: MarkdownRendererTagClassMap;
   /** Display mode for rendered markdown elements. */
   renderMode?: 'inline' | 'block';
+  /**
+   * Markdown subset: `'basicCatalog'` renders links as their text and images as their alt text.
+   * Defaults to `'full'`.
+   */
+  mode?: 'full' | 'basicCatalog';
   /** Custom renderer function overriding standard markdown compilation. */
   renderer?: MarkdownRenderer;
 }
