@@ -149,6 +149,8 @@ class SkillGenerator:
         """Generates standard modular skills (a2ui-core + 1 skill per catalog) for an inference format.
 
         If catalogs is not specified, defaults to the catalogs configured on the inference format.
+        When a catalog would reuse a skill name, it gets the first available
+        numeric suffix starting at 2, in catalog order.
         """
         skill_set = SkillSet()
 
@@ -162,10 +164,16 @@ class SkillGenerator:
         prompt_gen = self.fmt.prompt_generator
         seen_examples: set[str] = set()
         for cat in resolved_catalogs:
+            base_name = f"a2ui-{_clean_catalog_name(cat)}"
+            name = base_name
+            suffix = 2
+            while f"{name}/SKILL.md" in skill_set.keys():
+                name = f"{base_name}-{suffix}"
+                suffix += 1
             examples = prompt_gen.generate_examples(catalog=cat)
             skill_set.add(
                 self._catalog_skill(
-                    cat, examples if examples not in seen_examples else ""
+                    cat, examples if examples not in seen_examples else "", name=name
                 )
             )
             seen_examples.add(examples)
