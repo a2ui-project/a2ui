@@ -51,7 +51,7 @@ import {RendererState} from './renderer-state.js';
  *
  * Each message must match the protocol's message schema and state a `version` that the
  * catalogs' protocol version accepts, spelled as the specification spells it: `v0.9` or
- * `v0.9.1` for v0.9 and v0.9.1, and `v1.0` for v1.0.
+ * `v0.9.1` for v0.9 and v0.9.1, and `1.0` for v1.0.
  *
  * @param catalogs The active catalogs, which must target compatible protocol versions. Each
  *     surface is checked against the catalog its `catalogId` names.
