@@ -837,6 +837,45 @@ def test_record_decision_metadata_skips_zero_stats_on_empty_results() -> None:
     assert state.metadata["decision_fallback"] is True
 
 
+def test_compare_strategies_separates_specialist_formats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def log(strategy: str, fmt: str, score: float) -> dict[str, Any]:
+        return {
+            "eval": {
+                "model": "mock/model",
+                "metadata": {"strategy": strategy, "subagent_format": fmt},
+            },
+            "samples": [{
+                "scores": {
+                    "stage1_schema_scorer": {"value": score},
+                    "stage2_assertions_scorer": {"value": score},
+                    "stage3_rubric_judge": {"value": score},
+                },
+            }],
+        }
+
+    logs = {
+        "a.eval": log("subagent_tool", "direct_json", 0.0),
+        "b.eval": log("subagent_tool", "express", 1.0),
+        "c.eval": log("direct", "direct_json", 0.0),
+        "d.eval": log("direct", "express", 1.0),
+    }
+    monkeypatch.setattr(compare_strategies, "load_log_data", logs.__getitem__)
+    rows = compare_strategies.summarize_log_groups(list(logs))
+    assert len(rows) == 3
+    assert {
+        (r["strategy"], r["subagent_format"], r["combined_pass_rate"]) for r in rows
+    } == {
+        ("subagent_tool", "direct_json", 0.0),
+        ("subagent_tool", "express", 1.0),
+        ("direct", None, 0.5),
+    }
+    table = compare_strategies.render_markdown_table(rows)
+    assert "`subagent_tool (direct_json)`" in table
+    assert "`subagent_tool (express)`" in table
+
+
 def test_summarize_log_groups_separates_decision_model_ids(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
