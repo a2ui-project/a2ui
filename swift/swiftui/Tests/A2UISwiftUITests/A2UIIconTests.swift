@@ -35,6 +35,18 @@ struct A2UIIconTests {
     _ = view.body
   }
 
+  @Test(arguments: ["mail", "menu", "moreVert", "moreHoriz"])
+  func rendersNamedIconStartingWithM(name: String) {
+    let node = Node(id: "icon", type: "Icon", properties: ["name": name])
+    #expect(A2UIIcon(node: node).iconSource == .sfSymbol(name))
+  }
+
+  @Test(arguments: ["M10 20 L30 40", "m -1 2 l3 4", "M.5 +2 L3 4"])
+  func recognizesRawMoveCommands(path: String) {
+    let node = Node(id: "icon", type: "Icon", properties: ["name": path])
+    #expect(A2UIIcon(node: node).iconSource == .svg(path))
+  }
+
   @Test func iconInitializesWithSVGPath() {
     let node = Node(
       id: "iconSVG",

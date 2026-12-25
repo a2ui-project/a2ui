@@ -47,6 +47,13 @@ public struct A2UIIcon: View {
     case unknown
   }
 
+  private static func startsWithMoveCommand(_ value: String) -> Bool {
+    guard value.first == "M" || value.first == "m" else { return false }
+    let coordinate = value.dropFirst().drop(while: { $0.isWhitespace })
+    guard let first = coordinate.first else { return false }
+    return "0123456789+-.".contains(first)
+  }
+
   public var iconSource: IconSource {
     // 1. Resolved dictionary with svgPath (v1.0) or path (v0.8/v0.9)
     if let dict = node.dictionary(for: "name") {
@@ -70,7 +77,7 @@ public struct A2UIIcon: View {
           return .svg(svgPath)
         }
       }
-      if trimmed.starts(with: "M") || trimmed.starts(with: "m") {
+      if Self.startsWithMoveCommand(trimmed) {
         return .svg(trimmed)
       }
       return .sfSymbol(str)
@@ -80,7 +87,7 @@ public struct A2UIIcon: View {
     if let json = node.jsonValue(for: "name") {
       if let str = json.stringValue, !str.isEmpty {
         let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.starts(with: "M") || trimmed.starts(with: "m") {
+        if Self.startsWithMoveCommand(trimmed) {
           return .svg(trimmed)
         }
         return .sfSymbol(str)
