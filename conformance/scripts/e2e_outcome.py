@@ -186,8 +186,12 @@ def _walk_tree(
     structural: bool = False,
 ) -> list[dict[str, Any]]:
     """Walks the resolved tree depth-first, producing ordered node outcomes."""
-    nodes = [_extract_node_outcome(node, surface, ordinals, structural=structural)]
-    for child in _get_child_nodes(node):
+    children = _get_child_nodes(node)
+    outcome = _extract_node_outcome(node, surface, ordinals, structural=structural)
+    # Child counts make the depth-first sequence unambiguous without recording IDs.
+    outcome["childCount"] = len(children)
+    nodes = [outcome]
+    for child in children:
         nodes.extend(_walk_tree(child, surface, ordinals, structural=structural))
     return nodes
 
