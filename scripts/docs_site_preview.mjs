@@ -21,7 +21,7 @@
 // 1. Untrusted PR code runs only in the unprivileged `pull_request` workflow
 //    (`docs_site_preview.yml`), which calls the `stage` CLI subcommand to
 //    produce a static HTML bundle.
-// 2. Privileged reconciliation runs from `main`: `docs.yml` prunes closed and
+// 2. Privileged reconciliation runs from `main`: `docs_build_and_deploy.yml` prunes closed and
 //    stale previews before pushing one atomic `gh-pages` commit on main merges,
 //    while `docs_site_preview_deploy.yml` handles `workflow_run` PR deploys,
 //    daily cleanup sweeps, and manual runs without checking out PR code,
@@ -1035,7 +1035,7 @@ async function postDeployedPreviewComment({
 }
 
 /**
- * Reconciles `siteDir/pr-preview/` before `docs.yml` pushes the main site to
+ * Reconciles `siteDir/pr-preview/` before `docs_build_and_deploy.yml` pushes the main site to
  * `gh-pages`. Fails open on GitHub API errors so transient outages never block
  * production documentation deployments.
  */

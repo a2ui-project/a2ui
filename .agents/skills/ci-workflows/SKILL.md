@@ -61,10 +61,10 @@ The checker requires the event name when `cancel-in-progress` is `true` or an ex
 On an event other than `push` or `pull_request`, `dorny/paths-filter` compares only the last commit, so a nightly run would skip whatever the last merged pull request did not touch. Skip the filter step on those events, and make every job or step that depends on it run when the filter did not:
 
 1. Give the filter step `if: github.event_name == 'push' || github.event_name == 'pull_request'`. The checker requires this exact condition.
-2. When jobs read the filter through job outputs, let each output fall back to `'true'`, as `docs.yml` does: `docs: ${{ steps.filter.outputs.docs || 'true' }}`. A filter output of `'false'` is a non-empty string, so it does not fall back. `web_ci.yml` gets the same result from a step that runs only on those events and sets the output.
+2. When jobs read the filter through job outputs, let each output fall back to `'true'`, as `docs_check.yml` does: `docs: ${{ steps.filter.outputs.docs || 'true' }}`. A filter output of `'false'` is a non-empty string, so it does not fall back. `web_ci.yml` gets the same result from a step that runs only on those events and sets the output.
 3. When a step reads the filter directly, add `github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'` to its condition, as the iOS sample app build in `swift_build_and_test.yml` does.
 
-A step with `if: github.event_name == 'pull_request'` does not run at night either. If it checks something, such as the build and link check in `docs.yml`, use `if: github.event_name != 'push'`. The checker cannot see these conditions, so check them yourself.
+A step with `if: github.event_name == 'pull_request'` does not run at night either. If it checks something, use `if: github.event_name != 'push'`, or move it to a workflow that does not run on `push`, as `docs_check.yml` is. The checker cannot see these conditions, so check them yourself.
 
 ## 4. Failure report job
 
