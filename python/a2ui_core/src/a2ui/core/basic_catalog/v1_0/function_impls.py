@@ -77,7 +77,7 @@ def _to_str(val: Any) -> str:
     if val is None:
         return ""
     if isinstance(val, (dict, list)):
-        return json.dumps(val, separators=(",", ":"))
+        return json.dumps(val, separators=(",", ":"), ensure_ascii=False)
     if isinstance(val, bool):
         return "true" if val else "false"
     if isinstance(val, float):
