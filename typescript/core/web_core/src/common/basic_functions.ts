@@ -258,6 +258,40 @@ export function validateEmail(val: unknown): ValidationResult {
 // Formatting Caching & Helpers
 // ---------------------------------------------------------------------------
 
+const MAX_FORMAT_CACHE_ENTRIES = 256;
+
+/** Returns the cached formatter for `key` and marks it as the most recently used. */
+function getCachedFormat(
+  cache: Map<string, Intl.NumberFormat>,
+  key: string,
+): Intl.NumberFormat | undefined {
+  const formatter = cache.get(key);
+  if (formatter !== undefined) {
+    cache.delete(key);
+    cache.set(key, formatter);
+  }
+  return formatter;
+}
+
+/**
+ * Caches `formatter`, evicting the least recently used entry once `cache` is
+ * full. The keys include agent-supplied arguments, so the caches must stay
+ * bounded.
+ */
+function cacheFormat(
+  cache: Map<string, Intl.NumberFormat>,
+  key: string,
+  formatter: Intl.NumberFormat,
+): void {
+  if (cache.size >= MAX_FORMAT_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, formatter);
+}
+
 const numberFormatCache = new Map<string, Intl.NumberFormat>();
 
 export function getNumberFormat(
@@ -266,14 +300,14 @@ export function getNumberFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = numberFormatCache.get(key);
+  let formatter = getCachedFormat(numberFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
       useGrouping: grouping,
     });
-    numberFormatCache.set(key, formatter);
+    cacheFormat(numberFormatCache, key, formatter);
   }
   return formatter;
 }
@@ -287,7 +321,7 @@ export function getCurrencyFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${currency}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = currencyFormatCache.get(key);
+  let formatter = getCachedFormat(currencyFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -296,7 +330,7 @@ export function getCurrencyFormat(
       maximumFractionDigits: decimals,
       useGrouping: grouping,
     });
-    currencyFormatCache.set(key, formatter);
+    cacheFormat(currencyFormatCache, key, formatter);
   }
   return formatter;
 }
@@ -320,7 +354,7 @@ export function getCurrencyCodeFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = currencyCodeFormatCache.get(key);
+  let formatter = getCachedFormat(currencyCodeFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -330,7 +364,7 @@ export function getCurrencyCodeFormat(
       maximumFractionDigits: decimals,
       useGrouping: grouping,
     });
-    currencyCodeFormatCache.set(key, formatter);
+    cacheFormat(currencyCodeFormatCache, key, formatter);
   }
   return formatter;
 }
