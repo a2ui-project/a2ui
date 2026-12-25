@@ -2743,8 +2743,30 @@
                 args:
                   value: "Row ${/name}"
 
+- name: test_compile_express_component_accessibility_live_and_hidden
+  description: In v1.0 an `accessibility=` map also takes `live`, a fixed announcement level, and `hidden`, a dynamic boolean.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Text("Saved", accessibility={live: "polite", hidden: $/quiet})
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text: "Saved"
+            "@accessibility":
+              live: "polite"
+              hidden:
+                "@path": "/quiet"
+
 - name: test_compile_express_component_accessibility_unknown_field_is_validation_error
-  description: An `accessibility=` map takes `label` and `description` only; any other key is rejected rather than passed through.
+  description: An `accessibility=` map takes the fields of the accessibility attributes only; any other key is rejected rather than passed through.
   action: compile
   args:
     format: express

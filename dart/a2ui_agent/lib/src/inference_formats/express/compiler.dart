@@ -972,7 +972,7 @@ class _SurfaceCompiler {
   }
 
   /// The accessibility attributes [rawA11y] holds: a `label` and a
-  /// `description`, each a dynamic string.
+  /// `description`, each a dynamic string, and from v1.0 `live` and `hidden`.
   Map<String, Object?> _accessibilityMap(ExpressNode rawA11y, String subject) {
     final Object? compiled = _value(
       rawA11y,
@@ -985,14 +985,20 @@ class _SurfaceCompiler {
     if (compiled is! Map<Object?, Object?>) {
       throw A2uiValidationError('accessibility on $subject must be a map.');
     }
+    final fields = _v1
+        ? const ['label', 'description', 'live', 'hidden']
+        : const ['label', 'description'];
     final List<String> unknown = [
       for (final Object? key in compiled.keys)
-        if (key != 'label' && key != 'description') '$key',
+        if (!fields.contains(key)) '$key',
     ]..sort();
     if (unknown.isNotEmpty) {
+      final named =
+          '${fields.sublist(0, fields.length - 1).join(', ')} and '
+          '${fields.last}';
       throw A2uiValidationError(
-        'accessibility on $subject takes only label and description, got: '
-        '${unknown.join(', ')}.',
+        'accessibility on $subject takes only $named in A2UI '
+        '${compiler._version.jsonValue}, got: ${unknown.join(', ')}.',
       );
     }
     return compiled.cast<String, Object?>();

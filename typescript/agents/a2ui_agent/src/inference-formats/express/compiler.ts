@@ -1553,12 +1553,18 @@ export class ExpressCompiler {
       throw new ExpressValidationError(`accessibility on ${subject} must be a map.`);
     }
     const record = compiled as Record<string, unknown>;
+    // The fields of AccessibilityAttributes: v1.0 adds live and hidden.
+    const fields =
+      targetMajorMinor[0] >= 1
+        ? ['label', 'description', 'live', 'hidden']
+        : ['label', 'description'];
     const unknown = Object.keys(record)
-      .filter(key => key !== 'label' && key !== 'description')
+      .filter(key => !fields.includes(key))
       .sort();
     if (unknown.length > 0) {
+      const named = `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`;
       throw new ExpressValidationError(
-        `accessibility on ${subject} takes only label and description, got: ${unknown.join(', ')}.`,
+        `accessibility on ${subject} takes only ${named} in A2UI ${targetMajorMinor.join('.')}, got: ${unknown.join(', ')}.`,
       );
     }
     return record;

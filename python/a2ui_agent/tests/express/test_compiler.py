@@ -362,6 +362,21 @@ valueField = TextField("Deal Value", $/form/value, "0.00", "number", ?required)"
             },
         )
 
+        dsl_live = (
+            'root = Text("Saved", accessibility={live: "polite", hidden: $/quiet})'
+        )
+        messages = to_message_dicts(compiler.compile(dsl_live))
+        self.assertEqual(
+            messages[0]["createSurface"]["components"][0]["@accessibility"],
+            {"live": "polite", "hidden": {"@path": "/quiet"}},
+        )
+
+        # v0.9 accessibility attributes have no `live` or `hidden`.
+        with self.assertRaises(ExpressValidationError):
+            compiler.compile(
+                'root = Text("Hi", accessibility={live: "polite"})', version="v0.9"
+            )
+
         with self.assertRaises(ExpressValidationError):
             compiler.compile('root = Text("Hi", accessibility={role: "x"})')
 

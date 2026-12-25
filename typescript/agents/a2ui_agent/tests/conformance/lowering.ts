@@ -53,6 +53,8 @@ const NO_USER_MESSAGE =
   'The v0.9 Action has no userMessage field, so an event carrying one runs as written in v1.0 only.';
 const NO_SYSTEM_FUNCTIONS =
   'v0.9 defines no system functions, so a call to @index runs as written in v1.0 only.';
+const NO_LIVE_OR_HIDDEN =
+  'v0.9 accessibility attributes have no live or hidden field, so a case setting them runs as written in v1.0 only.';
 
 export const V1_ONLY_CASES: Readonly<Record<string, string>> = {
   // Express cases
@@ -139,6 +141,8 @@ export const V1_ONLY_CASES: Readonly<Record<string, string>> = {
     'Protocol v0.9 function schema does not support allowedCallers.',
   test_decompile_json_call_renderer_function: 'Protocol v0.9 has no callRendererFunction message.',
   test_decompile_json_catalog_qualified_components: ONE_CATALOG_PER_SURFACE,
+  test_compile_express_component_accessibility_live_and_hidden: NO_LIVE_OR_HIDDEN,
+  test_decompile_express_component_accessibility_live_and_hidden: NO_LIVE_OR_HIDDEN,
 };
 
 /** Swaps between v1.0 and v0.9 version strings. */

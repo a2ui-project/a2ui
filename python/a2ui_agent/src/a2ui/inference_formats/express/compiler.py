@@ -75,7 +75,9 @@ _SEND_DATA_MODEL_KEY = "sendDataModel"
 _UPDATE_KEY = "update"
 _EXTENSIONS_KEY = "extensions"
 _ACCESSIBILITY_KEY = "accessibility"
-_ACCESSIBILITY_FIELDS = frozenset({"label", "description"})
+# The fields of `AccessibilityAttributes`: v1.0 adds `live` and `hidden`.
+_ACCESSIBILITY_FIELDS_V09 = ("label", "description")
+_ACCESSIBILITY_FIELDS_V10 = ("label", "description", "live", "hidden")
 
 
 def _validate_extensions(
@@ -1872,17 +1874,21 @@ class ExpressCompiler:
         target: str,
         ctx: _CompileContext,
     ) -> dict[str, Any]:
-        """Compiles an `accessibility=` map: a `label` and a `description`."""
+        """Compiles an `accessibility=` map of `AccessibilityAttributes` fields."""
         compiled = self._compile_value(raw_a11y, raw_symbols, ctx)
         if not isinstance(compiled, dict):
             raise ExpressValidationError(
                 f"{target} accessibility must be a map, got: {compiled!r}"
             )
-        unknown = sorted(set(compiled) - _ACCESSIBILITY_FIELDS)
+        fields = (
+            _ACCESSIBILITY_FIELDS_V10 if ctx.at_least_v10 else _ACCESSIBILITY_FIELDS_V09
+        )
+        unknown = sorted(set(compiled) - set(fields))
         if unknown:
+            named = f"{', '.join(fields[:-1])} and {fields[-1]}"
             raise ExpressValidationError(
-                f"{target} accessibility takes only label and description,"
-                f" got: {', '.join(unknown)}"
+                f"{target} accessibility takes only {named} in A2UI"
+                f" {ctx.version}, got: {', '.join(unknown)}"
             )
         return compiled
 

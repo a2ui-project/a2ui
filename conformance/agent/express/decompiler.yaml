@@ -1465,3 +1465,27 @@
   expect_contains:
     - 'accessibility={label: $/name, description: "A row"}'
   expect_round_trip: true
+
+- name: test_decompile_express_component_accessibility_live_and_hidden
+  description: A v1.0 `@accessibility` envelope that sets `live` and `hidden` writes them out in the `accessibility=` map and round-trips.
+  action: decompile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  messages:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "s1"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text: "Saved"
+            "@accessibility":
+              label: "Status"
+              live: "polite"
+              hidden:
+                "@path": "/quiet"
+  expect_contains:
+    - 'accessibility={label: "Status", live: "polite", hidden: $/quiet}'
+  expect_round_trip: true
