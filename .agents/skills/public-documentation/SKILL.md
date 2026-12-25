@@ -18,7 +18,7 @@ This skill defines universal authoring standards for the A2UI developer site (`d
 
 ## Progressive routing by page type
 
-All changes to `docs/site/` must follow the **Universal standards** and **Verification and pull request reviews** sections in this file. Beyond those universal rules, identify the high-level page type or site layer in your task and read **only** the matching reference file(s) below:
+All changes to `docs/site/` must follow the **Universal standards** and **Verification and pull request reviews** sections in this file. The [Glossary terms section](#glossary-terms-section) rule also applies to the blueprints under `blueprints/`. Beyond those universal rules, identify the high-level page type or site layer in your task and read **only** the matching reference file(s) below:
 
 | Page type / site layer                                    | Scope                                                                                                                                                                                                             | Reference file to load                                                                                                                                                                                                                        |
 | :-------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,7 +43,7 @@ Every page across `docs/site/` must follow these style, component, tabbing, and 
 - **Never use numbered lists for unordered items**:
   - Use **unordered bullet points (`-`)** whenever items do not have an inherent chronological, procedural, or ranked sequence—including feature lists, component properties, architectural layers, design principles, configuration flags, or alternative options.
   - Reserve **numbered lists (`1.`, `2.`, `3.`)** strictly for sequential step-by-step instructions, ordered execution phases, or explicit precedence rankings.
-- **Link key terms**: Link domain concepts (such as surface, catalog, data model, renderer) to their formal glossary or specification definitions on first mention.
+- **Link key terms**: Link domain concepts (such as surface, catalog, data model, renderer) to their formal glossary or specification definitions on first mention. In addition, list every glossary term the page uses in its [Glossary terms section](#glossary-terms-section).
 
 ### Starlight and MDX authoring conventions
 
@@ -84,6 +84,23 @@ Whenever a page presents tabbed code or wire payloads, use the canonical Starlig
 - **No raw GitHub blobs or unmerged routes**: Never link to `github.com/.../blob/...` or `raw.githubusercontent.com` for content hosted on the site, and never link to placeholder or unmerged pages.
 - **No binary raster images or videos in git (use GitHub Release assets)**: Never commit `.png`, `.jpg`, `.webp`, `.gif`, or `.mp4` files to `docs/site/src/assets/`. When a guide or quickstart needs raster screenshots, stage raw images in `temp_docs/assets/` and upload them via `node docs/site/scripts/upload-doc-asset.mjs --id <logical-id> --file <path>` (which optimizes to content-addressed `.webp`, uploads to the `docs-assets` GitHub release without clobbering existing files, and updates `docs/site/assets-manifest.json`).
 
+### Glossary terms section
+
+Every guide and concept page, and every blueprint under `blueprints/` (module, feature, and codebase blueprints), ends with a section that lists the terms from the [glossary](../../../docs/site/src/content/docs/concepts/glossary.mdx) that the text uses, so a reader can check the definitions in one place:
+
+- **Heading**: On a documentation page, `## Terms from the glossary` comes right after the opening section that says what the feature is and why it exists (for example after `## Why ...`), before the sections on how it works and how to use it. In a blueprint, it is a `### Terms from the global glossary` subsection at the start of the blueprint's own `## Glossary` section (add a `## Glossary` section after the title when the blueprint has none), so the global terms stay apart from the terms the blueprint defines itself.
+- **Body**: One line of comma-separated links, in the glossary's alphabetical order, with the term as written in the glossary heading as the link text. From a documentation page, link with the relative route, as in `[Catalog](../../concepts/glossary/#catalog)`. From a blueprint, link with the relative repository path to the glossary file, as in `[Catalog](../../docs/site/src/content/docs/concepts/glossary.mdx#catalog)`.
+- **Scope**: List every glossary term the text uses, and only those. When the text uses an important term that the glossary lacks, add the term to the glossary in the same pull request and then list it.
+- **First mentions stay linked**: The section does not replace the first-mention links required by **Link key terms** above.
+
+Example from a guide:
+
+```markdown
+## Terms from the glossary
+
+[Agent](../../concepts/glossary/#agent), [Catalog](../../concepts/glossary/#catalog), [Renderer](../../concepts/glossary/#renderer), [Surface](../../concepts/glossary/#surface)
+```
+
 ---
 
 ## Verification and pull request reviews (apply to every PR)
@@ -100,7 +117,7 @@ Run this checklist before opening or updating any pull request touching `docs/si
    npm --prefix docs/site run build
    ```
    This compiles Astro/MDX, generates `llms-full.txt` and `.md` mirrors, verifies `--8<--` spec inclusions and schema pointers (`verify-spec-links.mjs`), verifies the release assets manifest (`upload-doc-asset.mjs --verify`), and runs `check-links.mjs` to validate every internal route, `ASTRO_BASE` boundary, and `#fragment` HTML anchor. If you modified custom scripts or link logic, also run `npm --prefix docs/site test`.
-4. **Audit writing style and list formatting**: Check all prose against [`natural-writing`](../natural-writing/SKILL.md) and confirm that headings are unnumbered, non-sequential lists use unordered bullets (`-`), and numbered lists (`1.`) appear only on true sequential steps.
+4. **Audit writing style and list formatting**: Check all prose against [`natural-writing`](../natural-writing/SKILL.md) and confirm that headings are unnumbered, non-sequential lists use unordered bullets (`-`), and numbered lists (`1.`) appear only on true sequential steps. Confirm that the page's [Glossary terms section](#glossary-terms-section) lists the glossary terms the page uses and that every link in it resolves.
 5. **Include the mandatory live preview URL in the PR description**: Every PR modifying `docs/site/`, `specification/`, or `catalogs/` deploys an automated preview via GitHub Actions. Always include the root preview link and direct deep links to each modified page in the PR description using this exact format (note `/pr-preview/`, not `/preview/`, and include trailing slashes):
 
    ```markdown

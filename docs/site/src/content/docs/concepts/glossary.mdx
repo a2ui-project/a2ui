@@ -160,7 +160,7 @@ See [Catalogs](../catalogs/), [How to Define a Catalog](../../guides/defining-a-
 
 An [Agent SDK](#agent-sdk) interface (`CatalogTransformer`) that filters or adapts a [catalog](#catalog) before prompt instructions are generated and validation schemas are compiled.
 
-Pruning unused components and functions lowers prompt token consumption and restricts what UI capabilities a model can emit for a specific task or user role. Built-in implementations in the TypeScript, Python, and Dart Agent SDKs include `ComponentPruningTransformer` (which keeps an allowlist of component names) and `FunctionPruningTransformer` (which keeps an allowlist of function names). For server-side composite component expansion, see [`MacroExpander`](#macroexpander).
+Pruning unused components and functions lowers prompt token consumption and restricts what UI capabilities a model can emit for a specific task or user role. Built-in implementations in the TypeScript, Python, and Dart Agent SDKs include `ComponentPruningTransformer` (which keeps an allowlist of component names) and `FunctionPruningTransformer` (which keeps an allowlist of function names). For composite components that the agent expands before transmission, see [Macro](#macro) and [`MacroExpander`](#macroexpander).
 
 See [Agent SDK](../sdks/#agent-sdk).
 
@@ -351,11 +351,19 @@ See [Inference Formats](../inference-formats/).
 
 ## M
 
+### Macro
+
+A composite [component](#component) that exists only in the [agent](#agent): a function in the agent's code (decorated with `@macro` in the Python [Agent SDK](#agent-sdk)) that takes typed parameters and returns a tree of ordinary [catalog](#catalog) components.
+
+The model sees a macro as one more component in its [inference format](#inference-format) and calls it in one line, such as `root = FlightCard("OS 87", "Vienna to New York", $/flight/status)`. Before the messages leave the agent, [`MacroExpander`](#macroexpander) runs the function and replaces the call with the components it returned, so the [renderer](#renderer) receives only components from catalogs it already supports and never learns that the macro existed. Macros cut output tokens, keep layouts consistent across turns, and can fill components with data the agent looks up from an identifier the model passes.
+
+See [Using Macros](../../guides/macros/) and [`MacroExpander`](#macroexpander).
+
 ### MacroExpander
 
-An asymmetric catalog and message transformer in the Python [Agent SDK](#agent-sdk) (`a2ui.transformers.macros`) that lets developers define coarse-grained composite components on the server with the `@macro` decorator and lower them into standard [catalog](#catalog) primitives before wire transmission.
+An asymmetric catalog and message transformer in the Python [Agent SDK](#agent-sdk) (`a2ui.transformers.macros`) that adds [macros](#macro) to the catalog the model sees and expands macro calls in the agent's outgoing messages into standard [catalog](#catalog) components before they reach the [renderer](#renderer).
 
-`MacroExpander.transform_to_inference_catalog` augments a base catalog with component schemas synthesized from `@macro` function type annotations and docstrings for model prompting, and `MacroExpander.transform_to_transport` expands macro components emitted by the model into primitive `createSurface` and `updateComponents` subtrees so client [renderers](#renderer) need no custom widget code.
+`MacroExpander.transform_to_inference_catalog` augments a base catalog with component schemas synthesized from `@macro` function type annotations and docstrings for model prompting, and `MacroExpander.transform_to_transport` expands macro components emitted by the model into primitive `createSurface` and `updateComponents` subtrees so renderers need no custom widget code.
 
 See [Using Macros](../../guides/macros/) and [Agent SDK](../sdks/#agent-sdk).
 
