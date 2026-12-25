@@ -219,6 +219,27 @@ def test_adk_event_trace_maps_tool_calls_and_responses(tmp_path: Path) -> None:
     assert entry["assertions"]["requires_action"] is True
 
 
+@pytest.mark.parametrize("explicit_first", [True, False])
+def test_adk_responses_only_infer_unclaimed_tool_ids(explicit_first: bool) -> None:
+    calls = [
+        {"functionCall": {"name": "lookup", "id": call_id}}
+        for call_id in ("first", "second", "third")
+    ]
+    named = {"functionResponse": {"name": "lookup", "id": "first", "response": "A"}}
+    unnamed = [
+        {"functionResponse": {"name": "lookup", "response": value}}
+        for value in ("B", "C")
+    ]
+    results = [named, *unnamed] if explicit_first else [*unnamed, named]
+    messages = import_trace.convert_adk_events([
+        {"role": "model", "parts": calls},
+        {"role": "user", "parts": results},
+    ])
+
+    links = {m["content"]: m["tool_call_id"] for m in messages if m["role"] == "tool"}
+    assert links == {"A": "first", "B": "second", "C": "third"}
+
+
 def test_adk_event_trace_preserves_string_function_response(
     tmp_path: Path,
 ) -> None:
