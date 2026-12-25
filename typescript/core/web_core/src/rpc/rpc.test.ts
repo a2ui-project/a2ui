@@ -663,6 +663,63 @@ describe('Stage 3 (Sauce-TS) Bidirectional RPC & @index Function Verification', 
     assert.strictEqual(response.rendererFunctionResponse.value, undefined);
   });
 
+  it('keeps the code and message of an A2uiRpcError that an implementation throws', async () => {
+    const throwing = (name: string, fail: () => never | Promise<never>) =>
+      createFunctionImplementation(
+        {
+          name,
+          returnType: 'any' as const,
+          schema: z.object({}),
+          allowedCallers: 'rendererOrAgent' as const,
+        },
+        fail,
+      );
+    const catalog = new Catalog(
+      'basic',
+      '1.0',
+      [],
+      [
+        throwing('deny', () => {
+          throw new A2uiRpcError('The user denied the permission.', 'PERMISSION_DENIED');
+        }),
+        throwing('denyAsync', async () => {
+          await Promise.resolve();
+          throw new A2uiRpcError('This device has no position sensor.', 'NOT_SUPPORTED');
+        }),
+        throwing('plain', () => {
+          throw new Error('The device did not answer.');
+        }),
+      ],
+    );
+    const handler = new RpcHandler({catalogs: [catalog]});
+    const context = new DataContext(new SurfaceModel('s1', catalog), '/');
+    const call = (name: string) =>
+      handler.handleCallRendererFunction(
+        {
+          version: '1.0' as const,
+          callRendererFunction: {
+            functionCallId: `rpc-${name}`,
+            callFunction: {'@call': name, catalogId: 'basic', args: {}},
+          },
+        } as any,
+        context,
+        false,
+      );
+
+    assert.deepStrictEqual((await call('deny')).rendererFunctionResponse.error, {
+      code: 'PERMISSION_DENIED',
+      message: 'The user denied the permission.',
+    });
+    assert.deepStrictEqual((await call('denyAsync')).rendererFunctionResponse.error, {
+      code: 'NOT_SUPPORTED',
+      message: 'This device has no position sensor.',
+    });
+    assert.deepStrictEqual((await call('plain')).rendererFunctionResponse.error, {
+      code: RpcErrorCode.EXECUTION_ERROR,
+      message: 'The device did not answer.',
+    });
+  });
+
   it('formats A2uiRpcError with the blueprint-standard (message, code, functionCallId, details) signature', () => {
     const standardErr = new A2uiRpcError('Something failed', RpcErrorCode.TIMEOUT, 'call-1');
     assert.strictEqual(standardErr.code, 'TIMEOUT');
