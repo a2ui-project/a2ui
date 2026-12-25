@@ -13,7 +13,7 @@
     "lint:fix": "eslint . --fix"
   },
   "dependencies": {
-    "playwright": "^1.60.0"
+    "playwright": "1.58.1"
   },
   "devDependencies": {
     "eslint": "^10.4.1",
