@@ -85,6 +85,35 @@ async def test_rpc_handler_outbound_call_agent_function() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("late_failure", [False, True])
+async def test_rpc_cleanup_leaves_new_call_with_same_id_pending(
+    late_failure: bool,
+) -> None:
+    async def send(message: dict[str, Any]) -> None:
+        if late_failure and message["callAgentFunction"]["surfaceId"] == "old":
+            raise RuntimeError("Late transport failure")
+
+    catalog = Catalog("basic", protocol_version="1.0")
+    handler = RpcHandler([catalog], outbound_listener=send)
+    options = CallOptions(function_call_id="lookup")
+    call = FunctionCall(call="lookup")
+    first = handler.call_agent_function("old", call, options)
+    handler.handle_agent_function_response(
+        {"agentFunctionResponse": {"functionCallId": "lookup", "value": 1}}
+    )
+    assert first.result() == 1
+
+    second = handler.call_agent_function("new", call, options)
+    # Let the first future and its transport finish their callbacks.
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    handler.handle_agent_function_response(
+        {"agentFunctionResponse": {"functionCallId": "lookup", "value": 2}}
+    )
+    assert second.result() == 2
+
+
+@pytest.mark.asyncio
 async def test_rpc_handler_outbound_timeout() -> None:
     cat = Catalog("basic", protocol_version="1.0")
     handler = RpcHandler(
