@@ -213,7 +213,7 @@ struct ValidatorConformanceTests {
           error: error,
           capturedRendererError: handler.capturedErrors.last,
           expected: expectedError,
-          version: processor.validationConfig.targetVersion.flatMap {
+          version: processor.validationConfig?.targetVersion.flatMap {
             A2UIProtocolVersion(lenientRawValue: $0)
           } ?? .v10,
           testName: testCase.name
