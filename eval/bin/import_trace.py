@@ -291,12 +291,19 @@ def _assemble_event_messages(
 
 
 def _link_orphan_tool_responses(messages: list[dict[str, Any]]) -> None:
-    """Fills missing `tool_call_id`s from the most recent call with that name."""
+    """Pairs responses without IDs with unclaimed calls by name in call order."""
+    # Parallel results can arrive in any order, including an explicit ID last.
+    claimed = {
+        m["tool_call_id"]
+        for m in messages
+        if m["role"] == "tool" and m.get("tool_call_id")
+    }
     pending: dict[str, list[str]] = {}
     for message in messages:
         if message["role"] == "assistant":
             for call in message.get("tool_calls", []):
-                pending.setdefault(call["function"], []).append(call["id"])
+                if call["id"] not in claimed:
+                    pending.setdefault(call["function"], []).append(call["id"])
         elif message["role"] == "tool" and not message.get("tool_call_id"):
             ids = pending.get(message.get("function", ""), [])
             message["tool_call_id"] = ids.pop(0) if ids else "call_unknown"
