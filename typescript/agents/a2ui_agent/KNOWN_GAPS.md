@@ -64,16 +64,10 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 - **What it risks:** Forces a double cast (`as unknown as Catalog<ComponentApi, FunctionImplementation>[]`) in `processor.ts` when passing schema-only catalogs.
 - **Done looks like:** `MessageProcessor` relaxes its type constraint to allow omitting `FunctionImplementation` when no action handler is provided.
 
-### `@google/adk` cannot be used in this monorepo
+### `@google/adk` cannot be used in this monorepo (Resolved)
 
-- **What it is:** `@google/adk@2.1.0` requires `zod ^4.2.1`. The root `resolutions` block pins `zod` to `^3.25.76`, so ADK fails at import time with `z.object(...).loose is not a function`.
-- **Why it exists:** `web_core` is built on Zod 3 APIs, and the v1.0 catalog that `@a2ui/agent` consumes is a tree of Zod 3 `ZodObject`s that web_core converts to JSON Schema for the prompt. The Zod major is load-bearing for the agent-side path, so the pin cannot simply be relaxed.
-- **What it risks:** A JavaScript sample or downstream consumer wanting ADK hits this wall. Working around it means either carrying two Zod majors and guaranteeing they never meet, or migrating `web_core` to Zod 4.
-- **Status:** Deferred by decision. Nothing in the monorepo uses `@google/adk` today.
-- **Untested assumption:** The "guarantee they never meet" option was never actually tried. `@a2ui/agent` declares no Zod dependency. The catalogs it loads get their Zod schemas inside `web_core`, and the only Zod objects it handles itself are `web_core`'s message schemas, which it uses to validate envelopes. The Direct JSON prompt embeds the protocol's JSON Schema files directly. ADK would use Zod 4 for its own tool schemas while `web_core` uses Zod 3 for catalogs, and the two may never exchange a Zod object. Whoever revisits this should test lifting the root `resolutions` pin before assuming a `web_core` migration is required.
-- **Done looks like:** Either the two majors are shown to coexist and the root pin is scoped rather than global, or `web_core` is migrated to Zod 4 and the pin is lifted, at which point ADK becomes usable.
-
-## 3. Specification & Blueprints
+- **What it was:** `@google/adk@2.1.0` requires `zod ^4.2.1`, and the root `resolutions` block pinned `zod` to `^3.25.76` for every package, so ADK failed at import time with `z.object(...).loose is not a function`.
+- **Resolution:** The root pin is removed. Every A2UI package declares `zod ^3.25.76` itself, so it stays on Zod 3, and a dependency that requires Zod 4, such as `@google/adk`, gets its own copy. The two majors do not exchange Zod objects: ADK uses Zod 4 for its tool schemas, and `web_core` uses Zod 3 for catalogs and message schemas. A workspace that declares Zod 4 itself needs an exception to the "Unified Zod version" rule in `.syncpackrc`.
 
 ### Truncation signal lost at compile boundary (Sharp edge)
 
