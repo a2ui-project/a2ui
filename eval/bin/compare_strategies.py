@@ -125,6 +125,7 @@ def summarize_log_groups(
             str,
             int,
             bool,
+            str | None,
         ],
         list[dict[str, Any]],
     ] = {}
@@ -138,6 +139,12 @@ def summarize_log_groups(
         labels = extract_run_labels(data)
         version = labels.get("version") or "unknown"
         raw_strategy = labels.get("strategy")
+        subagent_format = None
+        if raw_strategy == "subagent_tool":
+            spec = data.get("eval") or {}
+            subagent_format = (spec.get("metadata") or {}).get("subagent_format") or (
+                spec.get("task_args") or {}
+            ).get("subagent_format")
         samples = data.get("samples") or []
         variant = collect_group_variant(samples, strategy=raw_strategy)
         decision_model_id = next(
@@ -162,6 +169,7 @@ def summarize_log_groups(
             tags,
             max_validation_retries,
             no_judge,
+            subagent_format,
         )
         group_files.setdefault(key, []).append(path)
         groups.setdefault(key, []).extend(
@@ -183,6 +191,7 @@ def summarize_log_groups(
             kv[0][8],
             kv[0][9],
             kv[0][10],
+            kv[0][11] or "",
         ),
     ):
         (
@@ -197,6 +206,7 @@ def summarize_log_groups(
             tags,
             max_validation_retries,
             no_judge,
+            subagent_format,
         ) = key
         matched_files = group_files[key]
         if len(matched_files) > 1:
@@ -226,6 +236,7 @@ def summarize_log_groups(
             "tags": tags,
             "max_validation_retries": max_validation_retries,
             "no_judge": no_judge,
+            "subagent_format": subagent_format,
             "decision_backend": variant,
             "decision_model_id": summary.get("decision_model_id"),
             "total_samples": summary["total_samples"],
@@ -250,6 +261,9 @@ def _fmt_opt(value: float | None, fmt: str) -> str:
 
 def _format_table_row(r: dict[str, Any]) -> str:
     """Formats one summary dict into a Markdown table row."""
+    strategy = r["strategy"]
+    if r.get("subagent_format"):
+        strategy = f"{strategy} ({r['subagent_format']})"
     backend = r["decision_backend"]
     decision_model_id = r.get("decision_model_id")
     if backend and decision_model_id and decision_model_id != backend:
@@ -266,7 +280,7 @@ def _format_table_row(r: dict[str, Any]) -> str:
     dec_str = _fmt_opt(r["median_decision_latency_ms"], "{:.1f}ms")
     cached_str = "yes" if r["cached"] else "no"
     return (
-        f"| `{r['strategy']}` | `{r['version']}` | {model_str} |"
+        f"| `{strategy}` | `{r['version']}` | {model_str} |"
         f" {dataset_str} | {backend_str} |"
         f" {r['total_samples']} | {r['algorithmic_pass_rate'] * 100:.1f}% |"
         f" {r['judge_pass_rate'] * 100:.1f}% |"
