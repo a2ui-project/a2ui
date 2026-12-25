@@ -1194,7 +1194,7 @@
         agent_functions:
           notify:
             from_api: true
-            behavior: {returns_args: true}
+            behavior: {returns: null}
     message:
       version: "1.0"
       callAgentFunction:
@@ -1206,7 +1206,7 @@
           args: {message: Saved}
   expect:
     functionCallId: n-1
-    value: {message: Saved}
+    value: null
 
 - name: test_handle_agent_function_with_an_empty_name
   description: A call whose function name is empty is answered with INVALID_FUNCTION_CALL.

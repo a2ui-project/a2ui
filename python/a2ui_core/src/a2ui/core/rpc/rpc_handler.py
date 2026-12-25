@@ -617,14 +617,14 @@ class RpcHandler:
         return _TargetFnOrError(target_fn=target_fn, validated_args=validated_args)
 
     def _build_success_response(
-        self, val: Any, call_id: str, version: str
+        self, fn: Any, val: Any, call_id: str, version: str
     ) -> RendererFunctionResponseMessage:
         """Constructs and emits a successful RendererFunctionResponseMessage model."""
         resp = RendererFunctionResponseMessage(
             version=cast(Any, version),
             rendererFunctionResponse=FunctionResponse(
                 functionCallId=call_id,
-                value=val,
+                value=None if getattr(fn, "return_type", None) == "void" else val,
             ),
         )
         self._emit_outbound_response(resp.model_dump(by_alias=True, exclude_unset=True))
@@ -717,7 +717,7 @@ class RpcHandler:
                     val = asyncio.run(cast(Any, raw_res))
             else:
                 val = raw_res
-            return self._build_success_response(val, call_id, version)
+            return self._build_success_response(fn, val, call_id, version)
         except Exception as e:
             err_code = (
                 RpcErrorCode.INVALID_FUNCTION_CALL
@@ -783,7 +783,7 @@ class RpcHandler:
                 )
             )
             val = await cast(Any, raw_res) if inspect.isawaitable(raw_res) else raw_res
-            return self._build_success_response(val, call_id, version)
+            return self._build_success_response(fn, val, call_id, version)
         except Exception as e:
             err_code = (
                 RpcErrorCode.INVALID_FUNCTION_CALL

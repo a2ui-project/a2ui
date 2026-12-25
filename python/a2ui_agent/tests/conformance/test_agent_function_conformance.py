@@ -247,6 +247,7 @@ def _run_handle(case: Mapping[str, Any]) -> None:
         if error["code"] in REJECTED_CALL_CODES:
             assert calls == [], calls
     else:
+        assert calls == [args["message"]["callAgentFunction"]["callFunction"]["@call"]]
         assert set(response) == {"functionCallId", "value"}, response
         assert response["value"] == expected["value"]
 
