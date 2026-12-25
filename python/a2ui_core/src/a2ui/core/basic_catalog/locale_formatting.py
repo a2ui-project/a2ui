@@ -30,11 +30,12 @@ The module also holds :func:`get_locale`, the one place either catalog version
 turns a locale tag into a Babel ``Locale``.
 """
 
+import datetime
 import unicodedata
 
 from babel.core import Locale, UnknownLocaleError
 
-__all__ = ["apply_currency_spacing", "get_locale"]
+__all__ = ["apply_currency_spacing", "get_locale", "parse_date_value"]
 
 #: The CLDR currency placeholder.
 _CURRENCY_PLACEHOLDER = "\u00a4"
@@ -138,3 +139,15 @@ def get_locale(locale: str | None) -> Locale:
         return Locale.parse(locale.replace("-", "_"))
     except (UnknownLocaleError, ValueError, TypeError):
         return Locale(_DEFAULT_LOCALE)
+
+
+def parse_date_value(value: object) -> datetime.datetime:
+    """Reads ISO text with its written offset, or Unix milliseconds in UTC."""
+    if isinstance(value, str):
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        return datetime.datetime.fromisoformat(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+        return epoch + datetime.timedelta(milliseconds=int(value))
+    raise ValueError("Expected ISO date text or Unix milliseconds.")
