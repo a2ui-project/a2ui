@@ -219,6 +219,38 @@ async def test_rpc_handler_async_function_execution() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("use_async", [False, True])
+async def test_void_renderer_function_returns_explicit_null(use_async: bool) -> None:
+    sent: list[dict[str, Any]] = []
+    function = FunctionImplementation(
+        name="save",
+        execute=lambda args: "local receipt",
+        allowed_callers="agentOnly",
+        return_type="void",
+    )
+    catalog = Catalog("basic", protocol_version="1.0", functions=[function])
+    handler = RpcHandler([catalog], outbound_listener=sent.append)
+    message = CallRendererFunctionMessage(
+        version="1.0",
+        call_renderer_function=CallRendererFunction(
+            function_call_id="save-1",
+            call_function=FunctionCall(call="save", catalog_id="basic"),
+        ),
+    )
+
+    if use_async:
+        response = await handler.handle_call_renderer_function_async(message)
+    else:
+        response = handler.handle_call_renderer_function(message)
+
+    assert response["rendererFunctionResponse"] == {
+        "functionCallId": "save-1",
+        "value": None,
+    }
+    assert sent == [response]
+
+
+@pytest.mark.asyncio
 async def test_rpc_handler_async_function_exception_handling() -> None:
     async def throwing_async_fn(
         args: dict[str, Any], context: DataContext | None = None

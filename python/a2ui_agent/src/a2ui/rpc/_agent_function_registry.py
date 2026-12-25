@@ -234,7 +234,8 @@ class AgentFunctionRegistry:
             return AgentFunctionResponseMessage(
                 version="1.0",
                 agentFunctionResponse=FunctionResponse(
-                    functionCallId=call_id, value=value
+                    functionCallId=call_id,
+                    value=None if fn.return_type == "void" else value,
                 ),
             )
 

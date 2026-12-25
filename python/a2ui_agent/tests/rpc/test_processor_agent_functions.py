@@ -150,6 +150,19 @@ class TestAnswers:
         assert _response(response) == {"functionCallId": "fx-1", "value": 1.08}
 
     @pytest.mark.asyncio
+    async def test_void_call_discards_the_handler_result(self) -> None:
+        invalidate = AgentFunction(
+            "invalidate",
+            handler=_constant("internal receipt"),
+            return_type="void",
+            schema={"type": "object", "properties": {}},
+        )
+
+        response = await _handle(_processor(invalidate), _call("invalidate", {}))
+
+        assert _response(response) == {"functionCallId": "fx-1", "value": None}
+
+    @pytest.mark.asyncio
     async def test_keeps_a_none_value_in_the_response(self) -> None:
         processor = _processor(_fx(_constant(None)))
 
