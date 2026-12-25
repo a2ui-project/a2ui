@@ -82,6 +82,32 @@ public enum GraphTopologyValidator {
     }
   }
 
+  /// Validates only the composition constraints of a list of component JSON objects, leaving
+  /// topology unchecked.
+  static func validateComposition(
+    components: [[String: JSONValue]],
+    rootID: String,
+    catalogs: [String: AnyCatalog],
+    defaultCatalogID: String?
+  ) throws {
+    var config = ValidationConfig.relaxed
+    config.allowCyclicReferences = true
+    let (allComponentIDs, adjacencyList) = try buildAdjacencyMap(
+      from: components,
+      config: config,
+      catalogs: catalogs,
+      defaultCatalogID: defaultCatalogID
+    )
+    try validateCompositionConstraints(
+      components: components,
+      allIDs: allComponentIDs,
+      adjacencyList: adjacencyList,
+      rootID: rootID,
+      catalogs: catalogs,
+      defaultCatalogID: defaultCatalogID
+    )
+  }
+
   /// Returns the catalog a component runs in: the one its `@catalogId` (or legacy `catalogId`)
   /// names, else the default catalog.
   static func componentCatalogID(
