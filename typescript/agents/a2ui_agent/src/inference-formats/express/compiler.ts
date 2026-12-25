@@ -1538,6 +1538,39 @@ export class ExpressCompiler {
   }
 
   /**
+   * Compiles an `accessibility=` keyword argument: a `label` and a `description`.
+   */
+  private compileAccessibilityMap(
+    rawA11y: ExpressValue,
+    rawSymbols: Record<string, unknown>,
+    compIds: Map<string, string>,
+    ctx: CompileContext,
+    targetMajorMinor: [number, number],
+    subject: string,
+  ): Record<string, unknown> {
+    const compiled = this._compileValue(rawA11y, rawSymbols, compIds, ctx, targetMajorMinor, false);
+    if (!compiled || typeof compiled !== 'object' || Array.isArray(compiled)) {
+      throw new ExpressValidationError(`accessibility on ${subject} must be a map.`);
+    }
+    const record = compiled as Record<string, unknown>;
+    // The fields of AccessibilityAttributes: v1.0 adds live and hidden.
+    const fields =
+      targetMajorMinor[0] >= 1
+        ? ['label', 'description', 'live', 'hidden']
+        : ['label', 'description'];
+    const unknown = Object.keys(record)
+      .filter(key => !fields.includes(key))
+      .sort();
+    if (unknown.length > 0) {
+      const named = `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`;
+      throw new ExpressValidationError(
+        `accessibility on ${subject} takes only ${named} in A2UI ${targetMajorMinor.join('.')}, got: ${unknown.join(', ')}.`,
+      );
+    }
+    return record;
+  }
+
+  /**
    * Compiles and validates an `extensions=` keyword argument into a UAX #31-keyed map.
    */
   private compileExtensionsMap(
@@ -2122,6 +2155,15 @@ export class ExpressCompiler {
     if (!properties.includes('extensions')) {
       delete rawKwargs.extensions;
     }
+    // The accessibility mixin is an envelope key, not a listed property:
+    // `accessibility=` sets it on any component, unless the component
+    // declares its own `accessibility` property.
+    const rawAccessibility = !properties.includes('accessibility')
+      ? rawKwargs.accessibility
+      : undefined;
+    if (!properties.includes('accessibility')) {
+      delete rawKwargs.accessibility;
+    }
     const atLeastV10 = targetMajorMinor[0] >= 1;
     const compDict: Record<string, unknown> = {
       id: compId,
@@ -2145,6 +2187,16 @@ export class ExpressCompiler {
         `component '${compName}'`,
       );
       compDict[envelopeKey('metadata', atLeastV10)] = {extensions: compiledExt};
+    }
+    if (rawAccessibility !== undefined) {
+      compDict[envelopeKey('accessibility', atLeastV10)] = this.compileAccessibilityMap(
+        rawAccessibility as ExpressValue,
+        rawSymbols,
+        compIds,
+        ctx,
+        targetMajorMinor,
+        `component '${compName}'`,
+      );
     }
 
     // Sanctioned departure §5.2 item 4: check-rule property

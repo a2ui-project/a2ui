@@ -971,6 +971,39 @@ class _SurfaceCompiler {
     }
   }
 
+  /// The accessibility attributes [rawA11y] holds: a `label` and a
+  /// `description`, each a dynamic string, and from v1.0 `live` and `hidden`.
+  Map<String, Object?> _accessibilityMap(ExpressNode rawA11y, String subject) {
+    final Object? compiled = _value(
+      rawA11y,
+      _Context(
+        idPrefix: 'accessibility',
+        hoisted: _noHoisting,
+        allowPending: allowPending,
+      ),
+    );
+    if (compiled is! Map<Object?, Object?>) {
+      throw A2uiValidationError('accessibility on $subject must be a map.');
+    }
+    final fields = _v1
+        ? const ['label', 'description', 'live', 'hidden']
+        : const ['label', 'description'];
+    final List<String> unknown = [
+      for (final Object? key in compiled.keys)
+        if (!fields.contains(key)) '$key',
+    ]..sort();
+    if (unknown.isNotEmpty) {
+      final named =
+          '${fields.sublist(0, fields.length - 1).join(', ')} and '
+          '${fields.last}';
+      throw A2uiValidationError(
+        'accessibility on $subject takes only $named in A2UI '
+        '${compiler._version.jsonValue}, got: ${unknown.join(', ')}.',
+      );
+    }
+    return compiled.cast<String, Object?>();
+  }
+
   Map<String, Object?> _extensionsMap(ExpressNode rawExt, String subject) {
     final ExpressNode top = _resolveAstVar(rawExt, <String>{});
     if (top is! MapNode) {
@@ -1267,8 +1300,17 @@ class _SurfaceCompiler {
       assigned.add((properties[position++], arg));
     }
     ExpressNode? rawExtensions;
+    ExpressNode? rawAccessibility;
     for (final MapEntry<String, ExpressNode> kwarg in call.kwargs.entries) {
       if (kwarg.key == 'id') continue;
+      // The accessibility mixin is an envelope key, not a listed property:
+      // `accessibility=` sets it on any component, unless the component
+      // declares its own `accessibility` property.
+      if (kwarg.key == 'accessibility' &&
+          !properties.contains('accessibility')) {
+        rawAccessibility = kwarg.value;
+        continue;
+      }
       if (_v1 && kwarg.key == 'catalogId') continue;
       if (kwarg.key == 'extensions' && !properties.contains('extensions')) {
         if (!_v1) {
@@ -1311,11 +1353,16 @@ class _SurfaceCompiler {
       },
       null => null,
     };
+    final Map<String, Object?>? accessibility = switch (rawAccessibility) {
+      final ExpressNode a11y => _accessibilityMap(a11y, "component '$name'"),
+      null => null,
+    };
     final component = <String, Object?>{
       'id': id,
       'component': name,
       '@catalogId': ?catalogId,
       '@metadata': ?componentMetadata,
+      _v1 ? '@accessibility' : 'accessibility': ?accessibility,
     };
     final hoisted = <Map<String, Object?>>[];
     Map<String, Object?>? valueBinding;
