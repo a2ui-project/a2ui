@@ -703,18 +703,14 @@ class RpcHandler:
             )
             if inspect.isawaitable(raw_res):
                 try:
-                    loop = asyncio.get_running_loop()
-                    if loop.is_running():
-                        with concurrent.futures.ThreadPoolExecutor(
-                            max_workers=1
-                        ) as executor:
-                            val = executor.submit(
-                                asyncio.run, cast(Any, raw_res)
-                            ).result()
-                    else:
-                        val = asyncio.run(cast(Any, raw_res))
+                    asyncio.get_running_loop()
                 except RuntimeError:
                     val = asyncio.run(cast(Any, raw_res))
+                else:
+                    with concurrent.futures.ThreadPoolExecutor(
+                        max_workers=1
+                    ) as executor:
+                        val = executor.submit(asyncio.run, cast(Any, raw_res)).result()
             else:
                 val = raw_res
             return self._build_success_response(val, call_id, version)
