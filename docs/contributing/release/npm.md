@@ -61,7 +61,10 @@ Google's internal Artifact Registry:
 
 This script publishes requested packages in the correct dependency order (e.g.,
 ensuring `web_core` is published before `lit`), runs unit tests, and verifies
-that required core packages exist on the registry.
+that required core packages exist on the registry. Workspace dependencies whose
+version the public npm registry already serves are skipped, even if the staging
+registry does not list them yet; only versions that are new to npm are built and
+staged.
 
 By default, the script runs in dry-run mode to prevent accidental uploads; the
 `--no-dry-run` flag can be passed to actually upload the packages:
@@ -82,7 +85,14 @@ For each package it should be checked:
 
 - `-p, --package=<name>`: Package(s) to publish. Can be specified multiple times. Accepts short names (e.g., `web_core`) or scoped names (e.g., `@a2ui/web_core`).
 - `--no-dry-run`: Actually publish the packages. By default, the script runs in dry-run mode.
-- `--skip-tests`: Skip building and testing packages before publishing. **Not recommended.**
+- `--trust-ci`: Instead of running tests locally, require a successful
+  [Web and Node.js CI](../../../.github/workflows/web_ci.yml) run for the exact
+  commit being published (looked up with the GitHub CLI, `gh`). The working tree
+  must be clean. Use this when the local machine cannot run the browser tests,
+  for example when headless Chrome cannot start and `@a2ui/angular`'s Karma
+  tests time out; publishing a merge commit from `main` that CI already tested
+  is the normal flow anyway.
+- `--skip-tests`: Skip testing packages before publishing without any verification. **Not recommended**; prefer `--trust-ci`.
 
 ### 3. Trigger Public Release (from `main`)
 
