@@ -231,7 +231,7 @@ def test_unannotated_name_defined_in_no_catalog_fails(
         parser.compile('root = Bogus("x")')
     with pytest.raises(
         A2uiCompilationValidationError,
-        match="Unknown function 'bogusFn' not defined in any catalog",
+        match="'bogusFn' is neither a component nor a function of any active catalog",
     ):
         parser.compile("root = Text(bogusFn(1))")
 
