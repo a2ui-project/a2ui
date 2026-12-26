@@ -111,6 +111,49 @@
       selectedId: "id_1"
       selectedTitle: "Item 1"
 
+- name: test_action_event_with_missing_data_binding
+  features: [F-CORE-14, F-CORE-23]
+  description: Verifies a context entry bound to a missing path is dispatched as null, not dropped, so every renderer sends the same keys.
+  action: dispatch_action
+  dataModel:
+    task:
+      id: "t_1"
+  actionPayload:
+    event:
+      name: "complete_task"
+      context:
+        taskId:
+          path: "/task/id"
+        missing:
+          path: "/task/due"
+  expectDispatched:
+    name: "complete_task"
+    context:
+      taskId: "t_1"
+      missing: null
+
+- name: test_action_v10_event_with_missing_data_binding
+  features: [F-CORE-14, F-CORE-23]
+  description: Verifies a v1.0 @path context entry bound to a missing path is dispatched as null, not dropped.
+  action: dispatch_action
+  protocolVersion: "1.0"
+  dataModel:
+    task:
+      id: "t_1"
+  actionPayload:
+    event:
+      name: "complete_task"
+      context:
+        taskId:
+          "@path": "/task/id"
+        missing:
+          "@path": "/task/due"
+  expectDispatched:
+    name: "complete_task"
+    context:
+      taskId: "t_1"
+      missing: null
+
 - name: test_action_event_with_user_message
   features: [F-CORE-23]
   description: Verifies event action preserves and dispatches userMessage.
