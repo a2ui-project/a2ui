@@ -854,7 +854,8 @@
           "type": "object",
           "properties": {
             "value": {
-              "$ref": "common_types.json#/$defs/DynamicString"
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "x-a2ui-template": "interpolation"
             }
           },
           "required": ["value"],

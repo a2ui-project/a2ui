@@ -633,6 +633,10 @@ To ensure catalog schemas can be translated reliably into alternative, LLM-frien
      - Mandatory metadata fields outside the strict JSON validation properties to advertise interface details:
        - **`returnType`**: Must be a string enum indicating the return type (`string`, `number`, `boolean`, `array`, `object`, `validationResult`, `any`, or `void`).
        - **`allowedCallers`**: Must be a string enum indicating the authorized callers (`rendererOnly`, `agentOnly`, or `rendererOrAgent`). If omitted, it defaults to `rendererOnly`.
+   - An argument whose string value is a template MAY declare `x-a2ui-template` next to its type, naming the template's syntax (for example `"value": { "$ref": "common_types.json#/$defs/DynamicString", "x-a2ui-template": "interpolation" }`):
+     - `"interpolation"` is the `${...}` syntax of [`formatString`](#the-formatstring-function), whose `value` argument carries the mark. Functions that a template calls resolve against the catalog of the call that holds it.
+     - An agent MAY parse the literal string of a marked argument before sending it, and reject a template that does not parse or that calls a function the call's catalog does not define, which the renderer would fail to evaluate. A template bound to the data model is only known at render time.
+     - Any other value names a syntax that an SDK which does not know it leaves unchecked. Renderers ignore the keyword, and agents never send it.
    - Base function envelope properties (`@call` and `catalogId` via `FunctionCommon`) are composed at the envelope level in `FunctionCall` (`common_types.json#/$defs/FunctionCall`) via `allOf`, and therefore MUST NOT be redundantly wrapped with `FunctionCommon` via `allOf` inside individual catalog function definitions.
 7. **Strict Top-Level Schema Keys:**
    - To keep catalog schemas predictable and prevent custom extensions from polluting the global file space, a `catalog.json` file is restricted to the following root-level keys:

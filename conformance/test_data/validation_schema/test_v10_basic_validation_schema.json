@@ -1494,7 +1494,8 @@
           "properties": {
             "value": {
               "$ref": "#/$defs/DynamicString",
-              "description": "Represents a string"
+              "description": "Represents a string",
+              "x-a2ui-template": "interpolation"
             }
           },
           "required": [

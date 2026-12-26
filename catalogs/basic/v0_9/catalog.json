@@ -979,7 +979,8 @@
           "type": "object",
           "properties": {
             "value": {
-              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString"
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+              "x-a2ui-template": "interpolation"
             }
           },
           "required": ["value"],
