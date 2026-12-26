@@ -587,8 +587,7 @@ function applyToolResult(result: CallToolResult): void {
     if (
       block.type === 'resource' &&
       'text' in block.resource &&
-      (block.resource.mimeType === A2UI_MIME_TYPE ||
-        block.resource.mimeType === 'application/json+a2ui')
+      block.resource.mimeType === A2UI_MIME_TYPE
     ) {
       const messages = JSON.parse(block.resource.text) as ProcessableMessagePayload;
       processor.processMessages(messages);
@@ -646,8 +645,7 @@ function applyToolResult(result: CallToolResult): void {
     if (
       block.type === 'resource' &&
       'text' in block.resource &&
-      (block.resource.mimeType === A2UI_MIME_TYPE ||
-        block.resource.mimeType === 'application/json+a2ui')
+      block.resource.mimeType === A2UI_MIME_TYPE
     ) {
       const messages = JSON.parse(block.resource.text) as ProcessableMessagePayload;
       processor.processMessages(messages);

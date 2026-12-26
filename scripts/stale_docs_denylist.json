@@ -1,0 +1,40 @@
+{
+  "denylist": [
+    {
+      "term": "A2uiSchemaManager",
+      "guidance": "Removed from the Python agent SDK; use A2uiGenerator and A2uiRequestProcessor."
+    },
+    {
+      "term": "a2ui.basic_catalog",
+      "guidance": "Removed from the Python agent SDK; import the basic catalog from a2ui.core.basic_catalog."
+    },
+    {
+      "term": "parse_response_to_parts",
+      "guidance": "Removed from the Python A2A integration; use to_a2a_parts or parse_content_to_parts."
+    },
+    {
+      "term": "application/json+a2ui",
+      "guidance": "Deprecated A2UI MIME type; use application/a2ui+json."
+    },
+    {
+      "term": "genui_a2a",
+      "guidance": "Discontinued Flutter package; use a2ui_flutter with a2ui_core."
+    },
+    {
+      "term": "genui_a2ui",
+      "guidance": "Discontinued Flutter package; use a2ui_flutter with a2ui_core."
+    },
+    {
+      "term": "flutter_genui",
+      "guidance": "Discontinued Flutter package; use a2ui_flutter with a2ui_core."
+    },
+    {
+      "term": "github.com/flutter/genui",
+      "guidance": "Obsolete repository URL; use https://github.com/a2ui-project/a2ui."
+    },
+    {
+      "term": "github.com/google/A2UI",
+      "guidance": "Legacy repository URL; use https://github.com/a2ui-project/a2ui."
+    }
+  ]
+}
