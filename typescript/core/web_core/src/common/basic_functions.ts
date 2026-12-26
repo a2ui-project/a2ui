@@ -260,17 +260,27 @@ export function validateEmail(val: unknown): ValidationResult {
 
 const numberFormatCache = new Map<string, Intl.NumberFormat>();
 
+/** Largest fraction-digit count `Intl.NumberFormat` accepts. */
+const MAX_FRACTION_DIGITS = 100;
+
+function normalizeDecimals(decimals: unknown): number | undefined {
+  const parsed = parseNumericValue(decimals);
+  if (Number.isNaN(parsed)) return undefined;
+  return Math.min(MAX_FRACTION_DIGITS, Math.max(0, Math.trunc(parsed)));
+}
+
 export function getNumberFormat(
   locale: string,
   decimals?: number,
   grouping?: boolean,
 ): Intl.NumberFormat {
-  const key = `${locale}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
+  const normalized = normalizeDecimals(decimals);
+  const key = `${locale}:${normalized ?? 'undef'}:${grouping ?? 'true'}`;
   let formatter = numberFormatCache.get(key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
+      minimumFractionDigits: normalized,
+      maximumFractionDigits: normalized,
       useGrouping: grouping,
     });
     numberFormatCache.set(key, formatter);
@@ -286,14 +296,15 @@ export function getCurrencyFormat(
   decimals?: number,
   grouping?: boolean,
 ): Intl.NumberFormat {
-  const key = `${locale}:${currency}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
+  const normalized = normalizeDecimals(decimals);
+  const key = `${locale}:${currency}:${normalized ?? 'undef'}:${grouping ?? 'true'}`;
   let formatter = currencyFormatCache.get(key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       style: 'currency',
       currency,
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
+      minimumFractionDigits: normalized,
+      maximumFractionDigits: normalized,
       useGrouping: grouping,
     });
     currencyFormatCache.set(key, formatter);
@@ -319,15 +330,16 @@ export function getCurrencyCodeFormat(
   decimals?: number,
   grouping?: boolean,
 ): Intl.NumberFormat {
-  const key = `${locale}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
+  const normalized = normalizeDecimals(decimals);
+  const key = `${locale}:${normalized ?? 'undef'}:${grouping ?? 'true'}`;
   let formatter = currencyCodeFormatCache.get(key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: PLACEHOLDER_CURRENCY,
       currencyDisplay: 'code',
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
+      minimumFractionDigits: normalized,
+      maximumFractionDigits: normalized,
       useGrouping: grouping,
     });
     currencyCodeFormatCache.set(key, formatter);
@@ -559,14 +571,27 @@ export function executeFormatNumber(
 ): string {
   const num = parseNumericValue(value);
   if (!Number.isFinite(num)) return '';
-  return getNumberFormat(locale, decimals, grouping).format(num);
+  const normalized = normalizeDecimals(decimals);
+  if (normalized === undefined && num !== 0 && Math.abs(num) < 0.001) {
+    const key = `${locale}:sig3:${grouping ?? 'true'}`;
+    let formatter = numberFormatCache.get(key);
+    if (!formatter) {
+      formatter = new Intl.NumberFormat(locale, {
+        maximumSignificantDigits: 3,
+        useGrouping: grouping,
+      });
+      numberFormatCache.set(key, formatter);
+    }
+    return formatter.format(num);
+  }
+  return getNumberFormat(locale, normalized, grouping).format(num);
 }
 
 /** Formats a number as currency. */
 export function executeFormatCurrency(
   value: unknown,
   currencyInput: string,
-  decimals: number = 2,
+  decimals?: number,
   grouping?: boolean,
   locale: string = DEFAULT_LOCALE,
 ): string {
@@ -759,7 +784,7 @@ export function createFormatCurrencyImplementation(
       executeFormatCurrency(
         args.value,
         args.currency,
-        args.decimals ?? 2,
+        args.decimals,
         args.grouping,
         resolvedLocale,
       ),

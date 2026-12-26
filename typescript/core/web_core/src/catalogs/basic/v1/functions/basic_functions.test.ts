@@ -314,6 +314,21 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
       assert.strictEqual(FormatNumberImplementation.execute({value: Number.NaN}, context), '');
     });
 
+    it('does not round small nonzero values to zero without decimals', () => {
+      assert.strictEqual(invoke('formatNumber', {value: 0.0004}), '0.0004');
+      assert.strictEqual(invoke('formatNumber', {value: -0.0000004}), '-0.0000004');
+      assert.strictEqual(invoke('formatNumber', {value: 1e-101}), `0.${'0'.repeat(100)}1`);
+    });
+
+    it('clamps out-of-range decimals instead of throwing', () => {
+      assert.strictEqual(invoke('formatNumber', {value: 1234.567, decimals: 2.9}), '1,234.57');
+      assert.strictEqual(invoke('formatNumber', {value: 1234.567, decimals: -1}), '1,235');
+      assert.strictEqual(
+        invoke('formatNumber', {value: 1234.567, decimals: 101}),
+        `1,234.567${'0'.repeat(97)}`,
+      );
+    });
+
     it('accepts numeric strings on value while keeping decimals and numeric strict', () => {
       assert.strictEqual(invoke('formatNumber', {value: '1234.5', decimals: 2}), '1,234.50');
       assert.strictEqual(invoke('formatNumber', {value: 'Infinity', decimals: 2}), '');
@@ -368,6 +383,29 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
   describe('formatCurrency', () => {
     it('formats a known ISO 4217 code with its symbol', () => {
       assert.strictEqual(invoke('formatCurrency', {value: 1234.56, currency: 'USD'}), '$1,234.56');
+    });
+
+    it('defaults decimals to the currency minor digits', () => {
+      assert.strictEqual(invoke('formatCurrency', {value: 1234.5, currency: 'JPY'}), '¥1,235');
+      assert.strictEqual(
+        invoke('formatCurrency', {value: 12.345, currency: 'BHD'}),
+        'BHD\u00a012.345',
+      );
+      assert.strictEqual(
+        invoke('formatCurrency', {value: 1234.5, currency: 'JPY', decimals: 2}),
+        '¥1,234.50',
+      );
+    });
+
+    it('clamps out-of-range decimals instead of throwing', () => {
+      assert.strictEqual(
+        invoke('formatCurrency', {value: 1234.567, currency: 'USD', decimals: -1}),
+        '$1,235',
+      );
+      assert.strictEqual(
+        invoke('formatCurrency', {value: 1234.567, currency: 'USD', decimals: 101}),
+        `$1,234.567${'0'.repeat(97)}`,
+      );
     });
 
     it('upper-cases the supplied code', () => {

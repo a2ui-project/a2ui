@@ -281,14 +281,15 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 **Logic:** Use the platform's native locale formatting (e.g., `Intl.NumberFormat` on the web or `NumberFormatter` natively) on `args.value`.
 
-- If `args.decimals` is provided, force both the minimum and maximum fraction digits to that value.
+- If `args.decimals` is provided, truncate it to an integer, clamp it to `0` through `100`, and force both the minimum and maximum fraction digits to that value.
+- If `args.decimals` is omitted, use up to three fraction digits; for values with an absolute magnitude below `0.001`, use up to three significant digits.
 - Enable grouping (e.g., thousands separators) unless `args.grouping` is explicitly set to `false`.
 
 ### `formatCurrency`
 
 **Description:** Formats a number as a currency string.
 
-**Logic:** Similar to `formatNumber`, but configured for currency style formatting. Apply the ISO 4217 currency code provided in `args.currency` (e.g., 'USD', 'EUR').
+**Logic:** Similar to `formatNumber`, but configured for currency style formatting. Apply the ISO 4217 currency code provided in `args.currency` (e.g., 'USD', 'EUR'). If `args.decimals` is omitted, default to the currency's ISO 4217 minor-unit digits (e.g., 2 for USD, 0 for JPY, 3 for BHD).
 
 ### `formatDate`
 
