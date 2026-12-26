@@ -30,13 +30,15 @@
  *    destinations instead of returning HTTP 404.
  */
 
-import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
+import {resolvePageLastmodMap} from '../src/lib/page-lastmod.mjs';
 import {DEFAULT_SITE_ORIGIN, stripHashFromUrl} from '../src/lib/seo.mjs';
 import {normalizeBasePrefix} from '../src/lib/spec-schemas.mjs';
+
+export {resolvePageLastmodMap};
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const defaultSiteRoot = path.resolve(__dirname, '..');
@@ -180,103 +182,6 @@ export function injectSitemapLastmod(sitemapXml, lastmodByUrl) {
     },
   );
   return {xml, updatedCount};
-}
-
-function walkDocSources(dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
-    const abs = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      walkDocSources(abs, out);
-    } else if (entry.isFile() && /\.(?:md|mdx)$/.test(entry.name)) {
-      out.push(abs);
-    }
-  }
-  return out.sort();
-}
-
-function extractFrontmatterSlug(raw) {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
-  if (!match) return '';
-  const slugMatch = /^slug:\s*['"]?([^\r\n'"]+)['"]?\s*$/m.exec(match[1]);
-  return slugMatch ? slugMatch[1].trim() : '';
-}
-
-function extractIncludePaths(raw, repoRoot) {
-  const included = [];
-  for (const match of raw.matchAll(
-    /^[ \t]*--8(?:<|&lt;|&#60;|&#x3c;)--\s+"([^":]+)(?::[^"]*)?"[ \t]*$/gim,
-  )) {
-    const abs = path.resolve(repoRoot, match[1]);
-    if (abs.startsWith(repoRoot + path.sep) && fs.existsSync(abs)) {
-      included.push(abs);
-    }
-  }
-  return included;
-}
-
-function gitLastCommitIso(repoRoot, absPaths) {
-  if (!absPaths.length) return '';
-  try {
-    const relPaths = absPaths.map(p => path.relative(repoRoot, p));
-    const output = execFileSync('git', ['log', '-1', '--format=%cI', '--', ...relPaths], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return output;
-  } catch {
-    return '';
-  }
-}
-
-/**
- * Resolves a `canonical URL -> git commit ISO timestamp` map for Astro pages and
- * Starlight docs under `siteRoot`.
- *
- * @param {{siteRoot?: string, repoRoot?: string, siteOrigin?: string}} [options]
- * @returns {Map<string, string>}
- */
-export function resolvePageLastmodMap({
-  siteRoot = defaultSiteRoot,
-  repoRoot = defaultRepoRoot,
-  siteOrigin = DEFAULT_SITE_ORIGIN,
-} = {}) {
-  const result = new Map();
-  const origin = new URL('/', siteOrigin).href;
-
-  // Custom Astro pages (index, built-with-a2ui, get-help, etc.)
-  const pagesDir = path.join(siteRoot, 'src/pages');
-  if (fs.existsSync(pagesDir)) {
-    for (const entry of fs.readdirSync(pagesDir, {withFileTypes: true})) {
-      if (!entry.isFile() || !entry.name.endsWith('.astro')) continue;
-      const stem = entry.name.slice(0, -'.astro'.length);
-      if (stem === '404') continue;
-      const routePath = stem === 'index' ? '/' : `/${stem}/`;
-      const iso = gitLastCommitIso(repoRoot, [path.join(pagesDir, entry.name)]);
-      if (iso) {
-        result.set(new URL(routePath, origin).href, iso);
-      }
-    }
-  }
-
-  // Starlight docs pages (including --8<-- included spec files)
-  const docsDir = path.join(siteRoot, 'src/content/docs');
-  for (const absFile of walkDocSources(docsDir)) {
-    const raw = fs.readFileSync(absFile, 'utf8');
-    const rel = path.relative(docsDir, absFile).replace(/\\/g, '/');
-    const slug = (
-      extractFrontmatterSlug(raw) || rel.replace(/\.(?:md|mdx)$/, '').replace(/(?:^|\/)index$/, '')
-    ).replace(/^\/+|\/+$/g, '');
-    if (!slug || slug === '404') continue;
-    const sources = [absFile, ...extractIncludePaths(raw, repoRoot)];
-    const iso = gitLastCommitIso(repoRoot, sources);
-    if (iso) {
-      result.set(new URL(`/${slug}/`, origin).href, iso);
-    }
-  }
-
-  return result;
 }
 
 /**
