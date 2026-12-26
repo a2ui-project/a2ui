@@ -530,6 +530,13 @@ void main() {
   });
 
   group('formatString coercion', () {
+    test('exports coerceToString through the public package facade', () {
+      expect(coerceToString(null), '');
+      expect(coerceToString(3.0), '3');
+      expect(coerceToString({'n': 3.0}), '{"n":3}');
+      expect(coerceToString([3.0, null]), '[3,null]');
+    });
+
     final largeNumbers = <String, (double, String, String)>{
       'below 2^63': (
         9223372036854774784.0,
