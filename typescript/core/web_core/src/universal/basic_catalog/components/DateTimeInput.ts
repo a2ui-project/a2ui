@@ -37,6 +37,25 @@ function getLocalIsoDate(): string {
 }
 
 /**
+ * Returns the date part of a date-time value, or '' when it holds no date.
+ *
+ * A value holding a date alone ('YYYY-MM-DD') is its own date part; a value holding a time
+ * alone ('HH:MM:SS', possibly with a '-HH:MM' offset) has none.
+ */
+function getDatePart(value: string): string {
+  if (value.includes('T')) return value.split('T')[0] ?? '';
+  return value.includes('-') && !value.includes(':') ? value : '';
+}
+
+/**
+ * Returns the time part of a date-time value, or '' when it holds no time.
+ */
+function getTimePart(value: string): string {
+  if (value.includes('T')) return value.split('T')[1] ?? '';
+  return value.includes(':') ? value : '';
+}
+
+/**
  * Normalizes an incoming ISO or partial date/time value into a format accepted by HTML5 inputs.
  *
  * HTML5 input elements (like type="date", type="time", and type="datetime-local") strictly reject
@@ -163,15 +182,14 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
     const minTime = normalizeDateTimeValue(rawMin, 'time');
     const maxTime = normalizeDateTimeValue(rawMax, 'time');
 
+    // In datetime mode, clearing one input keeps the other part alone (or '' when it is empty
+    // too), so the value stays a valid ISO date, time or date-time, and picking the cleared
+    // part again restores the whole value.
     const handleDateChange = (event: Event) => {
       const date = (event.target as HTMLInputElement).value;
       if (enableTime) {
-        const time = rawValue.includes('T')
-          ? rawValue.split('T')[1]
-          : rawValue.includes(':')
-            ? rawValue
-            : '00:00:00';
-        props.setValue?.(`${date}T${time}`);
+        const time = getTimePart(rawValue);
+        props.setValue?.(date ? `${date}T${time || '00:00:00'}` : time);
       } else {
         props.setValue?.(date);
       }
@@ -180,12 +198,8 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
     const handleTimeChange = (event: Event) => {
       const time = (event.target as HTMLInputElement).value;
       if (enableDate) {
-        const date = rawValue.includes('T')
-          ? rawValue.split('T')[0]
-          : rawValue.includes('-')
-            ? rawValue
-            : getLocalIsoDate();
-        props.setValue?.(`${date}T${time}:00`);
+        const date = getDatePart(rawValue);
+        props.setValue?.(time ? `${date || getLocalIsoDate()}T${time}:00` : date);
       } else {
         props.setValue?.(time);
       }

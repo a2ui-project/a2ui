@@ -262,6 +262,68 @@ describe('DateTimeInput Component', () => {
     assert.strictEqual(surface.dataModel.get('/appointment'), '2025-01-20T15:30:00');
   });
 
+  it('should keep the other part alone when the date or the time is cleared in datetime mode', async () => {
+    processor.processMessages([
+      {
+        version: 'v0.9',
+        updateDataModel: {
+          surfaceId: 'test-surface',
+          path: '/due',
+          value: '2024-06-15T10:00:00',
+        },
+      },
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 'test-surface',
+          components: [
+            {
+              id: 'dt_cleared',
+              component: 'DateTimeInput',
+              label: 'Due',
+              value: {path: '/due'},
+              enableDate: true,
+              enableTime: true,
+            },
+          ],
+        },
+      },
+    ]);
+
+    const el = document.createElement('a2ui-datetimeinput') as A2uiWebComponentElement;
+    element = el;
+    document.body.appendChild(el);
+
+    const context = new ComponentContext(surface, 'dt_cleared');
+    await asyncUpdate(el, e => {
+      e.context = context;
+    });
+
+    const dateInput = el.querySelector('input[type="date"]') as HTMLInputElement;
+    const timeInput = el.querySelector('input[type="time"]') as HTMLInputElement;
+    const change = async (input: HTMLInputElement, value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event('change'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return surface.dataModel.get('/due');
+    };
+
+    // Clearing the time keeps the date alone; picking a time again keeps that date
+    assert.strictEqual(await change(timeInput, ''), '2024-06-15');
+    assert.strictEqual(timeInput.value, '');
+    assert.strictEqual(await change(timeInput, '09:00'), '2024-06-15T09:00:00');
+
+    // Clearing the date keeps the time alone; picking a date again keeps that time
+    assert.strictEqual(await change(dateInput, ''), '09:00:00');
+    assert.strictEqual(dateInput.value, '');
+    assert.strictEqual(timeInput.value, '09:00');
+    assert.strictEqual(await change(dateInput, '2025-01-20'), '2025-01-20T09:00:00');
+
+    // Clearing both writes an empty value
+    await change(dateInput, '');
+    assert.strictEqual(await change(timeInput, ''), '');
+  });
+
   it('should fallback to local calendar date when choosing time first in datetime mode', async () => {
     processor.processMessages([
       {
