@@ -1277,7 +1277,10 @@ export class DataContext {
             return false;
           }
           if (contextEntry) {
-            defineOwn(resolvedContext, contextEntry[0], settled);
+            // An entry that resolves to nothing, such as a binding to a
+            // missing path, is sent as null, as the other cores do: an
+            // undefined value would vanish from the JSON the agent receives.
+            defineOwn(resolvedContext, contextEntry[0], settled === undefined ? null : settled);
           } else {
             resolvedUserMessage = settled;
           }
