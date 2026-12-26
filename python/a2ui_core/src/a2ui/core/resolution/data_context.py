@@ -32,6 +32,7 @@ from ..exceptions import (
     A2uiValidationError,
     RpcErrorCode,
 )
+from ..expressions import ExpressionParser
 from ..schema import ProtocolVersion
 from ..state.data_model import DataModel
 from ..state.surface_model import AgentFunctionCall, SurfaceModel, agent_call_key
@@ -1188,35 +1189,84 @@ class DataContext:
         Internal: `GenericBinder` uses it for check rules. It is not part of
         the package's public API.
         """
-        paths: set[str] = set()
+        expression_parser = ExpressionParser()
 
-        def _extract_paths(val: Any) -> None:
-            if isinstance(val, dict) and "componentId" not in val:
-                has_path = (
-                    ("@path" in val and isinstance(val["@path"], str))
-                    if self.at_least_v10
-                    else ("path" in val and isinstance(val["path"], str))
-                )
-                if has_path:
-                    binding_path = val["@path"] if self.at_least_v10 else val["path"]
-                    paths.add(self.resolve_path(binding_path))
+        def _extract_paths(
+            val: Any,
+            paths: set[str],
+            *,
+            expression_part: bool = False,
+            template_value: bool = False,
+            expanded_template_paths: set[str] | None = None,
+        ) -> None:
+            if template_value and isinstance(val, str):
+                try:
+                    parts = expression_parser.parse(val)
+                except A2uiExpressionError:
                     return
+                for part in parts:
+                    _extract_paths(
+                        part,
+                        paths,
+                        expression_part=True,
+                        expanded_template_paths=expanded_template_paths,
+                    )
+                return
+
             if isinstance(val, dict):
+                path_key = (
+                    "path" if expression_part or not self.at_least_v10 else "@path"
+                )
+                if "componentId" not in val and isinstance(val.get(path_key), str):
+                    path = self.resolve_path(val[path_key])
+                    paths.add(path)
+                    if template_value and expanded_template_paths is not None:
+                        if path not in expanded_template_paths:
+                            expanded_template_paths.add(path)
+                            template = self.data_model.get(path)
+                            if isinstance(template, str):
+                                _extract_paths(
+                                    template,
+                                    paths,
+                                    expression_part=True,
+                                    template_value=True,
+                                    expanded_template_paths=expanded_template_paths,
+                                )
+                    return
+
+                call_key = (
+                    "call" if expression_part or not self.at_least_v10 else "@call"
+                )
+                if val.get(call_key) == "formatString":
+                    args = val.get("args")
+                    template = args.get("value") if isinstance(args, dict) else None
+                    _extract_paths(
+                        template,
+                        paths,
+                        expression_part=expression_part,
+                        template_value=True,
+                        expanded_template_paths=expanded_template_paths,
+                    )
+                    return
+
                 for v in val.values():
-                    _extract_paths(v)
+                    _extract_paths(
+                        v,
+                        paths,
+                        expression_part=expression_part,
+                        expanded_template_paths=expanded_template_paths,
+                    )
             elif isinstance(val, list):
                 for item in val:
-                    _extract_paths(item)
+                    _extract_paths(
+                        item,
+                        paths,
+                        expression_part=expression_part,
+                        expanded_template_paths=expanded_template_paths,
+                    )
 
-        _extract_paths(value)
-
-        # Check preflight warnings for all extracted paths
-        if paths and hasattr(self.data_model, "has_path"):
-            for p in paths:
-                if not self.data_model.has_path(p):
-                    self._emit_missing_data_binding_warning(p)
-
-        path_subs: list[Subscription] = []
+        path_subs: dict[str, Subscription] = {}
+        preflighted_paths: set[str] = set()
         stream_sub: list[Any] = []  # Holds subscription to returned EventSource stream
         abort_controller: list[AbortSignal] = []
         agent_calls = _AgentCallMemory()
@@ -1224,6 +1274,26 @@ class DataContext:
         state: list[DynamicValueState] = [DynamicValueState(None, False)]
         has_value: list[bool] = [False]
         is_sync: list[bool] = [True]
+
+        def _sync_path_subscriptions() -> None:
+            paths: set[str] = set()
+            _extract_paths(
+                value,
+                paths,
+                expanded_template_paths=set(),
+            )
+
+            for path in sorted(paths - preflighted_paths):
+                preflighted_paths.add(path)
+                if hasattr(
+                    self.data_model, "has_path"
+                ) and not self.data_model.has_path(path):
+                    self._emit_missing_data_binding_warning(path)
+
+            for path in set(path_subs) - paths:
+                path_subs.pop(path).unsubscribe()
+            for path in sorted(paths - set(path_subs)):
+                path_subs[path] = self.data_model.subscribe(path, _run_evaluation)
 
         def _publish(new_val: Any, value_changed: bool = True) -> None:
             new_state = DynamicValueState(new_val, _is_pending(current_raw[0]))
@@ -1235,6 +1305,8 @@ class DataContext:
                 on_state(new_state, value_changed)
 
         def _run_evaluation(dummy: Any = None) -> None:
+            _sync_path_subscriptions()
+
             if abort_controller:
                 abort_controller[0].abort()
                 abort_controller.clear()
@@ -1293,16 +1365,13 @@ class DataContext:
             for result in pending:
                 result.when_settled(_on_pending_settled)
 
-        if paths:
-            for p in paths:
-                path_subs.append(self.data_model.subscribe(p, _run_evaluation))
-
         def _unsubscribe_all() -> None:
             if abort_controller:
                 abort_controller[0].abort()
                 abort_controller.clear()
-            for s in path_subs:
+            for s in path_subs.values():
                 s.unsubscribe()
+            path_subs.clear()
             for s in stream_sub:
                 if hasattr(s, "unsubscribe") and callable(s.unsubscribe):
                     s.unsubscribe()
