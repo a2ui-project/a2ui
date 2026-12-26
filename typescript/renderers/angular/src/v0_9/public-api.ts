@@ -33,7 +33,6 @@ export {
   type BoundProperty,
   type ComponentTemplate,
   type ComponentApiToProps,
-  getNormalizedPath,
   DefaultMarkdownRenderer,
   MarkdownRenderer,
   provideMarkdownRenderer,

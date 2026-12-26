@@ -43,15 +43,6 @@ export type OnElementConnectedCallback = (
 ) => void;
 
 /**
- * Temporary type used during basic catalog schema alignment to bypass strict type checking.
- *
- * To be removed once all properties implemented in Angular basic catalog components conform
- * to the basic catalog schema.
- * @see https://github.com/a2ui-project/a2ui/issues/1303
- */
-export type AnyDuringSchemaAlignment = any;
-
-/**
  * Extends the generic {@link ComponentApi} to include Angular-specific component metadata.
  */
 export interface AngularComponentImplementation extends ComponentApi {
