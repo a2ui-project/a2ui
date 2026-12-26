@@ -555,6 +555,18 @@
     category: "ValidationError"
     message: "Unknown system function"
 
+- name: test_compile_express_call_in_a_value_naming_neither_a_component_nor_a_function_is_a_validation_error
+  description: A call written in a value may name a component or a function, so one whose name the catalog defines as neither, such as a component name with the wrong case, is reported as neither rather than as an unknown function.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Column([Text("Cheese"), Checkbox(true)])
+  expect_error:
+    category: "ValidationError"
+    message: "'Checkbox' is neither a component nor a function"
+
 - name: test_compile_express_standalone_system_function_call_is_a_validation_error
   description: A standalone call compiles to a callRendererFunction, which names a catalog function, so a system function written as a statement of its own is a validation error rather than a renderer call stamped with a catalog id.
   action: compile
