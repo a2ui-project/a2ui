@@ -458,9 +458,7 @@ Widget _chartScaffold({
                             width: 10,
                             height: 10,
                             decoration: BoxDecoration(
-                              color: legend.length == 1
-                                  ? _palette.first
-                                  : _palette[i % _palette.length],
+                              color: _palette[i % _palette.length],
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -532,14 +530,30 @@ class _LineChartPainter extends CustomPainter {
     }
 
     final List<String> categories = _categories();
+    final categoryIndex = <String, int>{
+      for (var i = 0; i < categories.length; i++) categories[i]: i,
+    };
+    // Axis bounds are computed once per paint, not per point: recomputing
+    // them inside the point loop would make painting O(N^2).
+    final (double, double)? numBounds = xType == 'quantitative'
+        ? _numBounds()
+        : null;
+    final (DateTime, DateTime)? dateBounds = xType == 'temporal'
+        ? _dateBounds()
+        : null;
 
     for (var si = 0; si < series.length; si++) {
       final LineChartSeries s = series[si];
       final Color color = s.color ?? _palette[si % _palette.length];
       final offsets = <Offset>[];
-      for (var i = 0; i < s.points.length; i++) {
-        final LineChartPoint p = s.points[i];
-        final double nx = _xOf(p, i, categories);
+      for (final LineChartPoint p in s.points) {
+        final double nx = _xOf(
+          p,
+          categories,
+          categoryIndex,
+          numBounds: numBounds,
+          dateBounds: dateBounds,
+        );
         final double ny = (p.y - minY) / (maxY - minY);
         offsets.add(Offset(leftPad + nx * plotW, topPad + (1 - ny) * plotH));
       }
@@ -584,46 +598,62 @@ class _LineChartPainter extends CustomPainter {
     return seen;
   }
 
-  double _xOf(LineChartPoint p, int index, List<String> categories) {
-    if (xType == 'ordinal') {
-      final int at = categories.indexOf('${p.x}');
-      return categories.length <= 1 ? 0.5 : at / (categories.length - 1);
-    }
-    if (xType == 'quantitative' && p.x is num) {
-      double lo = double.infinity;
-      double hi = double.negativeInfinity;
-      for (final LineChartSeries s in series) {
-        for (final LineChartPoint q in s.points) {
-          if (q.x is num) {
-            lo = math.min(lo, (q.x as num).toDouble());
-            hi = math.max(hi, (q.x as num).toDouble());
-          }
+  /// Min/max of the numeric `x` values across every series, or null when
+  /// there are none. Computed once per paint.
+  (double, double)? _numBounds() {
+    double lo = double.infinity;
+    double hi = double.negativeInfinity;
+    for (final LineChartSeries s in series) {
+      for (final LineChartPoint q in s.points) {
+        if (q.x is num) {
+          lo = math.min(lo, (q.x as num).toDouble());
+          hi = math.max(hi, (q.x as num).toDouble());
         }
       }
-      if (!hi.isFinite || hi == lo) return 0.5;
+    }
+    return hi.isFinite ? (lo, hi) : null;
+  }
+
+  /// Min/max of the parseable date `x` values across every series, or null
+  /// when there are none. Computed once per paint, so no `DateTime` is
+  /// parsed twice.
+  (DateTime, DateTime)? _dateBounds() {
+    DateTime? lo;
+    DateTime? hi;
+    for (final LineChartSeries s in series) {
+      for (final LineChartPoint q in s.points) {
+        if (q.x is! String) continue;
+        final DateTime? d = DateTime.tryParse(q.x as String);
+        if (d == null) continue;
+        if (lo == null || d.isBefore(lo)) lo = d;
+        if (hi == null || d.isAfter(hi)) hi = d;
+      }
+    }
+    return (lo == null || hi == null) ? null : (lo, hi);
+  }
+
+  double _xOf(
+    LineChartPoint p,
+    List<String> categories,
+    Map<String, int> categoryIndex, {
+    required (double, double)? numBounds,
+    required (DateTime, DateTime)? dateBounds,
+  }) {
+    if (xType == 'quantitative' && p.x is num && numBounds != null) {
+      final (double lo, double hi) = numBounds;
+      if (hi == lo) return 0.5;
       return ((p.x as num).toDouble() - lo) / (hi - lo);
     }
-    final DateTime? date = p.x is String
-        ? DateTime.tryParse(p.x as String)
-        : null;
-    if (date != null) {
-      DateTime lo = date;
-      DateTime hi = date;
-      for (final LineChartSeries s in series) {
-        for (final LineChartPoint q in s.points) {
-          final DateTime? d = q.x is String
-              ? DateTime.tryParse(q.x as String)
-              : null;
-          if (d == null) continue;
-          if (d.isBefore(lo)) lo = d;
-          if (d.isAfter(hi)) hi = d;
-        }
+    if (xType == 'temporal' && p.x is String && dateBounds != null) {
+      final DateTime? date = DateTime.tryParse(p.x as String);
+      if (date != null) {
+        final (DateTime lo, DateTime hi) = dateBounds;
+        final int span = hi.difference(lo).inMicroseconds;
+        if (span <= 0) return 0.5;
+        return date.difference(lo).inMicroseconds / span;
       }
-      final int span = hi.difference(lo).inMicroseconds;
-      if (span <= 0) return 0.5;
-      return date.difference(lo).inMicroseconds / span;
     }
-    final int at = categories.indexOf('${p.x}');
+    final int at = categoryIndex['${p.x}'] ?? 0;
     return categories.length <= 1 ? 0.5 : at / (categories.length - 1);
   }
 

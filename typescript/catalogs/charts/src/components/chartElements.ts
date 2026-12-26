@@ -81,17 +81,21 @@ export type VegaEmbedFn = (
   options?: VegaEmbedOptions,
 ) => Promise<VegaEmbedResult | undefined>;
 
+let cachedEmbedFn: VegaEmbedFn | undefined;
+
 async function defaultVegaEmbed(
   el: HTMLElement,
   chartSpec: Record<string, unknown>,
   options?: VegaEmbedOptions,
 ): Promise<VegaEmbedResult | undefined> {
-  const mod = (await import('vega-embed')) as unknown as {
-    default?: VegaEmbedFn;
-    embed?: VegaEmbedFn;
-  };
-  const embedFn = mod.default ?? mod.embed ?? (mod as unknown as VegaEmbedFn);
-  return embedFn(el, chartSpec, options);
+  if (!cachedEmbedFn) {
+    const mod = (await import('vega-embed')) as unknown as {
+      default?: VegaEmbedFn;
+      embed?: VegaEmbedFn;
+    };
+    cachedEmbedFn = mod.default ?? mod.embed ?? (mod as unknown as VegaEmbedFn);
+  }
+  return cachedEmbedFn(el, chartSpec, options);
 }
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
