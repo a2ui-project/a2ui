@@ -786,6 +786,11 @@ def get_v1_0_suite_macros() -> list[Any]:
             raise A2uiValidationError("count must be non-negative")
         return builder_v1_0.Card(child=builder_v1_0.Text(text=f"Count: {count}"))
 
+    @macro
+    def BoundGreeting(name: builder_v1_0.DataBinding) -> builder_v1_0.Text:
+        """Text showing the value at a data binding."""
+        return builder_v1_0.Text(text=name)
+
     return [
         StatusBadge,
         SlotContainer,
@@ -802,6 +807,7 @@ def get_v1_0_suite_macros() -> list[Any]:
         DeclaredA11yCard,
         WeightedCard,
         PositiveCountCard,
+        BoundGreeting,
     ]
 
 
