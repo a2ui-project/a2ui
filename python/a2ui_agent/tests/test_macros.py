@@ -2059,6 +2059,52 @@ def test_v10_union_branch_type_error_fallback_and_typed_dict_coercion():
             )
 
 
+def test_raw_scalar_for_data_binding_only_parameter_raises_type_error():
+    """Verifies a string, number or boolean given to a DataBinding-only parameter is rejected like a dict."""
+
+    @macro
+    def BoundGreeting(name: builder_v1_0.DataBinding) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=builder_v1_0.DataBinding(path=name.path))
+
+    @macro
+    def OptionalBoundGreeting(
+        label: builder_v1_0.DynamicString,
+        name: builder_v1_0.DataBinding | None = None,
+    ) -> builder_v1_0.Text:
+        return builder_v1_0.Text(text=label)
+
+    expander = MacroExpander([BoundGreeting, OptionalBoundGreeting], on_error="raise")
+    for macro_name, bad_args, kind in (
+        ("BoundGreeting", {"name": "Ada"}, "str"),
+        ("BoundGreeting", {"name": 42}, "int"),
+        ("BoundGreeting", {"name": True}, "bool"),
+        ("OptionalBoundGreeting", {"label": "ok", "name": "Ada"}, "str"),
+    ):
+        with pytest.raises(TypeError, match=f"got {kind}"):
+            expander.processor.expand(
+                macro_name,
+                bad_args,
+                instance_id="s1",
+                protocol_version="1.0",
+            )
+
+    # A binding, or a string given to a DynamicString parameter, still passes
+    expanded = expander.processor.expand(
+        "BoundGreeting",
+        {"name": {"@path": "/user/name"}},
+        instance_id="s2",
+        protocol_version="1.0",
+    )
+    assert expanded[0]["text"] == {"@path": "/user/name"}
+    expanded = expander.processor.expand(
+        "OptionalBoundGreeting",
+        {"label": "Ada"},
+        instance_id="s3",
+        protocol_version="1.0",
+    )
+    assert expanded[0]["text"] == "Ada"
+
+
 def test_self_stamping_builder_respects_custom_catalog_id_property():
     """Verifies a v1.0 builder with class catalog_id emits @catalogId alongside a custom catalogId property."""
     custom_cid = "https://example.com/custom_badge_cat.json"
