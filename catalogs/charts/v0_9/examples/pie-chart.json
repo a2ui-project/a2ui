@@ -1,0 +1,52 @@
+{
+  "name": "Pie chart",
+  "description": "Typed PieChart bound to slice data.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "charts-gallery",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/charts/catalog.json",
+        "sendDataModel": true
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "charts-gallery",
+        "components": [
+          {
+            "id": "root",
+            "component": "PieChart",
+            "title": "Spend by category",
+            "slices": {
+              "@path": "/spend"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "charts-gallery",
+        "value": {
+          "spend": [
+            {
+              "name": "Fuel",
+              "value": 42
+            },
+            {
+              "name": "Labour",
+              "value": 35
+            },
+            {
+              "name": "Other",
+              "value": 23
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

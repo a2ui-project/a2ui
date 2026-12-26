@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2ui.org/specification/v0_9/catalogs/charts/catalog.json",
+  "title": "A2UI Charts Catalog",
+  "description": "Catalog for typed line and pie charts in A2UI surfaces. Declares LineChart and PieChart components that bind structured series data, so agents do not need to author a chart specification language for common charts.",
+  "catalogId": "https://a2ui.org/specification/v0_9/catalogs/charts/catalog.json",
+  "instructions": "Use LineChart for trends over an ordered axis (time or sequence) and PieChart for parts of a whole. Bind `series` or `slices` to a data-model path when the data will update in place; inline the arrays for fixed data. Every numeric value must be a finite number. For chart types beyond line and pie, or for fully custom encodings, use the VegaChart catalog instead.",
+  "components": {
+    "LineChart": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/ComponentCommon"
+        },
+        {
+          "type": "object",
+          "description": "Displays one or more lines traced through ordered points. Points within a series are drawn in array order; renderers should sort by `x` when `xType` is temporal.",
+          "properties": {
+            "component": {
+              "const": "LineChart"
+            },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+              "description": "Optional chart title."
+            },
+            "xLabel": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+              "description": "Optional label for the horizontal axis."
+            },
+            "yLabel": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+              "description": "Optional label for the vertical axis."
+            },
+            "xType": {
+              "type": "string",
+              "enum": ["temporal", "ordinal", "quantitative"],
+              "description": "How the horizontal axis values are interpreted. `temporal` sorts points chronologically and formats labels as dates; `ordinal` keeps array order; `quantitative` treats values as numbers.",
+              "default": "temporal"
+            },
+            "series": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LineSeriesList"
+                },
+                {
+                  "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DataBinding"
+                }
+              ],
+              "description": "One or more named data series, inline or bound to a data-model path holding an array of series objects."
+            },
+            "showPoints": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicBoolean",
+              "description": "When true, draws a marker at every point. Defaults to false."
+            },
+            "height": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicNumber",
+              "description": "Optional height of the chart in pixels. Defaults to 290."
+            }
+          },
+          "required": ["component", "series"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "PieChart": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/ComponentCommon"
+        },
+        {
+          "type": "object",
+          "description": "Displays a pie chart, or a donut chart when `donut` is true. Slice sizes are proportional to each slice's `value`; negative values are invalid.",
+          "properties": {
+            "component": {
+              "const": "PieChart"
+            },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString",
+              "description": "Optional chart title."
+            },
+            "slices": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/PieSliceList"
+                },
+                {
+                  "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DataBinding"
+                }
+              ],
+              "description": "The slices to display, inline or bound to a data-model path holding an array of slice objects."
+            },
+            "donut": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicBoolean",
+              "description": "When true, renders a donut chart with a hollow center. Defaults to false."
+            },
+            "showLabels": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicBoolean",
+              "description": "When true, labels each slice with its name and percentage. Defaults to true."
+            },
+            "height": {
+              "$ref": "https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicNumber",
+              "description": "Optional height of the chart in pixels. Defaults to 290."
+            }
+          },
+          "required": ["component", "slices"]
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  },
+  "$defs": {
+    "LineSeriesList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LineSeries"
+      },
+      "description": "An array of line series."
+    },
+    "LineSeries": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Series name, shown in the legend."
+        },
+        "color": {
+          "type": "string",
+          "description": "Optional line color as a CSS color such as '#4285F4'."
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinePoint"
+          },
+          "description": "Points in display order."
+        }
+      },
+      "required": ["name", "points"],
+      "additionalProperties": false,
+      "description": "A named series of points drawn as one line."
+    },
+    "PieSliceList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PieSlice"
+      },
+      "description": "An array of pie slices."
+    },
+    "PieSlice": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Slice name, shown in the legend and label."
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Slice magnitude. All slice values together define the whole."
+        },
+        "color": {
+          "type": "string",
+          "description": "Optional slice color as a CSS color such as '#EA4335'."
+        }
+      },
+      "required": ["name", "value"],
+      "additionalProperties": false,
+      "description": "A single slice of a pie chart."
+    },
+    "LinePoint": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "description": "Horizontal position of the point. A date string such as '2026-01-15' when the chart's xType is temporal, a category label when ordinal, or a number when quantitative."
+        },
+        "y": {
+          "type": "number",
+          "description": "Vertical value of the point."
+        }
+      },
+      "required": ["x", "y"],
+      "additionalProperties": false,
+      "description": "A single point on a line. `x` is a date string such as '2026-01-15' when the chart's xType is temporal, a category label when ordinal, or a number when quantitative."
+    },
+    "anyComponent": {
+      "oneOf": [
+        {
+          "$ref": "#/components/LineChart"
+        },
+        {
+          "$ref": "#/components/PieChart"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "component"
+      }
+    },
+    "anyFunction": {
+      "not": {}
+    }
+  }
+}
