@@ -41,12 +41,20 @@ const ValidationConfig _inProgressValidation = ValidationConfig(
 typedef _Undo = void Function();
 
 typedef _BaselineEntry = ({
-  int position,
   String type,
   Map<String, dynamic> properties,
   String? catalog,
   Map<String, Object?>? metadata,
 });
+
+/// Returns the wire-format JSON for [componentId]'s pre-turn baseline on
+/// [surfaceId], or `null` when it did not exist before the current unchecked
+/// turn.
+Map<String, dynamic>? getProvisionalBaselineComponent(
+  RendererState state,
+  String surfaceId,
+  String componentId,
+) => state._readBaselineComponent(surfaceId, componentId);
 
 /// The agent's mirror of the surfaces a renderer holds.
 ///
@@ -251,8 +259,9 @@ class RendererState {
         return touched;
       });
 
-  /// Removes or restores a provisional component on [surfaceId] when a later
-  /// statement in the same scope supersedes its wire ID.
+  /// Stops tracking a superseded provisional component on [surfaceId] against
+  /// this turn's reachability and baseline checks without mutating the
+  /// surface's components out of band.
   void dropProvisionalComponent(String surfaceId, String componentId) {
     final SurfaceModel<ComponentApi>? surface = _processor.model.getSurface(
       surfaceId,
@@ -263,56 +272,36 @@ class RendererState {
     final _BaselineEntry? baseEntry = baseMap.remove(componentId);
     _record(() => baseMap[componentId] = baseEntry);
 
-    final SurfaceComponentsModel components = surface.componentsModel;
-    final ComponentModel? existing = components.get(componentId);
-    if (existing != null) {
-      int position = components.size;
-      for (final (int idx, String id) in components.keys.indexed) {
-        if (id == componentId) {
-          position = idx;
-          break;
-        }
-      }
-      final savedProperties =
-          _deepCopy(existing.properties)! as Map<String, dynamic>;
-      final savedMetadata =
-          _deepCopy(existing.metadata) as Map<String, Object?>?;
-      final String savedType = existing.type;
-      final String? savedCatalog = existing.catalog;
-      components.removeComponent(componentId);
-      if (baseEntry != null) {
-        components.insertComponent(
-          baseEntry.position.clamp(0, components.size),
-          ComponentModel(
-            componentId,
-            baseEntry.type,
-            _deepCopy(baseEntry.properties)! as Map<String, dynamic>,
-            catalog: baseEntry.catalog,
-            metadata: _deepCopy(baseEntry.metadata) as Map<String, Object?>?,
-          ),
-        );
-      }
-      _record(() {
-        final SurfaceComponentsModel? current = getSurface(surfaceId)
-            ?.componentsModel;
-        if (current == null) return;
-        current.removeComponent(componentId);
-        current.insertComponent(
-          position.clamp(0, current.size),
-          ComponentModel(
-            componentId,
-            savedType,
-            savedProperties,
-            catalog: savedCatalog,
-            metadata: savedMetadata,
-          ),
-        );
-      });
-    }
     final Set<String>? changedSet = _changed[surfaceId];
     if (changedSet != null && changedSet.remove(componentId)) {
       _record(() => changedSet.add(componentId));
     }
+  }
+
+  Map<String, dynamic>? _readBaselineComponent(
+    String surfaceId,
+    String componentId,
+  ) {
+    final SurfaceModel<ComponentApi>? surface = _processor.model.getSurface(
+      surfaceId,
+    );
+    if (surface == null) return null;
+    final _BaselineEntry? baseEntry = _baseline[surfaceId]?[componentId];
+    if (baseEntry == null) return null;
+    final wire = <String, dynamic>{
+      'id': componentId,
+      'component': baseEntry.type,
+      ..._deepCopy(baseEntry.properties)! as Map<String, dynamic>,
+    };
+    if (_protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0) &&
+        baseEntry.catalog != null &&
+        baseEntry.catalog != surface.defaultCatalog?.id) {
+      wire['@catalogId'] = baseEntry.catalog;
+    }
+    if (baseEntry.metadata != null) {
+      wire['@metadata'] = _deepCopy(baseEntry.metadata);
+    }
+    return wire;
   }
 
   /// Checks [messages] against the state and applies them.
@@ -611,27 +600,12 @@ class RendererState {
         ? null
         : getSurface(surfaceId);
     final SurfaceComponentsModel? components = surface?.componentsModel;
-    final positions = <String, int>{};
-    if (components != null) {
-      final Set<String> wanted = {
-        for (final String id in unseen)
-          if (components.has(id)) id,
-      };
-      if (wanted.isNotEmpty) {
-        for (final (int position, String id) in components.keys.indexed) {
-          if (!wanted.contains(id)) continue;
-          positions[id] = position;
-          if (positions.length == wanted.length) break;
-        }
-      }
-    }
     for (final id in unseen) {
       final ComponentModel? existing = components?.get(id);
       if (existing == null) {
         map[id] = null;
       } else {
         map[id] = (
-          position: positions[id] ?? components!.size,
           type: existing.type,
           properties: _deepCopy(existing.properties)! as Map<String, dynamic>,
           catalog: existing.catalog,
