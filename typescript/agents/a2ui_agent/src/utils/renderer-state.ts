@@ -21,11 +21,13 @@
 import {
   A2uiCatalogError,
   A2uiError,
+  A2uiExpressionError,
   A2uiIntegrityError,
   A2uiValidationError,
   CatalogApi,
   ComponentApi,
   ComponentModel,
+  ExpressionParser,
   isAtLeastVersion,
   MessageProcessor,
   PayloadValidator,
@@ -409,12 +411,13 @@ export class RendererState {
    *
    * The surface must have its root, and every reference must resolve. Every component added
    * or replaced since the surface's tree was last checked must be reachable from the root,
-   * within the depth limit. On a v1.0 surface, no component reachable from the root without
-   * crossing a list template may contain a `{"@call": "@index"}` function call (string
-   * arguments evaluated at render time by catalog functions such as `formatString` are not
-   * parsed). A component that an update left unreachable, by
-   * rewriting its parent's children, is accepted: the protocol has no message that removes one
-   * component, so replacing part of a canvas always leaves such components behind. A surface
+   * within the depth limit. In such a component, the literal value of a function argument that
+   * the function's catalog marks with `x-a2ui-template: "interpolation"`, such as the value of
+   * the basic catalog's `formatString`, must parse, and each function it calls must be one the
+   * call's catalog defines. On a v1.0 surface, no component reachable from the root without
+   * crossing a list template may contain a `{"@call": "@index"}` function call. A component that an update left unreachable,
+   * by rewriting its parent's children, is accepted: the protocol has no message that removes
+   * one component, so replacing part of a canvas always leaves such components behind. A surface
    * with no components yet passes, since its components may arrive later. Surfaces that are
    * deleted or assumed are skipped.
    *
@@ -443,9 +446,11 @@ export class RendererState {
           `Component '${unreachable[0]}' is not reachable from '${rootId}' (Orphaned component '${unreachable[0]}' is not reachable from root)`,
         );
       }
-      if (isAtLeastVersion(surface.protocolVersion ?? this.releaseLine, '1.0')) {
+      const atLeastV10 = isAtLeastVersion(surface.protocolVersion ?? this.releaseLine, '1.0');
+      if (atLeastV10) {
         checkIndexTemplateScope(surface, rootId);
       }
+      checkTemplates(surface, atLeastV10, this.changed.get(surfaceId) ?? []);
     }
     // An assumed surface was not checked, so what changed on it stays recorded for the check
     // after it is created.
@@ -1727,6 +1732,151 @@ function containsIndexCall(value: unknown): boolean {
     return Object.values(value).some(containsIndexCall);
   }
   return false;
+}
+
+/** The catalog keyword that marks a function argument as a template. */
+const TEMPLATE_KEYWORD = 'x-a2ui-template';
+
+/** The protocol's template syntax, `${...}` expressions, as a template mark value. */
+const INTERPOLATION_SYNTAX = 'interpolation';
+
+/** Returns the value at `keys` under nested plain objects, or `undefined`. */
+function getPath(value: unknown, ...keys: string[]): unknown {
+  let current = value;
+  for (const key of keys) {
+    if (!isPlainObject(current)) return undefined;
+    current = current[key];
+  }
+  return current;
+}
+
+/**
+ * Returns the arguments each function of `catalog` marks as templates.
+ *
+ * Each function maps to its marked arguments, and each argument to the syntax its
+ * `x-a2ui-template` mark names. The marks are read from the catalog's document, in either form
+ * of its `functions`.
+ */
+function templateArguments(catalog: CatalogApi): Map<string, Map<string, string>> {
+  const functions = catalog.toJson().functions;
+  let entries: Array<[unknown, unknown]> = [];
+  if (Array.isArray(functions)) {
+    entries = functions
+      .filter(isPlainObject)
+      .map(entry => [entry.name, getPath(entry, 'parameters', 'properties')]);
+  } else if (isPlainObject(functions)) {
+    entries = Object.entries(functions).map(([name, entry]) => [
+      name,
+      getPath(entry, 'properties', 'args', 'properties'),
+    ]);
+  }
+  const marks = new Map<string, Map<string, string>>();
+  for (const [name, args] of entries) {
+    if (typeof name !== 'string' || !isPlainObject(args)) continue;
+    const marked = new Map<string, string>();
+    for (const [arg, schema] of Object.entries(args)) {
+      const syntax = getPath(schema, TEMPLATE_KEYWORD);
+      if (typeof syntax === 'string') marked.set(arg, syntax);
+    }
+    if (marked.size > 0) marks.set(name, marked);
+  }
+  return marks;
+}
+
+/** Yields each function call under a property value, outermost first. */
+function* functionCalls(value: unknown, callKey: string): Generator<Record<string, unknown>> {
+  if (Array.isArray(value)) {
+    for (const item of value) yield* functionCalls(item, callKey);
+    return;
+  }
+  if (!isPlainObject(value)) return;
+  if (typeof value[callKey] === 'string') yield value;
+  for (const item of Object.values(value)) yield* functionCalls(item, callKey);
+}
+
+/**
+ * Checks the literal templates of function calls against their catalogs.
+ *
+ * The renderer parses the literal value of an argument that the function's catalog marks with
+ * `x-a2ui-template: "interpolation"` when it evaluates the call, and resolves each function the
+ * template calls in the catalog the call ran in. A template that does not parse, or that calls a
+ * function that catalog does not define, fails there. A template bound to the data model is only
+ * known at render time, and a syntax other than `interpolation` is not parsed: neither is
+ * checked.
+ */
+class TemplateChecker {
+  private readonly parser = new ExpressionParser();
+  private readonly marks = new Map<CatalogApi, Map<string, Map<string, string>>>();
+
+  private marked(catalog: CatalogApi, name: string): ReadonlyMap<string, string> {
+    let marks = this.marks.get(catalog);
+    if (!marks) {
+      marks = templateArguments(catalog);
+      this.marks.set(catalog, marks);
+    }
+    return marks.get(name) ?? new Map();
+  }
+
+  /**
+   * Throws if a literal template among the call's arguments fails. Calls that a template makes
+   * run in `catalog` too, and their own literal templates are checked in turn.
+   */
+  checkCall(catalog: CatalogApi, name: string, args: unknown, subject: string): void {
+    if (!isPlainObject(args)) return;
+    for (const [arg, syntax] of this.marked(catalog, name)) {
+      const template = args[arg];
+      if (syntax !== INTERPOLATION_SYNTAX || typeof template !== 'string') continue;
+      const where = `${subject} calls '${name}' with a template in '${arg}'`;
+      let parts: unknown;
+      try {
+        parts = this.parser.parse(template);
+      } catch (e) {
+        if (!(e instanceof A2uiExpressionError)) throw e;
+        throw new A2uiValidationError(`${where} that does not parse: ${e.message}`);
+      }
+      for (const call of functionCalls(parts, 'call')) {
+        const nested = call.call as string;
+        if (nested.startsWith('@')) continue;
+        if (!catalog.functions.has(nested)) {
+          throw new A2uiValidationError(
+            `${where} that calls '${nested}', which catalog '${catalog.id}' does not define.`,
+          );
+        }
+        this.checkCall(catalog, nested, call.args, subject);
+      }
+    }
+  }
+}
+
+/**
+ * Throws if a changed component holds a literal template that fails.
+ *
+ * Each function call in the component runs in the catalog it names, or else in the surface's
+ * default catalog; see `TemplateChecker`.
+ */
+function checkTemplates(
+  surface: SurfaceModel,
+  atLeastV10: boolean,
+  changed: Iterable<string>,
+): void {
+  const callKey = atLeastV10 ? '@call' : 'call';
+  const checker = new TemplateChecker();
+  for (const compId of [...changed].sort()) {
+    const comp = surface.componentsModel.get(compId);
+    if (!comp) continue;
+    for (const call of functionCalls(comp.properties, callKey)) {
+      const name = call[callKey] as string;
+      if (name.startsWith('@')) continue;
+      const catalogId = call.catalogId;
+      const catalog =
+        typeof catalogId === 'string'
+          ? surface.availableCatalogs.get(catalogId)
+          : surface.defaultCatalog;
+      // The call's own catalog check reports a catalog the surface lacks.
+      if (!catalog) continue;
+      checker.checkCall(catalog, name, call.args, `Component '${compId}'`);
+    }
+  }
 }
 
 /** Throws if a component reachable from `rootId` without a list template calls `@index`. */

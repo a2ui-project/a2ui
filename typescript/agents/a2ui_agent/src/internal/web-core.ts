@@ -122,6 +122,9 @@ export type {MessageProcessorOptions} from '@a2ui/web_core/processing';
 // ./validation
 export {PayloadValidator} from '@a2ui/web_core/validation';
 
+// ./expressions
+export {ExpressionParser} from '@a2ui/web_core/expressions';
+
 // ./errors
 export {
   A2uiCatalogError,

@@ -1066,3 +1066,96 @@ def test_mixed_oneof_object_list_item_walks_static_child_for_index_scope() -> No
                 },
             }],
         )
+
+
+_SHOUT_CATALOG = Catalog.from_json({
+    "protocolVersion": "1.0",
+    "catalogId": "https://example.com/shout.json",
+    "components": {
+        "Banner": {
+            "type": "object",
+            "properties": {
+                "component": {"const": "Banner"},
+                "text": {"$ref": "common_types.json#/$defs/DynamicString"},
+            },
+            "required": ["component", "text"],
+        },
+    },
+    "functions": {
+        "formatString": {
+            "type": "object",
+            "returnType": "string",
+            "properties": {
+                "@call": {"const": "formatString"},
+                "args": {
+                    "type": "object",
+                    "properties": {"value": {"x-a2ui-template": "interpolation"}},
+                    "required": ["value"],
+                },
+            },
+            "required": ["@call", "args"],
+        },
+        "shout": {
+            "type": "object",
+            "returnType": "string",
+            "properties": {
+                "@call": {"const": "shout"},
+                "args": {
+                    "type": "object",
+                    "properties": {"value": {}},
+                    "required": ["value"],
+                },
+            },
+            "required": ["@call", "args"],
+        },
+    },
+})
+
+
+def _format_string_payload(
+    component: dict[str, Any], call: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """A v1.0 surface on the basic catalog whose root shows a `formatString` call."""
+    return [{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s",
+            "catalogId": _BASIC_V10.catalog_id,
+            "components": [{
+                "id": "root",
+                **component,
+                "text": {"@call": "formatString", **call},
+            }],
+        },
+    }]
+
+
+def test_format_string_template_resolves_in_the_catalog_the_call_names() -> None:
+    validate_payload(
+        [_BASIC_V10, _SHOUT_CATALOG],
+        _format_string_payload(
+            {"component": "Text"},
+            {
+                "catalogId": _SHOUT_CATALOG.catalog_id,
+                "args": {"value": "${shout(value: ${/name})}"},
+            },
+        ),
+    )
+
+
+def test_format_string_template_is_checked_in_the_catalog_the_call_names() -> None:
+    with pytest.raises(
+        A2uiValidationError,
+        match=r"Component 'root' calls 'formatString' with a template in 'value'"
+        r" that calls 'nope'",
+    ):
+        validate_payload(
+            [_BASIC_V10, _SHOUT_CATALOG],
+            _format_string_payload(
+                {"component": "Text"},
+                {
+                    "catalogId": _SHOUT_CATALOG.catalog_id,
+                    "args": {"value": "${shout(value: ${nope()})}"},
+                },
+            ),
+        )

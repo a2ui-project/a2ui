@@ -155,7 +155,9 @@ export const FormatStringApi = {
   schema: spec(
     z
       .object({
-        'value': DynamicStringSchema.describe('REF:#/$defs/DynamicString'),
+        'value': spec(DynamicStringSchema.describe('REF:#/$defs/DynamicString'), {
+          keywords: {'x-a2ui-template': 'interpolation'},
+        }),
       })
       .strict(),
     {closure: 'unevaluatedProperties'},

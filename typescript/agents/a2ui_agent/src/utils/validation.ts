@@ -29,12 +29,15 @@ import {RendererState} from './renderer-state.js';
  * components must be valid and reachable from the root, and their references must resolve
  * once every message in the payload is applied: a component may name a child that a later
  * message adds. On a v1.0 surface that the payload creates, no component reachable from the
- * root without crossing a list template may contain a `{"@call": "@index"}` function call
- * (string arguments evaluated at render time by catalog functions such as `formatString` are
- * not parsed). A surface that the payload only updates may already hold components, so
- * references to components outside the payload and a missing root are accepted there. Each
- * of its components is still checked against a catalog that defines all of them, and the
- * surface passes if one such catalog accepts it.
+ * root without crossing a list template may contain a `{"@call": "@index"}` function call.
+ * On a surface that the payload creates, the literal value of a function argument that the
+ * function's catalog marks with `x-a2ui-template: "interpolation"`, such as the value of the
+ * basic catalog's `formatString`, must parse, and each function it calls must be one the call's
+ * catalog defines. A surface that
+ * the payload only updates may already hold components, so references to components outside
+ * the payload and a missing root are accepted there. Each of its components is still checked
+ * against a catalog that defines all of them, and the surface passes if one such catalog
+ * accepts it.
  *
  * A v1.0 `callRendererFunction` is checked against the catalogs, never run: its catalog must
  * be active and declare the function, the agent must be allowed to call the function, which

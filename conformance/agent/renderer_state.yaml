@@ -674,6 +674,285 @@
           data:
             status: "ok"
 
+# --- Template argument checks (x-a2ui-template) ---
+
+- name: test_renderer_state_template_that_does_not_parse_rejected
+  description: A literal template in an argument that the function's catalog marks with x-a2ui-template interpolation, here the value of formatString, that the renderer cannot parse, such as an interpolation left open, is rejected with a ValidationError.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Hello ${/name"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "does not parse"
+
+- name: test_renderer_state_template_calling_unknown_function_rejected
+  description: A literal template that calls a function the call's catalog does not define, nested in another call here, is rejected with a ValidationError naming the function.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Done: ${upper(value: ${nope(value: 1)})}"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "nope"
+
+- name: test_renderer_state_template_mark_on_another_function_checked
+  description: The check follows the x-a2ui-template mark rather than the name formatString, so a template in the marked message argument of translate that calls an unknown function is rejected with a ValidationError naming the function.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Label", "text": {"@call": "translate", "args": {"message": "Hi ${nope()}"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "nope"
+
+- name: test_renderer_state_template_inside_a_template_checked
+  description: A string literal that a template passes to a marked argument of another call is a template too, and is checked in the same catalog, so an unknown function inside it is rejected with a ValidationError naming the function.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Say ${translate(message: 'Hi ${nope()}')}"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "nope"
+
+- name: test_renderer_state_templates_accepted
+  description: A template that parses and calls only functions of the call's catalog is accepted, as are an escaped interpolation, which the renderer does not evaluate, a template bound to the data model, which is only known at render time, an argument marked with a syntax other than interpolation, which the SDKs do not parse, and an argument that carries no mark.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Group", "children": ["known", "escaped", "bound", "icu", "plain"]},
+                {"id": "known", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Hello ${/name}, ${upper(value: ${/name})}"}}},
+                {"id": "escaped", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Literal \\${nope(value: 1)}"}}},
+                {"id": "bound", "component": "Label", "text": {"@call": "formatString", "args": {"value": {"@path": "/template"}}}},
+                {"id": "icu", "component": "Label", "text": {"@call": "icuFormat", "args": {"pattern": "{count, plural, one {# item} other {# items}} ${nope"}}},
+                {"id": "plain", "component": "Label", "text": {"@call": "upper", "args": {"value": "${nope"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_surfaces:
+        s1:
+          components:
+            root:
+              component: "Group"
+              children: ["known", "escaped", "bound", "icu", "plain"]
+            known:
+              component: "Label"
+              text:
+                {
+                  "@call": "formatString",
+                  "args": {"value": "Hello ${/name}, ${upper(value: ${/name})}"},
+                }
+            escaped:
+              component: "Label"
+              text: {"@call": "formatString", "args": {"value": "Literal \\${nope(value: 1)}"}}
+            bound:
+              component: "Label"
+              text: {"@call": "formatString", "args": {"value": {"@path": "/template"}}}
+            icu:
+              component: "Label"
+              text:
+                {
+                  "@call": "icuFormat",
+                  "args": {"pattern": "{count, plural, one {# item} other {# items}} ${nope"},
+                }
+            plain:
+              component: "Label"
+              text: {"@call": "upper", "args": {"value": "${nope"}}
+
+- name: test_renderer_state_template_resolves_in_the_surface_default_catalog
+  description: A call that names no catalogId runs in the surface default catalog, not in the catalog of the component that holds it, so its template may only call functions of the default catalog; one that calls a function only the component's catalog defines is rejected with a ValidationError naming the function.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+    - "test_data/catalogs/custom_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Chart", "@catalogId": "conformance/custom", "values": [1], "caption": {"@call": "formatString", "args": {"value": "Share: ${percent(value: ${/ratio})}"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "percent"
+
+- name: test_renderer_state_template_checked_on_a_later_turn
+  description: A template that a later turn writes into a component of an existing surface is checked like one on a surface the turn creates, and a template that does not parse is rejected with a ValidationError.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Hello"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_surfaces:
+        s1:
+          components:
+            root:
+              component: "Label"
+              text: {"@call": "formatString", "args": {"value": "Hello"}}
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Hello ${/name"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "does not parse"
+
 # --- Surfaces another agent created ---
 
 - name: test_renderer_state_assumes_unknown_surface_when_asked

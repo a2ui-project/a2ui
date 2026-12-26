@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2ui.org/conformance/test_data/catalogs/template_catalog_v1_0.json",
+  "protocolVersion": "1.0",
+  "title": "Conformance Template Catalog (v1.0)",
+  "description": "A catalog whose functions mark their template arguments with x-a2ui-template, used by the template check cases: formatString and translate take interpolation templates, icuFormat takes a syntax the SDKs do not parse, and upper is a plain function.",
+  "catalogId": "conformance/templates",
+  "components": {
+    "Label": {
+      "type": "object",
+      "description": "Shows a line of text.",
+      "properties": {
+        "component": {
+          "const": "Label"
+        },
+        "text": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        }
+      },
+      "required": [
+        "component",
+        "text"
+      ]
+    },
+    "Group": {
+      "type": "object",
+      "description": "Stacks its children.",
+      "properties": {
+        "component": {
+          "const": "Group"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    }
+  },
+  "functions": {
+    "formatString": {
+      "type": "object",
+      "description": "Interpolates data model values and function calls into a template string.",
+      "returnType": "string",
+      "properties": {
+        "@call": {
+          "const": "formatString"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "x-a2ui-template": "interpolation"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
+      ]
+    },
+    "translate": {
+      "type": "object",
+      "description": "Translates a message template, interpolating data model values and function calls.",
+      "returnType": "string",
+      "properties": {
+        "@call": {
+          "const": "translate"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "message": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "x-a2ui-template": "interpolation"
+            },
+            "locale": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
+      ]
+    },
+    "icuFormat": {
+      "type": "object",
+      "description": "Formats an ICU MessageFormat pattern.",
+      "returnType": "string",
+      "properties": {
+        "@call": {
+          "const": "icuFormat"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "x-a2ui-template": "icu"
+            }
+          },
+          "required": [
+            "pattern"
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
+      ]
+    },
+    "upper": {
+      "type": "object",
+      "description": "Upper-cases a string.",
+      "returnType": "string",
+      "properties": {
+        "@call": {
+          "const": "upper"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicString"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
+      ]
+    }
+  },
+  "$defs": {
+    "anyComponent": {
+      "oneOf": [
+        {
+          "$ref": "#/components/Label"
+        },
+        {
+          "$ref": "#/components/Group"
+        }
+      ]
+    },
+    "anyFunction": {
+      "oneOf": [
+        {
+          "$ref": "#/functions/formatString"
+        },
+        {
+          "$ref": "#/functions/translate"
+        },
+        {
+          "$ref": "#/functions/icuFormat"
+        },
+        {
+          "$ref": "#/functions/upper"
+        }
+      ]
+    }
+  }
+}

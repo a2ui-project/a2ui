@@ -107,6 +107,9 @@ V1_ONLY_CASES: dict[str, str] = {
     "test_renderer_state_template_and_nested_static_child_index_accepted_and_orphan_preserved": (
         _NO_SYSTEM_FUNCTIONS
     ),
+    "test_renderer_state_template_resolves_in_the_surface_default_catalog": (
+        _ONE_CATALOG_PER_SURFACE
+    ),
     "test_compile_express_event_user_message": _NO_USER_MESSAGE,
     "test_compile_express_event_user_message_binding_with_context": _NO_USER_MESSAGE,
     "test_decompile_express_event_action_with_user_message": _NO_USER_MESSAGE,
