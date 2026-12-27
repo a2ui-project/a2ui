@@ -451,7 +451,7 @@ class RendererFunctionCalls:
 
         def settle_if_current() -> None:
             # The loop may settle the call and reuse its ID before this runs.
-            if self._pending.get(call_id) is pending:
+            if self._pending.get(call_id) is pending and not pending.future.done():
                 callback(*args)
 
         try:
