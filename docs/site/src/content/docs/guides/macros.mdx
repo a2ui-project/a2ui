@@ -5,7 +5,7 @@ description: 'Define composite UI components in the agent with @macro and expand
 
 import {Aside, Tabs, TabItem} from '@astrojs/starlight/components';
 
-Define composite UI components as functions in your [agent](../../concepts/glossary/#agent) with `@macro`, let the model call them by name, and expand each call into [catalog](../../concepts/glossary/#catalog) components your [renderer](../../concepts/glossary/#renderer) already supports before any message leaves the agent.
+Define composite UI components as functions in your agent with `@macro`, let the model call them by name, and expand each call into catalog components your renderer already supports before any message leaves the agent.
 
 <Aside type="note" title="Language support">
   Macros are available in the Python [Agent SDK](../../concepts/sdks/#agent-sdk) (`a2ui-agent-sdk`).
@@ -14,7 +14,7 @@ Define composite UI components as functions in your [agent](../../concepts/gloss
 
 ## Why macros
 
-A [macro](../../concepts/glossary/#macro) is a [component](../../concepts/glossary/#component) that only the agent knows about. You write it once as a function that takes typed parameters and returns a tree of ordinary catalog components, from the [Basic catalog](../../concepts/glossary/#basic-catalog), your own catalogs, or both. The model sees the macro as one more component and calls it in one line. Before the response leaves the agent, [`MacroExpander`](../../concepts/glossary/#macroexpander) runs the function and replaces the call with the components it returned. The renderer never learns that the macro existed.
+A macro is a component that only the agent knows about. You write it once as a function that takes typed parameters and returns a tree of ordinary catalog components, from the Basic catalog, your own catalogs, or both. The model sees the macro as one more component and calls it in one line. Before the response leaves the agent, `MacroExpander` runs the function and replaces the call with the components it returned. The renderer never learns that the macro existed.
 
 Without macros, the model assembles every repeated pattern, such as a flight summary or a product card, from low-level components on every turn. That costs output tokens and time, and the layout can change from turn to turn. Macros address this in four ways:
 
@@ -48,7 +48,7 @@ sequenceDiagram
 
 ### Example: macro, model call, and expanded output
 
-Here is a `FlightCard` macro. The `flight` and `route` parameters take static strings. The `status` parameter uses `DynamicString`, so the model can pass a [data binding](../../concepts/glossary/#data-binding) that stays live on the renderer:
+Here is a `FlightCard` macro. The `flight` and `route` parameters take static strings. The `status` parameter uses `DynamicString`, so the model can pass a data binding that stays live on the renderer:
 
 ```python title="flight_macros.py"
 from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
@@ -75,7 +75,7 @@ def FlightCard(flight: str, route: str, status: DynamicString) -> Card:
     )
 ```
 
-With the [Express](../../concepts/inference-formats/) [inference format](../../concepts/glossary/#inference-format), the model calls `FlightCard` in one line:
+With the [Express](../../concepts/inference-formats/) inference format, the model calls `FlightCard` in one line:
 
 ```text title="Model output"
 Your flight is boarding.
@@ -85,7 +85,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
 </a2ui>
 ```
 
-`MacroExpander` runs `FlightCard` in the agent and sends the expanded components over the wire. The static arguments are baked in, and the `/flight/status` binding into the [data model](../../concepts/glossary/#data-model) is preserved:
+`MacroExpander` runs `FlightCard` in the agent and sends the expanded components over the wire. The static arguments are baked in, and the `/flight/status` binding into the data model is preserved:
 
 <Tabs syncKey="protocol-version">
   <TabItem label="v1.0">
@@ -270,7 +270,7 @@ processor = A2uiRequestProcessor(catalogs=[inference_catalog])
 system_prompt = processor.prompt_snippet  # Append to your model's system instruction.
 ```
 
-`MacroExpander` runs next to `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry, because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). `MacroExpander` tracks the catalogs of active [surfaces](../../concepts/glossary/#surface) across turns, so in an agent that serves several sessions, create one `MacroExpander` per session or pass `surface_catalogs` to `transform_to_transport`. `A2uiRequestProcessor` uses the Express inference format by default and works with any format factory you pass via `format_factory`.
+`MacroExpander` runs next to `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry, because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). `MacroExpander` tracks the catalogs of active surfaces across turns, so in an agent that serves several sessions, create one `MacroExpander` per session or pass `surface_catalogs` to `transform_to_transport`. `A2uiRequestProcessor` uses the Express inference format by default and works with any format factory you pass via `format_factory`.
 
 ### Step 4: Parse model output and expand macros
 
@@ -457,23 +457,23 @@ In v1.0, `transform_catalogs` registers your base catalogs on the expander and a
 Parameter annotations control both the JSON Schema shown to the model and whether a value is static or reactive:
 
 - Plain Python types (`str`, `int`, `float`, `bool`) accept only static literal values, which are baked into the expanded components when the macro runs. Passing a data binding to a plain `str` parameter fails validation.
-- Reactive A2UI types (`DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList`) accept either a literal value or a [`@path`](../../concepts/glossary/#path) or [`@call`](../../concepts/glossary/#call) binding. When you pass such a parameter to a child component property, the binding stays live on the renderer.
+- Reactive A2UI types (`DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList`) accept either a literal value or a `@path` or `@call` binding. When you pass such a parameter to a child component property, the binding stays live on the renderer.
 
 Treat macro arguments as untrusted model output. Validate identifiers against your backend data instead of trusting arbitrary strings.
 
 The table below lists the most common parameter annotations (showing v1.0 schema definitions):
 
-| Python annotation                                                       | Schema exposed to the model                                                                               | Value passed to your macro                                                                                                                        |
-| :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `str`, `int`, `float`, `bool`                                           | `string`, `integer`, `number`, `boolean`                                                                  | Static literal value (data bindings rejected).                                                                                                    |
-| `Literal[...]` or `Enum` (with `str` values)                            | `enum`                                                                                                    | Static literal value (`Enum` parameters arrive as raw `str`, not `Enum` members).                                                                 |
-| `Sequence[V]`, `dict[str, V]`                                           | `array`, `object`                                                                                         | List or dict with elements converted to `V`.                                                                                                      |
-| `DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList` | [`DynamicString`](/specification/v1.0/schemas/#common_types.json/$defs/DynamicString) and related types   | Literal value, `DataBinding`, or `FunctionCall`.                                                                                                  |
-| `Action`                                                                | [`Action`](/specification/v1.0/schemas/#common_types.json/$defs/Action)                                   | [`Action`](../../concepts/glossary/#action) built from an event object or function call.                                                          |
-| `Child` or component class                                              | [`Child`](/specification/v1.0/schemas/#common_types.json/$defs/Child) (`ComponentId` in v0.9.1)           | `ComponentRef` pointing to another component ID.                                                                                                  |
-| `ChildList` or `Sequence[Child]`                                        | [`ChildList`](/specification/v1.0/schemas/#common_types.json/$defs/ChildList)                             | List of `ComponentRef` items; [`ChildList`](../../concepts/glossary/#childlist) (not `Sequence[Child]`) also accepts `DynamicChildList` bindings. |
-| `CheckRule` or `Sequence[CheckRule]`                                    | [`CheckRule`](/specification/v1.0/schemas/#common_types.json/$defs/CheckRule) (or `array` of `CheckRule`) | [`CheckRule`](../../concepts/glossary/#checkrule) instance(s) for input validation.                                                               |
-| `AccessibilityAttributes`                                               | [`AccessibilityAttributes`](/specification/v1.0/schemas/#common_types.json/$defs/AccessibilityAttributes) | `AccessibilityAttributes` model.                                                                                                                  |
+| Python annotation                                                       | Schema exposed to the model                                                                               | Value passed to your macro                                                                                  |
+| :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
+| `str`, `int`, `float`, `bool`                                           | `string`, `integer`, `number`, `boolean`                                                                  | Static literal value (data bindings rejected).                                                              |
+| `Literal[...]` or `Enum` (with `str` values)                            | `enum`                                                                                                    | Static literal value (`Enum` parameters arrive as raw `str`, not `Enum` members).                           |
+| `Sequence[V]`, `dict[str, V]`                                           | `array`, `object`                                                                                         | List or dict with elements converted to `V`.                                                                |
+| `DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList` | [`DynamicString`](/specification/v1.0/schemas/#common_types.json/$defs/DynamicString) and related types   | Literal value, `DataBinding`, or `FunctionCall`.                                                            |
+| `Action`                                                                | [`Action`](/specification/v1.0/schemas/#common_types.json/$defs/Action)                                   | `Action` built from an event object or function call.                                                       |
+| `Child` or component class                                              | [`Child`](/specification/v1.0/schemas/#common_types.json/$defs/Child) (`ComponentId` in v0.9.1)           | `ComponentRef` pointing to another component ID.                                                            |
+| `ChildList` or `Sequence[Child]`                                        | [`ChildList`](/specification/v1.0/schemas/#common_types.json/$defs/ChildList)                             | List of `ComponentRef` items; `ChildList` (not `Sequence[Child]`) also accepts `DynamicChildList` bindings. |
+| `CheckRule` or `Sequence[CheckRule]`                                    | [`CheckRule`](/specification/v1.0/schemas/#common_types.json/$defs/CheckRule) (or `array` of `CheckRule`) | `CheckRule` instance(s) for input validation.                                                               |
+| `AccessibilityAttributes`                                               | [`AccessibilityAttributes`](/specification/v1.0/schemas/#common_types.json/$defs/AccessibilityAttributes) | `AccessibilityAttributes` model.                                                                            |
 
 `@macro` reads parameter descriptions from Google-style (`Args:`) docstrings, Sphinx-style (`:param name:`) docstrings, or `typing.Annotated[T, Field(description="...")]`. For more annotations, including `DynamicValue`, `Extensions`, catalog sub-models (`TabItem`, `ChoicePickerOption`), and union types, see the [parameter type mapping table in the macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md#parameter-type-mapping).
 

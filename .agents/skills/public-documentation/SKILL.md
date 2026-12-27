@@ -43,7 +43,7 @@ Every page across `docs/site/` must follow these style, component, tabbing, and 
 - **Never use numbered lists for unordered items**:
   - Use **unordered bullet points (`-`)** whenever items do not have an inherent chronological, procedural, or ranked sequence—including feature lists, component properties, architectural layers, design principles, configuration flags, or alternative options.
   - Reserve **numbered lists (`1.`, `2.`, `3.`)** strictly for sequential step-by-step instructions, ordered execution phases, or explicit precedence rankings.
-- **Link key terms**: Link domain concepts (such as surface, catalog, data model, renderer) to their formal glossary or specification definitions on first mention. In addition, list every glossary term the page uses in its [Glossary terms section](#glossary-terms-section).
+- **Glossary terms**: Do not link glossary terms (such as surface, catalog, data model, renderer) in the prose, not even on first mention. List every glossary term the page uses in its [Glossary terms section](#glossary-terms-section) instead, so the prose stays readable and the definitions are found in one place. Link to a specification definition only where the text relies on the exact schema.
 
 ### Starlight and MDX authoring conventions
 
@@ -91,7 +91,7 @@ Every guide and concept page, and every blueprint under `blueprints/` (module, f
 - **Heading**: On a documentation page, `## Terms from the glossary` comes right after the opening section that says what the feature is and why it exists (for example after `## Why ...`), before the sections on how it works and how to use it. In a blueprint, it is a `### Terms from the global glossary` subsection at the start of the blueprint's own `## Glossary` section (add a `## Glossary` section after the title when the blueprint has none), so the global terms stay apart from the terms the blueprint defines itself.
 - **Body**: One line of comma-separated links, in the glossary's alphabetical order, with the term as written in the glossary heading as the link text. From a documentation page, link with the relative route, as in `[Catalog](../../concepts/glossary/#catalog)`. From a blueprint, link with the relative repository path to the glossary file, as in `[Catalog](../../docs/site/src/content/docs/concepts/glossary.mdx#catalog)`.
 - **Scope**: List every glossary term the text uses, and only those. When the text uses an important term that the glossary lacks, add the term to the glossary in the same pull request and then list it.
-- **First mentions stay linked**: The section does not replace the first-mention links required by **Link key terms** above.
+- **The only glossary links**: Glossary terms are not linked in the prose, so this section is where a reader finds their definitions.
 
 Example from a guide:
 
