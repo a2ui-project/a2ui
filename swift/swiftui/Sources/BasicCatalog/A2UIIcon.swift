@@ -48,10 +48,8 @@ public struct A2UIIcon: View {
   }
 
   private static func startsWithMoveCommand(_ value: String) -> Bool {
-    guard value.first == "M" || value.first == "m" else { return false }
-    let coordinate = value.dropFirst().drop(while: { $0.isWhitespace })
-    guard let first = coordinate.first else { return false }
-    return "0123456789+-.".contains(first)
+    // A moveto coordinate can start with a sign or decimal point, as in m-.5.
+    value.prefixMatch(of: /[Mm]\s*[+-]?\.?[0-9]/) != nil
   }
 
   public var iconSource: IconSource {
