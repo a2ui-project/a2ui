@@ -55,7 +55,7 @@ final RegExp _token = RegExp(
   r'|"(?:\\[\s\S]|[^\\])*?"' // STANDARD_STRING
   r'|(?:#|//|--)[^\r\n]*' // COMMENT
   r'|/\*[\s\S]*?\*/' // BLOCK_COMMENT
-  r'|\$[a-zA-Z0-9_/]*' // PATH
+  r'|\$[\p{XID_Continue}/]*' // PATH
   r'|\?[\p{XID_Start}_]\p{XID_Continue}*' // CHECK
   r'|[\p{XID_Start}_]\p{XID_Continue}*', // IDENTIFIER, and the words the grammar reserves
   unicode: true,
