@@ -34,6 +34,9 @@ export async function renderMarkdown(
   value: string,
   options?: MarkdownRendererOptions,
 ): Promise<string> {
-  const htmlString = rawMarkdownRenderer.render(value, options?.tagClassMap);
+  const htmlString =
+    options?.renderMode === 'inline'
+      ? rawMarkdownRenderer.renderInline(value, options.tagClassMap)
+      : rawMarkdownRenderer.render(value, options?.tagClassMap);
   return sanitize(htmlString);
 }

@@ -82,6 +82,19 @@ export class MarkdownItRenderer {
   render(value: string, tagClassMap?: MarkdownRendererTagClassMap) {
     return this.markdownIt.render(value, {tagClassMap});
   }
+
+  /**
+   * Renders the inline markdown of `value` (emphasis, strong text, code spans,
+   * links) without block elements, so no paragraph or heading wraps it.
+   *
+   * @param value The markdown string to render.
+   * @param tagClassMap A map of tag names to classes to apply when rendering a tag.
+   *
+   * This method does not perform any sanitization of the outgoing HTML.
+   */
+  renderInline(value: string, tagClassMap?: MarkdownRendererTagClassMap) {
+    return this.markdownIt.renderInline(value, {tagClassMap});
+  }
 }
 
 /**

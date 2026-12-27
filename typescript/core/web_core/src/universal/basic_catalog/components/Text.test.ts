@@ -162,6 +162,31 @@ describe('Text Component', () => {
     assert.strictEqual(captionSpan?.hasAttribute('role'), false);
   });
 
+  it('renders a caption as inline markdown when a markdown renderer is configured', async () => {
+    const calls: unknown[] = [];
+    setMarkdownRenderer(async (text, options) => {
+      calls.push(options);
+      return `<strong>${text}</strong>`;
+    });
+
+    const el = document.createElement('a2ui-basic-text') as A2uiWebComponentElement;
+    element = el;
+    document.body.appendChild(el);
+
+    const context = new ComponentContext(surface, 't_caption');
+    await asyncUpdate(el, e => {
+      e.context = context;
+    });
+
+    await new Promise(r => setTimeout(r, 20));
+
+    assert.deepStrictEqual(calls, [{renderMode: 'inline'}]);
+    const strong = el.querySelector('span.a2ui-text-caption em strong');
+    assert.strictEqual(strong?.textContent?.trim(), 'Caption text');
+
+    setMarkdownRenderer(undefined);
+  });
+
   it('places accessibility attributes on semantic headings and role="note" spans', async () => {
     processor.processMessages([
       {
