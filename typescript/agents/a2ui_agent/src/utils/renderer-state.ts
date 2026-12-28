@@ -76,6 +76,24 @@ const INDEX = /^(0|[1-9][0-9]*)$/;
 /** The processor that `RendererState.of` hands to the constructor it calls. */
 let sharedProcessor: MessageProcessor | undefined;
 
+/** Package-internal baseline readers registered by `RendererState` instances. */
+const baselineReaders = new WeakMap<
+  RendererState,
+  (surfaceId: string, componentId: string) => Record<string, unknown> | undefined
+>();
+
+/**
+ * Returns the wire-format JSON for `componentId`'s pre-turn baseline on `surfaceId`, or
+ * `undefined` when the component did not exist before the current unchecked turn.
+ */
+export function getProvisionalBaselineComponent(
+  state: RendererState,
+  surfaceId: string,
+  componentId: string,
+): Record<string, unknown> | undefined {
+  return baselineReaders.get(state)?.(surfaceId, componentId);
+}
+
 /** Options for a `RendererState`. */
 export interface RendererStateOptions {
   /**
@@ -158,7 +176,6 @@ export class RendererState {
     Map<
       string,
       {
-        position: number;
         type: string;
         properties: Record<string, unknown>;
         catalog: CatalogApi;
@@ -216,6 +233,9 @@ export class RendererState {
     this.surfaceCatalogIds = new Map(Object.entries(options.surfaceCatalogIds ?? {}));
     this.runsCalls = sharedProcessor !== undefined;
     this.processor = sharedProcessor ?? new MessageProcessor(this._catalogs as never);
+    baselineReaders.set(this, (surfaceId, componentId) =>
+      this.readBaselineComponent(surfaceId, componentId),
+    );
   }
 
   /**
@@ -273,8 +293,8 @@ export class RendererState {
   }
 
   /**
-   * Removes or restores a provisional component on `surfaceId` when a later statement in the
-   * same scope supersedes its wire ID.
+   * Stops tracking a superseded provisional component on `surfaceId` against this turn's
+   * reachability and baseline checks without mutating the surface's components out of band.
    */
   dropProvisionalComponent(surfaceId: string, componentId: string): void {
     const surface = this.processor.model.getSurface(surfaceId);
@@ -289,50 +309,41 @@ export class RendererState {
     baseMap.delete(componentId);
     this.record(() => baseMap.set(componentId, baseEntry));
 
-    const components = surface.componentsModel;
-    const existing = components.get(componentId);
-    if (existing) {
-      let position = Infinity;
-      let idx = 0;
-      for (const id of components.keys) {
-        if (id === componentId) {
-          position = idx;
-          break;
-        }
-        idx++;
-      }
-      const saved = new ComponentModel(
-        componentId,
-        existing.type,
-        structuredClone(existing.properties),
-        existing.catalog,
-        structuredClone(existing.metadata),
-      );
-      components.removeComponent(componentId);
-      if (baseEntry !== null) {
-        components.insertComponent(
-          baseEntry.position,
-          new ComponentModel(
-            componentId,
-            baseEntry.type,
-            structuredClone(baseEntry.properties),
-            baseEntry.catalog,
-            structuredClone(baseEntry.metadata),
-          ),
-        );
-      }
-      this.record(() => {
-        const current = this.processor.model.getSurface(surfaceId)?.componentsModel;
-        if (!current) return;
-        current.removeComponent(componentId);
-        current.insertComponent(position, saved);
-      });
-    }
     const changedSet = this.changed.get(surfaceId);
     if (changedSet?.has(componentId)) {
       changedSet.delete(componentId);
       this.record(() => changedSet.add(componentId));
     }
+  }
+
+  private readBaselineComponent(
+    surfaceId: string,
+    componentId: string,
+  ): Record<string, unknown> | undefined {
+    const surface = this.processor.model.getSurface(surfaceId);
+    if (!surface) {
+      return undefined;
+    }
+    const baseEntry = this.baseline.get(surfaceId)?.get(componentId);
+    if (!baseEntry) {
+      return undefined;
+    }
+    const wire: Record<string, unknown> = {
+      id: componentId,
+      component: baseEntry.type,
+      ...structuredClone(baseEntry.properties),
+    };
+    if (
+      this.releaseLine !== 'v0.9' &&
+      baseEntry.catalog &&
+      surface.defaultCatalog?.id !== baseEntry.catalog.id
+    ) {
+      wire['@catalogId'] = baseEntry.catalog.id;
+    }
+    if (baseEntry.metadata !== undefined) {
+      wire['@metadata'] = structuredClone(baseEntry.metadata);
+    }
+    return wire;
   }
 
   /**
@@ -606,24 +617,12 @@ export class RendererState {
       ? undefined
       : this.processor.model.getSurface(surfaceId);
     const components = surface?.componentsModel;
-    const positions = new Map<string, number>();
-    if (components) {
-      const wanted = new Set(unseen.filter(id => components.has(id)));
-      if (wanted.size > 0) {
-        let index = 0;
-        for (const id of components.keys) {
-          if (wanted.has(id)) positions.set(id, index);
-          index++;
-        }
-      }
-    }
     for (const id of unseen) {
       const existing = components?.get(id);
       if (!existing) {
         baseMap.set(id, null);
       } else {
         baseMap.set(id, {
-          position: positions.get(id) ?? Infinity,
           type: existing.type,
           properties: structuredClone(existing.properties),
           catalog: existing.catalog,

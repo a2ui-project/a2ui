@@ -238,7 +238,7 @@ class RendererState:
         # The pre-turn state of each component touched since its surface's tree
         # was last checked (`None` when the component did not exist before the
         # turn).
-        self._baseline: dict[str, dict[str, tuple[int, ComponentModel] | None]] = {}
+        self._baseline: dict[str, dict[str, ComponentModel | None]] = {}
         # What each change made inside an open `apply` or transaction
         # replaced, in the order of the changes. An `apply` or transaction is
         # a position in the log, and undoing one reverts the log to it.
@@ -415,15 +415,11 @@ class RendererState:
             self._forget_changed(surface_id)
 
     def drop_provisional_component(self, surface_id: str, component_id: str) -> None:
-        """Removes or restores a provisional component whose ID was superseded.
+        """Stops tracking a superseded provisional component on `surface_id`.
 
-        When a streamed statement is healed before its `id=` argument arrives,
-        the component is first applied under its variable name and later
-        re-emitted under its explicit ID. Dropping the provisional component
-        reverts `component_id` to its state before the current unchecked turn
-        (removing it if it was created in this turn, or restoring the earlier
-        component if one already existed on the surface), and logs an undo
-        record so a failed transaction restores it.
+        Clears `component_id` from this turn's reachability and baseline
+        tracking without mutating `surface.components_model` out of band, and
+        logs undo records so a failed transaction restores them.
         """
         surface = self._processor.model.get_surface(surface_id)
         if surface is None:
@@ -433,47 +429,40 @@ class RendererState:
             return
         base_entry = baseline.pop(component_id)
         self._record(lambda: baseline.__setitem__(component_id, base_entry))
-        components_model = surface.components_model
-        existing = components_model.get(component_id)
-        if existing is not None:
-            position = next(
-                (
-                    idx
-                    for idx, comp_id in enumerate(components_model.keys)
-                    if comp_id == component_id
-                ),
-                sys.maxsize,
-            )
-            saved = ComponentModel(
-                component_id,
-                existing.type,
-                existing.catalog,
-                copy.deepcopy(existing.properties),
-            )
-            components_model.remove_component(component_id)
-            if base_entry is not None:
-                base_pos, base_comp = base_entry
-                components_model.insert_component(
-                    base_pos,
-                    ComponentModel(
-                        base_comp.id,
-                        base_comp.type,
-                        base_comp.catalog,
-                        copy.deepcopy(base_comp.properties),
-                    ),
-                )
-
-            def undo_component() -> None:
-                surf = self._processor.model.get_surface(surface_id)
-                if surf is not None:
-                    surf.components_model.remove_component(component_id)
-                    surf.components_model.insert_component(position, saved)
-
-            self._record(undo_component)
         changed = self._changed.get(surface_id)
         if changed is not None and component_id in changed:
             changed.discard(component_id)
             self._record(lambda: changed.add(component_id))
+
+    def _read_baseline_component(
+        self, surface_id: str, component_id: str
+    ) -> dict[str, Any] | None:
+        surface = self._processor.model.get_surface(surface_id)
+        if surface is None:
+            return None
+        baseline = self._baseline.get(surface_id)
+        if baseline is None:
+            return None
+        base_comp = baseline.get(component_id)
+        if base_comp is None:
+            return None
+        wire: dict[str, Any] = {
+            "id": component_id,
+            "component": base_comp.type,
+            **copy.deepcopy(base_comp.properties),
+        }
+        if (
+            is_at_least_version(self._protocol_version, ProtocolVersion.V1_0)
+            and base_comp.catalog is not None
+            and (
+                surface.default_catalog is None
+                or base_comp.catalog.catalog_id != surface.default_catalog.catalog_id
+            )
+        ):
+            wire["@catalogId"] = base_comp.catalog.catalog_id
+        if base_comp.metadata is not None:
+            wire["@metadata"] = copy.deepcopy(base_comp.metadata)
+        return wire
 
     @contextlib.contextmanager
     def transaction(self) -> Iterator[RendererState]:
@@ -590,13 +579,6 @@ class RendererState:
             else self._processor.model.get_surface(surface_id)
         )
         components_model = surface.components_model if surface is not None else None
-        positions: dict[str, int] = {}
-        if components_model is not None:
-            wanted = {cid for cid in unseen if components_model.get(cid) is not None}
-            if wanted:
-                for idx, cid in enumerate(components_model.keys):
-                    if cid in wanted:
-                        positions[cid] = idx
         for cid in unseen:
             existing = (
                 components_model.get(cid) if components_model is not None else None
@@ -604,14 +586,12 @@ class RendererState:
             if existing is None:
                 baseline[cid] = None
             else:
-                baseline[cid] = (
-                    positions.get(cid, sys.maxsize),
-                    ComponentModel(
-                        cid,
-                        existing.type,
-                        existing.catalog,
-                        copy.deepcopy(existing.properties),
-                    ),
+                baseline[cid] = ComponentModel(
+                    cid,
+                    existing.type,
+                    existing.catalog,
+                    copy.deepcopy(existing.properties),
+                    metadata=existing.metadata,
                 )
 
         def undo_baseline() -> None:
@@ -1860,3 +1840,10 @@ def _component_types(messages: list[dict[str, Any]]) -> set[str]:
                         name for name in component_type if isinstance(name, str)
                     )
     return component_types
+
+
+def get_provisional_baseline_component(
+    state: RendererState, surface_id: str, component_id: str
+) -> dict[str, Any] | None:
+    """Returns wire JSON for `component_id`'s pre-turn baseline on `surface_id`, or None."""
+    return state._read_baseline_component(surface_id, component_id)

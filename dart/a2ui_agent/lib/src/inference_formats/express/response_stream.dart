@@ -17,6 +17,7 @@ import 'package:a2ui_core/a2ui_core.dart';
 import '../../parser/response_part.dart';
 import '../../parser/response_stream.dart';
 import '../../parser/text_run.dart';
+import '../../utils/catalogs.dart';
 import '../../utils/renderer_state.dart';
 import 'compiler.dart';
 import 'parser.dart';
@@ -637,6 +638,13 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
 
   final ExpressParser _parser;
   final ExpressCompiler _compiler;
+  late final String _wireVersion = () {
+    final A2uiProtocolVersion v = catalogsProtocolVersion(_parser.catalogs);
+    return (v.isAtLeast(A2uiProtocolVersion.v1_0)
+            ? v
+            : A2uiProtocolVersion.v0_9)
+        .jsonValue;
+  }();
   final bool _wrapped;
   final bool _continues;
   final Set<String> _progressiveKeys;
@@ -855,9 +863,9 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
             completePrefix,
             isFinal: false,
           );
-          if (prefixMsgs.isNotEmpty) {
-            _apply(prefixMsgs);
-            readyMessages.addAll(prefixMsgs);
+          if (prefixMsgs.isNotEmpty ||
+              _session.supersededComponents.isNotEmpty) {
+            readyMessages.addAll(_apply(prefixMsgs));
           }
         });
         _lastCompiledPrefix = completePrefix;
@@ -897,8 +905,8 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
           isFinal: false,
           cachePrefix: false,
         );
-        if (msgs.isNotEmpty) {
-          _apply(msgs);
+        if (msgs.isNotEmpty || _session.supersededComponents.isNotEmpty) {
+          return _apply(msgs);
         }
         return msgs;
       });
@@ -916,13 +924,16 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
     final List<AgentToRendererMessage> models = state.transaction(() {
       final List<AgentToRendererMessage> emitted;
       if (!_session.hasEmitted && _initialSurfaces.isEmpty) {
-        emitted = _parser.compile(payload);
-        _apply(emitted);
+        emitted = _apply(_parser.compile(payload));
       } else {
-        emitted = _compileStep(payload, isFinal: true);
-        if (emitted.isNotEmpty) {
-          _apply(emitted);
-        }
+        final List<AgentToRendererMessage> stepMsgs = _compileStep(
+          payload,
+          isFinal: true,
+        );
+        emitted =
+            stepMsgs.isNotEmpty || _session.supersededComponents.isNotEmpty
+            ? _apply(stepMsgs)
+            : stepMsgs;
       }
       state.checkTopology(_touched);
       return emitted;
@@ -943,14 +954,124 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
     cachePrefix: cachePrefix,
   );
 
-  void _apply(Iterable<AgentToRendererMessage> messages) {
-    for (final (String surfaceId, String compId)
-        in _session.supersededComponents) {
+  List<AgentToRendererMessage> _apply(
+    Iterable<AgentToRendererMessage> messages,
+  ) {
+    final superseded = List<(String, String)>.of(_session.supersededComponents);
+    _session.supersededComponents.clear();
+
+    final msgList = List<AgentToRendererMessage>.of(messages);
+    final Map<String, Set<String>> emittedBySurface =
+        _collectEmittedComponentIds(msgList);
+    final restoredBySurface = <String, List<Map<String, dynamic>>>{};
+    final toUnmark = <(String, String)>[];
+    final seen = <(String, String)>{};
+
+    for (final (String surfaceId, String compId) in superseded) {
+      final key = (surfaceId, compId);
+      if (!seen.add(key) ||
+          (emittedBySurface[surfaceId]?.contains(compId) ?? false)) {
+        continue;
+      }
+      toUnmark.add(key);
+      final Map<String, dynamic>? baseline = getProvisionalBaselineComponent(
+        state,
+        surfaceId,
+        compId,
+      );
+      if (baseline != null) {
+        restoredBySurface.putIfAbsent(surfaceId, () => []).add(baseline);
+      }
+    }
+
+    final List<AgentToRendererMessage> finalMessages = _mergeRestoredComponents(
+      msgList,
+      restoredBySurface,
+      _wireVersion,
+    );
+    if (finalMessages.isNotEmpty) {
+      _touched.addAll(state.apply(finalMessages));
+    }
+    for (final (String surfaceId, String compId) in toUnmark) {
       state.dropProvisionalComponent(surfaceId, compId);
     }
-    _session.supersededComponents.clear();
-    _touched.addAll(state.apply(messages));
+    return finalMessages;
   }
+}
+
+Map<String, Set<String>> _collectEmittedComponentIds(
+  List<AgentToRendererMessage> messages,
+) {
+  final result = <String, Set<String>>{};
+  final deleted = <String>{};
+  for (final msg in messages) {
+    switch (msg) {
+      case DeleteSurfaceMessage(:final surfaceId):
+        deleted.add(surfaceId);
+      case UpdateComponentsMessage(:final surfaceId, :final components):
+        if (deleted.contains(surfaceId)) continue;
+        final Set<String> ids = result.putIfAbsent(surfaceId, () => {});
+        for (final comp in components) {
+          if (comp['id'] case final String id) ids.add(id);
+        }
+      case CreateSurfaceMessage(:final surfaceId, :final components)
+          when components != null:
+        if (deleted.contains(surfaceId)) continue;
+        final Set<String> ids = result.putIfAbsent(surfaceId, () => {});
+        for (final Map<String, dynamic> comp in components) {
+          if (comp['id'] case final String id) ids.add(id);
+        }
+      default:
+        break;
+    }
+  }
+  return result;
+}
+
+List<AgentToRendererMessage> _mergeRestoredComponents(
+  List<AgentToRendererMessage> messages,
+  Map<String, List<Map<String, dynamic>>> restoredBySurface,
+  String version,
+) {
+  final output = List<AgentToRendererMessage>.of(messages);
+  if (restoredBySurface.isEmpty) return output;
+  for (final MapEntry<String, List<Map<String, dynamic>>> entry
+      in restoredBySurface.entries) {
+    final String surfaceId = entry.key;
+    final List<Map<String, dynamic>> restored = entry.value;
+    var targetIdx = -1;
+    var deleteIdx = -1;
+    for (var i = 0; i < output.length; i++) {
+      final AgentToRendererMessage msg = output[i];
+      if (msg is DeleteSurfaceMessage && msg.surfaceId == surfaceId) {
+        deleteIdx = i;
+        break;
+      }
+      if (msg is UpdateComponentsMessage && msg.surfaceId == surfaceId) {
+        targetIdx = i;
+      }
+    }
+    if (targetIdx >= 0) {
+      final orig = output[targetIdx] as UpdateComponentsMessage;
+      output[targetIdx] = UpdateComponentsMessage(
+        version: orig.version,
+        surfaceId: orig.surfaceId,
+        components: [...orig.components, ...restored],
+      );
+    } else {
+      final msg = UpdateComponentsMessage(
+        version: version,
+        surfaceId: surfaceId,
+        components: restored,
+      );
+      if (deleteIdx >= 0) {
+        output.insert(deleteIdx, msg);
+      } else {
+        output.add(msg);
+      }
+    }
+  }
+  return output;
 }
 
 List<Map<String, Object?>> _mergeComponentLists(
