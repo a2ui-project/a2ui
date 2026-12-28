@@ -58,6 +58,7 @@ void main() {
     test('describes the chat catalog in Express, for protocol 1.0', () {
       final String prompt = a2ui.promptSnippet;
       expect(prompt, contains('MdCarousel'));
+      expect(prompt, contains('onSelect (action)'));
       expect(prompt, contains('Button'));
       expect(prompt, isNot(contains('Slider')), reason: 'pruned');
       expect(prompt, isNot(contains('TextField')), reason: 'pruned');

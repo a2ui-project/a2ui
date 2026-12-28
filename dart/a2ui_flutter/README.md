@@ -339,11 +339,11 @@ final processor = MessageProcessor<ComponentImplementation>(
 );
 ```
 
-Declare dynamic values, actions, and child references (`CommonSchemasV1.action`,
-`CommonSchemasV1.childList`, `CommonSchemasV1.componentId`) with
-`CommonSchemasV1`. Declare child references as top-level properties. Advertise
-the catalog by its id. An agent that does not use `a2ui_core` can be given its
-document, `jsonEncode(demoCatalog.toJson())`.
+Declare dynamic values (`CommonSchemasV1.dynamicString` and friends), actions
+(`CommonSchemasV1.action`), and child references (`CommonSchemasV1.childList`,
+`CommonSchemasV1.componentId`) with `CommonSchemasV1`; child references must be
+top-level properties. Advertise the catalog by its id. An agent that does not
+use `a2ui_core` can be given its document, `jsonEncode(demoCatalog.toJson())`.
 
 ### Writing a builder
 

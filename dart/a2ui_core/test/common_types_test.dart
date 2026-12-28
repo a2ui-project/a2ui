@@ -482,6 +482,38 @@ void main() {
         'A JSON Pointer path to a value in the data model.',
       );
     });
+
+    test('v1.0 Action event property descriptions match the v1.0 spec', () {
+      final Map<String, Object?> document = PayloadValidator.commonTypesFor(
+        A2uiProtocolVersion.v1_0,
+      );
+      final specAction = (document[r'$defs']! as Map)['Action']! as Map;
+      final specEventProps =
+          ((((specAction['oneOf']! as List).first as Map)['properties']!
+                      as Map)['event']!
+                  as Map)['properties']!
+              as Map;
+      final dartEventProps =
+          ((((CommonSchemasV1.action.value['oneOf']! as List).first
+                          as Map)['properties']!
+                      as Map)['event']!
+                  as Map)['properties']!
+              as Map;
+
+      final dartUserMessage = dartEventProps['userMessage']! as Map;
+      expect(
+        dartUserMessage['description'],
+        (specEventProps['userMessage']! as Map)['description'],
+      );
+      expect(
+        dartUserMessage['commonTypesRef'],
+        r'common_types.json#/$defs/DynamicString',
+      );
+      expect(
+        (dartEventProps['context']! as Map)['description'],
+        (specEventProps['context']! as Map)['description'],
+      );
+    });
   });
 
   group('CommonSchemas.functionCall', () {

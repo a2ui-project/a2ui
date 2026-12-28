@@ -357,6 +357,15 @@ class CommonSchemasV1 {
   );
 
   /// The unique identifier for a component within a surface.
+  ///
+  /// Omits the spec's UAX #31 `pattern`
+  /// (`^[\p{XID_Start}_][\p{XID_Continue}]*$`) because `json_schema_builder`
+  /// does not compile `\p{...}` in Unicode mode; `PayloadValidator` and
+  /// `MessageProcessor` enforce UAX #31 directly in Dart.
+  ///
+  /// Also works for single-child component slots in hand-built v1.0 catalogs
+  /// (`Catalog.refMap`, `MessageProcessor`, and Express treat `ComponentId`
+  /// identically to v1.0's `common_types.json#/$defs/Child`).
   static final Schema componentId = _withRef(
     Schema.string(
       description:
@@ -412,12 +421,21 @@ class CommonSchemasV1 {
                   description:
                       'The name of the action to be dispatched to the agent.',
                 ),
-                'userMessage': dynamicString,
+                'userMessage': Schema.fromMap(<String, Object?>{
+                  ...dynamicString.value,
+                  'description':
+                      'An optional human-readable message describing the '
+                      'action performed by the user, resolved by the '
+                      'renderer and included in the outbound action message.',
+                }),
                 'context': Schema.fromMap(<String, Object?>{
                   'type': 'object',
                   'description':
                       'A JSON object containing the key-value pairs for the '
-                      'action context.',
+                      'action context. Values can be literals or paths. Use '
+                      'literal values unless the value must be dynamically '
+                      'bound to the data model. Do NOT use paths for static '
+                      'IDs.',
                   'additionalProperties': dynamicValue.value,
                 }),
               },

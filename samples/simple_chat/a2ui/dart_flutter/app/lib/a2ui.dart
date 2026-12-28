@@ -82,7 +82,7 @@ final ComponentImplementation mdCarousel = ComponentImplementation(
         ),
       ),
       'selected': CommonSchemasV1.dynamicString,
-      'onSelect': Schema.fromMap({r'$ref': r'common_types.json#/$defs/Action'}),
+      'onSelect': CommonSchemasV1.action,
     },
     required: ['items', 'onSelect'],
   ),
