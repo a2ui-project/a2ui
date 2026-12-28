@@ -35,9 +35,13 @@ export function normalizeBasePrefix(rawBase) {
 export function findRepoRoot(startDir = __dirname) {
   let curr = startDir;
   for (let i = 0; i < 6; i++) {
+    // The built site in `dist/` also has `specification/` and `catalogs/` route
+    // folders, and Astro 7 bundles this module under `dist/`, so also require
+    // `docs/site/`, which only the repository root has.
     if (
       fs.existsSync(path.join(curr, 'specification')) &&
-      fs.existsSync(path.join(curr, 'catalogs'))
+      fs.existsSync(path.join(curr, 'catalogs')) &&
+      fs.existsSync(path.join(curr, 'docs', 'site'))
     ) {
       return curr;
     }

@@ -647,14 +647,6 @@ describe('A2uiLitElement', () => {
       schema: z.object({
         value: z.string().default(''),
         checks: CheckableSchema.shape.checks,
-        accessibility: z
-          .object({
-            label: z.string().optional(),
-            description: z.string().optional(),
-            live: z.enum(['off', 'polite', 'assertive']).optional(),
-            hidden: z.boolean().optional(),
-          })
-          .optional(),
       }),
     };
 
@@ -699,7 +691,7 @@ describe('A2uiLitElement', () => {
               component: 'TargetInput',
               value: 'bad',
               checks: [{condition: false, message: 'Must be valid'}],
-              accessibility: {
+              '@accessibility': {
                 label: 'Email address',
                 description: 'Enter your work email',
                 live: 'polite',
@@ -766,7 +758,7 @@ describe('A2uiLitElement', () => {
               component: 'TargetInput',
               value: 'ok',
               checks: [{condition: true, message: 'Must be valid'}],
-              accessibility: undefined,
+              '@accessibility': undefined,
             },
           ],
         },
@@ -791,14 +783,6 @@ describe('A2uiLitElement', () => {
       name: 'GroupBox',
       schema: z.object({
         title: z.string().default(''),
-        accessibility: z
-          .object({
-            label: z.string().optional(),
-            description: z.string().optional(),
-            live: z.enum(['off', 'polite', 'assertive']).optional(),
-            hidden: z.boolean().optional(),
-          })
-          .optional(),
       }),
     };
 
@@ -833,7 +817,7 @@ describe('A2uiLitElement', () => {
               id: 'box1',
               component: 'GroupBox',
               title: 'Summary',
-              accessibility: {
+              '@accessibility': {
                 label: 'Order summary',
                 description: 'Items and totals',
               },
@@ -878,7 +862,7 @@ describe('A2uiLitElement', () => {
               id: 'box1',
               component: 'GroupBox',
               title: 'Summary',
-              accessibility: undefined,
+              '@accessibility': undefined,
             },
           ],
         },
@@ -905,12 +889,6 @@ describe('A2uiLitElement', () => {
       schema: z.object({
         value: z.string().default(''),
         checks: CheckableSchema.shape.checks,
-        accessibility: z
-          .object({
-            label: z.string().optional(),
-            description: z.string().optional(),
-          })
-          .optional(),
       }),
     };
 
@@ -991,7 +969,7 @@ describe('A2uiLitElement', () => {
               component: 'NoErrorBlock',
               value: 'bad',
               checks: [{condition: false, message: 'Invalid'}],
-              accessibility: {label: 'Explicit label'},
+              '@accessibility': {label: 'Explicit label'},
             },
           ],
         },
@@ -1022,6 +1000,105 @@ describe('A2uiLitElement', () => {
     assert.strictEqual(input.getAttribute('aria-describedby'), 'hint-id');
 
     el.remove();
+    resolver.dispose();
+  });
+
+  it('ignores a custom object-valued accessibility property on a v1.0 surface while forwarding it to controller.props', async () => {
+    const CustomA11yApi = {
+      name: 'CustomA11y',
+      schema: z.object({
+        accessibility: z
+          .object({
+            label: z.string().optional(),
+            description: z.string().optional(),
+            live: z.enum(['off', 'polite', 'assertive']).optional(),
+            hidden: z.boolean().optional(),
+          })
+          .optional(),
+      }),
+    };
+
+    class TestCustomA11yElement extends A2uiLitElement<typeof CustomA11yApi> {
+      protected override readonly api = CustomA11yApi;
+
+      protected override accessibilityTarget(): Element | null {
+        return this.querySelector('button');
+      }
+
+      override render() {
+        return html`<button>${this.controller.props.accessibility?.label ?? ''}</button>`;
+      }
+    }
+
+    if (!customElements.get('test-custom-a11y-element')) {
+      customElements.define('test-custom-a11y-element', TestCustomA11yElement);
+    }
+
+    const catalog = new Catalog<ComponentApi>('custom-a11y-lit', '1.0', [CustomA11yApi]);
+    const proc = new MessageProcessor([catalog]);
+    proc.processMessages([
+      {
+        version: '1.0',
+        createSurface: {surfaceId: 'custom-a11y-surface', catalogId: catalog.id},
+      },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'custom-a11y-surface',
+          components: [
+            {
+              id: 'root',
+              component: 'CustomA11y',
+              accessibility: {
+                label: 'Custom rating',
+                description: 'Wheelchair step-free',
+                live: 'assertive',
+                hidden: true,
+              },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const surf = proc.model.getSurface('custom-a11y-surface')!;
+    const resolver = new NodeResolver(surf, catalog);
+    const rootNode = getValue(resolver.rootNode)!;
+
+    const el = document.createElement('test-custom-a11y-element') as TestCustomA11yElement;
+    document.body.appendChild(el);
+    await asyncUpdate(el, (e: any) => {
+      e.node = rootNode;
+    });
+
+    const button = el.querySelector('button')!;
+    assert.strictEqual(button.textContent, 'Custom rating');
+    assert.strictEqual(el.hasAttribute('role'), false);
+    assert.strictEqual(el.hasAttribute('aria-live'), false);
+    assert.strictEqual(el.hasAttribute('aria-hidden'), false);
+    assert.strictEqual(el.inert, false);
+    assert.strictEqual(button.hasAttribute('aria-label'), false);
+    assert.strictEqual(button.hasAttribute('aria-description'), false);
+
+    el.remove();
+
+    // Context-only mounting (without `node`) also keeps custom v1.0 `accessibility` isolated.
+    const ctxEl = document.createElement('test-custom-a11y-element') as TestCustomA11yElement;
+    document.body.appendChild(ctxEl);
+    await asyncUpdate(ctxEl, (e: any) => {
+      e.context = new ComponentContext(surf, 'root');
+    });
+
+    const ctxButton = ctxEl.querySelector('button')!;
+    assert.strictEqual(ctxButton.textContent, 'Custom rating');
+    assert.strictEqual(ctxEl.hasAttribute('role'), false);
+    assert.strictEqual(ctxEl.hasAttribute('aria-live'), false);
+    assert.strictEqual(ctxEl.hasAttribute('aria-hidden'), false);
+    assert.strictEqual(ctxEl.inert, false);
+    assert.strictEqual(ctxButton.hasAttribute('aria-label'), false);
+    assert.strictEqual(ctxButton.hasAttribute('aria-description'), false);
+
+    ctxEl.remove();
     resolver.dispose();
   });
 });

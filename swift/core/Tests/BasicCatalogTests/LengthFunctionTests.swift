@@ -85,4 +85,21 @@ struct LengthFunctionTests {
       arguments: ["value": .number(100), "max": .number(10)], context: context)
     #expect(result == .boolean(false))
   }
+
+  @Test func schemaAcceptsStringAndArrayAndRejectsNumber() {
+    #expect(
+      function.api.schema.validate(
+        .object(["value": .string("hello"), "min": .integer(1)])
+      ).isValid)
+    #expect(
+      function.api.schema.validate(
+        .object([
+          "value": .array([.string("A"), .string("B")]), "min": .integer(2), "max": .integer(3),
+        ])
+      ).isValid)
+    #expect(
+      !function.api.schema.validate(
+        .object(["value": .integer(42), "min": .integer(1)])
+      ).isValid)
+  }
 }

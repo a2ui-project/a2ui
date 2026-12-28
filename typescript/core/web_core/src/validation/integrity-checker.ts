@@ -21,6 +21,9 @@ import {ProtocolVersion} from '../processing/adapters/base.js';
 /** Maximum permitted nesting depth for JSON objects and array structures. */
 export const MAX_GLOBAL_DEPTH = 50;
 
+/** Maximum permitted expanded component tree node count during topology validation and node resolution. */
+export const MAX_EXPANDED_NODES = 10_000;
+
 /** Regex pattern matching valid JSON Pointer syntax (RFC 6901 compliant with optional relative path). */
 export const RELAXED_PATH_PATTERN =
   /^(?:(?:\/(?:[^~/]|~[01])*)*|(?:[^~/]|~[01])+(?:\/(?:[^~/]|~[01])*)*)$/;
@@ -186,6 +189,8 @@ export interface TopologyOptions {
   allowMissingRoot?: boolean;
   /** Maximum permitted global graph traversal depth. Defaults to 50. */
   maxDepth?: number;
+  /** Maximum permitted expanded component tree node count. Defaults to {@link MAX_EXPANDED_NODES}. */
+  maxExpandedNodes?: number;
 }
 
 /** Combined configuration specifying topology, version, and catalog validation rules. */

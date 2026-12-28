@@ -1,0 +1,42 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Example host design-system adapter bridging Basecoat / shadcn (Tailwind v4)
+ * CSS custom properties into `@a2ui/catalog-foundation`'s namespaced
+ * `--a2ui-host-*` tokens.
+ */
+
+@layer a2ui-foundation {
+  :where(:root, .dark, .light, .a2ui-dark, .a2ui-light, [data-theme], .a2ui-high-contrast) {
+    --a2ui-host-background: var(--background);
+    --a2ui-host-foreground: var(--foreground);
+    --a2ui-host-foreground-muted: var(--muted-foreground);
+    --a2ui-host-surface: var(--card);
+    --a2ui-host-surface-muted: var(--muted);
+    --a2ui-host-primary: var(--primary);
+    --a2ui-host-primary-foreground: var(--primary-foreground);
+    --a2ui-host-outline: var(--border);
+    --a2ui-host-danger: var(--destructive);
+    --a2ui-host-danger-foreground: var(--destructive-foreground);
+    --a2ui-host-radius: var(--radius);
+    --a2ui-host-radius-sm: var(--radius-sm);
+    --a2ui-host-radius-md: var(--radius-md);
+    --a2ui-host-radius-xl: var(--radius-xl);
+    --a2ui-host-font-sans: var(--font-sans);
+    --a2ui-host-font-mono: var(--font-mono);
+  }
+}

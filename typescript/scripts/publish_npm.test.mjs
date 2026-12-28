@@ -183,6 +183,37 @@ describe('publish_npm script integration test', () => {
     assert.ok(sandboxPublishIndex < mcpPublishIndex, 'sandbox must publish before catalog-mcp');
   });
 
+  it('should include @a2ui/web_core before @a2ui/catalog-foundation', async () => {
+    const executedCommands = [];
+    const mocks = {
+      runCommand: (cmd, args, options) => {
+        executedCommands.push(
+          `${cmd} ${args.join(' ')} (in ${options?.cwd ? options.cwd.split('/').pop() : 'root'})`,
+        );
+      },
+      execSync: cmd => {
+        if (cmd.includes('npm info')) return '{"version":"0.0.1"}\n';
+        return '';
+      },
+    };
+
+    await main(['--package=catalog-foundation', '--skip-tests', '--no-dry-run'], mocks);
+
+    const webCorePublishIndex = executedCommands.findIndex(
+      cmd => cmd.includes('publish:package') && cmd.includes('(in web_core)'),
+    );
+    const foundationPublishIndex = executedCommands.findIndex(
+      cmd => cmd.includes('publish:package') && cmd.includes('(in foundation)'),
+    );
+
+    assert.ok(webCorePublishIndex >= 0, 'Should publish web_core');
+    assert.ok(foundationPublishIndex >= 0, 'Should publish catalog-foundation');
+    assert.ok(
+      webCorePublishIndex < foundationPublishIndex,
+      'web_core must publish before catalog-foundation',
+    );
+  });
+
   it('should throw an error when no packages are specified', async () => {
     await assert.rejects(
       () => main([]),

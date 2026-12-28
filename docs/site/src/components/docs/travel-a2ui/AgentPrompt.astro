@@ -21,6 +21,9 @@
 // arrow opens a menu to choose them (web and mobile by default, or one of
 // the two). "View prompt" opens what the agent will read, the Markdown guide
 // behind the prompt's one URL, built from `src/lib/travel-a2ui/agent-guide.md`.
+//
+// With no props it is the Travel A2UI quickstart. Other quickstarts pass their
+// own prompts, walkthrough link and wording.
 import antigravity from '../../../assets/quickstart/travel-a2ui/agents/antigravity.svg';
 import claude from '../../../assets/quickstart/travel-a2ui/agents/claude.svg';
 import codex from '../../../assets/quickstart/travel-a2ui/agents/codex.svg';
@@ -33,7 +36,35 @@ const agents = [
   {name: 'Codex', logo: codex},
   {name: 'Cursor', logo: cursor},
 ];
-const [first] = QUICKSTART_PROMPTS;
+interface Prompt {
+  app: string;
+  stack: string;
+  prompt: string;
+  guide: string;
+}
+
+interface Props {
+  /** The prompts to choose from. The first is the default. */
+  prompts?: ReadonlyArray<Prompt>;
+  /** The written walkthrough beside the prompt. */
+  walkthrough?: string;
+  walkthroughLabel?: string;
+  /** The menu's accessible labels: its button, and its list of choices. */
+  chooseLabel?: string;
+  choicesLabel?: string;
+  /** What the agent does once it has the prompt. */
+  outcome?: string;
+}
+
+const {
+  prompts = QUICKSTART_PROMPTS,
+  walkthrough = STEP_BY_STEP,
+  walkthroughLabel = 'Or follow the step-by-step walkthrough',
+  chooseLabel = 'Choose which apps to set up',
+  choicesLabel = 'Apps to set up',
+  outcome = 'It runs three commands, then explains how A2UI works with the apps open.',
+} = Astro.props;
+const [first] = prompts;
 ---
 
 <section class="qs not-content" aria-label="Quickstart with your coding agent">
@@ -52,15 +83,20 @@ const [first] = QUICKSTART_PROMPTS;
         <span class="qs__label" data-qs-label aria-live="polite">Copy prompt</span>
       </button>
       <details class="qs__menu" data-qs-menu>
-        <summary class="qs__toggle" data-qs-summary aria-label={`Choose which apps to set up: ${first.app}`}>
+        <summary
+          class="qs__toggle"
+          data-qs-summary
+          data-qs-choose={chooseLabel}
+          aria-label={`${chooseLabel}: ${first.app}`}
+        >
           <span id="qs-choice" class="qs__choice" data-qs-choice>{first.app}</span>
           <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"
             ><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"></path></svg
           >
         </summary>
-        <div class="qs__panel" role="radiogroup" aria-label="Apps to set up">
+        <div class="qs__panel" role="radiogroup" aria-label={choicesLabel}>
           {
-            QUICKSTART_PROMPTS.map((entry, index) => (
+            prompts.map((entry, index) => (
               <button
                 type="button"
                 role="radio"
@@ -83,11 +119,11 @@ const [first] = QUICKSTART_PROMPTS;
       </details>
     </div>
     <a class="qs__view" data-qs-view href={local(first.guide)}>View prompt →</a>
-    <a class="qs__alt" href={STEP_BY_STEP}>Or follow the step-by-step walkthrough</a>
+    <a class="qs__alt" href={walkthrough}>{walkthroughLabel}</a>
   </div>
   <p class="qs__note">
     Paste it into {agents.map(agent => agent.name).join(', ')} or any coding agent that can read a
-    web page. It runs three commands, then explains how A2UI works with the apps open.
+    web page. {outcome}
   </p>
 </section>
 
@@ -140,7 +176,7 @@ const [first] = QUICKSTART_PROMPTS;
         button.dataset.prompt = option.dataset.prompt;
         const appName = option.dataset.app ?? '';
         choice.textContent = appName;
-        summary?.setAttribute('aria-label', `Choose which apps to set up: ${appName}`);
+        summary?.setAttribute('aria-label', `${summary?.dataset.qsChoose ?? ''}: ${appName}`);
         view.href = option.dataset.guide ?? view.href;
         menu.open = false;
         summary?.focus();

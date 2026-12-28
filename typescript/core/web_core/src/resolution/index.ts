@@ -32,6 +32,7 @@ export {
   MAX_DYNAMIC_VALUE_DEPTH,
   DataContext,
 } from './data-context.js';
+export {activeCallCatalogId, withoutAgentRouting} from './data-context-internal.js';
 export {
   GenericBinder,
   MAX_DYNAMIC_CHILD_LIST_SIZE,
@@ -68,7 +69,7 @@ export {
   type A2uiFallbacks,
   type A2uiPendingInfo,
 } from './fallbacks.js';
-export {NodeResolver} from './node-resolver.js';
+export {NodeResolver, type NodeResolverOptions} from './node-resolver.js';
 export {
   extractRefFields,
   type ChildRefAnalysisOptions,

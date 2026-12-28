@@ -94,7 +94,11 @@ class TextComponent(CatalogComponentCommon):
 
 class ImageComponent(CatalogComponentCommon):
     component: Literal["Image"] = "Image"
-    url: DynamicString = Field(..., description="The URL of the image to display.")
+    url: DynamicString = Field(
+        ...,
+        description="The URL of the image to display.",
+        json_schema_extra={"x-a2ui-url-context": "media"},
+    )
     description: DynamicString | None = Field(
         default=None, description="Accessibility text for the image."
     )
@@ -194,12 +198,20 @@ class IconComponent(CatalogComponentCommon):
 
 class VideoComponent(CatalogComponentCommon):
     component: Literal["Video"] = "Video"
-    url: DynamicString = Field(..., description="The URL of the video to display.")
+    url: DynamicString = Field(
+        ...,
+        description="The URL of the video to display.",
+        json_schema_extra={"x-a2ui-url-context": "media"},
+    )
 
 
 class AudioPlayerComponent(CatalogComponentCommon):
     component: Literal["AudioPlayer"] = "AudioPlayer"
-    url: DynamicString = Field(..., description="The URL of the audio to be played.")
+    url: DynamicString = Field(
+        ...,
+        description="The URL of the audio to be played.",
+        json_schema_extra={"x-a2ui-url-context": "media"},
+    )
     description: DynamicString | None = Field(
         default=None,
         description="A description of the audio, such as a title or summary.",

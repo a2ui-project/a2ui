@@ -29,6 +29,10 @@ const String _rootComponentId = 'root';
 @internal
 const int maxComponentDepth = 50;
 
+/// The maximum expanded component tree node count permitted during topology
+/// validation and node resolution.
+const int maxExpandedComponentNodes = 10000;
+
 /// The most arguments a single function call may pass.
 ///
 /// Checked when a payload is validated and again when a call is evaluated,
@@ -436,20 +440,32 @@ Set<String> detectComponentCycles(
 ///
 /// In order: the root, unless [ValidationConfig.allowMissingRoot]; references
 /// that resolve, unless [ValidationConfig.allowDanglingReferences];
-/// self-references, cycles and depth, always; and components reachable from
-/// the root, unless [ValidationConfig.allowOrphanComponents] or
-/// [ValidationConfig.allowMissingRoot]. The root is [ValidationConfig.rootId],
-/// or [defaultRootId] when that is null. An empty surface passes.
+/// self-references, cycles and depth, always; components reachable from the
+/// root, unless [ValidationConfig.allowOrphanComponents] or
+/// [ValidationConfig.allowMissingRoot]; and the expanded component tree node
+/// count, always. The root is [ValidationConfig.rootId], or [defaultRootId]
+/// when that is null. An empty surface passes.
 ///
 /// Throws [A2uiIntegrityError] for a missing root, a dangling reference, a
-/// self-reference, a cycle, or an unreachable component, and
-/// [A2uiRecursionError] for an over-deep chain.
+/// self-reference, a cycle, or an unreachable component; [A2uiRecursionError]
+/// for an over-deep chain or an expanded node count above
+/// [ValidationConfig.maxExpandedNodes]; and [RangeError] if
+/// [ValidationConfig.maxExpandedNodes] is less than 1.
 void checkComponentGraph(
   Set<String> ids,
   Iterable<ComponentReference> Function(String id) referencesOf,
   ValidationConfig config, {
   String defaultRootId = 'root',
 }) {
+  final int expandedLimit =
+      config.maxExpandedNodes ?? maxExpandedComponentNodes;
+  if (expandedLimit < 1) {
+    throw RangeError.value(
+      expandedLimit,
+      'maxExpandedNodes',
+      'must be a positive integer',
+    );
+  }
   if (ids.isEmpty) return;
   final String rootId = config.rootId ?? defaultRootId;
 
@@ -489,6 +505,99 @@ void checkComponentGraph(
         componentIds: orphans,
       );
     }
+  }
+
+  _checkExpandedNodeLimit(
+    ids,
+    referencesOf,
+    rootId: rootId,
+    allowMissingRoot: config.allowMissingRoot,
+    maxExpandedNodes: expandedLimit,
+  );
+}
+
+/// Computes memoized bottom-up expanded subtree node counts iteratively in
+/// O(V + E) and throws [A2uiRecursionError] as soon as the expanded count
+/// exceeds [maxExpandedNodes].
+void _checkExpandedNodeLimit(
+  Set<String> ids,
+  Iterable<ComponentReference> Function(String id) referencesOf, {
+  required String rootId,
+  required bool allowMissingRoot,
+  required int maxExpandedNodes,
+}) {
+  final limit = maxExpandedNodes;
+  final memo = <String, int>{};
+
+  void countSubtree(String startId) {
+    if (memo.containsKey(startId)) return;
+    final stack =
+        <({String id, List<ComponentReference> refs, int index, int total})>[
+          (
+            id: startId,
+            refs: referencesOf(startId).toList(),
+            index: 0,
+            total: 1,
+          ),
+        ];
+    while (stack.isNotEmpty) {
+      final ({String id, List<ComponentReference> refs, int index, int total})
+      frame = stack.last;
+      final List<ComponentReference> refs = frame.refs;
+      int index = frame.index;
+      int total = frame.total;
+      var pushed = false;
+      while (index < refs.length) {
+        final String childId = refs[index].id;
+        index++;
+        final int childCount;
+        if (ids.contains(childId)) {
+          final int? cached = memo[childId];
+          if (cached == null) {
+            if (stack.length >= limit) {
+              throw A2uiRecursionError(
+                'Expanded component tree limit exceeded: node count > $limit',
+              );
+            }
+            stack[stack.length - 1] = (
+              id: frame.id,
+              refs: refs,
+              index: index - 1,
+              total: total,
+            );
+            stack.add((
+              id: childId,
+              refs: referencesOf(childId).toList(),
+              index: 0,
+              total: 1,
+            ));
+            pushed = true;
+            break;
+          }
+          childCount = cached;
+        } else {
+          childCount = 1;
+        }
+        if (childCount > limit - total) {
+          throw A2uiRecursionError(
+            'Expanded component tree limit exceeded: node count > $limit',
+          );
+        }
+        total += childCount;
+      }
+      if (!pushed) {
+        memo[frame.id] = total;
+        stack.removeLast();
+      }
+    }
+  }
+
+  if (allowMissingRoot) {
+    for (final id in ids) {
+      countSubtree(id);
+    }
+  } else if (ids.contains(rootId)) {
+    countSubtree(rootId);
   }
 }
 

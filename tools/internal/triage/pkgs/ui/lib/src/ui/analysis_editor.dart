@@ -24,15 +24,16 @@ import '../model/triage_item.dart';
 import '../model/triage_service.dart';
 import 'chip_list_field.dart';
 import 'item_info.dart';
-import 'item_log.dart';
 import 'label_colors.dart';
 import 'links.dart';
+import 'step_list.dart';
 import 'triage_scope.dart';
 
 /// The triage analysis of [item], which the triager edits and applies:
-/// the reply, how to close the item, its priority, labels, assignees and
-/// milestone. Shows the steps of the last apply if it failed, and
-/// **Revert** at the bottom. Nothing can be edited while the item applies.
+/// the reply, how to close the item, its priority if it is an issue, its
+/// labels, assignees and milestone. Shows the steps of the last apply if it
+/// failed, and **Revert** at the bottom. Nothing can be edited while the
+/// item applies.
 ///
 /// The edits are kept in the controller's draft for [item], which starts as
 /// [initial]. The details show the summary, reason and suggestion of the
@@ -63,6 +64,13 @@ class AnalysisEditor extends StatelessWidget {
         final RepositoryInfo info = controller.repositoryInfo(item.repository);
         LabelColors? colorsOf(String name) =>
             labelColors(info.labelColors[name]);
+        // An issue's priority has a field of its own. A PR is not given a
+        // priority, so its priority labels are among its other labels.
+        final List<String> ownField = item.isPullRequest
+            ? const []
+            : _priorities;
+        // Apply always removes `status: needs-triage`.
+        final List<String> hidden = [...ownField, needsTriageLabel];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 16,
@@ -144,34 +152,33 @@ class AnalysisEditor extends StatelessWidget {
                   ),
               ],
             ),
-            _PriorityField(item: item, draft: draft, enabled: enabled),
+            if (!item.isPullRequest)
+              _PriorityField(item: item, draft: draft, enabled: enabled),
             ChipListField(
               label: 'Labels',
               chooseTooltip: 'Choose labels',
               enabled: enabled,
               colorsOf: colorsOf,
-              // The priority has a field of its own, and apply always
-              // removes `status: needs-triage`.
-              current: _shownLabels(item.labels),
-              added: _withoutPriorities(draft.addedLabels),
-              removed: _shownLabels(draft.removedLabels),
+              current: _without(item.labels, hidden),
+              added: _without(draft.addedLabels, ownField),
+              removed: _without(draft.removedLabels, hidden),
               fixedRemovals: [
                 if (item.labels.contains(needsTriageLabel)) needsTriageLabel,
               ],
               // `status: needs-team-input` comes first, since the triager
               // adds it to every item they cannot triage.
-              options: _withoutPriorities([
+              options: _without([
                 if (info.labels.contains(needsTeamInputLabel))
                   needsTeamInputLabel,
                 ...info.labels.where((l) => l != needsTeamInputLabel),
-              ]),
+              ], ownField),
               onChanged: (ChipListChange change) => draft
                 ..addedLabels = [
                   ...change.added,
-                  ..._onlyPriorities(draft.addedLabels),
+                  ..._only(draft.addedLabels, ownField),
                 ]
                 ..removedLabels = [
-                  ..._hiddenLabels(draft.removedLabels),
+                  ..._only(draft.removedLabels, hidden),
                   ...change.removed,
                 ],
             ),
@@ -224,8 +231,9 @@ class AnalysisEditor extends StatelessWidget {
   }
 }
 
-/// The reply, with a toggle between writing it and previewing it as GitHub
-/// shows a comment, and a line that says what apply posts it under.
+/// The reply, in a box with two tabs at its top, as GitHub has for a
+/// comment: **Markdown**, to write it, and **Preview**, which shows it as
+/// GitHub shows a comment.
 class _ReplyField extends StatefulWidget {
   const _ReplyField({super.key, required this.draft, required this.enabled});
 
@@ -239,99 +247,174 @@ class _ReplyField extends StatefulWidget {
 class _ReplyFieldState extends State<_ReplyField> {
   bool _preview = false;
 
+  static const EdgeInsets _padding = EdgeInsets.all(12);
+
   @override
   Widget build(BuildContext context) {
     final AnalysisDraft draft = widget.draft;
     final ThemeData theme = Theme.of(context);
-    final String heading = draft.addedLabels.contains(needsTeamInputLabel)
-        ? teamNoteTitle
-        : 'From triage:';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 8,
-      children: [
-        SegmentedButton<bool>(
-          showSelectedIcon: false,
-          style: const ButtonStyle(visualDensity: VisualDensity.compact),
-          segments: const [
-            ButtonSegment(value: false, label: Text('Write')),
-            ButtonSegment(value: true, label: Text('Preview')),
-          ],
-          selected: {_preview},
-          onSelectionChanged: (Set<bool> selected) =>
-              setState(() => _preview = selected.single),
-        ),
-        if (_preview)
-          InputDecorator(
-            decoration: const InputDecoration(
-              labelText: 'Reply',
-              border: OutlineInputBorder(),
+    final Color outline = theme.colorScheme.outline;
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: outline),
+        borderRadius: BorderRadius.circular(_replyRadius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainer,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(_replyRadius - 1),
+              ),
             ),
-            child: draft.reply.text.trim().isEmpty
-                ? Text(
-                    'Nothing to preview',
-                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                  )
-                : MarkdownBody(
-                    data: draft.reply.text,
-                    // As GitHub shows a comment: a line break starts a new
-                    // line.
-                    softLineBreak: true,
-                    onTapLink: (String text, String? href, String title) {
-                      if (href != null) openUrl(href);
-                    },
+            child: Stack(
+              children: [
+                // The line under the tabs, which the selected tab covers.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 1,
+                  child: ColoredBox(color: outline),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, top: 6),
+                  child: Row(
+                    children: [
+                      _ReplyTab(
+                        'Markdown',
+                        selected: !_preview,
+                        onTap: () => setState(() => _preview = false),
+                      ),
+                      _ReplyTab(
+                        'Preview',
+                        selected: _preview,
+                        onTap: () => setState(() => _preview = true),
+                      ),
+                    ],
                   ),
-          )
-        else
-          TextField(
-            controller: draft.reply,
-            enabled: widget.enabled,
-            minLines: 2,
-            maxLines: 10,
-            decoration: const InputDecoration(
-              labelText: 'Reply',
-              border: OutlineInputBorder(),
-              alignLabelWithHint: true,
+                ),
+              ],
             ),
           ),
-        Text(
-          'Apply posts the reply under "$heading"',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
+          if (!_preview)
+            TextField(
+              controller: draft.reply,
+              enabled: widget.enabled,
+              minLines: 2,
+              maxLines: 10,
+              decoration: const InputDecoration(
+                hintText: 'Reply',
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: _padding,
+              ),
+            )
+          else
+            Container(
+              // As high as the two lines that the text field starts
+              // with, so that the fields below stay in place.
+              constraints: const BoxConstraints(minHeight: 72),
+              padding: _padding,
+              alignment: Alignment.topLeft,
+              child: draft.reply.text.trim().isEmpty
+                  ? Text(
+                      'Nothing to preview',
+                      style: TextStyle(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    )
+                  : MarkdownBody(
+                      data: draft.reply.text,
+                      // As GitHub shows a comment: a line break starts a
+                      // new line.
+                      softLineBreak: true,
+                      onTapLink: (String text, String? href, String title) {
+                        if (href != null) openUrl(href);
+                      },
+                    ),
+            ),
+        ],
+      ),
     );
   }
 }
 
-/// The priority labels, which the triager sets most often.
+/// The radius of the corners of the reply's box.
+const double _replyRadius = 4;
+
+/// A tab at the top of the reply's box. The [selected] one has the box's
+/// background and a border on every side but the bottom, so that it opens
+/// into the box below it.
+class _ReplyTab extends StatelessWidget {
+  const _ReplyTab(this.label, {required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    const corners = BorderRadius.vertical(top: Radius.circular(_replyRadius));
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: DecoratedBox(
+        // The border, which the tab's background leaves out at the top and
+        // the sides.
+        decoration: BoxDecoration(
+          color: selected ? colors.outline : null,
+          borderRadius: corners,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(1, 1, 1, 0),
+          child: Material(
+            color: selected ? colors.surface : Colors.transparent,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(_replyRadius - 1),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Text(
+                  label,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: selected
+                        ? colors.onSurface
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The priority labels, which the triager sets on most issues.
 const List<String> _priorities = ['P0', 'P1', 'P2', 'P3'];
 
-List<String> _withoutPriorities(List<String> labels) => [
+/// The [labels] that are not among [names].
+List<String> _without(List<String> labels, List<String> names) => [
   for (final l in labels)
-    if (!_priorities.contains(l)) l,
+    if (!names.contains(l)) l,
 ];
 
-List<String> _onlyPriorities(List<String> labels) => [
+/// The [labels] that are among [names].
+List<String> _only(List<String> labels, List<String> names) => [
   for (final l in labels)
-    if (_priorities.contains(l)) l,
-];
-
-/// Whether the **Labels** field leaves out [label] as one the triager
-/// changes: the priority has a field of its own, and apply always removes
-/// `status: needs-triage`.
-bool _isHidden(String label) =>
-    _priorities.contains(label) || label == needsTriageLabel;
-
-List<String> _shownLabels(List<String> labels) => [
-  for (final l in labels)
-    if (!_isHidden(l)) l,
-];
-
-List<String> _hiddenLabels(List<String> labels) => [
-  for (final l in labels)
-    if (_isHidden(l)) l,
+    if (names.contains(l)) l,
 ];
 
 /// What each priority means, from `docs/contributing/triage/triage.md`.
@@ -344,7 +427,7 @@ const Map<String, String> _priorityMeanings = {
   'P3': 'A good request, not planned now.',
 };
 
-/// The item's priority as a segmented button, with no priority or one of
+/// An issue's priority as a segmented button, with no priority or one of
 /// the priority labels selected.
 ///
 /// Selecting a priority adds its label, unless the item has it, and
@@ -377,11 +460,11 @@ class _PriorityField extends StatelessWidget {
   void _select(String? priority) {
     draft
       ..addedLabels = [
-        ..._withoutPriorities(draft.addedLabels),
+        ..._without(draft.addedLabels, _priorities),
         if (priority != null && !item.labels.contains(priority)) priority,
       ]
       ..removedLabels = [
-        ..._withoutPriorities(draft.removedLabels),
+        ..._without(draft.removedLabels, _priorities),
         for (final p in _priorities)
           if (item.labels.contains(p) && p != priority) p,
       ];
@@ -418,7 +501,7 @@ class _PriorityField extends StatelessWidget {
 }
 
 /// The steps of an apply that failed, so that the triager can fix the
-/// problem and apply again. The item's log has every apply.
+/// problem and apply again.
 class _FailedApply extends StatelessWidget {
   const _FailedApply(this.result);
 

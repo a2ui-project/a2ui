@@ -25,16 +25,18 @@ import {
 import type {SurfaceModel} from '../state/surface-model.js';
 import {Signal} from '../reactivity/signals.js';
 import {A2uiCatalogError, A2uiExpressionError} from '../errors.js';
-import {A2uiMetadata, jsonValueEquals} from '../common/metadata.js';
+import {A2uiMetadata, jsonValueEquals, validateMetadata} from '../common/metadata.js';
 import {isAtLeastVersion} from '../common/semver.js';
 import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.js';
 import {assertUax31Identifier} from '../common/uax31.js';
 import {SpecVersion} from '../spec_versions.js';
 import {AgentFunction, bindAgentFunctionDefs, isAgentFunction} from './agent_function.js';
+import {getRuntimeArgumentSchema, registerRuntimeArgumentSchema} from './runtime_schema.js';
 import {getDeclaredSchemaKeys, isZodSchema, parseCatalogSchema} from './schema_loader.js';
 import type {JsonSchemaObject} from './spec_annotations.js';
 import {generateValidationSchema} from './schema_generator.js';
 import {
+  THEME_DOCUMENT_KEYS,
   deepCopyJson,
   frozenJson,
   retainedDefs,
@@ -140,62 +142,9 @@ export type ResolvedDynamic<T> = T extends (infer U)[]
  */
 export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
 
-const runtimeArgumentSchemas = new WeakMap<FunctionApi, z.ZodTypeAny>();
+export {registerRuntimeArgumentSchema};
 
-/**
- * Package-internal helper that attaches a runtime-only argument schema to a
- * `FunctionImplementation` (used by `createCatalogInvoker`), leaving
- * `fn.schema` untouched for static wire validation and `Catalog.toJson()`.
- *
- * @internal
- */
-export function registerRuntimeArgumentSchema(fn: FunctionApi, runtimeSchema: z.ZodTypeAny): void {
-  runtimeArgumentSchemas.set(fn, runtimeSchema);
-}
-
-function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
-  return runtimeArgumentSchemas.get(fn) ?? fn.schema;
-}
-
-/**
- * Creates a typed FunctionImplementation from an API definition and an execution callback.
- *
- * @param api The function API definition containing name, schema, and metadata.
- * @param execute The execution handler callback.
- * @return A complete FunctionImplementation object.
- */
-export function createFunctionImplementation<
-  Schema extends z.ZodTypeAny = z.ZodTypeAny,
-  TReturn extends A2uiReturnType = A2uiReturnType,
->(
-  api: {
-    name: string;
-    returnType: TReturn;
-    schema: Schema;
-    allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
-    requiresUserActivation?: boolean;
-    description?: string;
-  },
-  execute: (
-    args: ResolvedFunctionArgs<Schema>,
-    context: DataContext,
-    abortSignal?: AbortSignal,
-  ) => InferA2uiReturnType<TReturn> | Signal<InferA2uiReturnType<TReturn>>,
-): FunctionImplementation {
-  return {
-    name: api.name,
-    returnType: api.returnType,
-    schema: api.schema,
-    allowedCallers: api.allowedCallers,
-    requiresUserActivation: api.requiresUserActivation,
-    description: api.description,
-    execute: execute as (
-      args: Record<string, unknown>,
-      ctx: DataContext,
-      ab?: AbortSignal,
-    ) => unknown,
-  };
-}
+export {createFunctionImplementation} from './function_implementation.js';
 
 import {FunctionInvoker} from './function_invoker.js';
 
@@ -444,6 +393,8 @@ export declare interface CatalogInterface<
   readonly defs?: Readonly<Record<string, unknown>>;
   /** See {@link CatalogDocumentOptions.extensionFields}. */
   readonly extensionFields?: Readonly<Record<string, unknown>>;
+  /** Optional catalog-root metadata envelope (`{ extensions }`, v1.0+). */
+  readonly metadata?: A2uiMetadata;
   /** See {@link CatalogDocumentOptions.commonTypesUri}. */
   readonly commonTypesUri?: string;
   /** See {@link CatalogDocumentOptions.themeLocation}. */
@@ -573,6 +524,14 @@ export class Catalog<
 
   /** See {@link CatalogDocumentOptions.extensionFields}. Deeply frozen. */
   readonly extensionFields?: Readonly<Record<string, unknown>>;
+
+  /** Optional catalog-root metadata envelope (`{ extensions }`, v1.0+). */
+  get metadata(): A2uiMetadata | undefined {
+    const raw = this.extensionFields?.['metadata'];
+    return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? (raw as A2uiMetadata)
+      : undefined;
+  }
 
   /** See {@link CatalogDocumentOptions.commonTypesUri}. */
   readonly commonTypesUri?: string;
@@ -804,35 +763,40 @@ export class Catalog<
           anyFunction: this.unions.anyFunction || functionsChanged,
         }
       : undefined;
-    return new Catalog<U, G>(
-      described.id,
-      described.protocolVersion ?? this.protocolVersion,
-      components,
-      functions,
-      {
-        themeSchema: described.themeSchema ?? this.themeSchema,
-        instructions: described.instructions,
-        schemaUri: this.schemaUri,
-        schemaId: described.schemaId,
-        title: described.title,
-        description: described.description,
-        declaredProtocolVersion: this.declaredProtocolVersion,
-        declaresCatalogId: this.declaresCatalogId,
-        declaresComponents: this.declaresComponents,
-        functionsLayout: this.functionsLayout,
-        unions,
-        defs: retainedDefs(
-          baseDefs,
-          [...this.components.values(), ...this.functions.values()],
-          [...components, ...functions],
-          this.extensionFields,
-        ),
-        extensionFields: this.extensionFields,
-        commonTypesUri: this.commonTypesUri,
-        themeLocation: this.themeLocation,
-        defModels: this.defModels,
-      },
-    );
+    const nextVersion = described.protocolVersion ?? this.protocolVersion;
+    const nextIsAtLeastV10 = isAtLeastVersion(nextVersion, SpecVersion.V1_0);
+    const nextExtensionFields = nextIsAtLeastV10
+      ? stripLegacyThemeExtensionFields(this.extensionFields)
+      : this.extensionFields;
+    const nextBaseDefs = nextIsAtLeastV10 ? stripLegacyThemeDef(baseDefs) : baseDefs;
+    const beforeExtraRoots =
+      nextIsAtLeastV10 && baseDefs && Object.prototype.hasOwnProperty.call(baseDefs, 'theme')
+        ? [this.extensionFields, baseDefs['theme']]
+        : [this.extensionFields];
+    return new Catalog<U, G>(described.id, nextVersion, components, functions, {
+      themeSchema: described.themeSchema ?? this.themeSchema,
+      instructions: described.instructions,
+      schemaUri: this.schemaUri,
+      schemaId: described.schemaId,
+      title: described.title,
+      description: described.description,
+      declaredProtocolVersion: this.declaredProtocolVersion,
+      declaresCatalogId: this.declaresCatalogId,
+      declaresComponents: this.declaresComponents,
+      functionsLayout: this.functionsLayout,
+      unions,
+      defs: retainedDefs(
+        nextBaseDefs,
+        [...this.components.values(), ...this.functions.values()],
+        [...components, ...functions],
+        nextExtensionFields,
+        beforeExtraRoots,
+      ),
+      extensionFields: nextExtensionFields,
+      commonTypesUri: this.commonTypesUri,
+      themeLocation: this.themeLocation,
+      defModels: this.defModels,
+    });
   }
 
   private _componentRefMap?: ComponentRefMap;
@@ -946,10 +910,11 @@ export class Catalog<
     const options: CatalogOptions = isZodSchema(themeSchemaOrOptions)
       ? {themeSchema: themeSchemaOrOptions}
       : (themeSchemaOrOptions ?? {});
+    const isAtLeastV10 = isAtLeastVersion(this.protocolVersion, SpecVersion.V1_0);
     // Frozen, so neither the caller nor a reader of the catalog can change the
     // fields `toJson` assembles the document from. Values that are already
     // frozen, such as those `fromJson` produced, are kept without copying.
-    const defs = frozenJson(options.defs);
+    const defs = frozenJson(isAtLeastV10 ? stripLegacyThemeDef(options.defs) : options.defs);
 
     if (functions.some(isAgentFunction)) {
       assertUniqueFunctionNames(this.id, functions);
@@ -1004,7 +969,21 @@ export class Catalog<
     this.functionsLayout = options.functionsLayout;
     this.unions = options.unions ? Object.freeze({...options.unions}) : undefined;
     this.defs = defs;
-    this.extensionFields = frozenJson(options.extensionFields);
+    const cleanedExtensionFields = isAtLeastV10
+      ? stripLegacyThemeExtensionFields(options.extensionFields)
+      : options.extensionFields;
+    if (
+      isAtLeastV10 &&
+      cleanedExtensionFields &&
+      Object.prototype.hasOwnProperty.call(cleanedExtensionFields, 'metadata')
+    ) {
+      try {
+        validateMetadata(cleanedExtensionFields['metadata']);
+      } catch (err) {
+        throw new A2uiCatalogError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    this.extensionFields = frozenJson(cleanedExtensionFields);
     this.commonTypesUri = options.commonTypesUri;
     this.themeLocation = options.themeLocation;
     this.defModels = options.defModels ? Object.freeze([...options.defModels]) : undefined;
@@ -1387,4 +1366,31 @@ function assertUserActivation(fn: FunctionApi, ctx: DataContext | undefined): vo
       isAgent ? {invalidFunctionCall: true} : undefined,
     );
   }
+}
+
+function stripLegacyThemeExtensionFields(
+  fields: Readonly<Record<string, unknown>> | undefined,
+): Record<string, unknown> | undefined {
+  if (!fields) return undefined;
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (!(THEME_DOCUMENT_KEYS as readonly string[]).includes(key)) {
+      filtered[key] = value;
+    }
+  }
+  return Object.keys(filtered).length > 0 ? filtered : undefined;
+}
+
+function stripLegacyThemeDef(
+  defs: Readonly<Record<string, unknown>> | undefined,
+): Readonly<Record<string, unknown>> | undefined {
+  if (!defs) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(defs, 'theme')) return defs;
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(defs)) {
+    if (key !== 'theme') {
+      filtered[key] = value;
+    }
+  }
+  return Object.keys(filtered).length > 0 ? filtered : undefined;
 }

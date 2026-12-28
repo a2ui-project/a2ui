@@ -19,6 +19,7 @@ import {Catalog, ComponentApi} from '../catalog/types.js';
 import {A2uiValidationError} from '../errors.js';
 import {
   getComponentReferences,
+  MAX_EXPANDED_NODES,
   MAX_GLOBAL_DEPTH,
   ValidationConfig,
 } from '../validation/integrity-checker.js';
@@ -115,6 +116,7 @@ export function validateComponentGraph<T extends ComponentApi>(
       batch.children,
       validationConfig.maxDepth ?? MAX_GLOBAL_DEPTH,
       id => model.has(id),
+      validationConfig.maxExpandedNodes ?? MAX_EXPANDED_NODES,
     );
     if (!compositionHolds(surface, batch, previousChildren, bound, validationConfig)) {
       // Reports the first violation in the order of the whole-surface check.

@@ -14,8 +14,9 @@
 
 # Auto-generated. Do not edit manually.
 from __future__ import annotations
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, ConfigDict
+from .._json_schema import SpecAllOf
 from .common_types import StrictBaseModel, CallId, Extensions, FunctionCall, FunctionResponse
 from .constants import PROTOCOL_VERSION, PROTOCOL_VERSION_TYPE
 
@@ -50,15 +51,20 @@ class A2uiRendererAction(StrictBaseModel):
     surface_id: str = Field(
         ...,
         alias="surfaceId",
-        description=(
-            "The id of the surface where the event originated. It must be globally"
-            " unique for the renderer's lifetime."
-        ),
+        description="The id of the surface where the event originated.",
     )
     source_component_id: str = Field(
         ...,
         alias="sourceComponentId",
         description="The id of the component that triggered the event.",
+    )
+    catalog_id: str | None = Field(
+        default=None,
+        alias="catalogId",
+        description=(
+            "Optional identifier of the catalog that owns the source component,"
+            " included when it differs from the surface default catalog."
+        ),
     )
     timestamp: str = Field(
         ..., description="An ISO 8601 timestamp of when the event occurred."
@@ -101,7 +107,28 @@ class CallAgentFunction(StrictBaseModel):
             " ID into the return response."
         ),
     )
-    call_function: FunctionCall = Field(..., alias="callFunction")
+    call_function: Annotated[
+        FunctionCall,
+        SpecAllOf({
+            "type": "object",
+            "properties": {
+                "@call": {
+                    "type": "string",
+                    "pattern": "^[^@]",
+                    "description": "The name of the function to invoke on the agent.",
+                }
+            },
+            "required": ["@call"],
+        }),
+    ] = Field(
+        ...,
+        alias="callFunction",
+        description=(
+            "The resolved agent function invocation. Reserved @-prefixed system"
+            " functions MUST NOT be routed to the agent, and renderers MUST set"
+            " catalogId to the resolved catalog."
+        ),
+    )
 
 
 class CallAgentFunctionMessage(StrictBaseModel):
@@ -124,10 +151,7 @@ class A2uiValidationError(StrictBaseModel):
     surface_id: str = Field(
         ...,
         alias="surfaceId",
-        description=(
-            "The id of the surface where the error occurred. It must be globally unique"
-            " for the renderer's lifetime."
-        ),
+        description="The id of the surface where the error occurred.",
     )
     path: str = Field(
         ...,
@@ -154,10 +178,7 @@ class A2uiGenericError(BaseModel):
     surface_id: str | None = Field(
         default=None,
         alias="surfaceId",
-        description=(
-            "The id of the surface where the error occurred. It must be globally unique"
-            " for the renderer's lifetime."
-        ),
+        description="The id of the surface where the error occurred.",
     )
     function_call_id: str | None = Field(
         default=None,

@@ -42,7 +42,8 @@ def is_type(item: Any, target_type: str) -> bool:
 # Literal kinds that select a specific dynamic def when they are the only
 # literal branch of a union. Container literals (arrays and objects) select a
 # dynamic def by their full shape instead (e.g. `DynamicStringList`), and
-# otherwise collapse to the catch-all dynamic def.
+# unions that cover all catch-all kinds collapse to the catch-all dynamic def;
+# partial multi-kind unions stay inline.
 _SCALAR_LITERAL_KINDS: Final[frozenset[str]] = frozenset({
     "string",
     "number",
@@ -74,6 +75,7 @@ class DynamicTypeIndex(NamedTuple):
     # Defs with container literal branches (e.g. `DynamicStringList`), keyed
     # by `literal_shape_key` of their union branches.
     by_literal_shape: Mapping[str, str] = MappingProxyType({})
+    catch_all_kinds: frozenset[str] = frozenset()
 
 
 EMPTY_DYNAMIC_INDEX: Final[DynamicTypeIndex] = DynamicTypeIndex(
@@ -192,6 +194,7 @@ def build_dynamic_type_index(defs: dict[str, Any]) -> DynamicTypeIndex:
         by_scalar_kind=MappingProxyType(by_scalar_kind),
         catch_all=catch_all,
         by_literal_shape=MappingProxyType(by_literal_shape),
+        catch_all_kinds=kinds_by_name[catch_all] if catch_all else frozenset(),
     )
 
 
@@ -221,7 +224,9 @@ def resolve_dynamic_def(
         scalar_def = dynamic_index.by_scalar_kind.get(next(iter(kinds)))
         if scalar_def:
             return scalar_def
-    return dynamic_index.catch_all
+    if dynamic_index.catch_all and kinds >= dynamic_index.catch_all_kinds:
+        return dynamic_index.catch_all
+    return None
 
 
 def clean_schema_node(

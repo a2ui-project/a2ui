@@ -714,6 +714,27 @@ describe('ExpressPromptGenerator', () => {
       expect(withoutCall).not.toContain('Only these functions can be called this way');
     });
 
+    it('accepts PascalCase message names in allowedMessages', () => {
+      const simplified = loadConformanceCatalog('simplified_catalog_v1_0.json');
+      const rulesFor = (allowedMessages?: string[]) =>
+        new ExpressPromptGenerator([simplified], undefined, allowedMessages).generateBaseRules();
+      const equivalents: Array<[string[], string[]]> = [
+        [['createSurface'], ['CreateSurfaceMessage']],
+        [['updateComponents'], ['UpdateComponentsMessage']],
+        [['updateDataModel'], ['UpdateDataModelMessage']],
+        [
+          ['createSurface', 'updateComponents'],
+          ['CreateSurfaceMessage', 'UpdateComponentsMessage'],
+        ],
+      ];
+      for (const [camel, pascal] of equivalents) {
+        expect(rulesFor(pascal)).toBe(rulesFor(camel));
+      }
+      // The filtered rules differ from the unfiltered ones, so the equalities
+      // above do not hold only because the names were ignored.
+      expect(rulesFor(['CreateSurfaceMessage'])).not.toBe(rulesFor());
+    });
+
     it('numbers multi-catalog rules sequentially alongside standalone function call rules and allowedMessages', () => {
       const cat1 = loadConformanceCatalog('agent_functions_catalog_v1_0.json');
       const cat2 = loadConformanceCatalog('custom_catalog_v1_0.json');

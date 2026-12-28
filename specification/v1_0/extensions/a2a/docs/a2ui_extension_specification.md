@@ -8,7 +8,7 @@ Note that A2UI extension activation is optional as renderers and agents can nego
 
 ## Extension URI
 
-The URI of this extension is https://a2ui.org/a2a-extension/a2ui/v1.0
+The URI of this extension is `https://a2ui.org/a2a-extension/a2ui/v1.0`
 
 This URI is the canonical way to communicate protocol versioning between renderers and agents. The extension URI explicitly encodes the version (e.g., `v1.0`). A renderer requesting this specific URI indicates it supports the v1.0 schema format.
 

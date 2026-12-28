@@ -26,6 +26,7 @@ import {Catalog} from '../catalog/types.js';
 import {
   ComponentRefMap,
   getComponentReferences,
+  MAX_EXPANDED_NODES,
   MAX_GLOBAL_DEPTH,
   ValidationConfig,
 } from '../validation/integrity-checker.js';
@@ -292,11 +293,22 @@ export class SurfaceComponentsModel {
   /**
    * Validates topology, completeness, and references across the component hierarchy.
    *
-   * @param options Validation settings (allowMissingRoot, allowDanglingReferences, allowOrphanComponents).
+   * @param options Validation settings (allowMissingRoot, allowDanglingReferences, allowOrphanComponents, maxDepth, maxExpandedNodes).
    * @throws {A2uiIntegrityError} If missing root, dangling references, or orphan components exist.
-   * @throws {A2uiRecursionError} If self-reference, cycle, or depth limit is detected.
+   * @throws {A2uiRecursionError} If self-reference, cycle, depth limit, or expanded node count limit is exceeded.
+   * @throws {RangeError} If `options.maxExpandedNodes` is not a positive integer or `Infinity`.
    */
   validateTopology(options: ValidationConfig = {}): void {
+    const maxExpandedNodes = options.maxExpandedNodes ?? MAX_EXPANDED_NODES;
+    if (
+      maxExpandedNodes !== Infinity &&
+      (!Number.isInteger(maxExpandedNodes) || maxExpandedNodes < 1)
+    ) {
+      throw new RangeError(
+        `maxExpandedNodes must be a positive integer or Infinity, got ${maxExpandedNodes}`,
+      );
+    }
+
     if (this.components.size === 0) return;
 
     const rootId = options.rootId ?? 'root';
@@ -337,6 +349,80 @@ export class SurfaceComponentsModel {
           );
         }
       }
+    }
+
+    // 5. Expanded Node Count Check (O(V + E) memoized DAG expansion guard)
+    this.checkExpandedNodeLimit(rootId, allowMissingRoot, maxExpandedNodes);
+  }
+
+  /**
+   * Computes memoized bottom-up expanded subtree node counts in O(V + E) using
+   * an explicit iterative post-order stack and throws `A2uiRecursionError` as
+   * soon as the expanded count exceeds `maxExpandedNodes`.
+   */
+  private checkExpandedNodeLimit(
+    rootId: string,
+    allowMissingRoot: boolean,
+    maxExpandedNodes: number,
+  ): void {
+    if (maxExpandedNodes === Infinity) {
+      return;
+    }
+
+    const memo = new Map<string, number>();
+    const countSubtree = (startId: string): void => {
+      if (memo.has(startId)) {
+        return;
+      }
+      const stack: Array<{id: string; childIds: string[]; index: number; total: number}> = [
+        {id: startId, childIds: this.getChildIds(startId), index: 0, total: 1},
+      ];
+      while (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+        if (frame.index < frame.childIds.length) {
+          const childId = frame.childIds[frame.index++];
+          if (!this.components.has(childId)) {
+            frame.total += 1;
+            if (frame.total > maxExpandedNodes) {
+              throw new A2uiRecursionError(
+                `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
+              );
+            }
+            continue;
+          }
+          const cached = memo.get(childId);
+          if (cached !== undefined) {
+            frame.total += cached;
+            if (frame.total > maxExpandedNodes) {
+              throw new A2uiRecursionError(
+                `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
+              );
+            }
+            continue;
+          }
+          stack.push({id: childId, childIds: this.getChildIds(childId), index: 0, total: 1});
+        } else {
+          memo.set(frame.id, frame.total);
+          stack.pop();
+          if (stack.length > 0) {
+            const parent = stack[stack.length - 1];
+            parent.total += frame.total;
+            if (parent.total > maxExpandedNodes) {
+              throw new A2uiRecursionError(
+                `Expanded component tree limit exceeded: node count > ${maxExpandedNodes}`,
+              );
+            }
+          }
+        }
+      }
+    };
+
+    if (allowMissingRoot) {
+      for (const id of this.components.keys()) {
+        countSubtree(id);
+      }
+    } else if (this.components.has(rootId)) {
+      countSubtree(rootId);
     }
   }
 

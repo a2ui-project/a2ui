@@ -23,18 +23,9 @@
     "dart/a2ui_flutter",
     "swift/core",
     "swift/swiftui",
-    "samples/client",
-    "samples/agent",
     "skills"
   ],
-  "excludeFolders": [
-    "samples/community",
-    "docs/contributing",
-    "docs/proposals",
-    "eval",
-    "conformance",
-    ".agents"
-  ],
+  "excludeFolders": ["docs/contributing", "docs/proposals", "eval", "conformance", ".agents"],
   "excludeFiles": ["CHANGELOG.md", "v0.8-a2ui.md", "v0.8-a2a-extension.md"],
   "rules": [
     "Current protocol is v1.0 (v0.9.1 and v0.9 are previous, v0.8 is deprecated). Import renderers and MessageProcessor from the package root (@a2ui/react, @a2ui/lit, @a2ui/angular, @a2ui/web_core); for v1.0 the web basic catalog is @a2ui/web_core/catalogs/basic/v1 (Angular: BasicCatalog from @a2ui/angular). Use versioned paths such as @a2ui/web_core/v0_9 only for v0.9 apps.",

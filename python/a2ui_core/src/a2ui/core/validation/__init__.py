@@ -14,6 +14,7 @@
 
 from ..catalog.catalog import is_valid_uax31_identifier
 from ..state.validation_helpers import (
+    MAX_EXPANDED_NODES,
     analyze_topology,
     validate_component_integrity,
     validate_composition_constraints,
@@ -32,6 +33,7 @@ from .schema_validator import SchemaValidator
 
 __all__ = [
     "JSON_SCHEMA_DRAFT_2020_12",
+    "MAX_EXPANDED_NODES",
     "MAX_FUNCTION_CALL_ARGS",
     "PayloadValidator",
     "RELAXED_VALIDATION",

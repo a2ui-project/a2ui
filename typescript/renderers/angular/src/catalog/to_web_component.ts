@@ -16,9 +16,9 @@
 
 import {Type} from '@angular/core';
 import {ComponentApi} from '@a2ui/web_core';
-import {WebComponentImplementation} from '@a2ui/web_core/universal';
-import type {AngularComponentImplementation} from './types';
+import {isWebComponentImplementation, WebComponentImplementation} from '@a2ui/web_core/universal';
 import {AngularWcHost} from './angular_wc_host';
+import type {AngularComponentImplementation} from './types';
 
 const angularWcCache = new WeakMap<Type<object>, WebComponentImplementation>();
 const tagNameCounts = new Map<string, number>();
@@ -34,6 +34,17 @@ function computeTagName(name: string): string {
   const count = (tagNameCounts.get(baseTagName) ?? 0) + 1;
   tagNameCounts.set(baseTagName, count);
   return count === 1 ? baseTagName : `${baseTagName}-${count}`;
+}
+
+/**
+ * Returns `true` when `entry` is a {@link WebComponentImplementation} whose custom element is
+ * {@link AngularWcHost} (or a subclass created by {@link toWebComponent}).
+ */
+export function isAngularWcHostImplementation(entry: unknown): boolean {
+  return (
+    isWebComponentImplementation(entry) &&
+    (entry.element === AngularWcHost || entry.element.prototype instanceof AngularWcHost)
+  );
 }
 
 /**

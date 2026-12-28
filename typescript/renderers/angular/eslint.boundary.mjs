@@ -38,7 +38,6 @@ export const BOUNDARY_ALLOWLIST = [
   'src/catalog/types.ts',
   'src/core/component-binder.service.ts',
   'src/core/component-host.component.ts',
-  'src/v0_9/catalog/basic/button.component.ts',
 ];
 
 /**
@@ -46,4 +45,4 @@ export const BOUNDARY_ALLOWLIST = [
  * (`scripts/adapter_boundary_allowlist.test.mjs`). Raise it in the same
  * change that adds an entry, and say why in the pull request.
  */
-export const BOUNDARY_ALLOWLIST_BASELINE = 5;
+export const BOUNDARY_ALLOWLIST_BASELINE = 4;

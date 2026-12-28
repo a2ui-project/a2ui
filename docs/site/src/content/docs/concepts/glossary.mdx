@@ -226,6 +226,14 @@ The agent populates or mutates the data model inline in `createSurface` (v1.0) o
 
 See [Data Model and Data Binding](../data-binding/) and [Data model updates: synchronization and convergence](../../specification/v1.0-a2ui/#data-model-updates-synchronization-and-convergence) in the protocol specification.
 
+### Decision model
+
+A model that answers a batch of typed questions (yes or no, pick one option, score a value) in one call and returns a probability with each answer, instead of generating text token by token.
+
+The experimental `a2ui-agent-experimental` package uses decision models to make the layout decisions an LLM otherwise makes while writing a screen.
+
+See [How to Use Decision Models with A2UI](../../guides/decision-models/).
+
 ## E
 
 ### Envelope schema

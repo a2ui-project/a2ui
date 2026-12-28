@@ -38,8 +38,8 @@
       s_late:
         exists: true
 
-- name: test_add_catalog_keeps_catalogs_of_earlier_surface
-  description: A surface created before addCatalog keeps the catalogs it was created with, so a component on it that names the added catalog fails with CatalogError. A surface created afterwards can use the same component.
+- name: test_add_catalog_propagates_to_earlier_compatible_surface
+  description: A surface created before addCatalog resolves a version-compatible catalog added afterwards, and a surface created afterwards can use it too.
   action: process_messages
   protocolVersion: "1.0"
   catalogPaths:
@@ -59,10 +59,8 @@
             components:
               - id: "root"
                 component: "Gauge"
-                catalogId: "conformance/custom"
+                "@catalogId": "conformance/custom"
                 value: 42
-      expectError:
-        category: "CatalogError"
     - messages:
         - version: "1.0"
           createSurface:
@@ -77,7 +75,39 @@
                 value: 42
   expect:
     surfaces:
+      s_early:
+        exists: true
       s_late:
+        exists: true
+
+- name: test_add_catalog_does_not_leak_incompatible_version_to_active_surface
+  description: Adding an incompatible v0.9 catalog via addCatalog does not make it available to an existing active v1.0 surface.
+  action: process_messages
+  protocolVersion: "1.0"
+  catalogPaths:
+    - "conformance/test_data/catalogs/simplified_catalog_v1_0.json"
+  steps:
+    - messages:
+        - version: "1.0"
+          createSurface:
+            surfaceId: "s_v10"
+            catalogId: "conformance/simplified"
+    - addCatalogPaths:
+        - "conformance/test_data/catalogs/list_item_action_catalog_v09.json"
+    - messages:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "s_v10"
+            components:
+              - id: "root"
+                component: "Text"
+                "@catalogId": "conformance/list_item_action"
+                text: "incompatible"
+      expectError:
+        category: "CatalogError"
+  expect:
+    surfaces:
+      s_v10:
         exists: true
 
 - name: test_add_catalog_rejects_held_catalog_id
