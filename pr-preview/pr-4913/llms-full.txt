@@ -3848,7 +3848,7 @@ An Agent SDK connects a language model or agent runtime to the A2UI protocol whi
 
 | Language   | Published packages                                                                                                                                                           | Versions                     | Source                                                                                                                                                                                                                                                            |
 | :--------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TypeScript | [@a2ui/agent](https://www.npmjs.com/package/@a2ui/agent)                                                                                                                     | v0.9.1,&nbsp;v1.0            | [typescript/agents/a2ui_agent](https://github.com/a2ui-project/a2ui/tree/main/typescript/agents/a2ui_agent)                                                                                                                                                       |
+| TypeScript | [@a2ui/agent](https://www.npmjs.com/package/@a2ui/agent)                                                                                                                     | v0.9,&nbsp;v0.9.1,&nbsp;v1.0 | [typescript/agents/a2ui_agent](https://github.com/a2ui-project/a2ui/tree/main/typescript/agents/a2ui_agent)                                                                                                                                                       |
 | Python     | [a2ui-agent-sdk](https://pypi.org/project/a2ui-agent-sdk/)<br/>[a2ui-adk](https://pypi.org/project/a2ui-adk/) (ADK)<br/>[a2ui-a2a](https://pypi.org/project/a2ui-a2a/) (A2A) | v0.8,&nbsp;v0.9.1,&nbsp;v1.0 | [python/a2ui_agent](https://github.com/a2ui-project/a2ui/tree/main/python/a2ui_agent)<br/>[python/a2ui_adk](https://github.com/a2ui-project/a2ui/tree/main/python/a2ui_adk)<br/>[python/a2ui_a2a](https://github.com/a2ui-project/a2ui/tree/main/python/a2ui_a2a) |
 | Dart       | [a2ui_agent](https://pub.dev/packages/a2ui_agent)                                                                                                                            | v0.9.1,&nbsp;v1.0            | [dart/a2ui_agent](https://github.com/a2ui-project/a2ui/tree/main/dart/a2ui_agent)                                                                                                                                                                                 |
 
@@ -7574,8 +7574,7 @@ export const appConfig: ApplicationConfig = {
   selector: 'app-root',
   standalone: true,
   imports: [SurfaceComponent],
-  // SurfaceComponent from @a2ui/angular uses 'a2ui-v09-surface' in both v1.0 and v0.9.1.
-  template: `<a2ui-v09-surface surfaceId="main" />`,
+  template: `<a2ui-surface surfaceId="main" />`,
 })
 export class AppComponent {}
 ```
@@ -8376,7 +8375,7 @@ import {A2uiRendererService, SurfaceComponent} from '@a2ui/angular';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @for (surfaceId of surfaceIds(); track surfaceId) {
-      <a2ui-v09-surface [surfaceId]="surfaceId" />
+      <a2ui-surface [surfaceId]="surfaceId" />
     }
   `,
 })
@@ -8401,12 +8400,6 @@ export class AgentSurfacesComponent {
   }
 }
 ```
-
-> **Note**
-  In `@a2ui/angular`, `SurfaceComponent` currently uses the `<a2ui-v09-surface>` selector for A2UI
-  `v1.0` surfaces (tracked in [#4009](https://github.com/a2ui-project/a2ui/issues/4009)). The
-  unversioned `<a2ui-surface>` selector in `@a2ui/angular/v0_8` belongs only to the legacy `v0.8`
-  renderer.
 
 #### SwiftUI
 
@@ -11192,7 +11185,7 @@ const ProductCardApi = {
     <article (click)="handleSelect()">
       <h3>{{ name() }} (USD {{ price() }})</h3>
       @for (child of children(); track trackChild($index, child)) {
-        <a2ui-v09-component-host [componentKey]="child" [surfaceId]="surfaceId()" />
+        <a2ui-component-host [componentKey]="child" [surfaceId]="surfaceId()" />
       }
     </article>
   `,
@@ -16939,6 +16932,7 @@ The following table lists client-side renderers implemented and maintained by th
 | **[uny/a2ui-compose](https://github.com/uny/a2ui-compose)**<br />(`dev.ynagai.a2ui:a2ui-material3`)<br />[Docs](https://uny.github.io/a2ui-compose/) · [Maven](https://central.sonatype.com/namespace/dev.ynagai.a2ui)               | Compose Multiplatform (Android, iOS, desktop, macOS, Web) | `v1.0`           | Active       | Compose Multiplatform renderer for desktop, mobile, and web from a single codebase.                               |
 | **[lbb00/a2ui-miniprogram](https://github.com/lbb00/a2ui-miniprogram)**<br />(`a2ui-miniprogram`) · [npm](https://www.npmjs.com/package/a2ui-miniprogram)                                                                            | WeChat Mini Program                                       | `v0.9.x`, `v1.0` | Active       | WeChat Mini Program renderer covering all 18 Basic Catalog components, client RPC, and component generics.        |
 | **[josechudev/streamlit-a2ui](https://github.com/josechudev/streamlit-a2ui)**<br />(`streamlit-a2ui`) · [PyPI](https://pypi.org/project/streamlit-a2ui/)                                                                             | Streamlit (Python, Web)                                   | `v1.0`           | Active       | Streamlit component wrapping the official `@a2ui/react` renderer; actions return to Python.                       |
+| **[faluciano/a2ui-lvgl](https://github.com/faluciano/a2ui-lvgl)**<br />(`faluciano/a2ui_lvgl`) · [ESP Registry](https://components.espressif.com/components/faluciano/a2ui_lvgl)                                                     | Microcontrollers (C++17, LVGL, ESP-IDF)                   | `v1.0`           | Active       | Portable C++17 core with native LVGL widgets for microcontrollers; runs on ESP32-P4, built for ESP32, S3 and C3.  |
 | **[xpert-ai/a2ui-react](https://www.npmjs.com/package/@xpert-ai/a2ui-react)**<br />(`@xpert-ai/a2ui-react`)                                                                                                                          | React (Web)                                               | —                | Early stage  | React renderer built with ShadCN UI components.                                                                   |
 | **[josh-english-2k18/a2ui-3d-renderer](https://github.com/josh-english-2k18/a2ui-3d-renderer)**                                                                                                                                      | WebGL / Three.js                                          | —                | Experimental | Three.js and WebGL 3D renderer for A2UI surfaces.                                                                 |
 | **[AINative-Studio/ai-kit-a2ui](https://github.com/AINative-Studio/ai-kit-a2ui)**                                                                                                                                                    | React (Web)                                               | —                | Early stage  | React and ShadCN renderer designed for the AIKit framework.                                                       |
