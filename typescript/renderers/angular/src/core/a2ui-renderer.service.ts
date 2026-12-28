@@ -26,12 +26,17 @@ import {
   provideEnvironmentInitializer,
 } from '@angular/core';
 import {
+  ActionListener,
+  CallOptions,
+  CapabilitiesOptions,
+  ExecutionContext,
   MessageProcessor,
   MessageProcessorOptions,
   ProcessableMessagePayload,
-  CallOptions,
+  ProtocolVersion,
+  RendererCapabilities,
+  RendererErrorMessage,
   SurfaceGroupModel,
-  ActionListener,
 } from '@a2ui/web_core';
 import {AngularCatalog, type AngularCatalogComponent} from '../catalog/types';
 import {
@@ -135,6 +140,14 @@ export class A2uiRendererService implements OnDestroy {
   }
 
   /**
+   * Processes one or more messages, catching validation or processing errors and returning them
+   * as outbound error envelopes instead of throwing.
+   */
+  processMessagesWithErrors(messages: unknown, context?: ExecutionContext): RendererErrorMessage[] {
+    return this._messageProcessor.processMessagesWithErrors(messages, context);
+  }
+
+  /**
    * Asynchronously processes a list or envelope of A2UI messages and awaits any pending
    * function calls.
    *
@@ -144,6 +157,21 @@ export class A2uiRendererService implements OnDestroy {
     messages: unknown[] | ProcessableMessagePayload | Record<string, unknown> | any,
   ): Promise<void> {
     await this._messageProcessor.processMessagesAsync(messages as ProcessableMessagePayload);
+  }
+
+  /**
+   * Generates the renderer capability payload for the requested protocol versions.
+   */
+  getRendererCapabilities(options: CapabilitiesOptions): RendererCapabilities {
+    return this._messageProcessor.getRendererCapabilities(options);
+  }
+
+  /**
+   * Serializes data models for active surfaces with `sendDataModel` enabled, or returns
+   * `undefined` if none match.
+   */
+  getRendererDataModel(version?: ProtocolVersion): Record<string, unknown> | undefined {
+    return this._messageProcessor.getRendererDataModel(version);
   }
 
   /**

@@ -138,6 +138,57 @@ describe('A2uiRendererService', () => {
       expect(spy).toHaveBeenCalledWith({version: '1.0', messages: []});
     });
 
+    it('should delegate processMessagesWithErrors to MessageProcessor and return errors without throwing', () => {
+      const errors = service.processMessagesWithErrors([
+        {
+          version: '1.0',
+          updateComponents: {
+            surfaceId: 'missing',
+            components: [{id: 'root', component: 'Text', text: 'Hi'}],
+          },
+        },
+      ]);
+      expect(errors.length).toBe(1);
+      expect(errors[0].version).toBe('1.0');
+      expect(errors[0].error.code).toBe('INTEGRITY_ERROR');
+      expect(errors[0].error.surfaceId).toBe('missing');
+
+      const spy = spyOn(service.processor, 'processMessagesWithErrors').and.returnValue([]);
+      const context = {isUserActivated: true};
+      service.processMessagesWithErrors([], context);
+      expect(spy).toHaveBeenCalledWith([], context);
+    });
+
+    it('should delegate getRendererCapabilities and getRendererDataModel to MessageProcessor', () => {
+      const basicCat = new BasicCatalog();
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [provideA2Ui({catalogs: [basicCat]})],
+      });
+      const svc = TestBed.inject(A2uiRendererService);
+
+      const caps = svc.getRendererCapabilities({versions: ['1.0']});
+      expect(caps['1.0']?.supportedCatalogIds).toEqual([basicCat.id]);
+
+      expect(svc.getRendererDataModel('1.0')).toBeUndefined();
+
+      svc.processMessages([
+        {
+          version: '1.0',
+          createSurface: {
+            surfaceId: 's1',
+            catalogId: basicCat.id,
+            sendDataModel: true,
+            dataModel: {name: 'Ada'},
+          },
+        },
+      ]);
+      expect(svc.getRendererDataModel('1.0')).toEqual({
+        version: '1.0',
+        surfaces: {s1: {name: 'Ada'}},
+      });
+    });
+
     it('should delegate callAgentFunction to MessageProcessor', async () => {
       const spy = spyOn(service.processor, 'callAgentFunction').and.resolveTo('ok');
       const result = await service.callAgentFunction('surf1', 'myFn', {a: 1});
