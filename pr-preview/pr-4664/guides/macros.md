@@ -91,8 +91,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "### OS 87",
-          "variant": "body"
+          "text": "### OS 87"
         },
         {
           "component": "Text",
@@ -103,15 +102,12 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_3",
-          "text": {"@path": "/flight/status"},
-          "variant": "body"
+          "text": {"@path": "/flight/status"}
         },
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__text_1", "root__text_2", "root__text_3"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__text_2", "root__text_3"]
         },
         {
           "component": "Card",
@@ -146,8 +142,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_1",
-          "text": "### OS 87",
-          "variant": "body"
+          "text": "### OS 87"
         },
         {
           "component": "Text",
@@ -158,15 +153,12 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
         {
           "component": "Text",
           "id": "root__text_3",
-          "text": {"path": "/flight/status"},
-          "variant": "body"
+          "text": {"path": "/flight/status"}
         },
         {
           "component": "Column",
           "id": "root__column_1",
-          "children": ["root__text_1", "root__text_2", "root__text_3"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["root__text_1", "root__text_2", "root__text_3"]
         },
         {
           "component": "Card",
@@ -493,5 +485,5 @@ When multiple registered v1.0 catalogs define a component with the same name, sp
 ### Related resources
 
 - [Macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md) for full `@macro` and `MacroExpander` API details.
-- [Macros community sample](https://github.com/a2ui-project/a2ui/tree/main/samples/community/macros) for a runnable FastAPI agent and React client using server-side macros.
+- [Macros sample](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/macros), removed from the repository (the link shows its last version), for a FastAPI agent and React client using server-side macros.
 - [Inference Formats](/concepts/inference-formats/) for details on Express and Direct JSON.

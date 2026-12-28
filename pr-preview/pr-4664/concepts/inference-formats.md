@@ -8,8 +8,6 @@ An inference format defines the structured notation that a language model reads 
 
 In the diagram below, `A2uiRequestProcessor` coordinates three server-side stages. First, `PromptGenerator` turns the negotiated [catalog](/concepts/catalogs/) schemas, `instructions`, and few-shot `examples` into a format-specific prompt snippet. Next, the model writes UI blocks inside sentinel tags (`<a2ui>...</a2ui>` for Express or `<a2ui-json>...</a2ui-json>` for Direct JSON) alongside conversational prose. Finally, `Parser` or `ResponseStream` heals streaming chunks, compiles each block into wire JSON, and validates every message against `RendererState`.
 
-<InferencePipeline />
-
 ## Wire protocol vs. generation formats
 
 Standard JSON is well suited as a wire protocol between an agent server and a client renderer: it is self-describing, language-independent, and validated directly by JSON Schema. Asking a language model to emit raw wire JSON token by token, however, carries avoidable costs:
@@ -27,6 +25,8 @@ Inference formats separate what is best for the model to generate from what is b
 | Custom      | Format-defined               | TypeScript, Python, Dart           | Any domain-specific grammar or model-tailored notation implemented against the SDK's `InferenceFormatFactory` contract. |
 
 Not every A2UI agent uses free-form model generation. Regulated or deterministic workflows can also construct wire messages directly in server code (driven by a classifier, state machine, or [macro](/guides/macros/)) and send the resulting JSON to the renderer without an LLM compilation step.
+
+An extension package can add a format of its own. `DecisionFormat` in the experimental `a2ui-agent-experimental` package is one: the model writes a compact block that says what to show, and a decision model picks the layout. See [How to Use Decision Models with A2UI](/guides/decision-models/).
 
 ## Express vs. wire JSON
 
