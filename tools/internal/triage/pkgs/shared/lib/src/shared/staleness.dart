@@ -137,9 +137,10 @@ final class Staleness {
 
   final StaleCase staleCase;
 
-  /// When the clock started: when [assignedForTriageLabel] was last added,
-  /// for [StaleCase.assignedForTriage], and the latest contribution from a
-  /// team member, or else the item's creation, for the other cases.
+  /// When the clock started: when [assignedForTriageLabel] was last added
+  /// or an assignee was last assigned, whichever is later, for
+  /// [StaleCase.assignedForTriage], and the latest contribution from a team
+  /// member, or else the item's creation, for the other cases.
   final DateTime since;
 
   /// Whether the item is stale at [now].
@@ -182,8 +183,13 @@ final class Staleness {
 /// cannot go stale or the start is unknown.
 ///
 /// [contributions] are the item's comments, reviews and review comments,
-/// except triage bot comments. [assignedForTriageSince] is when
-/// [assignedForTriageLabel] was last added, or null when that is unknown.
+/// except triage bot comments. [assignedForTriageSince] is when the triage
+/// assignment started (see `ItemHistory.assignedForTriageSince`), or null
+/// when that is unknown.
+///
+/// An approved PR cannot go stale: the flagger flags it 4 hours after its
+/// last update, so a ping would ask the assignees to review a PR they
+/// approved, and promise a grace period that the flagger does not give.
 Staleness? stalenessOf(
   Item item,
   List<Contribution> contributions, {
@@ -191,6 +197,7 @@ Staleness? stalenessOf(
 }) {
   final StaleCase? staleCase = staleCaseOf(item);
   if (staleCase == null) return null;
+  if (item.isPullRequest && isApprovedByTeam(contributions)) return null;
   if (staleCase == StaleCase.assignedForTriage) {
     return assignedForTriageSince == null
         ? null

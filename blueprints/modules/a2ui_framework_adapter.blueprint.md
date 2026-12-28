@@ -374,13 +374,13 @@ interface A2uiFallbackError {
 
 `V` is the platform's view type. The concept names (`fallbacks`, `pending`, `error`, and the `info` fields) are the same everywhere; only the delivery follows each framework:
 
-| Platform | API                                                                                                                                                                        |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Flutter  | `A2uiSurface(surface: surface, fallbacks: A2uiFallbacks(pending: (context, info) => ..., error: (context, info) => ...))`                                                  |
-| React    | `<A2uiSurface surface={surface} fallbacks={{pending: info => ..., error: info => ...}} />`                                                                                 |
-| Lit      | ``<a2ui-surface .surface=${surface} .fallbacks=${{pending: info => html`...`, error: info => html`...`}}></a2ui-surface>``                                                 |
-| Angular  | `<a2ui-v09-surface [surfaceId]="surfaceId" [fallbacks]="{pending: pendingTpl, error: errorTpl}" />`, each a `TemplateRef` rendered with `{$implicit: info}` as its context |
-| SwiftUI  | `Surface(viewModel: viewModel, catalogs: catalogs, fallbacks: A2UIFallbacks(pending: { info in ... }, error: { info in ... }))`                                            |
+| Platform | API                                                                                                                                                                    |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flutter  | `A2uiSurface(surface: surface, fallbacks: A2uiFallbacks(pending: (context, info) => ..., error: (context, info) => ...))`                                              |
+| React    | `<A2uiSurface surface={surface} fallbacks={{pending: info => ..., error: info => ...}} />`                                                                             |
+| Lit      | ``<a2ui-surface .surface=${surface} .fallbacks=${{pending: info => html`...`, error: info => html`...`}}></a2ui-surface>``                                             |
+| Angular  | `<a2ui-surface [surfaceId]="surfaceId" [fallbacks]="{pending: pendingTpl, error: errorTpl}" />`, each a `TemplateRef` rendered with `{$implicit: info}` as its context |
+| SwiftUI  | `Surface(viewModel: viewModel, catalogs: catalogs, fallbacks: A2UIFallbacks(pending: { info in ... }, error: { info in ... }))`                                        |
 
 Angular passes a `TemplateRef`, Angular's way to hand over a view factory, rendered with `{$implicit: info}` as its context so `<ng-template let-info>` works directly. A template opts out by rendering no element (for example a false `@if`). The host stays `display: contents`, so an empty view produces no layout item, which counts as nothing.
 

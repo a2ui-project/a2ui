@@ -19,6 +19,15 @@ A draft PR is still in its author's hands, so it is not triage work until the au
 
 To take an unfinished PR off the triage queue, the triager converts it to a draft.
 
+## PR changes
+
+The [triage UI](features/ui.blueprint.md#details) and the [analysis comments](features/triage_bot/analysis.blueprint.md#the-analysis-comment) say what a PR changes in the same two lines:
+
+1. The lines that the PR adds and removes, as in "Lines: +25 / -11".
+2. How many files of each extension it changes, the most frequent extension first, as in "Files: 25 ts, 11 json". A file without an extension, such as `LICENSE`, counts under "without extension".
+
+[pr_changes.dart](../pkgs/shared/lib/src/shared/pr_changes.dart) writes the lines for both, so they always agree.
+
 ## Triage jobs
 
 1. The [flagger](features/flagger.blueprint.md) adds `status: needs-triage` to the items that need triage, and removes it from the rest.
@@ -33,13 +42,13 @@ To take an unfinished PR off the triage queue, the triager converts it to a draf
    2. Started by: a scheduled agent that runs the [a2ui-triage-bot](../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill.
    3. Needs to: comment on items, and send messages to team members.
 
-3. The **triage analyzer** posts a [triage analysis](features/triage_bot/analysis.blueprint.md) on each item with `status: needs-triage` and without `status: needs-team-input`.
+3. The **triage analyzer** posts a [triage analysis](features/triage_bot/analysis.blueprint.md) on each item with `status: needs-triage` or `status: needs-team-input`.
 
    1. Runs: hourly.
    2. Started by: a scheduled agent that runs the [a2ui-triage-bot](../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill.
    3. Needs to: query an AI agent, and comment on items.
 
-4. The **triage assistant** answers [requests to the triage bot](features/triage_bot/response.blueprint.md) from team members.
+4. The **triage assistant** answers [requests to the triage bot](features/triage_bot/requests.blueprint.md) from team members, in the next analysis of the item.
 
    1. Runs: hourly.
    2. Started by: a scheduled agent that runs the [a2ui-triage-bot](../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill.

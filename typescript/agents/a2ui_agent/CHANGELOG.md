@@ -1,3 +1,10 @@
+## 0.4.1
+
+<!-- release-notes: agent 0.4.1 range npm/agent/v0.4.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Fix `CatalogSchemaHelper` in A2UI Express to search `$ref` and `allOf`/`oneOf`/`anyOf` combinators before falling back to `additionalProperties`, so properties declared inside combinators alongside `additionalProperties` (such as `action` on list items) resolve properly ([#4600](https://github.com/a2ui-project/a2ui/pull/4600)).
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0`.
+
 ## 0.4.0
 
 <!-- release-notes: agent 0.4.0 range npm/agent/v0.3.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->

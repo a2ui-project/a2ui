@@ -28,7 +28,7 @@ import * as contactCardMock from './test_data/mocks/contact-card.json';
 @Component({
   template: `
     <div id="test-host">
-      <a2ui-v09-surface [surfaceId]="surfaceId"></a2ui-v09-surface>
+      <a2ui-surface [surfaceId]="surfaceId"></a2ui-surface>
     </div>
   `,
   standalone: true,

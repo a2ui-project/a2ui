@@ -25,9 +25,12 @@ import {SurfaceNodeResolver} from './surface-node-resolver.service';
  * for the 'root' component of a surface and owns the surface's `NodeResolver` (via
  * {@link SurfaceNodeResolver}) so all hosts beneath it share one resolved node tree.
  * It is the recommended way to embed an A2UI surface in an Angular application.
+ *
+ * Use `<a2ui-surface>` in new templates; `<a2ui-v09-surface>` is a deprecated alias
+ * kept for backwards compatibility.
  */
 @Component({
-  selector: 'a2ui-v09-surface',
+  selector: 'a2ui-surface, a2ui-v09-surface',
   standalone: true,
   imports: [ComponentHostComponent],
   providers: [SurfaceNodeResolver],

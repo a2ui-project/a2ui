@@ -36,8 +36,8 @@ import {basicCatalog} from '@a2ui/web_core/catalogs/basic/v1';
 // import {basicCatalog} from '@a2ui/web_core/v0_9/basic_catalog';
 ```
 
-The `@a2ui/react/v0_9` entry point still works but only re-exports the package
-root. `@a2ui/react/v0_8` is the legacy v0.8 renderer.
+The `@a2ui/react/v0_9` entry point still works and re-exports the package root,
+except `useA2uiSurface` and `useNodeView`. `@a2ui/react/v0_8` is the legacy v0.8 renderer.
 
 ## Quick Start
 
