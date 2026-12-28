@@ -28,7 +28,7 @@ import {
 import {compileSurfaces, surface, text} from '../../../helpers/express.js';
 import {A2uiCatalogError} from '../../../../src/errors.js';
 import {ExpressPromptGenerator} from '../../../../src/inference-formats/express/prompt-generator.js';
-import {CatalogSchemaHelper} from '../../../../src/inference-formats/express/schema-helper.js';
+import {CatalogSchemaHelper} from '../../../../src/utils/schema-helper.js';
 
 const basicCatalogV10 = loadBasicCatalog('1.0');
 const basicCatalogV09 = loadBasicCatalog('v0.9');
