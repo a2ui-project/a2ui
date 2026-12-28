@@ -53,6 +53,8 @@ from a2ui.core.schema.v0_9 import UpdateComponents, UpdateComponentsMessage
 from a2ui.core.schema.v1_0 import (
     CreateSurface as CreateSurfaceV10,
     CreateSurfaceMessage as CreateSurfaceMessageV10,
+    DeleteSurface as DeleteSurfaceV10,
+    DeleteSurfaceMessage as DeleteSurfaceMessageV10,
     UpdateComponents as UpdateComponentsV10,
     UpdateComponentsMessage as UpdateComponentsMessageV10,
 )
@@ -2169,3 +2171,775 @@ def test_macro_expander_reserves_existing_sibling_ids():
         options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
     )
     mp.process_messages(to_message_dicts(lowered))
+
+
+def _v10_badge_macro():
+    @macro
+    def Badge(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
+
+    return Badge
+
+
+def _v10_update_msg(
+    surface_id: str, components: list[dict[str, Any]]
+) -> UpdateComponentsMessageV10:
+    return UpdateComponentsMessageV10.model_validate({
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": surface_id,
+            "components": components,
+        },
+    })
+
+
+def _v10_create_msg(
+    surface_id: str, components: list[dict[str, Any]]
+) -> CreateSurfaceMessageV10:
+    return CreateSurfaceMessageV10.model_validate({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": surface_id,
+            "components": components,
+        },
+    })
+
+
+def _lowered_ids(messages: list[Any], index: int = 0) -> list[str]:
+    msg = to_message_dicts(messages)[index]
+    body = msg.get("createSurface") or msg["updateComponents"]
+    return [c["id"] for c in body["components"]]
+
+
+def test_macro_expander_avoids_auto_id_collision_across_messages():
+    """Auto-allocated macro descendants avoid plain component IDs from earlier messages."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()])
+    exp.transform_catalogs([basic])
+
+    create_msg = _v10_create_msg(
+        "s1",
+        [
+            {
+                "id": "root",
+                "component": "Column",
+                "@catalogId": basic.catalog_id,
+                "children": ["m1__text_1"],
+            },
+            {
+                "id": "m1__text_1",
+                "component": "Text",
+                "@catalogId": basic.catalog_id,
+                "text": "Original plain text",
+            },
+        ],
+    )
+    update_msg = _v10_update_msg(
+        "s1",
+        [
+            {
+                "id": "root",
+                "component": "Column",
+                "@catalogId": basic.catalog_id,
+                "children": ["m1", "m1__text_1"],
+            },
+            {
+                "id": "m1",
+                "component": "Badge",
+                "@catalogId": exp.macro_catalog_id,
+                "label": "New badge",
+            },
+        ],
+    )
+
+    lowered_create = exp.transform_to_transport([create_msg])
+    lowered_update = exp.transform_to_transport([update_msg])
+    update_ids = _lowered_ids(lowered_update)
+    assert "m1__text_1" not in update_ids
+    assert "m1__text_2" in update_ids
+
+    mp = MessageProcessor(
+        [basic],
+        options=MessageProcessorOptions(validation_config=STRICT_VALIDATION),
+    )
+    mp.process_messages(
+        to_message_dicts(lowered_create) + to_message_dicts(lowered_update)
+    )
+    surface = mp.model.get_surface("s1")
+    assert surface is not None
+    assert (
+        surface.components_model.get("m1__text_1").properties["text"]
+        == "Original plain text"
+    )
+    assert surface.components_model.get("m1__text_2").properties["text"] == "New badge"
+
+
+def test_macro_expander_avoids_auto_id_collision_across_v0_9_updates_without_create():
+    """v0.9 updateComponents messages avoid collisions even without a prior createSurface."""
+    basic = BasicCatalog("0.9.1")
+
+    @macro
+    def Badge(label: str) -> Card:
+        return Card(child=Text(text=label))
+
+    exp = MacroExpander([Badge])
+    exp.transform_catalogs([basic])
+
+    msg1 = UpdateComponentsMessage(
+        version="v0.9.1",
+        updateComponents=UpdateComponents(
+            surfaceId="s1",
+            components=[{"id": "m1__text_1", "component": "Text", "text": "Keep me"}],
+        ),
+    )
+    msg2 = UpdateComponentsMessage(
+        version="v0.9.1",
+        updateComponents=UpdateComponents(
+            surfaceId="s1",
+            components=[{"id": "m1", "component": "Badge", "label": "Fresh"}],
+        ),
+    )
+
+    exp.transform_to_transport([msg1])
+    assert _lowered_ids(exp.transform_to_transport([msg2])) == [
+        "m1__text_2",
+        "m1",
+    ]
+
+
+def test_macro_expander_nested_macro_avoids_prior_plain_and_reuses_own_ids():
+    """Nested macro descendants avoid prior plain IDs and reuse their own IDs on re-send."""
+    basic = BasicCatalog("1.0")
+
+    class InnerNode(builder_v1_0.ComponentBuilderNode):
+        component: Literal["Inner"] = "Inner"
+        label: str
+
+    @macro
+    def Inner(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=builder_v1_0.Text(text=label))
+
+    @macro
+    def Outer(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=InnerNode(label=label))
+
+    exp = MacroExpander([Inner, Outer])
+    exp.transform_catalogs([basic])
+
+    exp.transform_to_transport([
+        _v10_create_msg(
+            "s1",
+            [
+                {
+                    "id": "root",
+                    "component": "Column",
+                    "@catalogId": basic.catalog_id,
+                    "children": ["o1__inner_1__text_1"],
+                },
+                {
+                    "id": "o1__inner_1__text_1",
+                    "component": "Text",
+                    "@catalogId": basic.catalog_id,
+                    "text": "Unrelated plain text",
+                },
+            ],
+        )
+    ])
+
+    outer_first = _v10_update_msg(
+        "s1",
+        [{
+            "id": "o1",
+            "component": "Outer",
+            "@catalogId": exp.macro_catalog_id,
+            "label": "First",
+        }],
+    )
+    outer_resend = _v10_update_msg(
+        "s1",
+        [{
+            "id": "o1",
+            "component": "Outer",
+            "@catalogId": exp.macro_catalog_id,
+            "label": "Second",
+        }],
+    )
+
+    assert _lowered_ids(exp.transform_to_transport([outer_first])) == [
+        "o1__inner_1__text_2",
+        "o1__inner_1",
+        "o1",
+    ]
+    assert _lowered_ids(exp.transform_to_transport([outer_resend])) == [
+        "o1__inner_1__text_2",
+        "o1__inner_1",
+        "o1",
+    ]
+
+
+def test_macro_expander_re_sent_macro_reuses_own_expanded_ids():
+    """Re-sending a macro reuses its own IDs across turns, even after a passthrough error."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()], on_error="passthrough")
+    exp.transform_catalogs([basic])
+
+    lowered_1 = exp.transform_to_transport([
+        _v10_create_msg(
+            "s1",
+            [
+                {
+                    "id": "root",
+                    "component": "Column",
+                    "@catalogId": basic.catalog_id,
+                    "children": ["m1", "m1__text_1"],
+                },
+                {
+                    "id": "m1__text_1",
+                    "component": "Text",
+                    "@catalogId": basic.catalog_id,
+                    "text": "Plain occupant",
+                },
+                {
+                    "id": "m1",
+                    "component": "Badge",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "Turn 1",
+                },
+            ],
+        )
+    ])
+    assert "m1__text_2" in _lowered_ids(lowered_1)
+
+    badge_t2 = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m1",
+            "component": "Badge",
+            "@catalogId": exp.macro_catalog_id,
+            "label": "Turn 2",
+        }],
+    )
+    badge_invalid = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m1",
+            "component": "Badge",
+            "@catalogId": exp.macro_catalog_id,
+        }],
+    )
+    badge_t4 = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m1",
+            "component": "Badge",
+            "@catalogId": exp.macro_catalog_id,
+            "label": "Turn 4",
+        }],
+    )
+
+    assert _lowered_ids(exp.transform_to_transport([badge_t2])) == [
+        "m1__text_2",
+        "m1",
+    ]
+    assert _lowered_ids(exp.transform_to_transport([badge_invalid])) == ["m1"]
+    assert _lowered_ids(exp.transform_to_transport([badge_t4])) == [
+        "m1__text_2",
+        "m1",
+    ]
+
+
+def test_macro_expander_explicit_child_id_survives_root_and_child_patches():
+    """Explicit child IDs stay owned by their macro across plain patches, while same-message siblings collide."""
+    basic = BasicCatalog("1.0")
+
+    @macro
+    def LabeledBadge(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=builder_v1_0.Text(id="label", text=label))
+
+    exp = MacroExpander([LabeledBadge], on_error="raise")
+    exp.transform_catalogs([basic])
+
+    badge_comp = {
+        "id": "m1",
+        "component": "LabeledBadge",
+        "@catalogId": exp.macro_catalog_id,
+        "label": "Initial",
+    }
+    exp.transform_to_transport([_v10_create_msg("s1", [badge_comp])])
+
+    # Root replacement with a plain component keeps m1's ownership of m1__label.
+    exp.transform_to_transport([
+        _v10_update_msg(
+            "s1",
+            [{
+                "id": "m1",
+                "component": "Text",
+                "@catalogId": basic.catalog_id,
+                "text": "Loading...",
+            }],
+        )
+    ])
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_update_msg("s1", [badge_comp])])
+    ) == ["m1__label", "m1"]
+
+    # Plain in-place patch to macro-owned m1__label keeps m1's ownership.
+    exp.transform_to_transport([
+        _v10_update_msg(
+            "s1",
+            [{
+                "id": "m1__label",
+                "component": "Text",
+                "@catalogId": basic.catalog_id,
+                "text": "Patched",
+            }],
+        )
+    ])
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_update_msg("s1", [badge_comp])])
+    ) == ["m1__label", "m1"]
+
+    # Same-message sibling still collides with m1's explicit child ID.
+    with pytest.raises(A2uiValidationError, match="m1__label"):
+        exp.transform_to_transport([
+            _v10_update_msg(
+                "s1",
+                [
+                    badge_comp,
+                    {
+                        "id": "m1__label",
+                        "component": "Text",
+                        "@catalogId": basic.catalog_id,
+                        "text": "Sibling",
+                    },
+                ],
+            )
+        ])
+
+
+def test_macro_expander_explicit_child_id_collides_with_prior_plain_owner():
+    """An explicit child ID colliding with an earlier plain component follows on_error."""
+    basic = BasicCatalog("1.0")
+
+    @macro
+    def LabeledBadge(label: str) -> builder_v1_0.Card:
+        return builder_v1_0.Card(child=builder_v1_0.Text(id="label", text=label))
+
+    plain_seed = _v10_create_msg(
+        "s1",
+        [{
+            "id": "m1__label",
+            "component": "Text",
+            "@catalogId": basic.catalog_id,
+            "text": "Plain owner",
+        }],
+    )
+
+    exp_raise = MacroExpander([LabeledBadge], on_error="raise")
+    exp_raise.transform_catalogs([basic])
+    exp_raise.transform_to_transport([plain_seed])
+    with pytest.raises(A2uiValidationError, match="m1__label"):
+        exp_raise.transform_to_transport([
+            _v10_update_msg(
+                "s1",
+                [{
+                    "id": "m1",
+                    "component": "LabeledBadge",
+                    "@catalogId": exp_raise.macro_catalog_id,
+                    "label": "Collides",
+                }],
+            )
+        ])
+
+    exp_pt = MacroExpander([LabeledBadge], on_error="passthrough")
+    exp_pt.transform_catalogs([basic])
+    exp_pt.transform_to_transport([plain_seed])
+    pt_out = exp_pt.transform_to_transport([
+        _v10_update_msg(
+            "s1",
+            [{
+                "id": "m1",
+                "component": "LabeledBadge",
+                "@catalogId": exp_pt.macro_catalog_id,
+                "label": "Collides",
+            }],
+        )
+    ])
+    pt_comps = to_message_dicts(pt_out)[0]["updateComponents"]["components"]
+    assert len(pt_comps) == 1
+    assert pt_comps[0]["component"] == "LabeledBadge"
+
+
+def test_macro_expander_surface_id_isolation_reset_and_batch():
+    """ID tracking isolates surfaces, resets on createSurface, and spans batches."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()])
+    exp.transform_catalogs([basic])
+
+    plain_s1 = _v10_create_msg(
+        "s1",
+        [{
+            "id": "m1__text_1",
+            "component": "Text",
+            "@catalogId": basic.catalog_id,
+            "text": "S1 plain",
+        }],
+    )
+    badge_comp = {
+        "id": "m1",
+        "component": "Badge",
+        "@catalogId": exp.macro_catalog_id,
+        "label": "Badge",
+    }
+
+    # Multi-message single-call batch avoids collision between message 1 and message 2.
+    batch_out = exp.transform_to_transport(
+        [plain_s1, _v10_update_msg("s1", [badge_comp])]
+    )
+    assert _lowered_ids(batch_out, index=1) == ["m1__text_2", "m1"]
+
+    # Surface s2 is isolated from s1's m1__text_1.
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_create_msg("s2", [badge_comp])])
+    ) == ["m1__text_1", "m1"]
+
+    # Re-creating s1 resets tracked IDs for s1.
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_create_msg("s1", [badge_comp])])
+    ) == ["m1__text_1", "m1"]
+
+
+def test_macro_expander_delete_surface_clears_tracked_ids():
+    """Deleting a surface drops tracked plain IDs so a later update starts fresh."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()])
+    exp.transform_catalogs([basic])
+
+    exp.transform_to_transport([
+        _v10_update_msg(
+            "s1",
+            [{
+                "id": "m1__text_1",
+                "component": "Text",
+                "@catalogId": basic.catalog_id,
+                "text": "Plain before delete",
+            }],
+        ),
+        DeleteSurfaceMessageV10(
+            version="1.0",
+            deleteSurface=DeleteSurfaceV10(surfaceId="s1"),
+        ),
+    ])
+    badge_comp = {
+        "id": "m1",
+        "component": "Badge",
+        "@catalogId": exp.macro_catalog_id,
+        "label": "Fresh after delete",
+    }
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_update_msg("s1", [badge_comp])])
+    ) == ["m1__text_1", "m1"]
+
+
+def test_macro_expander_same_message_plain_sibling_releases_prior_macro_owner():
+    """A plain sibling in the same message as a re-sent macro keeps its ID on later turns."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()])
+    exp.transform_catalogs([basic])
+
+    badge_comp = {
+        "id": "m1",
+        "component": "Badge",
+        "@catalogId": exp.macro_catalog_id,
+        "label": "Badge",
+    }
+    plain_sibling = {
+        "id": "m1__text_1",
+        "component": "Text",
+        "@catalogId": basic.catalog_id,
+        "text": "Claimed by sibling",
+    }
+
+    # Turn 1: m1 owns m1__text_1.
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_create_msg("s1", [badge_comp])])
+    ) == ["m1__text_1", "m1"]
+
+    # Turn 2: same-message plain sibling forces m1 onto m1__text_2 and takes m1__text_1.
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_update_msg("s1", [badge_comp, plain_sibling])])
+    ) == ["m1__text_2", "m1", "m1__text_1"]
+
+    # Turn 3: re-sending m1 alone stays on m1__text_2 without overwriting the sibling.
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_update_msg("s1", [badge_comp])])
+    ) == ["m1__text_2", "m1"]
+
+
+def test_macro_expander_surface_id_mid_batch_error_rollback():
+    """Mid-batch errors roll back ID mutations on an already-tracked surface."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()], on_error="raise")
+    exp.transform_catalogs([basic])
+
+    exp.transform_to_transport([
+        _v10_create_msg(
+            "s1",
+            [{
+                "id": "root",
+                "component": "Text",
+                "@catalogId": basic.catalog_id,
+                "text": "Seed",
+            }],
+        )
+    ])
+    plain_m1 = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m1__text_1",
+            "component": "Text",
+            "@catalogId": basic.catalog_id,
+            "text": "Transient",
+        }],
+    )
+    bad_macro = _v10_update_msg(
+        "s1",
+        [{
+            "id": "bad",
+            "component": "Badge",
+            "@catalogId": exp.macro_catalog_id,
+        }],
+    )
+
+    with pytest.raises(A2uiValidationError):
+        exp.transform_to_transport([plain_m1, bad_macro])
+
+    assert _lowered_ids(
+        exp.transform_to_transport([
+            _v10_update_msg(
+                "s1",
+                [{
+                    "id": "m1",
+                    "component": "Badge",
+                    "@catalogId": exp.macro_catalog_id,
+                    "label": "Final",
+                }],
+            )
+        ])
+    ) == ["m1__text_1", "m1"]
+
+
+def test_macro_expander_surface_id_transaction_and_nested_rollback():
+    """Outer and nested transactions roll back copy-on-touch ID mutations on tracked surfaces."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()], on_error="raise")
+    exp.transform_catalogs([basic])
+
+    exp.transform_to_transport([
+        _v10_create_msg(
+            "s1",
+            [{
+                "id": "root",
+                "component": "Text",
+                "@catalogId": basic.catalog_id,
+                "text": "Seed",
+            }],
+        )
+    ])
+    plain_m1 = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m1__text_1",
+            "component": "Text",
+            "@catalogId": basic.catalog_id,
+            "text": "Transient",
+        }],
+    )
+    plain_m2 = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m2__text_1",
+            "component": "Text",
+            "@catalogId": basic.catalog_id,
+            "text": "Kept",
+        }],
+    )
+    m1_macro = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m1",
+            "component": "Badge",
+            "@catalogId": exp.macro_catalog_id,
+            "label": "M1",
+        }],
+    )
+    m2_macro = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m2",
+            "component": "Badge",
+            "@catalogId": exp.macro_catalog_id,
+            "label": "M2",
+        }],
+    )
+
+    # Outer transaction rollback on an already-tracked surface.
+    with pytest.raises(RuntimeError, match="commit failed"):
+        with exp.transaction():
+            exp.transform_to_transport([plain_m1])
+            raise RuntimeError("commit failed")
+    assert _lowered_ids(exp.transform_to_transport([m1_macro])) == [
+        "m1__text_1",
+        "m1",
+    ]
+
+    # Reset s1, then verify nested rollback reverts inner plain_m1 while keeping outer plain_m2.
+    exp.transform_to_transport([
+        _v10_create_msg(
+            "s1",
+            [{
+                "id": "root",
+                "component": "Text",
+                "@catalogId": basic.catalog_id,
+                "text": "Seed",
+            }],
+        )
+    ])
+    with exp.transaction():
+        exp.transform_to_transport([plain_m2])
+        with pytest.raises(RuntimeError, match="inner failed"):
+            with exp.transaction():
+                exp.transform_to_transport([plain_m1])
+                raise RuntimeError("inner failed")
+
+    assert _lowered_ids(exp.transform_to_transport([m1_macro])) == [
+        "m1__text_1",
+        "m1",
+    ]
+    assert _lowered_ids(exp.transform_to_transport([m2_macro])) == [
+        "m2__text_2",
+        "m2",
+    ]
+
+
+def test_macro_expander_stateless_surface_catalogs_id_isolation():
+    """Stateless surface_catalogs calls avoid intra-batch collisions without reading or writing state."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()])
+    exp.transform_catalogs([basic])
+
+    plain_msg = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m1__text_1",
+            "component": "Text",
+            "@catalogId": basic.catalog_id,
+            "text": "Tenant A",
+        }],
+    )
+    macro_msg = _v10_update_msg(
+        "s1",
+        [{
+            "id": "m1",
+            "component": "Badge",
+            "@catalogId": exp.macro_catalog_id,
+            "label": "Badge",
+        }],
+    )
+
+    # Intra-call batch avoids collision under stateless surface_catalogs.
+    batch = exp.transform_to_transport(
+        [plain_msg, macro_msg],
+        surface_catalogs={"s1": basic.catalog_id},
+    )
+    assert _lowered_ids(batch, index=1) == ["m1__text_2", "m1"]
+
+    # Stateless call did not mutate instance state, so a stateful call still claims m1__text_1.
+    assert _lowered_ids(exp.transform_to_transport([macro_msg])) == [
+        "m1__text_1",
+        "m1",
+    ]
+
+    # Seed instance state with a plain occupant on s2, then verify stateless calls do not read it.
+    plain_s2 = _v10_update_msg(
+        "s2",
+        [{
+            "id": "m1__text_1",
+            "component": "Text",
+            "@catalogId": basic.catalog_id,
+            "text": "Stateful occupant",
+        }],
+    )
+    macro_s2 = _v10_update_msg(
+        "s2",
+        [{
+            "id": "m1",
+            "component": "Badge",
+            "@catalogId": exp.macro_catalog_id,
+            "label": "Stateless badge",
+        }],
+    )
+    exp.transform_to_transport([plain_s2])
+    stateless_out = exp.transform_to_transport(
+        [macro_s2],
+        surface_catalogs={"s2": basic.catalog_id},
+    )
+    assert _lowered_ids(stateless_out) == ["m1__text_1", "m1"]
+
+
+def test_macro_expander_surface_id_lru_eviction_on_updates_and_single_create_warning(
+    caplog,
+):
+    """Update-only ID tracking evicts at 256 surfaces, and createSurface eviction logs once."""
+    basic = BasicCatalog("1.0")
+    exp = MacroExpander([_v10_badge_macro()])
+    exp.transform_catalogs([basic])
+
+    with caplog.at_level(logging.WARNING, logger="a2ui.transformers.macros.expander"):
+        for idx in range(257):
+            exp.transform_to_transport([
+                _v10_update_msg(
+                    f"surf_{idx}",
+                    [{
+                        "id": "m1__text_1",
+                        "component": "Text",
+                        "@catalogId": basic.catalog_id,
+                        "text": f"Plain {idx}",
+                    }],
+                )
+            ])
+
+    assert any("Evicted oldest tracked surface" in r.message for r in caplog.records)
+
+    badge_comp = {
+        "id": "m1",
+        "component": "Badge",
+        "@catalogId": exp.macro_catalog_id,
+        "label": "Badge",
+    }
+    # surf_0 was evicted so m1 allocates m1__text_1; surf_256 is retained so m1 skips to m1__text_2.
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_update_msg("surf_0", [badge_comp])])
+    ) == ["m1__text_1", "m1"]
+    assert _lowered_ids(
+        exp.transform_to_transport([_v10_update_msg("surf_256", [badge_comp])])
+    ) == ["m1__text_2", "m1"]
+
+    # Evicting via createSurface emits a single warning rather than one per map.
+    exp_create = MacroExpander([_v10_badge_macro()])
+    exp_create.transform_catalogs([basic])
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="a2ui.transformers.macros.expander"):
+        exp_create.transform_to_transport([
+            CreateSurfaceMessageV10(
+                version="1.0",
+                createSurface=CreateSurfaceV10(
+                    surfaceId=f"c_{i}", catalogId=basic.catalog_id
+                ),
+            )
+            for i in range(257)
+        ])
+    eviction_warnings = [
+        r for r in caplog.records if "Evicted oldest tracked surface" in r.message
+    ]
+    assert len(eviction_warnings) == 1

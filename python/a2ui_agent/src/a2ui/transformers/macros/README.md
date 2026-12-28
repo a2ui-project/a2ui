@@ -241,7 +241,7 @@ Structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-versio
 
 ### Sharing a `MacroExpander` across sessions (`surface_catalogs`)
 
-By default, a `MacroExpander` instance records `createSurface` and `deleteSurface` messages (up to 256 active surfaces, evicting the oldest entry with a warning log) so subsequent `updateComponents` calls on the same surface know its default `catalogId`. Construct one `MacroExpander` per session, or pass `surface_catalogs` on each `transform_to_transport` call in multi-tenant servers to avoid mutating instance state:
+By default, a `MacroExpander` instance tracks up to 256 surfaces and logs a warning when it evicts the oldest one. For each surface it records the default `catalogId` from `createSurface` (dropped on `deleteSurface`), so later `updateComponents` calls can resolve it. It also records the component IDs it emits (cleared on `createSurface` and `deleteSurface`), so auto-allocated macro IDs avoid components from earlier messages while a re-sent macro reuses its own IDs. An explicit child ID that collides with a component from an earlier message fails according to `on_error`. Wrap `transform_to_transport` and any later validation or commit in `with expander.transaction():` so a rejected batch does not stay tracked. Construct one `MacroExpander` per session, or pass `surface_catalogs` on each `transform_to_transport` call in multi-tenant servers to avoid reading or mutating instance state. With `surface_catalogs`, ID collision protection covers only the messages in that call:
 
 ```python
 transport_messages = expander.transform_to_transport(
