@@ -45,4 +45,6 @@ export {
   onFallbacksChanged,
   registerFallbackRenderer,
   renderFallback,
+  renderFallbackInto,
+  type A2uiFallbackMount,
 } from './fallback_renderer.js';

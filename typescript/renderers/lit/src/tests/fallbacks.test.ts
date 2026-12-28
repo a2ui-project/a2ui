@@ -18,13 +18,26 @@ import {setupTestDom, teardownTestDom} from './dom-setup.js';
 import assert from 'node:assert';
 import {describe, it, before, after, afterEach} from 'node:test';
 import {html} from 'lit';
+import {z} from 'zod';
 import {
   Catalog,
   ComponentModel,
   SurfaceModel,
+  effect,
+  getValue,
+  isComponentNode,
   type A2uiErrorInfo,
   type A2uiPendingInfo,
+  type ComponentNode,
 } from '@a2ui/web_core';
+import {ComponentIdSchema} from '@a2ui/web_core/v0_9';
+import {
+  type A2uiWebComponentElement,
+  dispatchA2uiElementConnected,
+  isWebComponentImplementation,
+  registerUniversalElement,
+  renderFallbackInto,
+} from '@a2ui/web_core/universal/host';
 import {basicCatalog as v1BasicCatalog} from '@a2ui/web_core/catalogs/basic/v1';
 import type {A2uiSurface} from '../index.js';
 import type {LitComponentApi} from '../types.js';
@@ -178,6 +191,84 @@ describe('A2uiSurface fallbacks', () => {
     el.fallbacks = undefined;
     await settle(el);
     assert.strictEqual(items().length, 1);
+  });
+
+  it('shows the fallback inside a Card written without Lit, then the child', async () => {
+    // A plain HTMLElement Card, as in the authoring guide's "without Lit" section: it imports
+    // nothing from Lit and mounts its pending child's fallback into an element it owns.
+    class PlainCard extends HTMLElement implements A2uiWebComponentElement {
+      private current?: ComponentNode;
+      private stop?: () => void;
+      private readonly fallbackSlot = Object.assign(document.createElement('span'), {
+        className: 'plain-card-fallback',
+      });
+
+      get node() {
+        return this.current;
+      }
+      set node(node: ComponentNode | undefined) {
+        if (node === this.current) return;
+        this.current = node;
+        this.bind();
+      }
+      connectedCallback() {
+        this.bind();
+      }
+      disconnectedCallback() {
+        this.stop?.();
+      }
+      private bind() {
+        this.stop?.();
+        const node = this.current;
+        if (!node || !this.isConnected) return;
+        this.stop = effect(() => {
+          const child = getValue(node.props)['child'];
+          queueMicrotask(() => this.renderChild(node, child));
+        });
+      }
+      private renderChild(node: ComponentNode, child: unknown) {
+        if (!isComponentNode(child)) return this.replaceChildren();
+        if (child.isPlaceholder) {
+          const shown = renderFallbackInto(child, node, this.fallbackSlot);
+          return shown ? this.replaceChildren(this.fallbackSlot) : this.replaceChildren();
+        }
+        const impl = child.impl;
+        if (!isWebComponentImplementation(impl)) return this.replaceChildren();
+        registerUniversalElement(impl);
+        const el = document.createElement(impl.tagName) as A2uiWebComponentElement;
+        el.node = child;
+        this.replaceChildren(el);
+        dispatchA2uiElementConnected(el);
+      }
+    }
+    const catalog = new Catalog<LitComponentApi>('plain-card-test', '0.9', [
+      {
+        name: 'Card',
+        schema: z.object({child: ComponentIdSchema}),
+        tagName: 'plain-card',
+        element: PlainCard,
+      },
+      catalogs['v0.9'].components.get('Text')!,
+    ]);
+    const surface = new SurfaceModel<LitComponentApi>('s', catalog);
+    add(surface, 'root', 'Card', {child: 'late'});
+    // The Lit README's fallbacks.
+    const el = await mount(surface, {
+      pending: (info: A2uiPendingInfo) =>
+        info.parentComponentType === 'List'
+          ? html`<div class="skeleton-row"></div>`
+          : html`<my-spinner></my-spinner>`,
+      error: (info: A2uiErrorInfo) => html`<div class="error">${info.error.type}</div>`,
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const card = el.querySelector('plain-card')!;
+    assert.ok(card.querySelector('.plain-card-fallback > my-spinner'), card.innerHTML);
+
+    add(surface, 'late', 'Text', {text: 'Arrived'});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await settle(el);
+    assert.strictEqual(card.querySelector('my-spinner'), null);
+    assert.strictEqual(card.querySelector('a2ui-basic-text')?.textContent?.trim(), 'Arrived');
   });
 
   it('renders nothing for unresolved nodes without fallbacks', async () => {

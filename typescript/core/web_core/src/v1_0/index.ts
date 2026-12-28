@@ -447,6 +447,8 @@ export {
   onFallbacksChanged,
   registerFallbackRenderer,
   renderFallback,
+  renderFallbackInto,
+  type A2uiFallbackMount,
   sanitizeMediaUrl,
   bindHostAccessibility,
   createAccessibilityTargets,

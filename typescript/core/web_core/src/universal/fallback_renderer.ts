@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import type {A2uiFallbackRequest} from '../resolution/fallbacks.js';
+import type {ComponentNode} from '../resolution/component-node.js';
+import {type A2uiFallbackRequest, fallbackRequestFor} from '../resolution/fallbacks.js';
 
 /**
  * Turns a fallback request into something Lit can render (a `TemplateResult`, a DOM node, a
@@ -24,8 +25,17 @@ import type {A2uiFallbackRequest} from '../resolution/fallbacks.js';
  */
 export type A2uiFallbackRenderer = (request: A2uiFallbackRequest) => unknown;
 
+/**
+ * Puts a view the surface's renderer returned into `host`, an element a component owns, for
+ * components that don't render with Lit. The Lit adapter registers `render` from `lit`.
+ */
+export type A2uiFallbackMount = (view: unknown, host: HTMLElement) => void;
+
 /** Keyed by surface object; core's `SurfaceModel` stays unchanged. */
-const renderers = new WeakMap<object, A2uiFallbackRenderer>();
+const renderers = new WeakMap<
+  object,
+  {renderer: A2uiFallbackRenderer; mount?: A2uiFallbackMount}
+>();
 
 /** Elements of each surface that rendered a placeholder child, to re-render on a change. */
 const listeners = new WeakMap<object, Set<() => void>>();
@@ -33,16 +43,19 @@ const listeners = new WeakMap<object, Set<() => void>>();
 /**
  * Makes `renderer` the fallback renderer of `surface`, replacing any other, and returns the
  * function that removes it again (unless another has replaced it since). Either way, the
- * elements listening through `onFallbacksChanged` re-render.
+ * elements listening through `onFallbacksChanged` re-render. `mount` puts the renderer's views
+ * into an element for `renderFallbackInto`; without it, only DOM nodes can be mounted.
  */
 export function registerFallbackRenderer(
   surface: object,
   renderer: A2uiFallbackRenderer,
+  mount?: A2uiFallbackMount,
 ): () => void {
-  renderers.set(surface, renderer);
+  const entry = {renderer, mount};
+  renderers.set(surface, entry);
   notifyFallbacksChanged(surface);
   return () => {
-    if (renderers.get(surface) !== renderer) return;
+    if (renderers.get(surface) !== entry) return;
     renderers.delete(surface);
     notifyFallbacksChanged(surface);
   };
@@ -76,7 +89,7 @@ export function notifyFallbacksChanged(surface: object): void {
  * has none, it returns nothing, or it throws (which is logged).
  */
 export function renderFallback(surface: object, request: A2uiFallbackRequest): unknown {
-  const renderer = renderers.get(surface);
+  const renderer = renderers.get(surface)?.renderer;
   if (!renderer) return null;
   try {
     const view = renderer(request);
@@ -87,4 +100,42 @@ export function renderFallback(surface: object, request: A2uiFallbackRequest): u
     console.error(`A2UI ${request.category} fallback for '${request.info.componentId}' threw:`, e);
     return null;
   }
+}
+
+/**
+ * For a universal component that doesn't render with Lit: mounts the surface's fallback for
+ * `child`, an unresolved child of `parent`, into `host`, an element the component owns and
+ * places where the child goes. Returns `false` when the child has resolved or there is no
+ * fallback (the component then gives the child no slot), `true` once mounted. Call it again
+ * from each render; when the child arrives, put its element where `host` was.
+ *
+ * @param child The child node to render a fallback for.
+ * @param parent The component's own node, which gives the surface and `parentComponentType`.
+ * @param host The element to mount the fallback into.
+ * @return Whether a fallback was mounted.
+ */
+export function renderFallbackInto(
+  child: ComponentNode,
+  parent: ComponentNode,
+  host: HTMLElement,
+): boolean {
+  // A placeholder has no context of its own; its parent's says which surface it is on.
+  const surface = parent.context?.dataContext.surface;
+  const request = fallbackRequestFor(child, parent.type);
+  if (!surface || !request) return false;
+  const view = renderFallback(surface, request);
+  if (view === null) return false;
+  const mount = renderers.get(surface)?.mount;
+  if (mount) {
+    mount(view, host);
+  } else if (typeof Node !== 'undefined' && view instanceof Node) {
+    host.replaceChildren(view);
+  } else {
+    console.warn(
+      `A2UI fallback for '${request.info.componentId}' can't be mounted: the surface's ` +
+        'fallback renderer was registered without a mount function.',
+    );
+    return false;
+  }
+  return true;
 }

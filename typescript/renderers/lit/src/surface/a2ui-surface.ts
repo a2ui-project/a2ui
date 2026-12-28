@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {html, nothing, LitElement, PropertyValues, type TemplateResult} from 'lit';
+import {html, nothing, LitElement, PropertyValues, render, type TemplateResult} from 'lit';
 import {customElement, property, state} from 'lit/decorators.js';
 import {
   NodeResolver,
@@ -140,8 +140,11 @@ export class A2uiSurface extends LitElement {
     }
 
     // The surface's elements render their unresolved children through this.
-    const unregisterFallbacks = registerFallbackRenderer(this.surface, request =>
-      buildFallback(this.fallbacks, request),
+    // Components written without Lit mount the views into their own element (`mount`).
+    const unregisterFallbacks = registerFallbackRenderer(
+      this.surface,
+      request => buildFallback(this.fallbacks, request),
+      (view, host) => render(view, host),
     );
     const resolver = new NodeResolver(this.surface);
     const stopEffect = effect(() => {

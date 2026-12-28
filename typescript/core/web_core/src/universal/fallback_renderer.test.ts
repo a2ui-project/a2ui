@@ -18,12 +18,21 @@ import * as assert from 'node:assert';
 import {describe, it, after} from 'node:test';
 import {setupTestDom, teardownTestDom} from '../test/dom-setup.js';
 import {nothing} from 'lit';
+import {z} from 'zod';
+import {Catalog} from '../catalog/types.js';
+import {ComponentModel} from '../state/component-model.js';
+import {SurfaceModel} from '../state/surface-model.js';
+import {ComponentIdSchema} from '../v0_9/schema/common-types.js';
+import {getValue, peekValue} from '../reactivity/signals.js';
+import type {ComponentNode} from '../resolution/component-node.js';
+import {NodeResolver} from '../resolution/node-resolver.js';
 import {rootPendingRequest} from '../resolution/fallbacks.js';
 import {
   notifyFallbacksChanged,
   onFallbacksChanged,
   registerFallbackRenderer,
   renderFallback,
+  renderFallbackInto,
 } from './fallback_renderer.js';
 
 setupTestDom();
@@ -99,5 +108,63 @@ describe('fallback renderer registry', () => {
       console.error = originalError;
     }
     assert.strictEqual(logged, 1);
+  });
+});
+
+describe('renderFallbackInto', () => {
+  /** A resolved Card whose `child` has not arrived, and that pending child. */
+  function cardWithPendingChild() {
+    const catalog = new Catalog('test', '0.9', [
+      {name: 'Card', schema: z.object({child: ComponentIdSchema.optional()})},
+    ]);
+    const surface = new SurfaceModel('s', catalog);
+    surface.componentsModel.addComponent(new ComponentModel('root', 'Card', {child: 'c'}, catalog));
+    const resolver = new NodeResolver(surface, catalog);
+    const parent = getValue(resolver.rootNode)!;
+    const child = peekValue(parent.props)['child'] as ComponentNode;
+    return {surface, parent, child, resolver};
+  }
+
+  it('mounts the view through the registered mount, with the parent type in the request', () => {
+    const {surface, parent, child, resolver} = cardWithPendingChild();
+    const mounted: unknown[] = [];
+    const host = document.createElement('div');
+    const unregister = registerFallbackRenderer(
+      surface,
+      request =>
+        `${request.category} ${request.info.componentId} in ${request.info.parentComponentType}`,
+      (view, into) => mounted.push([view, into]),
+    );
+    assert.strictEqual(renderFallbackInto(child, parent, host), true);
+    assert.deepStrictEqual(mounted, [['pending c in Card', host]]);
+    assert.strictEqual(renderFallbackInto(parent, parent, host), false, 'a resolved node');
+    unregister();
+    resolver.dispose();
+  });
+
+  it('without a mount, inserts a DOM node view and refuses other views', () => {
+    const {surface, parent, child, resolver} = cardWithPendingChild();
+    const host = document.createElement('div');
+    const spinner = document.createElement('my-spinner');
+    let unregister = registerFallbackRenderer(surface, () => spinner);
+    assert.strictEqual(renderFallbackInto(child, parent, host), true);
+    assert.strictEqual(host.firstChild, spinner);
+    unregister();
+
+    unregister = registerFallbackRenderer(surface, () => ({template: 'not a node'}));
+    const originalWarn = console.warn;
+    let warned = 0;
+    console.warn = () => void warned++;
+    try {
+      assert.strictEqual(renderFallbackInto(child, parent, document.createElement('div')), false);
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.strictEqual(warned, 1);
+    unregister();
+    unregister = registerFallbackRenderer(surface, () => null);
+    assert.strictEqual(renderFallbackInto(child, parent, host), false, 'no view');
+    unregister();
+    resolver.dispose();
   });
 });
