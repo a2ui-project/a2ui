@@ -84,6 +84,8 @@ Where the port follows Python even though conformance disagrees, `typescript/age
 - **Elemental and Atom inference formats**: Only Express was required for this release, so the other two formats were not ported. On main they are still experimental in Python (`inference_formats/experimental/`). Adding them later means implementing `InferenceFormat` again, not changing it.
 - **A2A and ADK helpers**: There is no counterpart to Python's `a2ui.a2a` or `a2ui.adk` packages (part wrapping, extension negotiation). The package stays transport-agnostic: it produces `AgentToRendererMessage` objects and leaves delivery to the caller. Adding transport bindings now would double the public surface before the core API has settled.
 - **Extended catalog transformers and utils**: Only the transformers the current features need are implemented. The wider `catalog_transformers` and `utils` packages the module blueprint describes are left until a concrete use defines what they must do, so their API is not guessed in advance.
+- **Typed builder classes**: `ComponentBuilderNode` is untyped, and no builder classes are generated from the catalogs, so `conformance/agent/builder/builder.yaml` doesn't run. `typescript/agents/a2ui_agent/KNOWN_GAPS.md` describes the gap and what would close it.
+- **v0.9 macros**: A scope decision. The team decided not to add v0.9 macros to TypeScript ([#4595](https://github.com/a2ui-project/a2ui/issues/4595#issuecomment-8051846536)), so macros support v1.0 only. The cases of `conformance/agent/macros/macros.yaml` that need v0.9 macros are skipped, and `typescript/agents/a2ui_agent/KNOWN_GAPS.md` lists them.
 
 ## **Validation & Execution Recipes**
 
@@ -117,5 +119,3 @@ The Express lexer, parser, and visitor in `src/inference-formats/express/generat
   - Did an ignored token move from `-> skip` to a hidden channel? Recheck `getText()` callers.
   - Did `NUMBER` (for example gaining an exponent) or string delimiters change? Recheck literal parsing in both visitors and formatting in both decompilers. Since issue 3019, `NUMBER` is `[+-]? ([0-9]+ ('.' [0-9]*)? | '.' [0-9]+) ([eE] [+-]? [0-9]+)?` (a JSON number plus an optional `+`), an out-of-range literal is a `ParseError`, and decompilers write doubles as ECMAScript `Number.prototype.toString` does; the `*_number_*` and `*_integers_*` cases in `conformance/agent/express/compiler.yaml` and `decompiler.yaml` pin this.
   - Were both SDKs regenerated in the same change? The ATN parity test fails until they are.
-
-- **Typed builder classes and v0.9 macros**: `ComponentBuilderNode` is untyped, so `conformance/agent/builder/builder.yaml` doesn't run, and macros support v1.0 only. `typescript/agents/a2ui_agent/KNOWN_GAPS.md` describes both and what would close them.

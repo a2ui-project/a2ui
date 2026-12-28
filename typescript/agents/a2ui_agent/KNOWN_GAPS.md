@@ -51,9 +51,9 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 ### Macros support v1.0 only
 
 - **What it is:** The `Macros` API targets v1.0, and `MacroExpander` rejects catalogs and messages of other versions. The cases of `conformance/agent/macros/macros.yaml` that need v0.9 macros are skipped: the v0.9 cases other than `13` and `16`, which don't depend on the version of the macros, and `40a`, `40b` and `40d`, which combine v0.9 macros with v1.0. Python's macros support v0.9 too.
-- **Why it exists:** A scope decision for the first port, which follows v1.0.
+- **Why it exists:** A scope decision: the team decided not to add v0.9 macros to TypeScript ([#4595](https://github.com/a2ui-project/a2ui/issues/4595#issuecomment-8051846536)).
 - **What it blocks:** Agents on v0.9 can't use macros.
-- **Done looks like:** A v0.9 mode with `ComponentId` schemas, bare envelope keys and `path`/`call` bindings in argument coercion, and the skipped cases running.
+- **Done looks like:** Nothing is planned. The skipped cases stay skipped unless the team revisits that decision.
 
 ### No typed component builder
 

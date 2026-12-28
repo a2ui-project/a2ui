@@ -678,8 +678,8 @@
     - ts-agent
     - dart-agent
   knownGaps:
-    ts-agent: The fluent builder and macro APIs are Python-only helpers not implemented
-      in TypeScript.
+    ts-agent: The typed builder API is not implemented in TypeScript; macros are
+      implemented for v1.0 only.
     dart-agent: The fluent builder and macro APIs are Python-only helpers not implemented
       in Dart.
 - id: F-AGT-27
@@ -898,8 +898,8 @@
     - ts-agent
     - dart-agent
   knownGaps:
-    ts-agent: The fluent builder and macro APIs are Python-only helpers not implemented
-      in TypeScript.
+    ts-agent: The typed builder API is not implemented in TypeScript; macros are
+      implemented for v1.0 only.
     dart-agent: The fluent builder and macro APIs are Python-only helpers not implemented
       in Dart.
 - id: F-AGT-55
