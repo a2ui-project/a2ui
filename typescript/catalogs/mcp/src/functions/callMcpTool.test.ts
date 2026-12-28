@@ -690,7 +690,8 @@ describe('callMcpTool', () => {
       );
     });
 
-    it('keeps the UI resources it found when a later tools/list page fails', async () => {
+    it('keeps the UI resources it found when a later tools/list page fails', async t => {
+      const warn = t.mock.method(console, 'warn', () => {});
       const client = await connectClient(cursor => {
         if (cursor !== undefined) {
           throw new Error('Tool list error');
@@ -710,6 +711,7 @@ describe('callMcpTool', () => {
       await invoke(client);
 
       assert.ok(processor.model.getSurface('test-surface'));
+      assert.strictEqual(warn.mock.callCount(), 1);
     });
 
     it('stops listing tools when a server repeats a cursor', async t => {

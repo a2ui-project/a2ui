@@ -210,7 +210,7 @@ configureMcpCatalog({
 
 Resolving once per invocation is what keeps resource URIs meaningful: the UI resource read and the tool call always happen on the same connection. The resolver may be async.
 
-The resolver returns `McpToolClient`, which is `Pick<Client, 'request' | 'readResource' | 'listTools'>`. Signatures come from the MCP SDK, so they cannot drift, but the type is structural: pass the SDK's `Client`, a wrapper that adds retries or logging, or a test double.
+The resolver returns `McpToolClient`, which is `Pick<Client, 'request' | 'readResource' | 'listTools'>`. Signatures come from the MCP SDK, so they cannot drift, but the type is structural: pass the SDK's `Client`, a wrapper that adds retries or logging, or a test double. A wrapper's `request` must pass on `tools/list` as well as `tools/call`, because later pages of the tool list are read through it.
 
 `configureMcpCatalog` takes two more options: `defaultVersion`, the A2UI protocol version given to decoded messages that carry none (`'1.0'` unless set), and `onMcpAppResource`, called when a tool call resolves an MCP App resource (see [Trigger tools from A2UI payloads](#trigger-tools-from-a2ui-payloads)).
 
