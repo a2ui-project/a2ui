@@ -27,7 +27,12 @@ import {type FormEvent, useCallback, useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 
 import {A2aSession, type Capabilities, type Progress, readQuery} from './a2a-session.js';
-import {errorMessage, rendererCatalogs, type Shell} from './shell-common.js';
+import {
+  errorMessage,
+  registerShellMarkdownRenderer,
+  rendererCatalogs,
+  type Shell,
+} from './shell-common.js';
 
 interface TranscriptEntry {
   readonly turn: number;
@@ -143,4 +148,5 @@ function ShellPage() {
   );
 }
 
+registerShellMarkdownRenderer();
 createRoot(document.getElementById('root')!).render(<ShellPage />);

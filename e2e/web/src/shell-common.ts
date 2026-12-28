@@ -19,8 +19,10 @@
  * tests locate components by.
  */
 
+import {renderMarkdown} from '@a2ui/markdown-it';
 import {AgentFunction, type Catalog, type ComponentApi, type ProtocolVersion} from '@a2ui/web_core';
 import {basicCatalog as basicCatalogV1} from '@a2ui/web_core/catalogs/basic/v1';
+import {setMarkdownRenderer} from '@a2ui/web_core/universal/host';
 import {basicCatalog as basicCatalogV09} from '@a2ui/web_core/v0_9/basic_catalog';
 
 import type {A2aSession} from './a2a-session.js';
@@ -83,6 +85,11 @@ export const AGENT_FUNCTIONS: readonly AgentFunction[] = [
 /** Turns a caught rejection into a displayable failure string. */
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Registers `@a2ui/markdown-it` so basic catalog `Text` components render Markdown. */
+export function registerShellMarkdownRenderer(): void {
+  setMarkdownRenderer(renderMarkdown);
 }
 
 /** The catalogs a renderer of `version` registers, in priority order. */

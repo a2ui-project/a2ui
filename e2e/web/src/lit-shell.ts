@@ -27,7 +27,12 @@ import {html, nothing, render as renderTemplate} from 'lit';
 import {repeat} from 'lit/directives/repeat.js';
 
 import {A2aSession, type Capabilities, type Progress, readQuery} from './a2a-session.js';
-import {errorMessage, rendererCatalogs, type Shell} from './shell-common.js';
+import {
+  errorMessage,
+  registerShellMarkdownRenderer,
+  rendererCatalogs,
+  type Shell,
+} from './shell-common.js';
 
 import '@a2ui/lit';
 
@@ -159,4 +164,5 @@ export class LitShell implements Shell {
   }
 }
 
+registerShellMarkdownRenderer();
 window.a2uiShell = new LitShell(document.body);
