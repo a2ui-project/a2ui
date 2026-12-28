@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Standalone, user-space installer for the A2UI CLI (a2ui).
+# Standalone, user-space installer and updater for the A2UI CLI (a2ui).
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | sh
@@ -28,8 +28,10 @@ set -eu
 
 REPO="${A2UI_REPO:-a2ui-project/a2ui}"
 INSTALL_DIR="${A2UI_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
-# Strip trailing slash from install directory
-INSTALL_DIR="${INSTALL_DIR%/}"
+# Strip trailing slashes while preserving root "/"
+while [ "$INSTALL_DIR" != "/" ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do
+  INSTALL_DIR="${INSTALL_DIR%/}"
+done
 
 # Determine OS
 OS="$(uname -s)"
@@ -126,6 +128,28 @@ case "$RAW_VERSION" in
     ;;
 esac
 
+if [ "$INSTALL_DIR" = "/" ]; then
+  TARGET_BIN="/a2ui"
+else
+  TARGET_BIN="$INSTALL_DIR/a2ui"
+fi
+
+# Detect existing installation version at the target path
+INSTALLED_VERSION=""
+if [ -f "$TARGET_BIN" ] && [ -x "$TARGET_BIN" ]; then
+  if RAW_INSTALLED="$("$TARGET_BIN" --version </dev/null 2>/dev/null)"; then
+    DETECTED_VERSION="$(printf '%s\n' "$RAW_INSTALLED" | awk 'NR==1 { sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, ""); print; exit }')"
+    DETECTED_VERSION="${DETECTED_VERSION#cli-v}"
+    DETECTED_VERSION="${DETECTED_VERSION#v}"
+    case "$DETECTED_VERSION" in
+      ""|*[!0-9A-Za-z.-]*|*..*) ;;
+      [0-9]*.[0-9]*.[0-9]*)
+        INSTALLED_VERSION="$DETECTED_VERSION"
+        ;;
+    esac
+  fi
+fi
+
 ARCHIVE_NAME="a2ui-v${RAW_VERSION}-${TARGET}.tar.gz"
 DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG}/${ARCHIVE_NAME}"
 CHECKSUMS_URL="https://github.com/${REPO}/releases/download/${TAG}/checksums.txt"
@@ -184,7 +208,7 @@ else
   echo "✓ SHA-256 checksum verified."
 fi
 
-echo "Installing to $INSTALL_DIR/a2ui..."
+echo "Installing to $TARGET_BIN..."
 mkdir -p "$INSTALL_DIR"
 tar -xzf "$TMP_DIR/$ARCHIVE_NAME" -C "$TMP_DIR"
 
@@ -198,21 +222,29 @@ chmod 755 "$TMP_DIR/a2ui"
 TMP_TARGET="$INSTALL_DIR/.a2ui.tmp.$$"
 cp -f "$TMP_DIR/a2ui" "$TMP_TARGET"
 chmod 755 "$TMP_TARGET"
-mv -f "$TMP_TARGET" "$INSTALL_DIR/a2ui"
+mv -f "$TMP_TARGET" "$TARGET_BIN"
 TMP_TARGET=""
 
-echo "✓ Successfully installed A2UI CLI ($TAG) to $INSTALL_DIR/a2ui"
+if [ -n "$INSTALLED_VERSION" ] && [ "$INSTALLED_VERSION" = "$RAW_VERSION" ]; then
+  echo "✓ Reinstalled a2ui $RAW_VERSION ($TAG) at $TARGET_BIN"
+elif [ -n "$INSTALLED_VERSION" ]; then
+  echo "✓ Replaced a2ui $INSTALLED_VERSION with $RAW_VERSION ($TAG) at $TARGET_BIN"
+else
+  echo "✓ Successfully installed A2UI CLI ($TAG) to $TARGET_BIN"
+fi
 
-case ":$PATH:" in
-  *":$INSTALL_DIR:"*)
+case ":${PATH:-}:" in
+  *":$INSTALL_DIR:"*|*":$INSTALL_DIR/:"*)
     echo "✓ $INSTALL_DIR is already in your PATH."
-    echo ""
-    echo "Get started by running:"
-    echo "  a2ui --help"
+    if [ -z "$INSTALLED_VERSION" ]; then
+      echo ""
+      echo "Get started by running:"
+      echo "  a2ui --help"
+    fi
     ;;
   *)
     echo ""
-    echo "⚠️  Action Required: $INSTALL_DIR is not currently in your PATH."
+    echo "ℹ️  $INSTALL_DIR is not currently in your PATH."
     echo "Add it to your shell configuration file to run 'a2ui' from anywhere:"
     echo ""
     CURRENT_SHELL="$(basename "${SHELL:-bash}")"
@@ -227,6 +259,6 @@ case ":$PATH:" in
     fi
     echo ""
     echo "Or run directly:"
-    echo "  $INSTALL_DIR/a2ui --help"
+    echo "  $TARGET_BIN --help"
     ;;
 esac
