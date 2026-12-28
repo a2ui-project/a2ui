@@ -17,7 +17,7 @@
 import * as assert from 'node:assert';
 import {describe, it, after} from 'node:test';
 import {setupTestDom, teardownTestDom} from '../test/dom-setup.js';
-import {html, nothing, render} from 'lit';
+import {nothing} from 'lit';
 import {rootPendingRequest} from '../resolution/fallbacks.js';
 import {
   notifyFallbacksChanged,
@@ -25,7 +25,6 @@ import {
   registerFallbackRenderer,
   renderFallback,
 } from './fallback_renderer.js';
-import {fallbackHost} from './render-a2ui-node.js';
 
 setupTestDom();
 
@@ -100,23 +99,5 @@ describe('fallback renderer registry', () => {
       console.error = originalError;
     }
     assert.strictEqual(logged, 1);
-  });
-});
-
-describe('fallbackHost', () => {
-  it('keeps the element at its position across re-renders and reassigns its properties', () => {
-    const container = document.createElement('div');
-    const renderHost = (view: string) =>
-      render(html`<div>${fallbackHost('a2ui-test-fallback-host', {view})}</div>`, container);
-    renderHost('first');
-    const first = container.querySelector('a2ui-test-fallback-host') as HTMLElement & {
-      view?: string;
-    };
-    assert.strictEqual(first.view, 'first');
-    assert.ok(first.hasAttribute('data-a2ui-fallback-host'));
-    renderHost('second');
-    const second = container.querySelector('a2ui-test-fallback-host');
-    assert.strictEqual(second, first);
-    assert.strictEqual(first.view, 'second');
   });
 });

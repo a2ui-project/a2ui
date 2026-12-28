@@ -79,11 +79,6 @@ export class A2uiListElement extends BasicCatalogA2uiLitElement<ListSupportedApi
     .a2ui-list-horizontal .a2ui-list-item-none {
       display: inline-block;
     }
-    /* A fallback host its adapter left empty renders nothing, so its item goes too. */
-    li:has(> [data-a2ui-fallback-host]:empty),
-    .a2ui-list-item-none:has(> [data-a2ui-fallback-host]:empty) {
-      display: none;
-    }
   `;
 
   override render() {

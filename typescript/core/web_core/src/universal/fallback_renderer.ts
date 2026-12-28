@@ -18,7 +18,7 @@ import type {A2uiFallbackRequest} from '../resolution/fallbacks.js';
 
 /**
  * Turns a fallback request into something Lit can render (a `TemplateResult`, a DOM node, a
- * directive such as `fallbackHost`), or into null, undefined or `nothing` to render nothing.
+ * directive), or into null, undefined or `nothing` to render nothing.
  * Universal elements can't render a framework's views themselves, so the adapter that renders
  * a surface registers one of these for it.
  */
