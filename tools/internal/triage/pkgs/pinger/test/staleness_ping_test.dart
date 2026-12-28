@@ -365,6 +365,54 @@ void main() {
       );
     });
 
+    test('counts a triage assignment from the latest assignment of an '
+        'assignee', () async {
+      IssueEvent assigned(String login, num days) => IssueEvent(
+        event: 'assigned',
+        assignee: login,
+        createdAt: daysAgo(days),
+      );
+      FakeGitHub handedOver(IssueEvent assignment, {num labeled = 40}) =>
+          FakeGitHub(
+            [
+              issue(labels: ['P3', assignedForTriageLabel], createdDaysAgo: 90),
+            ],
+            itemEvents: {
+              1: [
+                IssueEvent(
+                  event: 'labeled',
+                  label: assignedForTriageLabel,
+                  createdAt: daysAgo(labeled),
+                ),
+                assignment,
+              ],
+            },
+          );
+
+      // A new assignee is not pinged for the time of the earlier one.
+      final FakeGitHub recent = handedOver(assigned('dev', 1));
+      await run(recent);
+      expect(recent.posted, isEmpty);
+
+      final FakeGitHub stale = handedOver(assigned('dev', 15.5));
+      await run(stale);
+      expect(
+        stale.posted.single.body,
+        contains('was assigned to you for triage 15 days ago.'),
+      );
+
+      // Someone who is no longer assigned does not restart the clock.
+      final FakeGitHub former = handedOver(
+        assigned('former', 1),
+        labeled: 15.5,
+      );
+      await run(former);
+      expect(
+        former.posted.single.body,
+        contains('was assigned to you for triage 15 days ago.'),
+      );
+    });
+
     test('pings an external PR', () async {
       final github = FakeGitHub([
         issue(pullRequest: true, labels: [], createdDaysAgo: 15),

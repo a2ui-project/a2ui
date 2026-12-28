@@ -30,29 +30,85 @@ For backward compatibility with prior protocol versions, version-specific subpat
 
 ## Basic Setup
 
-Configure the renderer in your `app.config.ts` using the `A2UI_RENDERER_CONFIG` injection token:
+Configure the renderer in your `app.config.ts` with `provideA2UI`:
 
 ```typescript
 import {ApplicationConfig} from '@angular/core';
-import {A2UI_RENDERER_CONFIG, A2uiRendererService, BasicCatalog} from '@a2ui/angular';
+import {BasicCatalog, provideA2UI} from '@a2ui/angular';
 
 export const appConfig: ApplicationConfig = {
   providers: [
-    {
-      provide: A2UI_RENDERER_CONFIG,
-      useValue: {
-        catalogs: [new BasicCatalog()],
-        processorOptions: {
-          outboundListener: message => {
-            console.log('Outbound message:', message);
-          },
-          unifiedOutbound: true,
+    provideA2UI({
+      catalogs: [new BasicCatalog()],
+      processorOptions: {
+        outboundListener: message => {
+          console.log('Outbound message:', message);
         },
+        unifiedOutbound: true,
       },
-    },
-    A2uiRendererService,
+    }),
   ],
 };
+```
+
+`provideA2UI` provides the `A2UI_RENDERER_CONFIG` injection token. It also registers an environment initializer that switches `@a2ui/web_core` to Angular signals before any `MessageProcessor` or `NodeResolver` is created, so use `provideA2UI` rather than providing `A2UI_RENDERER_CONFIG` yourself. `A2uiRendererService` is provided in root, so it needs no provider entry.
+
+The v1.0 basic catalog's components are universal Web Components, which the renderer mounts as Custom Elements.
+
+### Custom components
+
+A v1.0 custom component is an Angular component that extends `CatalogComponent`, paired with its API through `createComponentImplementation`. Add it to the basic catalog with `extraComponents`, and give the extended catalog its own `id`. Without one it keeps the standard basic catalog ID, so agents that negotiate `supportedCatalogIds` cannot tell it apart from `new BasicCatalog()`, and registering both collides on the same ID:
+
+```typescript
+import {Component} from '@angular/core';
+import {
+  BasicCatalogBase,
+  CatalogComponent,
+  createComponentImplementation,
+  provideA2UI,
+} from '@a2ui/angular';
+import {ComponentApi} from '@a2ui/web_core';
+import {DynamicStringSchema} from '@a2ui/web_core/v1_0';
+import {z} from 'zod';
+
+const BadgeApi = {
+  name: 'Badge',
+  schema: z.object({label: DynamicStringSchema}),
+} satisfies ComponentApi;
+
+@Component({
+  selector: 'app-badge',
+  standalone: true,
+  template: `<span class="badge">{{ props().label?.value() }}</span>`,
+})
+export class BadgeComponent extends CatalogComponent<typeof BadgeApi> {}
+
+export const a2uiProviders = provideA2UI({
+  catalogs: [
+    new BasicCatalogBase({
+      id: 'https://example.com/catalogs/basic-with-badge.json',
+      extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)],
+    }),
+  ],
+});
+```
+
+With dependency injection, provide the same options through `BASIC_CATALOG_OPTIONS` and resolve `BasicCatalog` inside a `provideA2UI` factory. `new BasicCatalog()` in a plain configuration object bypasses the injector, so it ignores `BASIC_CATALOG_OPTIONS`:
+
+```typescript
+import {inject} from '@angular/core';
+import {BASIC_CATALOG_OPTIONS, BasicCatalog, provideA2UI} from '@a2ui/angular';
+
+export const a2uiProviders = [
+  {
+    provide: BASIC_CATALOG_OPTIONS,
+    useValue: {
+      id: 'https://example.com/catalogs/basic-with-badge.json',
+      extraComponents: [createComponentImplementation(BadgeApi, BadgeComponent)],
+    },
+  },
+  provideA2UI(() => ({catalogs: [inject(BasicCatalog)]})),
+];
 ```
 
 ## Usage
@@ -69,10 +125,16 @@ import {SurfaceComponent} from '@a2ui/angular/v0_9';
   selector: 'app-root',
   standalone: true,
   imports: [SurfaceComponent],
-  template: ` <a2ui-v09-surface surfaceId="main-surface" /> `,
+  template: ` <a2ui-surface surfaceId="main-surface" /> `,
 })
 export class AppComponent {}
 ```
+
+The deprecated `<a2ui-v09-surface>` selector alias remains supported for
+backwards compatibility. The deprecated v0.8 `Surface` from
+`@a2ui/angular/v0_8` also uses `<a2ui-surface>`, so a single component cannot
+import both; wrap the v0.8 `Surface` in its own standalone component to render
+both side by side.
 
 ### Dynamic Component Hosting
 
@@ -88,16 +150,19 @@ import {ComponentHostComponent} from '@a2ui/angular/v0_9';
   imports: [ComponentHostComponent],
   template: `
     <div class="user-sidebar">
-      <a2ui-v09-component-host surfaceId="main-surface" componentId="sidebar-config" />
+      <a2ui-component-host surfaceId="main-surface" componentKey="sidebar-config" />
     </div>
   `,
 })
 export class CustomLayoutComponent {}
 ```
 
+The deprecated `<a2ui-v09-component-host>` selector alias remains supported for
+backwards compatibility.
+
 ### Accessibility of custom components
 
-A catalog component renders inside a host element: `<a2ui-v09-component-host>`, or `<a2ui-ng-<name>>` when a Web Component such as the basic catalog's `Column` renders it. The host maps the component's `accessibility` attributes to ARIA without help from the component. It sets `aria-live` from `live`, and `aria-hidden` and `inert` from `hidden`, on itself. By default it also puts `label` and `description` on itself as `aria-label` and `aria-description`, with `role="group"` unless the host already has a `role`.
+A catalog component renders inside a host element: `<a2ui-component-host>` (or `<a2ui-v09-component-host>`, which `SurfaceComponent` still emits during the transition), or `<a2ui-ng-<name>>` when a Web Component such as the basic catalog's `Column` renders it. The host maps the component's `accessibility` attributes to ARIA without help from the component. It sets `aria-live` from `live`, and `aria-hidden` and `inert` from `hidden`, on itself. By default it also puts `label` and `description` on itself as `aria-label` and `aria-description`, with `role="group"` unless the host already has a `role`.
 
 If the label belongs on an element inside the component, such as its input, mark that element with `a2uiAccessibilityTarget`. The host then puts `aria-label` and `aria-description` there instead, and `aria-invalid="true"` while a check fails. Mark the element that shows the validation errors with `a2uiValidationErrors`. While there are errors, the target gets `aria-describedby` pointing at it, and the element gets an `id` if it has none:
 
@@ -127,7 +192,7 @@ export class EmailFieldComponent extends CatalogComponent<typeof EmailFieldApi> 
 The `A2uiRendererService` is the heart of the Angular renderer. It bridges the A2UI `MessageProcessor` to Angular's reactive system.
 
 - **`processMessages(messages: Message[])`**: Ingest messages from the agent to update the UI surfaces.
-- **`surfaceGroup()`**: Returns the `SurfaceGroupModel` containing the current state of all surfaces.
+- **`surfaceGroup`**: A read-only property holding the `SurfaceGroupModel` with the current state of all surfaces.
 
 ## Basic Catalog Components
 
