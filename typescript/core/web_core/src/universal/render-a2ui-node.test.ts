@@ -348,7 +348,9 @@ describe('renderA2uiNode', () => {
       unregister();
       registerFallbackRenderer(s, () => 'view');
       assert.strictEqual(renderA2uiNode(root), nothing);
-      assert.strictEqual(renderA2uiNode(root, {surface: s}), 'view');
+      const container = document.createElement('div');
+      render(renderA2uiNode(root, {surface: s}), container);
+      assert.strictEqual(container.textContent, 'view');
       resolver.dispose();
       assert.strictEqual(renderA2uiNode(root, {surface: s}), nothing, 'a disposed node');
     });

@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import {nothing} from 'lit';
+import {html, nothing} from 'lit';
+import {keyed} from 'lit/directives/keyed.js';
 import {Directive, directive, type DirectiveResult} from 'lit/directive.js';
 import {ComponentContext} from '../resolution/component-context.js';
 import {isComponentNode, type ComponentNode} from '../resolution/component-node.js';
@@ -174,7 +175,11 @@ export function renderA2uiNodeOrNull(
   if (request) {
     if (!fallbackContext) return null;
     const view = renderFallback(fallbackContext.surface, request);
-    return view === nothing ? null : view;
+    if (view === null || view === nothing) return null;
+    // Keyed by the node, so a fallback in a slot that another node takes over (a Tabs panel)
+    // is a new view, not the previous node's view with its state. The template wrapper makes
+    // the key apply to views Lit would otherwise update in place, such as a reused element.
+    return keyed(node.instanceId, html`${view}`);
   }
   if (!node.disposed && node.context) {
     console.warn(`Component implementation not found or missing tagName for type: ${node.type}`);

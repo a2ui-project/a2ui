@@ -149,4 +149,50 @@ describe('universal elements render fallbacks for unresolved children', () => {
     assert.strictEqual(card.querySelector('.fb'), null);
     assert.strictEqual(card.textContent?.trim(), '');
   });
+
+  it("gives each child's fallback its own element, so one tab's dismissed error doesn't hide the other's", async () => {
+    const catalog = (await import('../../../v0_9/basic_catalog/index.js')).basicCatalog;
+    catalog.components.forEach(c => registerUniversalElement(c));
+    const processor = new MessageProcessor([catalog]);
+    processor.processMessages([
+      {version: 'v0.9', createSurface: {surfaceId: 's', catalogId: catalog.id}},
+      {
+        version: 'v0.9',
+        updateComponents: {
+          surfaceId: 's',
+          components: [
+            {
+              id: 'root',
+              component: 'Tabs',
+              tabs: [
+                {title: 'Orders', child: 'orders'},
+                {title: 'Returns', child: 'returns'},
+              ],
+            },
+            {id: 'orders', component: 'OrderTable'},
+            {id: 'returns', component: 'ReturnTable'},
+          ],
+        },
+      },
+    ] as ProcessableMessagePayload);
+    const surface = processor.model.getSurface('s')!;
+    resolver = new NodeResolver(surface, catalog);
+    // The error's element holds the "dismissed" state, as an app's dismissable message would.
+    unregister = registerFallbackRenderer(
+      surface,
+      request => html`<div class="fb-error">${request.info.componentId} failed</div>`,
+    );
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    render(renderA2uiNode(getValue(resolver.rootNode)!, {surface}), container);
+    await settle(container);
+    const error = () => container!.querySelector<HTMLElement>('.fb-error')!;
+    assert.strictEqual(error().textContent, 'orders failed');
+    error().hidden = true;
+
+    container.querySelectorAll<HTMLButtonElement>('button.a2ui-tab-button')[1].click();
+    await settle(container);
+    assert.strictEqual(error().textContent, 'returns failed');
+    assert.strictEqual(error().hidden, false, "Returns shows its own error, not Orders' element");
+  });
 });
