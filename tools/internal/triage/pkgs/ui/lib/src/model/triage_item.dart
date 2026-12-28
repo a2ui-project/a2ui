@@ -63,6 +63,9 @@ enum ItemKind {
   /// A pull request that closes no issue, and whose analysis lists no
   /// issue in `targeted_issues`.
   prWithoutIssues,
+
+  /// A pull request that its reviewers approved, with or without issues.
+  approvedPr,
 }
 
 /// Whether an item has a triage analysis, and whether it is current. See
@@ -96,6 +99,7 @@ final class TriageItem {
     required this.isOpen,
     this.isMerged = false,
     this.isDraft = false,
+    this.isApproved = false,
     this.additions = 0,
     this.deletions = 0,
     this.changedFiles = const [],
@@ -180,6 +184,7 @@ final class TriageItem {
       isOpen: node['state'] == 'OPEN',
       isMerged: node['state'] == 'MERGED',
       isDraft: node['isDraft'] == true,
+      isApproved: node['reviewDecision'] == 'APPROVED',
       additions: node['additions'] as int? ?? 0,
       deletions: node['deletions'] as int? ?? 0,
       changedFiles: [
@@ -250,6 +255,10 @@ final class TriageItem {
   /// Whether the item is a draft pull request.
   final bool isDraft;
 
+  /// Whether the item is a pull request that its reviewers approved: GitHub's
+  /// review decision for it is "approved".
+  final bool isApproved;
+
   /// How many lines a pull request adds.
   final int additions;
 
@@ -319,34 +328,20 @@ final class TriageItem {
 
   ItemKind get kind =>
       switch ((isPullRequest, linkedAndTargetedItems.isEmpty)) {
+        (true, _) when isApproved => ItemKind.approvedPr,
         (false, false) => ItemKind.issueWithPrs,
         (false, true) => ItemKind.issueWithoutPrs,
         (true, false) => ItemKind.prWithIssues,
         (true, true) => ItemKind.prWithoutIssues,
       };
 
-  /// How many of the [changedFiles] have each extension, as in
-  /// `{'ts': 25, 'json': 11}`: the most frequent extension first, and
-  /// extensions with as many files in alphabetical order. The extension is
-  /// in lower case, without the dot, and is empty for a file without one,
-  /// such as `LICENSE` or `.gitignore`.
-  Map<String, int> get changedFilesByExtension {
-    final counts = <String, int>{};
-    for (final String path in changedFiles) {
-      final String name = path.split('/').last;
-      final int dot = name.lastIndexOf('.');
-      final String extension = dot > 0
-          ? name.substring(dot + 1).toLowerCase()
-          : '';
-      counts[extension] = (counts[extension] ?? 0) + 1;
-    }
-    final List<String> extensions = counts.keys.toList()
-      ..sort((a, b) {
-        final int byCount = counts[b]!.compareTo(counts[a]!);
-        return byCount != 0 ? byCount : a.compareTo(b);
-      });
-    return {for (final e in extensions) e: counts[e]!};
-  }
+  /// What a pull request changes, as the details and the triage bot's
+  /// analysis comment show it.
+  PrChanges get changes => PrChanges(
+    additions: additions,
+    deletions: deletions,
+    files: changedFiles,
+  );
 
   ItemRef get ref => (repository: repository, number: number);
 
@@ -362,6 +357,11 @@ final class TriageItem {
   /// "genui PR #12" for an item in another repository.
   String get name =>
       '${_repositoryPrefix(ref)}${isPullRequest ? 'PR' : 'Issue'} #$number';
+
+  /// The item's author, [shortName] and title, as in "octocat, #12 Crash on
+  /// an empty Row", with "A deleted account" for an author whose account was
+  /// deleted.
+  String get longName => '${author ?? 'A deleted account'}, $shortName $title';
 
   /// Whether a `Comments` node is a triage bot comment. See
   /// `core.blueprint.md`.

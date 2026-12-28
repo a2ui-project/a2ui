@@ -192,6 +192,21 @@ export {
   SkillSet,
 } from './skill/index.js';
 
+// Component trees
+export {
+  ComponentBuilderNode,
+  type ComponentBuilderNodeProperties,
+  ComponentRef,
+} from './component-tree/component-builder-node.js';
+export {
+  type FlatComponent,
+  flattenComponentTree,
+  type FlattenComponentTreeOptions,
+} from './component-tree/flatten.js';
+
+// Macros
+export * as Macros from './macros/index.js';
+
 // Renderer-to-agent messages
 export {
   type ProcessResult,

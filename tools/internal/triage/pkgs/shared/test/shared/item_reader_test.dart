@@ -101,15 +101,17 @@ void main() {
             'author_association': 'MEMBER',
             'user': {'login': 'maintainer', 'type': 'User'},
             'body': null,
+            'state': 'APPROVED',
           },
           {'author_association': 'MEMBER', 'user': null},
         ],
       ).reviews(7);
       expect(reviews.single.createdAt, DateTime.utc(2026, 6, 2, 10));
       expect(reviews.single.body, isNull);
+      expect(reviews.single.reviewState, 'APPROVED');
     });
 
-    test('reads the labelings in the history', () async {
+    test('reads the labelings and the assignments in the history', () async {
       final List<IssueEvent> events = await restReader(
         [],
         (_) => [
@@ -118,12 +120,18 @@ void main() {
             'label': {'name': 'P1'},
             'created_at': '2026-06-03T10:00:00Z',
           },
-          {'event': 'assigned', 'created_at': '2026-06-04T10:00:00Z'},
+          {
+            'event': 'assigned',
+            'assignee': {'login': 'dev'},
+            'created_at': '2026-06-04T10:00:00Z',
+          },
         ],
       ).events(7);
       expect(events.first.label, 'P1');
+      expect(events.first.assignee, isNull);
       expect(events.first.createdAt, DateTime.utc(2026, 6, 3, 10));
       expect(events.last.label, isNull);
+      expect(events.last.assignee, 'dev');
     });
 
     test('lists the open items, 100 per page', () async {

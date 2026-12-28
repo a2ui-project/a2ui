@@ -1,3 +1,26 @@
+## 0.20.1
+
+<!-- release-notes: angular 0.20.1 range npm/angular/v0.20.0..8a9b6594f24a6b98f9d99b4f83433f60e51fbd46 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core` `0.19.1` (`zod` `^3.25.76`) ([#4941](https://github.com/a2ui-project/a2ui/issues/4941), [#4942](https://github.com/a2ui-project/a2ui/pull/4942)).
+
+## 0.20.0
+
+<!-- release-notes: angular 0.20.0 range npm/angular/v0.19.0..918498f292a16bbe205b2b3df3725002d46cf17b -->
+
+- **BREAKING CHANGE**: `SurfaceComponent` (`@a2ui/angular`, `@a2ui/angular/v0_9`) now matches `<a2ui-surface>` in addition to `<a2ui-v09-surface>`, which stays as a deprecated alias with no runtime warning, so existing `<a2ui-v09-surface>` templates keep working. Migration: (1) `createComponent(SurfaceComponent)` without `hostElement` now creates an `<a2ui-surface>` host element, so update DOM queries, styles, and test assertions that rely on the inferred tag from `a2ui-v09-surface` -> `a2ui-surface`; (2) the new selector collides with the deprecated v0.8 `Surface` from `@a2ui/angular/v0_8` (`NG0300` in development mode when a component imports both), so move any v0.8 `Surface` usage into its own standalone wrapper component instead of importing it next to `SurfaceComponent` ([#4861](https://github.com/a2ui-project/a2ui/pull/4861)).
+- Add the `<a2ui-component-host>` selector to `ComponentHostComponent` using the same dual-selector pattern as `SurfaceComponent`: `<a2ui-v09-component-host>` stays as a deprecated alias with no runtime warning, `createComponent(ComponentHostComponent)` without `hostElement` now creates an `<a2ui-component-host>` host element, and surfaces keep rendering `<a2ui-v09-component-host>` internally ([#4862](https://github.com/a2ui-project/a2ui/pull/4862)).
+
+## 0.19.0
+
+<!-- release-notes: angular 0.19.0 range npm/angular/v0.18.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- **BREAKING CHANGE**: Remove `RendererConfiguration.useUniversalComponents`, `A2uiRendererService.useUniversalComponents`, and all 18 legacy native Angular v0.9 Basic Catalog component classes (`v0_9:AudioPlayerComponent`, `v0_9:ButtonComponent`, `v0_9:CardComponent`, `v0_9:CheckBoxComponent`, `v0_9:ChoicePickerComponent`, `v0_9:ColumnComponent`, `v0_9:DateTimeInputComponent`, `v0_9:DividerComponent`, `v0_9:IconComponent`, `v0_9:ImageComponent`, `v0_9:ListComponent`, `v0_9:ModalComponent`, `v0_9:RowComponent`, `v0_9:SliderComponent`, `v0_9:TabsComponent`, `v0_9:TextComponent`, `v0_9:TextFieldComponent`, `v0_9:VideoComponent`); both v1.0 and v0.9 `BasicCatalog` and `BASIC_COMPONENTS` now back every basic component with `@a2ui/web_core` universal Web Components. Migration: remove `useUniversalComponents` from `A2UI_RENDERER_CONFIG` / `provideA2Ui(...)`, replace imports of legacy native v0.9 basic component classes with `@a2ui/web_core` universal components (or custom `CatalogComponent` implementations), and continue mounting custom Angular components natively via `NgComponentOutlet` ([#4814](https://github.com/a2ui-project/a2ui/pull/4814)).
+- **BREAKING CHANGE**: Remove `UniversalOnlyComponent` and the `WebComponentImplementation` passthrough overload from `createComponentImplementation` (and `v0_9:createComponentImplementation`), adding `AngularCatalogComponent` (`AngularComponentImplementation | AngularWebComponentImplementation`), `AngularWebComponentImplementation`, `OnElementConnectedCallback`, `isAngularComponentImplementation`, and `ComponentHostComponent.hasWebComponent`, and updating `AngularCatalog`, `BASIC_COMPONENTS` (now `WebComponentImplementation[]`), `BasicCatalogBase`, `BasicCatalogOptions` (`components`, `extraComponents`), `A2uiRendererService` (`processor`, `surfaceGroup`), `SurfaceNodeResolver.resolverFor`, `AngularComponentImplementation.onElementConnected`, and `ComponentHostComponent` to hold universal Web Components directly in catalogs. Migration: pass `WebComponentImplementation` entries directly to `AngularCatalog` / `BasicCatalogOptions` instead of wrapping them with `createComponentImplementation(wcImpl, UniversalOnlyComponent)` (`createComponentImplementation(A2uiText, UniversalOnlyComponent)` -> `A2uiText`), and narrow `AngularCatalogComponent` entries with `isAngularComponentImplementation(...)` where needed ([#4734](https://github.com/a2ui-project/a2ui/pull/4734)).
+- Set `data-a2ui-id` to `node.componentId` in `ComponentHostComponent` (on `<a2ui-v09-component-host>` for Angular components and on the custom element itself for universal Web Components) so tests, devtools, and tools can locate rendered components reliably ([#4449](https://github.com/a2ui-project/a2ui/pull/4449)).
+- Fix `ComponentHostComponent` to provide Angular's DI `MarkdownRenderer` per surface/subtree via Lit `Context.markdown` (`context-request`) instead of overwriting `@a2ui/web_core`'s process-global `setMarkdownRenderer(...)` singleton in `A2uiRendererService`, so concurrent surfaces with distinct `MarkdownRenderer` providers no longer clobber each other or a global fallback ([#4724](https://github.com/a2ui-project/a2ui/pull/4724)).
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0` and `@a2ui/markdown-it: ^0.2.7`.
+
 ## 0.18.0
 
 <!-- release-notes: angular 0.18.0 range npm/angular/v0.17.0..07ea4e39174f50bab880c41b097f6627da9735f2 -->

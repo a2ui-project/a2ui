@@ -31,7 +31,7 @@ For each issue in the [first-line triage queue][not-first-line-handled]:
 2. Go through [status: needs-team-input][needs-team-input] with other team members. For each item:
 
     - If you can triage it in a couple of minutes, [triage it](#triage-an-item) and remove `status: needs-team-input`.
-    - Otherwise, assign it to an expert in the area, add [status: assigned-for-triage][assigned-for-triage], and remove `status: needs-team-input`. For a PR, also request the expert's review, so that the PR is in their review queue. The triage UI does this when it applies the label.
+    - Otherwise, assign it to an expert in the area, add [status: assigned-for-triage][assigned-for-triage], and remove `status: needs-team-input`. For a PR, also request the expert's review, so that the PR is in their review queue. The triage UI does all of this when you click **Assign all for triage**, choose the expert, and click **Apply**.
 
 ## Triage an item
 
@@ -70,7 +70,9 @@ You do not have to prove your decision is right; use your intuition.
 
 If you decide to review it, help land it. If it is faster, create a superseding PR instead.
 
-Otherwise, post the reply below and close the PR. The **Close with comment** button does both. You may want to add the reply to your [GitHub saved replies](https://docs.github.com/en/get-started/writing-on-github/working-with-saved-replies).
+An approved PR comes back to triage 4 hours after its last update, until it is merged, has `status: waiting-for-author-response`, or is converted to a draft. Merge it if GitHub allows it. Otherwise, find what blocks it. If the author has to act, such as resolve merge conflicts or fix a failing check, ask them to, and add `status: waiting-for-author-response`. If the team has to act, such as approve as a code owner, ask the person who needs to act.
+
+If you decide not to review a PR, post the reply below and close the PR. The **Close with comment** button does both. You may want to add the reply to your [GitHub saved replies](https://docs.github.com/en/get-started/writing-on-github/working-with-saved-replies).
 
 ```
 Thank you for taking the time to contribute to A2UI. We appreciate it. Unfortunately, we must decline this PR at this time.

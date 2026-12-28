@@ -53,7 +53,7 @@ import {AnswerUi} from './a2ui';
           />
         }
         @case ('surface') {
-          <div class="surface"><a2ui-v09-surface [surfaceId]="part.surfaceId" /></div>
+          <div class="surface"><a2ui-surface [surfaceId]="part.surfaceId" /></div>
         }
         @case ('error') {
           <p class="error">Could not show a part of this answer: {{ part.message }}</p>

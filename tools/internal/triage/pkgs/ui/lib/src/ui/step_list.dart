@@ -15,74 +15,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../model/applier.dart';
-import '../model/log_entry.dart';
-import '../model/triage_controller.dart';
-import '../model/triage_item.dart';
-import 'dates.dart';
 import 'links.dart';
-import 'triage_scope.dart';
-
-/// What the tool did to [item] in this session, newest first: each apply
-/// with its steps, errors and posted texts, and each refresh that reset the
-/// analysis.
-class ItemLog extends StatelessWidget {
-  const ItemLog({super.key, required this.item});
-
-  final TriageItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final TriageController controller = TriageScope.of(context);
-    final List<LogEntry> entries = controller.logOf(item.ref);
-    if (entries.isEmpty) {
-      return const Text('Nothing was done to this item in this session.');
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 24,
-      children: [for (final LogEntry entry in entries.reversed) _Entry(entry)],
-    );
-  }
-}
-
-class _Entry extends StatelessWidget {
-  const _Entry(this.entry);
-
-  final LogEntry entry;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 8,
-      children: [
-        Row(
-          spacing: 8,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              clockTime(entry.time),
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            Expanded(
-              child: Text(
-                entry.title,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: entry.failed ? theme.colorScheme.error : null,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (entry.steps.isNotEmpty) StepList(entry.steps),
-      ],
-    );
-  }
-}
 
 /// The steps of an apply: an icon for how each went, its description, why
 /// it failed, and the text it posted.

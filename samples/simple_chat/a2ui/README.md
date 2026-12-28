@@ -55,5 +55,4 @@ Issues found during generation, per example.
 - [#4701](https://github.com/a2ui-project/a2ui/issues/4701): every Express
   answer targets surface `main` unless the prompt says otherwise.
 - [#4706](https://github.com/a2ui-project/a2ui/issues/4706): Angular renderer
-  v1.0 entry keeps the `a2ui-v09-surface` selector, has no package `exports`,
-  and types action props as objects.
+  v1.0 entry has no package `exports` and types action props as objects.
