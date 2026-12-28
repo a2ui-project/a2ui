@@ -807,6 +807,114 @@ describe('Catalog.fromJson & schema_loader', () => {
     assert.ok(!('catalogId' in toggle.properties));
   });
 
+  it('keeps the properties a oneOf or anyOf branch nested in allOf declares', () => {
+    const catalog = Catalog.fromJson({
+      catalogId: 'https://example.com/combiners.json',
+      protocolVersion: '1.0',
+      components: {
+        Pager: {
+          type: 'object',
+          properties: {text: {type: 'string'}},
+          allOf: [
+            {
+              oneOf: [
+                {properties: {metadata: {type: 'string'}}, required: ['metadata']},
+                {properties: {mode: {const: 'none'}}, required: ['mode']},
+              ],
+              anyOf: [{properties: {catalogId: {type: 'string'}}}],
+            },
+          ],
+          required: ['component'],
+        },
+      },
+    });
+    const schema = catalog.components.get('Pager')!.schema as z.ZodObject<z.ZodRawShape>;
+    assert.deepStrictEqual(Object.keys(schema.shape), ['metadata', 'mode', 'catalogId', 'text']);
+    assert.ok(
+      schema.safeParse({text: 'Hi', metadata: 'page-2', catalogId: 'page-catalog'}).success,
+    );
+    assert.ok(schema.safeParse({text: 'Hi'}).success, 'a branch requirement is not global');
+    assert.ok(!schema.safeParse({text: 'Hi', mode: 'all'}).success);
+    assert.ok(!schema.safeParse({text: 'Hi', extra: 1}).success);
+    const validator = new PayloadValidator(catalog, STRICT_VALIDATION);
+    validator.validateComponent({
+      id: 'root',
+      component: 'Pager',
+      text: 'Hi',
+      metadata: 'page-2',
+      catalogId: 'page-catalog',
+      '@metadata': {extensions: {com_example_trace: 't1'}},
+    });
+  });
+
+  it('keeps the properties of a oneOf branch that is a $ref', () => {
+    const catalog = Catalog.fromJson({
+      catalogId: 'https://example.com/ref-branches.json',
+      protocolVersion: '1.0',
+      components: {
+        Pager: {
+          type: 'object',
+          properties: {text: {type: 'string'}},
+          oneOf: [{$ref: '#/$defs/ByPage'}, {$ref: '#/$defs/ByCursor'}],
+        },
+      },
+      $defs: {
+        ByPage: {properties: {page: {type: 'integer'}}, required: ['page']},
+        ByCursor: {properties: {cursor: {type: 'string'}}, required: ['cursor']},
+      },
+    });
+    const schema = catalog.components.get('Pager')!.schema as z.ZodObject<z.ZodRawShape>;
+    assert.deepStrictEqual(Object.keys(schema.shape), ['page', 'cursor', 'text']);
+    assert.ok(schema.safeParse({text: 'Hi', page: 2}).success);
+    assert.ok(schema.safeParse({text: 'Hi', cursor: 'c2'}).success);
+    assert.ok(!schema.safeParse({text: 'Hi', page: 'two'}).success);
+    assert.ok(!schema.safeParse({text: 'Hi', extra: 1}).success);
+  });
+
+  it('accepts the value each branch of a discriminated oneOf declares for a shared key', () => {
+    const catalog = Catalog.fromJson({
+      catalogId: 'https://example.com/discriminated.json',
+      protocolVersion: '1.0',
+      components: {
+        Shape: {
+          type: 'object',
+          oneOf: [
+            {
+              properties: {kind: {const: 'a'}, radius: {type: 'number'}},
+              required: ['kind', 'radius'],
+            },
+            {properties: {kind: {const: 'b'}, side: {type: 'number'}}, required: ['kind', 'side']},
+          ],
+        },
+      },
+    });
+    const schema = catalog.components.get('Shape')!.schema as z.ZodObject<z.ZodRawShape>;
+    assert.deepStrictEqual(Object.keys(schema.shape), ['kind', 'radius', 'side']);
+    assert.ok(schema.safeParse({kind: 'a', radius: 1}).success, 'branch 1 payload');
+    assert.ok(schema.safeParse({kind: 'b', side: 2}).success, 'branch 2 payload');
+    assert.ok(!schema.safeParse({kind: 'c'}).success);
+  });
+
+  it('applies the required properties of a definition a oneOf branch also references', () => {
+    const catalog = Catalog.fromJson({
+      catalogId: 'https://example.com/shared-ref.json',
+      protocolVersion: '1.0',
+      components: {
+        Labeled: {
+          type: 'object',
+          allOf: [
+            {oneOf: [{$ref: '#/$defs/Label'}, {properties: {icon: {type: 'string'}}}]},
+            {$ref: '#/$defs/Label'},
+          ],
+        },
+      },
+      $defs: {Label: {properties: {label: {type: 'string'}}, required: ['label']}},
+    });
+    const schema = catalog.components.get('Labeled')!.schema as z.ZodObject<z.ZodRawShape>;
+    assert.ok(schema.safeParse({label: 'Hi', icon: 'star'}).success);
+    assert.ok(!schema.safeParse({icon: 'star'}).success, 'allOf keeps label required');
+  });
+
   it('treats catalogId as a component envelope field', () => {
     const catalog = Catalog.fromJson(precedenceCatalog);
     const schema = catalog.components.get('Toggle')!.schema as z.ZodObject<z.ZodRawShape>;

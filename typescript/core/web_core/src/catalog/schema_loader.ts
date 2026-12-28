@@ -867,21 +867,130 @@ function componentCommonMixinProperties(isAtLeastV10: boolean): Record<string, z
 }
 
 /**
+ * Collects the pieces a schema reference resolves to.
+ *
+ * A `ComponentCommon` reference and any other external protocol reference,
+ * such as `common_types.json#/$defs/Checkable`, resolve to standard mixin
+ * properties, which go to `mixins`. A local `#/...` reference resolves to the
+ * pieces of its target, which go to `local`.
+ *
+ * @param ref The `$ref` value.
+ * @param rootDoc Root schema document containing definition targets.
+ * @param visitedPointers The references being resolved on this path, to stop cycles.
+ * @param isAtLeastV10 Whether the catalog targets protocol v1.0 or higher.
+ * @param mixins Receives the standard mixin pieces.
+ * @param local Receives the pieces of a local definition.
+ */
+function collectRefSubSchemas(
+  ref: string,
+  rootDoc: Record<string, unknown>,
+  visitedPointers: Set<string>,
+  isAtLeastV10: boolean,
+  mixins: ComponentSubSchema[],
+  local: ComponentSubSchema[],
+): void {
+  if (ref.includes('common_types.json') && ref.includes('ComponentCommon')) {
+    // Protocol common properties: accessibility attributes, and from
+    // v1.0 also the component's metadata, under their bare or
+    // `@`-prefixed names. `catalogId` is an envelope field, like `id`.
+    mixins.push({kind: 'zod', properties: componentCommonMixinProperties(isAtLeastV10)});
+  } else if (ref.startsWith('#/')) {
+    if (visitedPointers.has(ref)) return;
+    visitedPointers.add(ref);
+    const target = resolveJsonPointer(rootDoc, ref);
+    if (target) {
+      local.push(...collectComponentSubSchemas(target, rootDoc, visitedPointers, isAtLeastV10));
+    }
+  } else {
+    // Any other external reference, such as common_types.json#/$defs/Checkable.
+    // The referenced document is not loaded here, so fall back to the zod mirror of
+    // the canonical type. Without this the mixin is dropped with no error, which is
+    // how `checks` used to disappear from every Checkable component.
+    const mirror = resolveProtocolRef(ref);
+    if (mirror instanceof z.ZodObject) {
+      const properties: Record<string, z.ZodTypeAny> = {};
+      for (const [key, prop] of Object.entries(mirror.shape as z.ZodRawShape)) {
+        if (!isAtLeastV10 && key.startsWith('@')) continue;
+        properties[key] = markStandardMixinSchema(prop);
+      }
+      mixins.push({kind: 'zod', properties});
+    }
+  }
+}
+
+/**
+ * Flattens the branches of a `oneOf` or `anyOf` into pieces of the component.
+ *
+ * A property declared in a branch is a property of the component, as it is
+ * for the other SDKs, so it is kept rather than rejected as unknown. It is
+ * optional, because a branch's `required` applies only to that branch. A
+ * property that several branches declare accepts a value that any of them
+ * accepts, so each branch of a discriminated `oneOf` keeps its discriminator.
+ *
+ * @param branches The pieces of each branch, as `collectComponentSubSchemas` returns them.
+ * @return At most one piece of standard mixin properties and one JSON Schema piece.
+ */
+function flattenCombinerBranches(branches: ComponentSubSchema[][]): ComponentSubSchema[] {
+  const mixinProperties: Record<string, z.ZodTypeAny> = {};
+  const declarations = new Map<string, unknown[]>();
+  let closed = false;
+  for (const pieces of branches) {
+    const branchProperties: Record<string, unknown> = {};
+    for (const piece of pieces) {
+      if (piece.kind === 'zod') {
+        for (const [key, prop] of Object.entries(piece.properties)) {
+          mixinProperties[key] = prop.isOptional() ? prop : prop.optional();
+        }
+        continue;
+      }
+      Object.assign(branchProperties, piece.schema.properties);
+      closed ||=
+        piece.schema.additionalProperties === false || piece.schema.unevaluatedProperties === false;
+    }
+    for (const [key, prop] of Object.entries(branchProperties)) {
+      const declared = declarations.get(key) ?? [];
+      const text = JSON.stringify(prop);
+      if (!declared.some(other => JSON.stringify(other) === text)) declared.push(prop);
+      declarations.set(key, declared);
+    }
+  }
+
+  const result: ComponentSubSchema[] = [];
+  if (Object.keys(mixinProperties).length > 0) {
+    result.push({kind: 'zod', properties: mixinProperties});
+  }
+  if (declarations.size > 0) {
+    const properties: Record<string, unknown> = {};
+    for (const [key, declared] of declarations) {
+      properties[key] = declared.length === 1 ? declared[0] : {anyOf: declared};
+    }
+    result.push({
+      kind: 'json',
+      schema: closed ? {properties, additionalProperties: false} : {properties},
+    });
+  }
+  return result;
+}
+
+/**
  * Collects all property definitions and constraints from a component schema.
  *
- * Resolves local document `$defs` and canonical protocol references, including
- * external `common_types.json` mixins such as `Checkable`.
+ * Resolves the schema's own `$ref`, local document `$defs` and canonical
+ * protocol references, including external `common_types.json` mixins such as
+ * `Checkable`, and the `oneOf` and `anyOf` branches of the schema and its
+ * `allOf` members.
  *
  * The pieces are ordered from the most generic to the most specific, so that a
  * later piece overrides a property an earlier one declares: the standard
  * mixins first, then the local definitions the schema references, then its
- * inline `allOf` members, and the schema's own `properties` last. A component
+ * inline `allOf` members and combiner branches, and the schema's own
+ * `properties` last. A component
  * that narrows a property it inherits keeps its narrowed schema, and the mixin
  * properties stay first in key order.
  *
  * @param schema Component schema definition.
  * @param rootDoc Root schema document containing definition targets.
- * @param visitedPointers Set of reference pointers currently being resolved to prevent cycles.
+ * @param visitedPointers The references being resolved on this path, to stop cycles.
  * @param isAtLeastV10 Whether the catalog targets protocol v1.0 or higher.
  * @return The pieces gathered from the schema and its `allOf` hierarchy, as JSON Schema
  *     fragments or zod mirrors of canonical types, least specific first.
@@ -897,46 +1006,54 @@ function collectComponentSubSchemas(
   const local: ComponentSubSchema[] = [];
   const inline: ComponentSubSchema[] = [];
 
+  // Each reference, `allOf` member and branch gets its own copy of the
+  // visited references, so a definition one of them reaches is still read
+  // for the others.
+  if (typeof schema.$ref === 'string') {
+    collectRefSubSchemas(
+      schema.$ref,
+      rootDoc,
+      new Set(visitedPointers),
+      isAtLeastV10,
+      mixins,
+      local,
+    );
+  }
+
   if (Array.isArray(schema.allOf)) {
     for (const sub of schema.allOf) {
       if (!sub || typeof sub !== 'object') continue;
-
       if (typeof sub.$ref === 'string') {
-        const ref = sub.$ref;
-        if (ref.includes('common_types.json') && ref.includes('ComponentCommon')) {
-          // Protocol common properties: accessibility attributes, and from
-          // v1.0 also the component's metadata, under their bare or
-          // `@`-prefixed names. `catalogId` is an envelope field, like `id`.
-          mixins.push({kind: 'zod', properties: componentCommonMixinProperties(isAtLeastV10)});
-        } else if (ref.startsWith('#/')) {
-          if (!visitedPointers.has(ref)) {
-            visitedPointers.add(ref);
-            const target = resolveJsonPointer(rootDoc, ref);
-            if (target) {
-              local.push(
-                ...collectComponentSubSchemas(target, rootDoc, visitedPointers, isAtLeastV10),
-              );
-            }
-          }
-        } else {
-          // Any other external reference, such as common_types.json#/$defs/Checkable.
-          // The referenced document is not loaded here, so fall back to the zod mirror of
-          // the canonical type. Without this the mixin is dropped with no error, which is
-          // how `checks` used to disappear from every Checkable component.
-          const mirror = resolveProtocolRef(ref);
-          if (mirror instanceof z.ZodObject) {
-            const properties: Record<string, z.ZodTypeAny> = {};
-            for (const [key, prop] of Object.entries(mirror.shape as z.ZodRawShape)) {
-              if (!isAtLeastV10 && key.startsWith('@')) continue;
-              properties[key] = markStandardMixinSchema(prop);
-            }
-            mixins.push({kind: 'zod', properties});
-          }
-        }
+        collectRefSubSchemas(
+          sub.$ref,
+          rootDoc,
+          new Set(visitedPointers),
+          isAtLeastV10,
+          mixins,
+          local,
+        );
       } else {
-        inline.push(...collectComponentSubSchemas(sub, rootDoc, visitedPointers, isAtLeastV10));
+        inline.push(
+          ...collectComponentSubSchemas(sub, rootDoc, new Set(visitedPointers), isAtLeastV10),
+        );
       }
     }
+  }
+
+  for (const combinator of ['oneOf', 'anyOf'] as const) {
+    const branches = schema[combinator];
+    if (!Array.isArray(branches)) continue;
+    inline.push(
+      ...flattenCombinerBranches(
+        branches
+          .filter((branch): branch is Record<string, unknown> =>
+            Boolean(branch && typeof branch === 'object'),
+          )
+          .map(branch =>
+            collectComponentSubSchemas(branch, rootDoc, new Set(visitedPointers), isAtLeastV10),
+          ),
+      ),
+    );
   }
 
   const result = [...mixins, ...local, ...inline];

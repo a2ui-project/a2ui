@@ -495,17 +495,17 @@ describe('callRendererFunction validation', () => {
     [
       'extra field',
       {'@call': 'scrollTo', catalogId: CUSTOM_ID, args: {id: 'x'}, bogus: 1},
-      /has unrecognized field 'bogus' on callFunction/,
+      /Unrecognized key\(s\) in object: 'bogus' at 'callRendererFunction\.callFunction'/,
     ],
     [
       'null args',
       {'@call': 'getMoonPhase', catalogId: CUSTOM_ID, args: null},
-      /must pass an object for 'args'/,
+      /Expected object, received null at 'callRendererFunction\.callFunction\.args'/,
     ],
     [
       'array args',
       {'@call': 'getMoonPhase', catalogId: CUSTOM_ID, args: []},
-      /must pass an object for 'args'/,
+      /Expected object, received array at 'callRendererFunction\.callFunction\.args'/,
     ],
   ])('rejects a malformed callFunction: %s', (_, callFunction, match) => {
     const message = {version: '1.0', callRendererFunction: {functionCallId: 'f1', callFunction}};
@@ -685,7 +685,11 @@ describe('callRendererFunction validation', () => {
   it.each([
     ['bad path', {'@path': 'bad~pointer'}, /Invalid path syntax: 'bad~pointer'/],
     ['calls nested too deep', nestCalls(30, 'record', 'note'), /Global recursion limit exceeded/],
-    ['null args', null, /must pass an object for 'args'/],
+    [
+      'null args',
+      null,
+      /Expected object, received null at 'callRendererFunction\.callFunction\.args'/,
+    ],
   ])(
     "rejects a call the processor would refuse before the state's changes are final: %s",
     (_, value, match) => {

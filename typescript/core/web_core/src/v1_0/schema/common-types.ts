@@ -43,8 +43,9 @@ export const DataBindingSchema = z
     '@path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
     'path': z.string().describe('A JSON Pointer path to a value in the data model.').optional(),
   })
-  .refine(data => data['@path'] !== undefined || data.path !== undefined, {
-    message: "Either '@path' or 'path' must be provided.",
+  .strict()
+  .refine(data => (data['@path'] !== undefined) !== (data['path'] !== undefined), {
+    message: "Exactly one of '@path' or 'path' must be provided.",
   })
   .describe('REF:#/$defs/DataBinding');
 export type DataBinding = z.infer<typeof DataBindingSchema>;
@@ -67,8 +68,24 @@ export const FunctionCommonSchema = z
 export type FunctionCommon = z.infer<typeof FunctionCommonSchema>;
 
 export const FunctionCallSchema = z
-  .record(z.string(), z.any())
-  .and(z.intersection(FunctionCommonSchema, z.any()))
+  .object({
+    '@call': z.string().describe('The name of the function to call.').optional(),
+    'call': z.string().describe('The name of the function to call.').optional(),
+    'catalogId': z
+      .string()
+      .describe('The catalog ID for this function, overriding any surface-level default catalogId.')
+      .optional(),
+    'args': z
+      .record(z.string(), z.unknown())
+      .describe(
+        'Arguments passed to the function, as the catalog function definition declares them.',
+      )
+      .optional(),
+  })
+  .strict()
+  .refine(data => (data['@call'] !== undefined) !== (data['call'] !== undefined), {
+    message: "Exactly one of '@call' or 'call' must be provided.",
+  })
   .describe(
     'REF:#/$defs/FunctionCall|Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog.',
   );
@@ -173,10 +190,9 @@ export const DynamicValueSchema = z
     z.array(z.any()),
     z
       .record(z.string(), z.unknown())
-      .refine(
-        obj =>
-          !obj || (!('@path' in obj) && !('path' in obj) && !('@call' in obj) && !('call' in obj)),
-      ),
+      .refine(obj => Object.keys(obj).every(key => !/^@([^@]|$)/.test(key)), {
+        message: 'A literal object has no key starting with a single @.',
+      }),
     DataBindingSchema,
     FunctionCallSchema,
   ])
@@ -203,10 +219,11 @@ export const IndexSystemFunctionSchema = z
   .object({
     '@call': z.literal('@index').optional(),
     'call': z.literal('@index').optional(),
-    'args': z.object({'offset': DynamicNumberSchema.optional()}).optional(),
+    'args': z.object({'offset': DynamicNumberSchema.optional()}).strict().optional(),
   })
-  .refine(data => data['@call'] !== undefined || data.call !== undefined, {
-    message: "Either '@call' or 'call' must be '@index'.",
+  .strict()
+  .refine(data => (data['@call'] !== undefined) !== (data['call'] !== undefined), {
+    message: "Exactly one of '@call' or 'call' must be '@index'.",
   })
   .describe('REF:#/$defs/IndexSystemFunction');
 export type IndexSystemFunction = z.infer<typeof IndexSystemFunctionSchema>;

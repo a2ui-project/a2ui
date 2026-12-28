@@ -26,12 +26,14 @@ import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import {describe, it} from 'node:test';
 
-// Test-only import of web_core's shared timing helper.
+// Test-only imports of web_core's shared manifest writer and timing helper.
+import {createManifestRecorder} from '../../../../core/web_core/tests/conformance/manifest.mjs';
 import {
   CONFORMANCE_DIR,
   loadConformanceSuite,
   measureGrowth,
   measureOverhead,
+  runRecordedCase,
 } from '../../../../core/web_core/tests/timing/timing.mjs';
 
 import {
@@ -42,6 +44,8 @@ import {
 } from '../../dist/src/index.js';
 
 const SUITES = ['agent/direct_json/scaling.yaml', 'agent/express/scaling.yaml'];
+
+const recordCase = createManifestRecorder('ts-agent');
 
 /** Builds the format a case names, before the timing starts. */
 function makeFormat(args) {
@@ -173,7 +177,7 @@ for (const suite of SUITES) {
     });
 
     for (const testCase of cases) {
-      it(testCase.name, () => runCase(testCase));
+      it(testCase.name, () => runRecordedCase(recordCase, suite, testCase, runCase));
     }
   });
 }
