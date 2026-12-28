@@ -267,6 +267,45 @@ struct ComponentGraphBatchCheckTests {
     }
   }
 
+  @Test func cycleDetectionVisitsRootFirstUnderRelaxedConfig() throws {
+    let catalog = try plainCatalog()
+    let components: [[String: JSONValue]] = [
+      column("root", children: ["child1"]),
+      column("child1", children: ["root"]),
+    ]
+
+    do {
+      try GraphTopologyValidator.validate(
+        components: components,
+        rootID: "root",
+        config: .relaxed,
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIRecursionError for root <-> child1 cycle")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("'root'"))
+    }
+
+    let absentRootComponents: [[String: JSONValue]] = [
+      column("b", children: ["a"]),
+      column("a", children: ["b"]),
+    ]
+
+    do {
+      try GraphTopologyValidator.validate(
+        components: absentRootComponents,
+        rootID: "root",
+        config: .relaxed,
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIRecursionError for absent-root a <-> b cycle")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("'a'"))
+    }
+  }
+
   @Test func maxExpandedNodesExactBoundary() throws {
     let catalog = try plainCatalog()
     // root -> [c1, c1], c1 -> [leaf, leaf] => 1 + 2 * (1 + 2 * 1) = 7 expanded nodes.

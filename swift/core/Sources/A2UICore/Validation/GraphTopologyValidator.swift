@@ -349,6 +349,17 @@ public enum GraphTopologyValidator {
     var recursionStack: Set<String> = []
 
     if config.allowMissingRoot {
+      if allIDs.contains(rootID) {
+        try depthFirstSearch(
+          nodeID: rootID,
+          depth: 0,
+          allIDs: allIDs,
+          adjacencyList: adjacencyList,
+          allowsCycles: config.allowCyclicReferences,
+          visited: &visited,
+          recursionStack: &recursionStack
+        )
+      }
       for nodeID in allIDs.sorted() where !visited.contains(nodeID) {
         try depthFirstSearch(
           nodeID: nodeID,

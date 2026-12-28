@@ -422,6 +422,7 @@ Set<String> detectComponentCycles(
 
   final List<String> sorted = ids.toList()..sort();
   if (allowMissingRoot) {
+    if (ids.contains(rootId)) visit(rootId, 0);
     for (final id in sorted) {
       if (!visited.contains(id)) visit(id, 0);
     }

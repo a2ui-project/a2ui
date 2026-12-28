@@ -222,6 +222,29 @@ describe('SurfaceComponentsModel', () => {
       );
     });
 
+    it('visits rootId first under allowMissingRoot when root is present', () => {
+      model.addComponent(new ComponentModel('root', 'Box', {child: 'child1'}, testCatalog));
+      model.addComponent(new ComponentModel('child1', 'Box', {child: 'root'}, testCatalog));
+
+      assert.throws(
+        () => model.detectCycles({allowMissingRoot: true}),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.name === 'A2uiRecursionError' &&
+          err.message.includes("'root'"),
+      );
+
+      const absentRootModel = new SurfaceComponentsModel();
+      absentRootModel.addComponent(new ComponentModel('b', 'Box', {child: 'a'}, testCatalog));
+      absentRootModel.addComponent(new ComponentModel('a', 'Box', {child: 'b'}, testCatalog));
+
+      assert.throws(
+        () => absentRootModel.detectCycles({allowMissingRoot: true}),
+        (err: unknown) =>
+          err instanceof Error && err.name === 'A2uiRecursionError' && err.message.includes("'a'"),
+      );
+    });
+
     it('detects recursion depth limit exceeded', () => {
       // Build a chain of 52 components
       model.addComponent(new ComponentModel('root', 'Box', {child: 'node_1'}, testCatalog));

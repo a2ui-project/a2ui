@@ -434,5 +434,51 @@ void main() {
         returnsNormally,
       );
     });
+
+    test('visits rootId first under allowMissingRoot when root is present', () {
+      final ids = <String>{'child1', 'root'};
+      final refs = <String, List<ComponentReference>>{
+        'root': const [ComponentReference('child1', 'children')],
+        'child1': const [ComponentReference('root', 'children')],
+      };
+
+      expect(
+        () => detectComponentCycles(
+          ids,
+          (id) => refs[id] ?? const [],
+          rootId: 'root',
+          allowMissingRoot: true,
+        ),
+        throwsA(
+          isA<A2uiIntegrityError>().having(
+            (e) => e.message,
+            'message',
+            contains("'root'"),
+          ),
+        ),
+      );
+
+      final absentRootIds = <String>{'b', 'a'};
+      final absentRootRefs = <String, List<ComponentReference>>{
+        'a': const [ComponentReference('b', 'children')],
+        'b': const [ComponentReference('a', 'children')],
+      };
+
+      expect(
+        () => detectComponentCycles(
+          absentRootIds,
+          (id) => absentRootRefs[id] ?? const [],
+          rootId: 'root',
+          allowMissingRoot: true,
+        ),
+        throwsA(
+          isA<A2uiIntegrityError>().having(
+            (e) => e.message,
+            'message',
+            contains("'a'"),
+          ),
+        ),
+      );
+    });
   });
 }

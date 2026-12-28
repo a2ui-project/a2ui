@@ -275,6 +275,9 @@ export class SurfaceComponentsModel {
     };
 
     if (allowMissingRoot) {
+      if (this.components.has(rootId)) {
+        dfs(rootId, 0);
+      }
       const sortedIds = Array.from(this.components.keys()).sort();
       for (const nodeId of sortedIds) {
         if (!visited.has(nodeId)) {

@@ -191,6 +191,8 @@ def analyze_topology(
         recursion_stack.remove(node_id)
 
     if allow_missing_root:
+        if root_id in all_ids:
+            dfs(root_id, 0)
         for node_id in sorted(list(all_ids)):
             if node_id not in visited:
                 dfs(node_id, 0)

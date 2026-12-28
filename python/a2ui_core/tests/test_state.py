@@ -1841,6 +1841,29 @@ def test_detect_cycles_and_validate_topology_default_to_root_when_config_root_id
     assert scm.validate_references(ValidationConfig()) == []
 
 
+def test_detect_cycles_visits_root_first_under_allow_missing_root() -> None:
+    from a2ui.core import RELAXED_VALIDATION
+
+    cat = BasicCatalog("1.0")
+    scm = SurfaceComponentsModel(default_catalog=cat)
+    scm.add_component(ComponentModel("root", "Column", cat, {"children": ["child1"]}))
+    scm.add_component(ComponentModel("child1", "Column", cat, {"children": ["root"]}))
+
+    with pytest.raises(A2uiRecursionError, match="'root'"):
+        scm.detect_cycles(RELAXED_VALIDATION)
+
+    absent_root_scm = SurfaceComponentsModel(default_catalog=cat)
+    absent_root_scm.add_component(
+        ComponentModel("b", "Column", cat, {"children": ["a"]})
+    )
+    absent_root_scm.add_component(
+        ComponentModel("a", "Column", cat, {"children": ["b"]})
+    )
+
+    with pytest.raises(A2uiRecursionError, match="'a'"):
+        absent_root_scm.detect_cycles(RELAXED_VALIDATION)
+
+
 def test_surface_model_add_catalog() -> None:
     from a2ui.core import Catalog
 
