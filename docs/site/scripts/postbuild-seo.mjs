@@ -17,17 +17,20 @@
 
 /**
  * Post-build Search Console & SEO normalizer for `docs/site/dist`:
- * 1. On root builds (`!ASTRO_BASE`), copies `dist/sitemap-index.xml` to `dist/sitemap.xml`
+ * 1. On root builds (`!ASTRO_BASE`), injects git-commit `<lastmod>` timestamps into
+ *    `dist/sitemap-0.xml` and copies `dist/sitemap-index.xml` to `dist/sitemap.xml`
  *    so legacy `/sitemap.xml` submissions continue resolving as valid `<sitemapindex>` XML.
- * 2. Normalizes `<link rel="canonical" href="...">` on `<meta http-equiv="refresh">`
- *    redirect HTML stubs: strips `#fragment` anchors on root builds (while preserving
- *    `#fragment` in `meta[http-equiv="refresh"]` and `<a href="...">`), and removes
- *    `<link rel="canonical">` from redirect stubs on subpath (`ASTRO_BASE`) builds.
+ * 2. Normalizes `<meta http-equiv="refresh">` redirect HTML stubs: on root builds, strips
+ *    conflicting `<meta name="robots" content="noindex...">` tags and `#fragment` anchors
+ *    from `<link rel="canonical">` (while preserving `#fragment` in `meta[http-equiv="refresh"]`
+ *    and `<a href="...">`); on subpath (`ASTRO_BASE`) builds, removes `<link rel="canonical">`
+ *    and retains `noindex`.
  * 3. On root builds, emits clean 1-hop redirect stubs under `dist/preview/<slug>/index.html`
  *    so previously indexed `/preview/<slug>/` routes redirect cleanly to their canonical
  *    destinations instead of returning HTTP 404.
  */
 
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -36,7 +39,9 @@ import {DEFAULT_SITE_ORIGIN, stripHashFromUrl} from '../src/lib/seo.mjs';
 import {normalizeBasePrefix} from '../src/lib/spec-schemas.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const defaultDistDir = path.resolve(__dirname, '../dist');
+const defaultSiteRoot = path.resolve(__dirname, '..');
+const defaultRepoRoot = path.resolve(defaultSiteRoot, '../..');
+const defaultDistDir = path.resolve(defaultSiteRoot, 'dist');
 
 function escapeHtmlAttr(value) {
   return String(value)
@@ -77,8 +82,10 @@ export function extractMetaRefreshTarget(html) {
 }
 
 /**
- * Sanitizes `<link rel="canonical" ...>` inside a `<meta http-equiv="refresh">`
- * redirect HTML document.
+ * Sanitizes `<meta http-equiv="refresh">` redirect HTML documents:
+ * - On root builds: strips conflicting `<meta name="robots" content="noindex...">`
+ *   tags and strips `#fragment` anchors from `<link rel="canonical">`.
+ * - On subpath (`ASTRO_BASE`) builds: drops `<link rel="canonical">` and keeps `noindex`.
  *
  * @param {string} html
  * @param {{basePrefix?: string}} [options]
@@ -95,7 +102,18 @@ export function sanitizeRedirectStubHtml(html, {basePrefix = ''} = {}) {
       '',
     );
   }
-  return html.replace(/<link\b[^>]*>/gi, tag => {
+  const withoutNoindex = html.replace(/<meta\b[^>]*>/gi, tag => {
+    if (
+      /\bname\s*=\s*(?:"robots"|'robots'|robots(?=[\s/>]|$))/i.test(tag) &&
+      /\bcontent\s*=\s*(?:"[^"]*\bnoindex\b[^"]*"|'[^']*\bnoindex\b[^']*'|noindex(?=[\s/>]|$))/i.test(
+        tag,
+      )
+    ) {
+      return '';
+    }
+    return tag;
+  });
+  return withoutNoindex.replace(/<link\b[^>]*>/gi, tag => {
     if (!/\brel\s*=\s*(?:"canonical"|'canonical'|canonical(?=[\s/>]|$))/i.test(tag)) {
       return tag;
     }
@@ -114,7 +132,7 @@ export function sanitizeRedirectStubHtml(html, {basePrefix = ''} = {}) {
 
 /**
  * Builds a static 1-hop `<meta http-equiv="refresh">` redirect stub HTML document
- * with `noindex, nofollow` and a fragmentless `<link rel="canonical">`.
+ * with a fragmentless `<link rel="canonical">` and no conflicting `noindex` tag.
  *
  * @param {{fromPath: string, toUrl: string, siteOrigin?: string}} options
  * @returns {string}
@@ -132,7 +150,6 @@ export function buildPreviewRedirectStubHtml({fromPath, toUrl, siteOrigin = DEFA
     '<meta charset="utf-8">',
     `<title>Redirecting to: ${escapedTo}</title>`,
     `<meta http-equiv="refresh" content="0;url=${escapedTo}">`,
-    '<meta name="robots" content="noindex, nofollow">',
     `<link rel="canonical" href="${escapedCanonical}">`,
     '</head>',
     `<body><a href="${escapedTo}">Redirecting from <code>${escapedFrom}</code> to <code>${escapedTo}</code></a></body>`,
@@ -142,14 +159,145 @@ export function buildPreviewRedirectStubHtml({fromPath, toUrl, siteOrigin = DEFA
 }
 
 /**
+ * Injects `<lastmod>` elements into `<url><loc>...</loc></url>` entries in a sitemap XML
+ * string using the provided `url -> ISO timestamp` map.
+ *
+ * @param {string} sitemapXml
+ * @param {Map<string, string> | Record<string, string>} lastmodByUrl
+ * @returns {{xml: string, updatedCount: number}}
+ */
+export function injectSitemapLastmod(sitemapXml, lastmodByUrl) {
+  const lookup =
+    lastmodByUrl instanceof Map ? lastmodByUrl : new Map(Object.entries(lastmodByUrl || {}));
+  let updatedCount = 0;
+  const xml = sitemapXml.replace(
+    /<url>\s*<loc>\s*([^<\s]+)\s*<\/loc>(?:\s*<lastmod>[^<]*<\/lastmod>)?/g,
+    (match, loc) => {
+      const lastmod = lookup.get(loc);
+      if (!lastmod) return match;
+      updatedCount++;
+      return `<url><loc>${loc}</loc><lastmod>${lastmod}</lastmod>`;
+    },
+  );
+  return {xml, updatedCount};
+}
+
+function walkDocSources(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkDocSources(abs, out);
+    } else if (entry.isFile() && /\.(?:md|mdx)$/.test(entry.name)) {
+      out.push(abs);
+    }
+  }
+  return out.sort();
+}
+
+function extractFrontmatterSlug(raw) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+  if (!match) return '';
+  const slugMatch = /^slug:\s*['"]?([^\r\n'"]+)['"]?\s*$/m.exec(match[1]);
+  return slugMatch ? slugMatch[1].trim() : '';
+}
+
+function extractIncludePaths(raw, repoRoot) {
+  const included = [];
+  for (const match of raw.matchAll(
+    /^[ \t]*--8(?:<|&lt;|&#60;|&#x3c;)--\s+"([^":]+)(?::[^"]*)?"[ \t]*$/gim,
+  )) {
+    const abs = path.resolve(repoRoot, match[1]);
+    if (abs.startsWith(repoRoot + path.sep) && fs.existsSync(abs)) {
+      included.push(abs);
+    }
+  }
+  return included;
+}
+
+function gitLastCommitIso(repoRoot, absPaths) {
+  if (!absPaths.length) return '';
+  try {
+    const relPaths = absPaths.map(p => path.relative(repoRoot, p));
+    const output = execFileSync('git', ['log', '-1', '--format=%cI', '--', ...relPaths], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return output;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Resolves a `canonical URL -> git commit ISO timestamp` map for Astro pages and
+ * Starlight docs under `siteRoot`.
+ *
+ * @param {{siteRoot?: string, repoRoot?: string, siteOrigin?: string}} [options]
+ * @returns {Map<string, string>}
+ */
+export function resolvePageLastmodMap({
+  siteRoot = defaultSiteRoot,
+  repoRoot = defaultRepoRoot,
+  siteOrigin = DEFAULT_SITE_ORIGIN,
+} = {}) {
+  const result = new Map();
+  const origin = new URL('/', siteOrigin).href;
+
+  // Custom Astro pages (index, built-with-a2ui, get-help, etc.)
+  const pagesDir = path.join(siteRoot, 'src/pages');
+  if (fs.existsSync(pagesDir)) {
+    for (const entry of fs.readdirSync(pagesDir, {withFileTypes: true})) {
+      if (!entry.isFile() || !entry.name.endsWith('.astro')) continue;
+      const stem = entry.name.slice(0, -'.astro'.length);
+      if (stem === '404') continue;
+      const routePath = stem === 'index' ? '/' : `/${stem}/`;
+      const iso = gitLastCommitIso(repoRoot, [path.join(pagesDir, entry.name)]);
+      if (iso) {
+        result.set(new URL(routePath, origin).href, iso);
+      }
+    }
+  }
+
+  // Starlight docs pages (including --8<-- included spec files)
+  const docsDir = path.join(siteRoot, 'src/content/docs');
+  for (const absFile of walkDocSources(docsDir)) {
+    const raw = fs.readFileSync(absFile, 'utf8');
+    const rel = path.relative(docsDir, absFile).replace(/\\/g, '/');
+    const slug = (
+      extractFrontmatterSlug(raw) || rel.replace(/\.(?:md|mdx)$/, '').replace(/(?:^|\/)index$/, '')
+    ).replace(/^\/+|\/+$/g, '');
+    if (!slug || slug === '404') continue;
+    const sources = [absFile, ...extractIncludePaths(raw, repoRoot)];
+    const iso = gitLastCommitIso(repoRoot, sources);
+    if (iso) {
+      result.set(new URL(`/${slug}/`, origin).href, iso);
+    }
+  }
+
+  return result;
+}
+
+/**
  * Runs post-build SEO tasks against `distDir`.
  *
- * @param {{distDir?: string, base?: string, siteOrigin?: string}} [options]
+ * @param {{
+ *   distDir?: string,
+ *   base?: string,
+ *   siteOrigin?: string,
+ *   siteRoot?: string,
+ *   repoRoot?: string,
+ *   lastmodByUrl?: Map<string, string> | Record<string, string>,
+ * }} [options]
  */
 export function runPostbuildSeo({
   distDir = defaultDistDir,
   base = process.env.ASTRO_BASE || '',
   siteOrigin = process.env.ASTRO_SITE || DEFAULT_SITE_ORIGIN,
+  siteRoot = defaultSiteRoot,
+  repoRoot = defaultRepoRoot,
+  lastmodByUrl,
 } = {}) {
   if (!fs.existsSync(distDir)) {
     throw new Error(`[postbuild-seo] Build directory does not exist: ${distDir}`);
@@ -171,6 +319,7 @@ export function runPostbuildSeo({
   if (basePrefix) {
     return {
       copiedSitemapAlias: false,
+      sitemapLastmodUpdated: 0,
       sanitizedRedirects,
       previewRedirectsCreated: 0,
     };
@@ -185,7 +334,20 @@ export function runPostbuildSeo({
     copiedSitemapAlias = true;
   }
 
-  // 2. Emit 1-hop dist/preview/<slug>/index.html redirect stubs for former /preview/* routes.
+  // 2. Inject git-commit <lastmod> timestamps into dist/sitemap-0.xml.
+  const sitemapZeroPath = path.join(distDir, 'sitemap-0.xml');
+  let sitemapLastmodUpdated = 0;
+  if (fs.existsSync(sitemapZeroPath)) {
+    const lastmodMap = lastmodByUrl ?? resolvePageLastmodMap({siteRoot, repoRoot, siteOrigin});
+    const originalSitemap = fs.readFileSync(sitemapZeroPath, 'utf8');
+    const {xml, updatedCount} = injectSitemapLastmod(originalSitemap, lastmodMap);
+    if (xml !== originalSitemap) {
+      fs.writeFileSync(sitemapZeroPath, xml, 'utf8');
+    }
+    sitemapLastmodUpdated = updatedCount;
+  }
+
+  // 3. Emit 1-hop dist/preview/<slug>/index.html redirect stubs for former /preview/* routes.
   let previewRedirectsCreated = 0;
   for (const htmlFile of htmlFiles) {
     const relPath = path.relative(distDir, htmlFile).split(path.sep).join('/');
@@ -226,6 +388,7 @@ export function runPostbuildSeo({
 
   return {
     copiedSitemapAlias,
+    sitemapLastmodUpdated,
     sanitizedRedirects,
     previewRedirectsCreated,
   };
@@ -237,6 +400,6 @@ const isCliEntry =
 if (isCliEntry) {
   const summary = runPostbuildSeo();
   console.log(
-    `[postbuild-seo] sitemapAlias=${summary.copiedSitemapAlias}, sanitizedRedirects=${summary.sanitizedRedirects}, previewRedirects=${summary.previewRedirectsCreated}`,
+    `[postbuild-seo] sitemapAlias=${summary.copiedSitemapAlias}, sitemapLastmod=${summary.sitemapLastmodUpdated}, sanitizedRedirects=${summary.sanitizedRedirects}, previewRedirects=${summary.previewRedirectsCreated}`,
   );
 }

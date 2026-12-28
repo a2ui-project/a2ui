@@ -13,7 +13,7 @@
 # limitations under the License.
 
 # Configuration for the lychee Markdown link checker.
-# Used by the "Verify Markdown links" step in .github/workflows/docs.yml.
+# Used by the "Verify Markdown links" step in .github/workflows/docs_check.yml.
 # See https://lychee.cli.rs/usage/config/
 
 # HTTP status codes treated as success. 403/408/429 are frequent false negatives
@@ -43,6 +43,9 @@ exclude = [
   # A2A extension URIs are namespace identifiers, not browsable pages: a2ui.org
   # is live but intentionally returns 404 for these /a2a-extension/ paths.
   "a2ui\\.org/a2a-extension",
+  # Foundation Catalog identifier URIs are not yet published on a2ui.org
+  # (see catalogs/foundation/README.md).
+  "a2ui\\.org/specification/v1_0/catalogs/foundation/",
   # Internal Google "go/" short links — only reachable by Googlers, by design.
   "^https?://go/",
   # Valid Google vanity domains / services that reject or block automated checkers.
@@ -57,7 +60,6 @@ exclude = [
   # Known-dead external references (verified 404, no published replacement).
   # Excluded to keep CI green; drop the referencing content if gone for good.
   "github\\.com/orgs/community/discussions/187776",
-  "flutter/genui/blob/main/examples/e2e/",
   # Flaky. See: https://github.com/a2ui-project/a2ui/issues/1747
   "https://ojs\\.aaai\\.org",
   # Flaky / connection refused from CI runner IPs
@@ -71,6 +73,10 @@ exclude = [
   "arize\\.com/llm-evaluation",
   # Unpublished workspace packages (404 until first pub.dev release)
   "pub\\.dev/packages/a2ui_cli",
+  # The landing pages of the simple chat prototype link to themselves on main,
+  # where they exist only after the pull request that adds them is merged.
+  # Remove this entry once they are on main.
+  "github\\.com/a2ui-project/a2ui/blob/main/samples/simple_chat/prototype/domain/landing_pages/",
 ]
 
 # Don't descend into dependency or build-output directories.
@@ -91,6 +97,12 @@ exclude_path = [
   # Astro route links (for example, /get-help/) that are rewritten for
   # ASTRO_BASE and verified post-build by docs/site/scripts/check-links.mjs.
   "^docs/site/src/content/docs",
+  # The simple chat prototype, and the Flutter example generated from it,
+  # bundle the prototype's blueprints and domain documents as Flutter assets
+  # through symlinks. Check only the source copies, because relative links
+  # break when resolved from the symlinked path.
+  "^samples/simple_chat/prototype/pkgs/text_only/assets/",
+  "^samples/simple_chat/a2ui/dart_flutter/app/assets/",
   # Exclude Python virtual environment directories
   "\\.venv",
   "venv",

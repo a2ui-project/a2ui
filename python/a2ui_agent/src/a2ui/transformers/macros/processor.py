@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence as AbcSequence
+from collections.abc import Mapping, Sequence as AbcSequence, Set as AbstractSet
 import types
 from typing import (
     Any,
@@ -548,6 +548,7 @@ class _MacroProcessor:
         instance_id: str | None = None,
         *,
         protocol_version: str | None = None,
+        reserved_ids: AbstractSet[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Executes a macro by name with provided arguments and returns flat component dicts.
 
@@ -556,6 +557,8 @@ class _MacroProcessor:
             args: Keyword arguments for the macro invocation.
             instance_id: The ID assigned to this macro component instance (becomes root component ID).
             protocol_version: Optional envelope protocol version (e.g. ``"1.0"``).
+            reserved_ids: Optional set of sibling component IDs that auto-allocated
+                descendant IDs must avoid.
 
         Returns:
             List of standard A2UI component dictionaries ready for updateComponents.
@@ -638,7 +641,9 @@ class _MacroProcessor:
             )
 
         # Flatten into primitive components with ID namespacing and root stitching
-        flattened = flatten_component_tree(root_node, root_id=root_id)
+        flattened = flatten_component_tree(
+            root_node, root_id=root_id, reserved_ids=reserved_ids
+        )
         if use_v1_0 or "1.0" in node_versions:
             _validate_v1_0_macro_name(macro_name)
             for comp in flattened:

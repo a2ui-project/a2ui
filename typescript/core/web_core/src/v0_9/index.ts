@@ -121,6 +121,7 @@ export {
   MAX_DYNAMIC_CHILD_LIST_SIZE,
   GenericBinder,
   NodeResolver,
+  type NodeResolverOptions,
   extractRefFields,
   type RefKind,
   type RefFields,
@@ -373,6 +374,7 @@ export {
 export {
   getComponentReferences,
   validateRecursionAndPaths,
+  MAX_EXPANDED_NODES,
   MAX_GLOBAL_DEPTH,
   RELAXED_PATH_PATTERN,
   type ChildRefAnalysis,

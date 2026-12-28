@@ -15,6 +15,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'label_colors.dart';
+import 'menu_filter_field.dart';
 
 /// The names that a [ChipListField] adds to an item and removes from it.
 typedef ChipListChange = ({List<String> added, List<String> removed});
@@ -92,9 +93,6 @@ class ChipListField extends StatefulWidget {
   @override
   State<ChipListField> createState() => _ChipListFieldState();
 }
-
-/// The dropdown has a search field when it has more choices than this.
-const int _searchThreshold = 7;
 
 class _ChipListFieldState extends State<ChipListField> {
   final MenuController _menu = MenuController();
@@ -201,12 +199,8 @@ class _ChipListFieldState extends State<ChipListField> {
       for (final c in all)
         if (!_checkedOnOpen.contains(c)) c,
     ];
-    final bool searchable = choices.length > _searchThreshold;
-    final String query = searchable ? _search.text.trim().toLowerCase() : '';
-    final List<String> shown = [
-      for (final c in choices)
-        if (c.toLowerCase().contains(query)) c,
-    ];
+    final bool searchable = choices.length > menuFilterThreshold;
+    final List<String> shown = filteredChoices(choices, _search);
     final bool canChoose = enabled && choices.isNotEmpty;
 
     final List<Widget> chips = [
@@ -238,23 +232,7 @@ class _ChipListFieldState extends State<ChipListField> {
       onOpen: () => setState(() => _checkedOnOpen = finalNames),
       onClose: _search.clear,
       menuChildren: [
-        if (searchable)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-            child: SizedBox(
-              width: 280,
-              child: TextField(
-                controller: _search,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Filter',
-                  prefixIcon: Icon(Icons.search, size: 20),
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-          ),
+        if (searchable) MenuFilterField(controller: _search),
         if (shown.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),

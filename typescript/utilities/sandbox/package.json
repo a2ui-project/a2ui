@@ -1,6 +1,6 @@
 {
   "name": "@a2ui/sandbox",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Double-iframe sandbox proxy and host-side helpers for A2UI web catalogs.",
   "homepage": "https://a2ui.org/",
   "repository": {

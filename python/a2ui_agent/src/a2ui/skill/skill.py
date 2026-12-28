@@ -28,8 +28,11 @@ import yaml
 from a2ui.core import A2uiValidationError, CatalogApi
 from a2ui.inference_format import InferenceFormat
 
-# A version segment of a catalog id, such as `v1`, `v1_0` or `v0.9`.
-_VERSION_SEGMENT = re.compile(r"v\d+([._]\d+)*")
+# A version segment of a catalog id, such as `v1`, `v1_0`, `v0.9`, `v1alpha`, or `v1.0-rc.1`.
+_VERSION_SEGMENT = re.compile(
+    r"v\d+(?:[._]\d+)*(?:[-._]?(?:alpha|beta|rc)(?:[-._]?\d+)?)?",
+    re.IGNORECASE,
+)
 
 
 class _PlainKey(str):

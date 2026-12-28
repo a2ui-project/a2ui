@@ -23,6 +23,7 @@ from .._json_schema import INLINE_DEF_MARKER, SchemaKeywords, SpecAllOf, def_ref
 from .common_types import StrictBaseModel, CallId, ComponentCommon, Extensions, FunctionCall, FunctionResponse
 from .constants import PROTOCOL_VERSION, PROTOCOL_VERSION_TYPE
 
+
 Component = TypeAliasType(
     "Component",
     Annotated[
@@ -30,20 +31,22 @@ Component = TypeAliasType(
         Field(
             description=(
                 "A UI component for the surface, combining baseline envelope properties"
-                " with the catalog component definition."
+                " with a component definition validated against its resolved catalog"
+                " (via @catalogId or the surface default catalogId)."
             )
         ),
         SchemaKeywords(
             {
                 "allOf": [
                     def_ref("common_types.json#/$defs/ComponentCommon"),
-                    def_ref("catalog.json#/$defs/anyComponent"),
                     {
                         "type": "object",
-                        "properties": {"component": {"not": {"const": "Surface"}}},
+                        "properties": {
+                            "component": {"type": "string", "not": {"const": "Surface"}}
+                        },
+                        "required": ["component"],
                     },
-                ],
-                "unevaluatedProperties": False,
+                ]
             },
             replace=True,
         ),
@@ -71,7 +74,7 @@ class CreateSurfaceMetadata(StrictBaseModel):
 
 
 class CreateSurface(StrictBaseModel):
-    """Signals the renderer to create a new surface and begin rendering it. Creating a surface implicitly instantiates the canonical 'Surface' container component ('common_types.json#/$defs/Surface') with 'child': 'root'. It is an error to try to create a surface with an existing ID without first deleting it; surfaceId MUST be globally unique for the renderer's lifetime. The component tree and initial data model may be provided inline via 'components' and 'dataModel', or sent later in 'updateComponents' and/or 'updateDataModel' messages for the same surfaceId."""
+    """Signals the renderer to create a new surface and begin rendering it. Creating a surface implicitly instantiates the canonical 'Surface' container component ('common_types.json#/$defs/Surface') with 'child': 'root'. It is an error to create a surface with a surfaceId that is currently active without first deleting it; a surfaceId may be reused after deleteSurface. The component tree and initial data model may be provided inline via 'components' and 'dataModel', or sent later in 'updateComponents' and/or 'updateDataModel' messages for the same surfaceId."""
 
     model_config = ConfigDict(
         populate_by_name=True, json_schema_extra={INLINE_DEF_MARKER: True}
@@ -80,8 +83,8 @@ class CreateSurface(StrictBaseModel):
         ...,
         alias="surfaceId",
         description=(
-            "The unique identifier for the UI surface to be rendered. It must be"
-            " globally unique for the renderer's lifetime."
+            "The unique identifier for the UI surface to be rendered. It must be unique"
+            " among active surfaces on the renderer."
         ),
     )
     catalog_id: str | None = Field(
@@ -132,10 +135,7 @@ class UpdateComponents(StrictBaseModel):
     surface_id: str = Field(
         ...,
         alias="surfaceId",
-        description=(
-            "The unique identifier for the UI surface to be updated. It must be"
-            " globally unique for the renderer's lifetime."
-        ),
+        description="The unique identifier for the UI surface to be updated.",
     )
     components: ComponentsList = Field(...)
 
@@ -158,8 +158,8 @@ class UpdateDataModel(StrictBaseModel):
         ...,
         alias="surfaceId",
         description=(
-            "The unique identifier for the UI surface this data model update applies"
-            " to. It must be globally unique for the renderer's lifetime."
+            "The unique identifier for the UI surface this data model update"
+            " applies to."
         ),
     )
     path: str | None = Field(
@@ -187,7 +187,7 @@ class UpdateDataModelMessage(StrictBaseModel):
 
 
 class DeleteSurface(StrictBaseModel):
-    """Signals the renderer to delete the surface identified by 'surfaceId'. The createSurface message MUST have been previously sent for this surfaceId."""
+    """Signals the renderer to delete the surface identified by 'surfaceId'. Deleting an unknown or already-deleted surfaceId is a no-op."""
 
     model_config = ConfigDict(
         populate_by_name=True, json_schema_extra={INLINE_DEF_MARKER: True}
@@ -195,10 +195,7 @@ class DeleteSurface(StrictBaseModel):
     surface_id: str = Field(
         ...,
         alias="surfaceId",
-        description=(
-            "The unique identifier for the UI surface to be deleted. It must be"
-            " globally unique for the renderer's lifetime."
-        ),
+        description="The unique identifier for the UI surface to be deleted.",
     )
 
 

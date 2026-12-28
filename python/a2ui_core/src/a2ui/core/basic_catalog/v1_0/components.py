@@ -96,7 +96,11 @@ class TextComponent(ComponentCommon):
 
 class ImageComponent(ComponentCommon):
     component: Literal["Image"] = "Image"
-    url: DynamicString = Field(..., description="The URL of the image to display.")
+    url: DynamicString = Field(
+        ...,
+        description="The URL of the image to display.",
+        json_schema_extra={"x-a2ui-url-context": "media"},
+    )
     description: DynamicString | None = Field(
         default=None, description="Accessibility text for the image."
     )
@@ -193,18 +197,27 @@ class IconComponent(ComponentCommon):
 
 class VideoComponent(ComponentCommon):
     component: Literal["Video"] = "Video"
-    url: DynamicString = Field(..., description="The URL of the video to display.")
+    url: DynamicString = Field(
+        ...,
+        description="The URL of the video to display.",
+        json_schema_extra={"x-a2ui-url-context": "media"},
+    )
     poster_url: DynamicString | None = Field(
         default=None,
         alias="posterUrl",
         description="The URL of the poster image to display before the video plays.",
+        json_schema_extra={"x-a2ui-url-context": "media"},
     )
     weight: Weight | None = Field(default=None)
 
 
 class AudioPlayerComponent(ComponentCommon):
     component: Literal["AudioPlayer"] = "AudioPlayer"
-    url: DynamicString = Field(..., description="The URL of the audio to be played.")
+    url: DynamicString = Field(
+        ...,
+        description="The URL of the audio to be played.",
+        json_schema_extra={"x-a2ui-url-context": "media"},
+    )
     description: DynamicString | None = Field(
         default=None,
         description="A description of the audio, such as a title or summary.",

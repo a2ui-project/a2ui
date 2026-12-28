@@ -93,6 +93,7 @@ class ComponentContext {
       action,
       componentModel.id,
       metadata: metadata,
+      sourceCatalogId: componentModel.catalog,
     );
   }
 

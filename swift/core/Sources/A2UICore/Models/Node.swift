@@ -679,6 +679,11 @@ extension Node {
       ?? string(for: "title")
       ?? string(for: "text")
       ?? string(for: "label")
+      ?? child(for: "child").flatMap { childNode in
+        childNode.explicitAccessibilityAttributes?.hidden == true
+          ? nil
+          : childNode.accessibilityAttributes?.label
+      }
 
     if inferredLabel == nil && explicit == nil {
       return nil

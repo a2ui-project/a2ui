@@ -7,6 +7,8 @@ import {Aside, Tabs, TabItem} from '@astrojs/starlight/components';
 
 Extend the A2UI [Agent SDK](../../concepts/sdks/#agent-sdk) through public, framework-agnostic interfaces to add new [inference formats](../../concepts/inference-formats/), transform catalogs, load catalogs from custom backends, or publish standalone extension packages without importing private SDK internals.
 
+Published extensions are listed on [Agent SDK Extensions](../../ecosystem/extensions/). The first one, `a2ui-agent-experimental`, uses these extension points to build screens with decision models; see [How to Use Decision Models with A2UI](../decision-models/).
+
 ## Extension points at a glance
 
 | Goal                                                   | Public interface                                                                                                                                                                                       | Scope                    |
@@ -491,3 +493,7 @@ dependencies = [
     "a2ui-agent-sdk>=0.14.0,<0.15.0",
 ]
 ```
+
+## List your extension
+
+When your package is published, add it to [Agent SDK Extensions](../../ecosystem/extensions/#list-your-extension) so other developers can find it.

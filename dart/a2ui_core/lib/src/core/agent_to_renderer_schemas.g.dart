@@ -316,11 +316,11 @@ const String agentToRendererV1_0Json = r'''
         },
         "createSurface": {
           "type": "object",
-          "description": "Signals the renderer to create a new surface and begin rendering it. Creating a surface implicitly instantiates the canonical 'Surface' container component ('common_types.json#/$defs/Surface') with 'child': 'root'. It is an error to try to create a surface with an existing ID without first deleting it; surfaceId MUST be globally unique for the renderer's lifetime. The component tree and initial data model may be provided inline via 'components' and 'dataModel', or sent later in 'updateComponents' and/or 'updateDataModel' messages for the same surfaceId.",
+          "description": "Signals the renderer to create a new surface and begin rendering it. Creating a surface implicitly instantiates the canonical 'Surface' container component ('common_types.json#/$defs/Surface') with 'child': 'root'. It is an error to create a surface with a surfaceId that is currently active without first deleting it; a surfaceId may be reused after deleteSurface. The component tree and initial data model may be provided inline via 'components' and 'dataModel', or sent later in 'updateComponents' and/or 'updateDataModel' messages for the same surfaceId.",
           "properties": {
             "surfaceId": {
               "type": "string",
-              "description": "The unique identifier for the UI surface to be rendered. It must be globally unique for the renderer's lifetime."
+              "description": "The unique identifier for the UI surface to be rendered. It must be unique among active surfaces on the renderer."
             },
             "catalogId": {
               "type": "string",
@@ -357,26 +357,24 @@ const String agentToRendererV1_0Json = r'''
       "additionalProperties": false
     },
     "Component": {
-      "description": "A UI component for the surface, combining baseline envelope properties with the catalog component definition.",
+      "description": "A UI component for the surface, combining baseline envelope properties with a component definition validated against its resolved catalog (via @catalogId or the surface default catalogId).",
       "allOf": [
         {
           "$ref": "common_types.json#/$defs/ComponentCommon"
         },
         {
-          "$ref": "catalog.json#/$defs/anyComponent"
-        },
-        {
           "type": "object",
           "properties": {
             "component": {
+              "type": "string",
               "not": {
                 "const": "Surface"
               }
             }
-          }
+          },
+          "required": ["component"]
         }
-      ],
-      "unevaluatedProperties": false
+      ]
     },
     "ComponentsList": {
       "type": "array",
@@ -398,7 +396,7 @@ const String agentToRendererV1_0Json = r'''
           "properties": {
             "surfaceId": {
               "type": "string",
-              "description": "The unique identifier for the UI surface to be updated. It must be globally unique for the renderer's lifetime."
+              "description": "The unique identifier for the UI surface to be updated."
             },
             "components": {
               "$ref": "#/$defs/ComponentsList"
@@ -423,7 +421,7 @@ const String agentToRendererV1_0Json = r'''
           "properties": {
             "surfaceId": {
               "type": "string",
-              "description": "The unique identifier for the UI surface this data model update applies to. It must be globally unique for the renderer's lifetime."
+              "description": "The unique identifier for the UI surface this data model update applies to."
             },
             "path": {
               "type": "string",
@@ -448,11 +446,11 @@ const String agentToRendererV1_0Json = r'''
         },
         "deleteSurface": {
           "type": "object",
-          "description": "Signals the renderer to delete the surface identified by 'surfaceId'. The createSurface message MUST have been previously sent for this surfaceId.",
+          "description": "Signals the renderer to delete the surface identified by 'surfaceId'. Deleting an unknown or already-deleted surfaceId is a no-op.",
           "properties": {
             "surfaceId": {
               "type": "string",
-              "description": "The unique identifier for the UI surface to be deleted. It must be globally unique for the renderer's lifetime."
+              "description": "The unique identifier for the UI surface to be deleted."
             }
           },
           "required": ["surfaceId"],

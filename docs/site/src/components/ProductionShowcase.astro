@@ -127,6 +127,19 @@ const stories = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/built-with-a2ui/
           <span>Engineering Lead for Lynx at ByteDance</span>
         </footer>
       </blockquote>
+
+      <blockquote class="ps-quote">
+        <p>
+          A2UI is helping to lay the groundwork for highly interactive, GenAI-powered applications
+          at Bloomberg. This platform-agnostic protocol has been easy to integrate with our existing
+          UI toolkits, and the separation between data and UI affords us interesting opportunities
+          to customize how we design our AI solutions in the future.
+        </p>
+        <footer>
+          <strong>Yan Meng</strong>
+          <span>Engineering Manager, Market Applications, Bloomberg</span>
+        </footer>
+      </blockquote>
     </div>
   </div>
 </section>
@@ -317,9 +330,9 @@ const stories = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/built-with-a2ui/
   .ps-quotes {
     margin-top: 56px;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 64px;
-    align-items: start;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 48px;
+    align-items: stretch;
   }
 
   .ps-quote {
@@ -338,12 +351,12 @@ const stories = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/built-with-a2ui/
     position: absolute;
     top: 2px;
     bottom: 2px;
-    left: -32px;
+    left: -24px;
     width: 1px;
     background: var(--a2-border);
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 960px) {
     .ps-quotes {
       grid-template-columns: 1fr;
       row-gap: 28px;
@@ -363,7 +376,7 @@ const stories = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/built-with-a2ui/
   .ps-quote p {
     margin: 0;
     font-family: var(--a2-font-display);
-    font-size: clamp(1.05rem, 1.45vw, 1.25rem);
+    font-size: clamp(0.98rem, 1.2vw, 1.125rem);
     font-weight: 500;
     line-height: 1.55;
     letter-spacing: -0.012em;

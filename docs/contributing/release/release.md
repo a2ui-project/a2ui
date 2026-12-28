@@ -293,7 +293,7 @@ run `swift package resolve`. `Package.resolved` should show
 
 ### Documentation website
 
-[Astro and Starlight](https://starlight.astro.build/), configured in [.github/workflows/docs.yml](../../../.github/workflows/docs.yml), updates https://a2ui.org/ whenever the content of [docs/site](../../site) changes.
+[Astro and Starlight](https://starlight.astro.build/), configured in [.github/workflows/docs_build_and_deploy.yml](../../../.github/workflows/docs_build_and_deploy.yml), updates https://a2ui.org/ whenever the content of [docs/site](../../site) changes.
 
 ## Internal troubleshooting and notes
 

@@ -1,0 +1,43 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+a2ui-foundation-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+
+/* Zero-specificity default so host icon classes (e.g. .material-symbols-outlined
+   or custom .a2ui-f-icon rules) override cleanly regardless of stylesheet order. */
+:where(.a2ui-f-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--a2ui-icon-color, currentColor);
+  flex-shrink: 0;
+}
+
+.a2ui-f-icon-fallback {
+  font-size: 0.75em;
+  font-family: var(
+    --a2ui-font-family-monospace,
+    var(--a2ui-host-font-mono, ui-monospace, monospace)
+  );
+  padding: 0.125rem 0.25rem;
+  border-radius: var(--a2ui-sys-shape-small);
+  background: var(--a2ui-sys-color-surface-muted);
+}

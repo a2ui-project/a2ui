@@ -144,7 +144,7 @@ Examples:
   - Description: Performs a logical OR operation on a list of boolean values.
   - values: The list of boolean values to evaluate.
 • pluralize(value, zero?, one?, two?, few?, many?, other)
-  - Description: Returns a localized string based on the Common Locale Data Repository (CLDR) plural category of the count (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.
+  - Description: Returns a localized string based on the count. Explicit 'zero' (when value is 0), 'one' (when value is 1), and 'two' (when value is 2) arguments take precedence when provided; otherwise resolves the Common Locale Data Repository (CLDR) plural category (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.
   - value: The numeric value used to determine the plural category.
   - zero: String for the 'zero' category (e.g., 0 items).
   - one: String for the 'one' category (e.g., 1 item).

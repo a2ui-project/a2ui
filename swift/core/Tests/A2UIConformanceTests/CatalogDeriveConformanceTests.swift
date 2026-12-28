@@ -168,6 +168,8 @@ struct CatalogDeriveConformanceTests {
     switch key {
     case "instructions":
       #expect(catalog.instructions == nil, "expected no instructions")
+    case "theme":
+      #expect(catalog.themeSchema == nil, "expected no theme")
     case _ where Self.keysWithoutProperty.contains(key):
       break
     default:

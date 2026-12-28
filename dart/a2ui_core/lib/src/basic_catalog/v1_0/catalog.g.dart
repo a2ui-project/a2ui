@@ -59,6 +59,7 @@ List<ComponentApi> basicComponentsV1_0() => [
         'url': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
           'description': 'The URL of the image to display.',
+          'x-a2ui-url-context': 'media',
         },
         'description': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
@@ -196,11 +197,13 @@ List<ComponentApi> basicComponentsV1_0() => [
         'url': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
           'description': 'The URL of the video to display.',
+          'x-a2ui-url-context': 'media',
         },
         'posterUrl': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
           'description':
               'The URL of the poster image to display before the video plays.',
+          'x-a2ui-url-context': 'media',
         },
         'weight': <String, Object?>{
           'type': 'number',
@@ -220,6 +223,7 @@ List<ComponentApi> basicComponentsV1_0() => [
         'url': <String, Object?>{
           r'$ref': r'common_types.json#/$defs/DynamicString',
           'description': 'The URL of the audio to be played.',
+          'x-a2ui-url-context': 'media',
         },
         'description': <String, Object?>{
           'description':
@@ -950,7 +954,7 @@ List<FunctionApi> basicFunctionSignaturesV1_0() => [
   ),
   FunctionApi(
     name: 'pluralize',
-    description: "Returns a localized string based on the Common Locale Data Repository (CLDR) plural category of the count (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.",
+    description: "Returns a localized string based on the count. Explicit 'zero' (when value is 0), 'one' (when value is 1), and 'two' (when value is 2) arguments take precedence when provided; otherwise resolves the Common Locale Data Repository (CLDR) plural category (zero, one, two, few, many, other). Requires an 'other' fallback. For English, just use 'one' and 'other'.",
     returnType: A2uiReturnType.string,
     argumentSchema: Schema.fromMap(const <String, Object?>{
       'type': 'object',

@@ -39,6 +39,7 @@ class ValidationConfig {
     this.allowedMessages,
     this.rootId,
     this.maxDepth,
+    this.maxExpandedNodes,
   });
 
   /// Whether a surface may hold a component unreachable from its root.
@@ -89,6 +90,10 @@ class ValidationConfig {
   /// default of 50.
   final int? maxDepth;
 
+  /// The maximum expanded component tree node count a surface may declare, or
+  /// null for the default of 10000.
+  final int? maxExpandedNodes;
+
   /// Every check on: what a payload that renders a whole surface must pass.
   ///
   /// The opt-in to the graph checks; `MessageProcessor` runs without a config
@@ -116,5 +121,6 @@ class ValidationConfig {
       'targetVersion: ${targetVersion?.jsonValue}, '
       'allowedMessages: $allowedMessages, '
       'rootId: $rootId, '
-      'maxDepth: $maxDepth)';
+      'maxDepth: $maxDepth, '
+      'maxExpandedNodes: $maxExpandedNodes)';
 }

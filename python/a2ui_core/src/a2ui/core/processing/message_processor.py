@@ -263,9 +263,9 @@ class MessageProcessor:
     def add_catalog(self, catalog: CatalogApi) -> None:
         """Adds a catalog to the ones this processor holds.
 
-        `createSurface` messages, renderer function calls and
-        `get_renderer_capabilities` see the catalog from this call on. Surfaces
-        created before the call keep the catalogs they were created with.
+        Existing active surfaces whose protocol version is compatible with the
+        added catalog, future `createSurface` messages, renderer function calls,
+        and `get_renderer_capabilities` see the catalog from this call on.
 
         Args:
             catalog: The catalog to add.
@@ -276,8 +276,22 @@ class MessageProcessor:
         """
         if any(c.catalog_id == catalog.catalog_id for c in self._catalogs):
             raise A2uiCatalogError(f"Catalog already registered: {catalog.catalog_id}")
+        compatible_surfaces: list[SurfaceModel] = []
+        for surface in self.model.surfaces.values():
+            if is_catalog_version_compatible(
+                catalog.protocol_version, surface.protocol_version
+            ):
+                existing = surface.available_catalogs.get(catalog.catalog_id)
+                if existing is not None and existing is not catalog:
+                    raise A2uiCatalogError(
+                        f"Surface '{surface.id}' already has a different catalog "
+                        f"with id '{catalog.catalog_id}'."
+                    )
+                compatible_surfaces.append(surface)
         # The RPC handler holds this same list, so it is updated in place.
         self._catalogs.append(catalog)
+        for surface in compatible_surfaces:
+            surface.add_catalog(catalog)
 
     def _extract_operations(
         self, messages: AgentToRendererMessagePayload
@@ -1090,8 +1104,8 @@ class MessageProcessor:
                             path=f"/components/{comp_idx}/{cat_id_key}",
                             surface_id=surface_id,
                         )
-                    # A component runs in a catalog its surface holds, so a
-                    # catalog added after the surface was created is not found.
+                    # A component runs in a catalog its surface holds (including
+                    # version-compatible catalogs added via add_catalog).
                     comp_catalog = surface.available_catalogs.get(comp_cat_id)
                     known = comp_catalog or self._resolve_catalog(comp_cat_id)
                     if has_at_cat and has_bare_cat:

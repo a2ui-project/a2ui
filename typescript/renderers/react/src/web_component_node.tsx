@@ -103,7 +103,11 @@ export const WebComponentNode = memo(
       };
     }, [node]);
 
-    return React.createElement(implementation.tagName, {ref: setRef}, children);
+    return React.createElement(
+      implementation.tagName,
+      {ref: setRef, 'data-a2ui-id': node.componentId},
+      children,
+    );
   },
 );
 WebComponentNode.displayName = 'WebComponentNode';

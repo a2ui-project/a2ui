@@ -344,6 +344,20 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
 
     _checkUnknownProperties(target, declared, schema, id, type);
     if (_v1) {
+      for (final ComponentReference ref in componentReferences(
+        component,
+        extractComponentRefFields(catalog)[type],
+      )) {
+        if (!isValidUax31Identifier(ref.id)) {
+          _throwDetail(
+            '/${_escape(ref.field)}',
+            'invalid_value',
+            "Component '$id' references invalid component id '${ref.id}' at "
+                "'${ref.field}': component ids must be valid UAX #31 "
+                'identifiers',
+          );
+        }
+      }
       _validateV1EnvelopeFields(
         component,
         customProps,
@@ -1332,6 +1346,8 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
   );
 
   static const String _uriFormatPattern = r'^[A-Za-z][A-Za-z0-9+.-]*:\S*$';
+  static const String _uax31IdentifierPattern =
+      r'^[\p{XID_Start}_][\p{XID_Continue}]*$';
 
   static Map<String, Object?> _enforceStrictUriFormat(
     Map<String, Object?> schema,
@@ -1340,7 +1356,10 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
   static Object? _enforceStrictUriValue(Object? value) => switch (value) {
     final Map<Object?, Object?> map => <String, Object?>{
       for (final MapEntry<Object?, Object?> entry in map.entries)
-        '${entry.key}': _enforceStrictUriValue(entry.value),
+        // `json_schema_builder` does not compile `\p{...}` in Unicode mode;
+        // UAX #31 identifier checks run directly in Dart instead.
+        if (!(entry.key == 'pattern' && entry.value == _uax31IdentifierPattern))
+          '${entry.key}': _enforceStrictUriValue(entry.value),
       if (map['format'] == 'uri' && !map.containsKey('pattern'))
         'pattern': _uriFormatPattern,
     },

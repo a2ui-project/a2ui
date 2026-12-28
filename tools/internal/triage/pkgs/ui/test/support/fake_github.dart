@@ -80,7 +80,7 @@ Map<String, Object?> labeledEvent(String label, DateTime at) => {
 
 /// A GraphQL node of an issue, or of a pull request if [pr], in
 /// [repository]. A pull request has all its [files], which [FakeGitHub]
-/// returns a page at a time.
+/// returns a page at a time, and its reviewers approved it if [approved].
 Map<String, Object?> itemNode(
   int number, {
   String repository = a2uiRepository,
@@ -92,6 +92,7 @@ Map<String, Object?> itemNode(
   DateTime? lastEditedAt,
   String state = 'OPEN',
   bool draft = false,
+  bool approved = false,
   int additions = 0,
   int deletions = 0,
   List<String> files = const [],
@@ -120,6 +121,7 @@ Map<String, Object?> itemNode(
     'state': state,
     if (pr) ...{
       'isDraft': draft,
+      'reviewDecision': approved ? 'APPROVED' : 'REVIEW_REQUIRED',
       'additions': additions,
       'deletions': deletions,
       'files': nodes([

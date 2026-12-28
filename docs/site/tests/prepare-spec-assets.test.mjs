@@ -226,12 +226,64 @@ test('prepareSpecAssets stages all required JSON schemas/catalogs from repo and 
     'v0_9/catalogs/mcp/mcp_catalog.json',
     'v0_9_1/catalogs/basic/examples/flight-status.json',
     'v1_0/catalogs/basic/examples/flight-status.json',
+    'v1_0/catalogs/foundation/v1alpha/catalog.json',
     'v1_0/catalogs/mcp/examples/mcp-app-3d-geometry.json',
   ]) {
     assert.equal(
       stagedSpecFiles.includes(expectedRel),
       true,
       `Expected staged JSON file missing: specification/${expectedRel}`,
+    );
+  }
+
+  assert.equal(
+    fs.readFileSync(path.join(specRoot, 'v1_0/catalogs/foundation/v1alpha/catalog.json'), 'utf8'),
+    fs.readFileSync(path.join(realRepoRoot, 'catalogs/foundation/v1/catalog.json'), 'utf8'),
+  );
+});
+
+test('prepareSpecAssets derives Foundation catalog publish path from $id and rejects invalid URIs', t => {
+  const fixture = createMinimalFixture(t);
+  const catalogPath = path.join(fixture.repoRoot, 'catalogs/foundation/v1/catalog.json');
+  fs.mkdirSync(path.dirname(catalogPath), {recursive: true});
+
+  const validPayload = JSON.stringify({
+    $id: 'https://a2ui.org/specification/v1_0/catalogs/foundation/v1/catalog.json',
+    catalogId: 'https://a2ui.org/specification/v1_0/catalogs/foundation/v1/catalog.json',
+  });
+  fs.writeFileSync(catalogPath, validPayload, 'utf8');
+
+  prepareSpecAssets({
+    repoRoot: fixture.repoRoot,
+    siteRoot: fixture.siteRoot,
+    publicDir: fixture.publicDir,
+    clearAstroCache: false,
+    log: () => {},
+  });
+
+  const stagedPath = path.join(
+    fixture.publicDir,
+    'specification/v1_0/catalogs/foundation/v1/catalog.json',
+  );
+  assert.equal(fs.existsSync(stagedPath), true);
+  assert.equal(fs.readFileSync(stagedPath, 'utf8'), validPayload);
+
+  // Rejects off-origin or path-traversal $id values.
+  for (const badId of [
+    'https://evil.example/specification/v1_0/catalogs/foundation/v1/catalog.json',
+    'https://a2ui.org/specification/../../escape.json',
+  ]) {
+    fs.writeFileSync(catalogPath, JSON.stringify({$id: badId}), 'utf8');
+    assert.throws(
+      () =>
+        prepareSpecAssets({
+          repoRoot: fixture.repoRoot,
+          siteRoot: fixture.siteRoot,
+          publicDir: fixture.publicDir,
+          clearAstroCache: false,
+          log: () => {},
+        }),
+      /unsupported \$id\/catalogId URI|unsafe publish path/,
     );
   }
 });

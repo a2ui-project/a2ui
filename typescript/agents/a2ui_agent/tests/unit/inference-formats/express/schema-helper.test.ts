@@ -745,6 +745,19 @@ describe('CatalogSchemaHelper and Express schema utilities', () => {
       expect(helper.resolvePropertySchema({}, 'nonexistent')).toBeUndefined();
     });
 
+    it('looks behind combinators before falling back to additionalProperties', () => {
+      const helper = new CatalogSchemaHelper(basicCatalogV10, '1.0');
+      const action = {$ref: 'common_types.json#/$defs/Action'};
+      const item = {
+        type: 'object',
+        allOf: [{properties: {action}}],
+        additionalProperties: {type: 'string'},
+      };
+
+      expect(helper.resolvePropertySchema(item, 'action')).toEqual(action);
+      expect(helper.resolvePropertySchema(item, 'other')).toEqual({type: 'string'});
+    });
+
     it('reads v0.9.1 schemas with the v0.9 common types', async () => {
       const catalogV091 = loadBasicCatalog('v0.9.1');
       const helper = new CatalogSchemaHelper(catalogV091, 'v0.9.1');

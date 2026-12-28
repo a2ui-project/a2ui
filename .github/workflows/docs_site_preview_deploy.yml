@@ -21,7 +21,7 @@
 # `https://a2ui.org/pr-preview/pr-<N>/` on `gh-pages`, posts/updates a sticky PR
 # comment, and prunes closed/merged and stale (>30d inactive) PR preview
 # directories. Main-branch pushes reconcile previews atomically inside
-# `.github/workflows/docs.yml` to avoid back-to-back `gh-pages` pushes.
+# `.github/workflows/docs_build_and_deploy.yml` to avoid back-to-back `gh-pages` pushes.
 name: Docs Site Preview Deploy
 
 on:
@@ -32,7 +32,7 @@ on:
     - cron: "30 15 * * *" # daily cleanup sweep for closed or stale PR previews
   workflow_dispatch:
 
-# Shared with main-branch pushes in `docs.yml` so `gh-pages` updates serialize.
+# Shared with main-branch pushes in `docs_build_and_deploy.yml` so `gh-pages` updates serialize.
 concurrency:
   group: gh-pages-deploy
   cancel-in-progress: false

@@ -71,8 +71,6 @@ Then reference the catalog from a surface:
 ]
 ```
 
-See [`samples/vegachart/`](../../../samples/vegachart/) for a runnable example.
-
 ### Rendering behavior
 
 The element measures its container with a `ResizeObserver` and calls

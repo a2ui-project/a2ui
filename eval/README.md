@@ -296,7 +296,7 @@ uv run ./bin/expand_cases.py --input datasets/cuj_v1_0.yaml --output datasets/ex
   --mutations multi_catalog,pruned,stateful_update,mutated_catalog
 ```
 
-- `multi_catalog` makes the sample's catalog the first of two `catalogs`; the second is the MCP app catalog for the sample's protocol version.
+- `multi_catalog` makes the sample's catalog the first of two `catalogs`; the second is the MCP catalog for the sample's protocol version.
 - `pruned` limits the primary catalog to `assertions.required_components` plus `Column`, `Row`, `Card`, `Text` and `Button`. Samples without `required_components` are skipped.
 - `stateful_update` seeds `initial_state` with a surface, adds a follow-up user turn, and limits `allowed_messages` to `updateComponents` and `updateDataModel`.
 - `mutated_catalog` re-targets a non-stateful, single-catalog v1.0 sample onto `datasets/catalogs/mutated_basic_v1.json` and removes unmutated `examples`.

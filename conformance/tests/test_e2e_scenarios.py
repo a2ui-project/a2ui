@@ -25,6 +25,7 @@ import referencing
 import yaml
 
 from a2ui.core import Catalog
+from a2ui.core.validation import SchemaValidator
 from a2ui.inference_formats import DirectJsonFormat, to_message_dicts
 from a2ui.inference_formats.express import ExpressFormat
 from a2ui.parser import A2uiPart, ErrorPart, TextPart
@@ -134,10 +135,10 @@ SPEC_REGISTRY = referencing.Registry().with_resources([
     ),
 ])
 
-V10_AGENT_TO_RENDERER_VALIDATOR = jsonschema.Draft202012Validator(
+V10_AGENT_TO_RENDERER_VALIDATOR = SchemaValidator(
     V10_AGENT_TO_RENDERER, registry=SPEC_REGISTRY
 )
-V10_RENDERER_TO_AGENT_VALIDATOR = jsonschema.Draft202012Validator(
+V10_RENDERER_TO_AGENT_VALIDATOR = SchemaValidator(
     V10_RENDERER_TO_AGENT, registry=SPEC_REGISTRY
 )
 V091_SERVER_TO_CLIENT_VALIDATOR = jsonschema.Draft202012Validator(

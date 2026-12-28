@@ -173,6 +173,11 @@ Link everything the reader may want to open: files, functions, test and conforma
 3. Link only to what the reader can see at the link target. If your change is not pushed yet, link to the current version, or post the text after the push.
 4. Before posting, check that every link resolves.
 
+A file path is a link, not a bare path in backticks, in every text posted to GitHub: issues, PR descriptions, and comments. Keep the path as the link text, so the reader sees where the file is and can open it with one click. A path stays in backticks only when there is nothing to open: the file does not exist yet, or it is build output. Before posting, search the text for a backticked path, such as with ``grep -nE '`[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`'``, and turn every match into a link.
+
+- Instead of: "The prompt is built in `dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart`."
+- Write: "The prompt is built in [dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart](https://github.com/a2ui-project/a2ui/blob/35351bb756ca4fc4184d3f7a92cf6fc7263e794e/dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart)."
+
 ## 6. Communication (chat context)
 
 Avoid collaborative filler at the start of responses, such as "Certainly!", "Here is the information," or "I hope this helps." State the content directly.

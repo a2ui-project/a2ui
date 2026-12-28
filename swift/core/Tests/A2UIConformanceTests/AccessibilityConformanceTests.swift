@@ -21,15 +21,14 @@ import Testing
 
 /// Runs the shared `conformance/core/accessibility.yaml` suite.
 ///
-/// Each case's components are added to a surface built with the case's catalogs, and every
-/// `accessibilityTree` expectation is compared with the `accessibilityAttributes` of the node in
-/// the surface's `rootNode` tree. An expectation is a string, a boolean, or a `{path}` (or
-/// `{"@path"}`) reference into the surface data model. The cases carry no data, so before
-/// checking a case with references the runner writes a value to each referenced path and checks,
-/// then writes different values and checks again. Paths bound to the same field get different
-/// values in each round, so a binding that does not follow the data model, or follows the wrong
-/// path, fails. Any other expectation shape, and any field the runner does not know, records an
-/// issue.
+/// Cases with `steps` run each step's `messages` through `MessageProcessor` and compare the
+/// step's `assertions.accessibilityTree` against the resolved surface tree. Other cases load
+/// their components onto a surface built with the case's catalogs and compare top-level
+/// `assertions.accessibilityTree` against `node.accessibilityAttributes`. An expectation is a
+/// string, a boolean, or a `{path}` (or `{"@path"}`) reference into the surface data model. For
+/// `surface:` cases with data model references, the runner writes sample values across rounds to
+/// verify reactive bindings. Any other expectation shape, and any field the runner does not know,
+/// records an issue.
 @MainActor
 struct AccessibilityConformanceTests {
   /// `accessibilityTree` fields that describe how a UI framework exposes a component: its role and
@@ -79,6 +78,15 @@ struct AccessibilityConformanceTests {
         "[\(testCase.name)] Unhandled action '\(testCase.action ?? "")'"
       )
     }
+    if let rawStepsValue = conformanceCase.rawDictionary["steps"] {
+      let rawSteps = try #require(
+        rawStepsValue as? [[String: Any]],
+        "[\(testCase.name)] 'steps' is not an array of objects"
+      )
+      try #require(!rawSteps.isEmpty, "[\(testCase.name)] 'steps' must not be empty")
+      try runSteps(rawSteps, testCase: testCase)
+      return
+    }
     let surfaceDefinition = try #require(
       testCase.surface,
       "[\(testCase.name)] The case has no surface"
@@ -105,6 +113,46 @@ struct AccessibilityConformanceTests {
       surface: surface,
       testCase: testCase
     )
+  }
+
+  private func runSteps(
+    _ rawSteps: [[String: Any]],
+    testCase: ConformanceTestCase
+  ) throws {
+    let catalogs = try ConformanceTestHelper.buildCatalogs(for: testCase)
+    let processor = MessageProcessor(catalogs: catalogs)
+    var checkedFields = 0
+    for (index, step) in rawSteps.enumerated() {
+      let rawMessages = try #require(
+        step["messages"],
+        "[\(testCase.name)] step[\(index)] has no messages"
+      )
+      try processor.processMessages(ConformanceTestHelper.toJSONValue(rawMessages))
+      guard let rawAssertionsValue = step["assertions"] else { continue }
+      let rawAssertions = try #require(
+        rawAssertionsValue as? [String: Any],
+        "[\(testCase.name)] step[\(index)] assertions is not an object"
+      )
+      try ConformanceTestHelper.assertKnownKeys(
+        rawAssertions,
+        Self.knownAssertionsKeys,
+        "core/accessibility.yaml step[\(index)].assertions in '\(testCase.name)'",
+        allowMetadata: false
+      )
+      guard let rawExpectedTree = rawAssertions["accessibilityTree"] else { continue }
+      let expectedTree = try #require(
+        ConformanceTestHelper.toJSONValue(rawExpectedTree).objectValue,
+        "[\(testCase.name)] step[\(index)] accessibilityTree is not an object"
+      )
+      let surfaces = processor.surfaceGroupModel.surfacesMap
+      try #require(
+        surfaces.count == 1,
+        "[\(testCase.name)] step[\(index)] expected 1 surface, found \(surfaces.count)"
+      )
+      let surface = try #require(surfaces.values.first)
+      checkedFields += try check(expectedTree, on: surface, testCase: testCase)
+    }
+    #expect(checkedFields > 0, "[\(testCase.name)] no accessibilityTree assertion was checked")
   }
 
   private func validateCaseStructure(_ conformanceCase: ConformanceCase) throws {
@@ -162,12 +210,9 @@ struct AccessibilityConformanceTests {
 
   /// Creates a surface with the case's catalogs and adds the case's components to it.
   ///
-  /// Most cases go straight into the surface's components model rather than through an
-  /// `updateComponents` message, because the suite's `surface:` fixtures include synthetic
-  /// properties such as `Button.title` for core-only label inference. For v1.0+ cases whose
-  /// `surface:` uses a legacy bare `accessibility` key and that provide `messages:`, the messages
-  /// run through `MessageProcessor` so v1.0 envelope normalization moves the legacy mixin to
-  /// `@accessibility`.
+  /// For v1.0+ cases whose `surface:` uses a legacy bare `accessibility` key and that provide
+  /// `messages:`, the messages run through `MessageProcessor` so v1.0 envelope normalization
+  /// moves the legacy mixin to `@accessibility`.
   private func makeSurface(
     testCase: ConformanceTestCase,
     surfaceDefinition: [String: JSONValue],
