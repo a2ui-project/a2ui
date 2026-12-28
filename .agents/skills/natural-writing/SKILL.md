@@ -101,6 +101,15 @@ Do not populate "See Also" sections with broad, generic terms. Links must be dir
 
 Avoid vague "weasel words" like "Experts argue," "Observers have noted," or "Several sources indicate" unless you cite specific people immediately. Do not claim a subject interacts with a "broader" history or trend unless a source explicitly says so.
 
+### 2.8. Do not address the reader as "you"
+
+Do not write "you", "your", or "yourself" in documentation, guides, READMEs, and design documents. Name the actor instead (the agent, the renderer, the developer), use the passive voice, or give an instruction in the imperative. Second person stays only inside quoted or sample text, such as a message the model shows to an end user.
+
+- Instead of: "You write a macro once as a function, and your renderer displays it."
+- Write: "A macro is written once as a function, and the renderer displays it."
+- Instead of: "If you pass `--lang python`, you get a Python module."
+- Write: "Pass `--lang python` to generate a Python module."
+
 ## 3. Sentence structure
 
 ### 3.1. No negative parallelism
