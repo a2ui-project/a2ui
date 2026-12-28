@@ -674,12 +674,20 @@ describe('callMcpTool', () => {
       const client = await connectClient(cursor =>
         cursor === 'page-2'
           ? {tools: [declaringTool]}
-          : {tools: [{name: 'other_tool', inputSchema}], nextCursor: 'page-2'},
+          : {
+              tools: [{name: 'other_tool', inputSchema, outputSchema: {type: 'object'}}],
+              nextCursor: 'page-2',
+            },
       );
 
       await invoke(client);
 
       assert.ok(processor.model.getSurface('test-surface'));
+      // The client still checks the output of a tool from the first page.
+      await assert.rejects(
+        client.callTool({name: 'other_tool'}),
+        /has an output schema but did not return structured content/,
+      );
     });
 
     it('keeps the UI resources it found when a later tools/list page fails', async () => {

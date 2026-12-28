@@ -140,7 +140,7 @@ import {
   type MessageProcessor,
 } from '@a2ui/web_core/v1_0';
 import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {CallToolResultSchema} from '@modelcontextprotocol/sdk/types.js';
+import {CallToolResultSchema, ListToolsResultSchema} from '@modelcontextprotocol/sdk/types.js';
 import type {CallToolResult, ReadResourceResult} from '@modelcontextprotocol/sdk/types.js';
 import {z} from 'zod';
 
@@ -387,9 +387,15 @@ export function createCallMcpToolImplementation(
         // `cursor` would return the same page forever.
         while (requestedCursors.size < MAX_TOOL_LIST_PAGES && !requestedCursors.has(cursor)) {
           requestedCursors.add(cursor);
-          const {tools, nextCursor} = await client.listTools(
-            cursor === undefined ? undefined : {cursor},
-          );
+          // Each `listTools()` call clears the output schemas that `client.callTool()` checks against,
+          // so only the first page uses it.
+          const {tools, nextCursor} =
+            cursor === undefined
+              ? await client.listTools()
+              : await client.request(
+                  {method: 'tools/list', params: {cursor}},
+                  ListToolsResultSchema,
+                );
           for (const tool of tools ?? []) {
             const declared = readUiResourceUris(tool);
             if (declared.length > 0) {
