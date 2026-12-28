@@ -84,6 +84,7 @@ describe('Text Component', () => {
       element.remove();
       element = null;
     }
+    setMarkdownRenderer(undefined);
   });
 
   it('should render static text content', async () => {
@@ -139,8 +140,6 @@ describe('Text Component', () => {
     const strong = el.querySelector('strong');
     assert.notStrictEqual(strong, null);
     assert.strictEqual(strong?.textContent?.trim(), 'Hello static text');
-
-    setMarkdownRenderer(undefined);
   });
 
   it('should apply caption variant styling structure', async () => {
@@ -183,8 +182,6 @@ describe('Text Component', () => {
     assert.deepStrictEqual(calls, [{renderMode: 'inline'}]);
     const strong = el.querySelector('span.a2ui-text-caption em strong');
     assert.strictEqual(strong?.textContent?.trim(), 'Caption text');
-
-    setMarkdownRenderer(undefined);
   });
 
   it('places accessibility attributes on semantic headings and role="note" spans', async () => {
