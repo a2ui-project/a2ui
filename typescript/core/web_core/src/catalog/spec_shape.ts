@@ -40,6 +40,7 @@ import {
   getSpecAnnotation,
   mergeSpecKeywords,
   specUrlContextPostProcess,
+  URL_CONTEXT_KEYWORD,
   type SpecAnnotation,
   type SpecMixin,
 } from './spec_annotations.js';
@@ -78,6 +79,29 @@ function copyJson<V>(value: V): V {
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Detects a Zod `.or()` or `.and()` combinator onto which Zod v3 copied a
+ * branch's `REF:` description (e.g. `mediaUrl().or(z.null())` or
+ * `mediaUrl().and(...)`), so `SpecShaper` serializes its branches instead of
+ * collapsing the whole combinator to a bare `$ref`.
+ */
+function isRefCopiedCombinator(node: z.ZodTypeAny, description: string | undefined): boolean {
+  if (description === undefined || !description.startsWith('REF:')) return false;
+  const def = defOf(node);
+  if (def.typeName === 'ZodUnion' && Array.isArray(def['options'])) {
+    return (def['options'] as z.ZodTypeAny[]).some(opt => schemaDescription(opt) === description);
+  }
+  if (def.typeName === 'ZodIntersection') {
+    const left = def['left'] as z.ZodTypeAny | undefined;
+    const right = def['right'] as z.ZodTypeAny | undefined;
+    return (
+      (left !== undefined && schemaDescription(left) === description) ||
+      (right !== undefined && schemaDescription(right) === description)
+    );
+  }
+  return false;
 }
 
 /** Resolves a `$ref`, or returns `undefined` for one it cannot follow. */
@@ -556,6 +580,7 @@ export class SpecShaper {
     let effectiveDefault = defaultValue;
     let core: JsonObject;
     let ownDescription = description;
+    const coreNode = coreSchema(schema);
     if (
       !isDefRoot &&
       catalogDefs !== undefined &&
@@ -569,14 +594,26 @@ export class SpecShaper {
       ownDescription = description !== defDesc ? description : undefined;
       const defDefault = schemaDefault(annotation.defModel);
       effectiveDefault = defaultValue !== defDefault ? defaultValue : undefined;
-    } else if (description !== undefined && description.startsWith('REF:')) {
+    } else if (defOf(coreNode).typeName === 'ZodNullable') {
+      const inner = defOf(coreNode)['innerType'] as z.ZodTypeAny;
+      core = {anyOf: [this.toJson(inner, catalogDefs), {type: 'null'}]};
+      ownDescription =
+        description !== undefined && !description.startsWith('REF:') ? description : undefined;
+    } else if (
+      description !== undefined &&
+      description.startsWith('REF:') &&
+      !isRefCopiedCombinator(coreNode, description)
+    ) {
       const content = description.substring(4);
       const pipe = content.indexOf('|');
       const ref = pipe === -1 ? content : content.substring(0, pipe);
       ownDescription = pipe === -1 ? undefined : content.substring(pipe + 1);
       core = {$ref: this.refTarget(ref)};
     } else {
-      core = this.coreJson(coreSchema(schema), annotation, catalogDefs);
+      core = this.coreJson(coreNode, annotation, catalogDefs);
+      if (isRefCopiedCombinator(coreNode, description)) {
+        ownDescription = undefined;
+      }
     }
     if (effectiveAnnotation.keywords) {
       const merged = mergeSpecKeywords(core, copyJson(effectiveAnnotation.keywords));
@@ -698,6 +735,13 @@ export class SpecShaper {
         );
         return {[disjoint ? 'oneOf' : 'anyOf']: branches};
       }
+      case 'ZodIntersection':
+        return {
+          allOf: [
+            this.toJson(def['left'] as z.ZodTypeAny, catalogDefs),
+            this.toJson(def['right'] as z.ZodTypeAny, catalogDefs),
+          ],
+        };
       case 'ZodRecord':
         return {
           type: 'object',
@@ -706,7 +750,7 @@ export class SpecShaper {
       case 'ZodLazy':
         return this.toJson((def['getter'] as () => z.ZodTypeAny)(), catalogDefs);
       default:
-        return fallbackJson(schema);
+        return fallbackJson(schema, ref => this.refTarget(ref));
     }
   }
 
@@ -817,8 +861,54 @@ function numberSchema(def: ZodDefLike): JsonObject {
   return result;
 }
 
+function rewriteFallbackRefMarkers(node: unknown, refTarget: (ref: string) => string): void {
+  if (Array.isArray(node)) {
+    for (const item of node) rewriteFallbackRefMarkers(item, refTarget);
+    return;
+  }
+  if (!isObject(node)) return;
+  const isOptionalAnyOfNode =
+    Array.isArray(node['anyOf']) &&
+    node['anyOf'].length === 2 &&
+    isObject(node['anyOf'][0]) &&
+    Object.keys(node['anyOf'][0]).length === 1 &&
+    isObject(node['anyOf'][0]['not']) &&
+    Object.keys(node['anyOf'][0]['not']).length === 0;
+  if (
+    isOptionalAnyOfNode &&
+    typeof node['description'] === 'string' &&
+    node['description'].startsWith('REF:')
+  ) {
+    delete node['description'];
+  } else if (typeof node['description'] === 'string' && node['description'].startsWith('REF:')) {
+    const content = node['description'].substring(4);
+    const pipe = content.indexOf('|');
+    const ref = pipe === -1 ? content : content.substring(0, pipe);
+    const desc = pipe === -1 ? '' : content.substring(pipe + 1);
+    const savedDefault = node['default'];
+    const savedUrlContext = node[URL_CONTEXT_KEYWORD];
+    const hasNullAnyOfBranch =
+      Array.isArray(node['anyOf']) &&
+      node['anyOf'].some(b => isObject(b) && b['type'] === 'null' && Object.keys(b).length === 1);
+    for (const key of Object.keys(node)) delete node[key];
+    const resolvedRef = refTarget(ref);
+    if (hasNullAnyOfBranch) {
+      const refBranch: JsonObject = {$ref: resolvedRef};
+      if (savedUrlContext !== undefined) refBranch[URL_CONTEXT_KEYWORD] = savedUrlContext;
+      node['anyOf'] = [refBranch, {type: 'null'}];
+    } else {
+      node['$ref'] = resolvedRef;
+      if (savedUrlContext !== undefined) node[URL_CONTEXT_KEYWORD] = savedUrlContext;
+    }
+    if (savedDefault !== undefined) node['default'] = savedDefault;
+    if (desc) node['description'] = desc;
+    return;
+  }
+  for (const value of Object.values(node)) rewriteFallbackRefMarkers(value, refTarget);
+}
+
 /** Converts a schema the shaper has no rule for with `zod-to-json-schema`. */
-function fallbackJson(schema: z.ZodTypeAny): JsonObject {
+function fallbackJson(schema: z.ZodTypeAny, refTarget: (ref: string) => string): JsonObject {
   const json = zodToJsonSchema(schema, {
     target: 'jsonSchema2019-09',
     $refStrategy: 'none',
@@ -828,5 +918,6 @@ function fallbackJson(schema: z.ZodTypeAny): JsonObject {
   delete json['$schema'];
   delete json['definitions'];
   delete json['$defs'];
+  rewriteFallbackRefMarkers(json, refTarget);
   return json;
 }

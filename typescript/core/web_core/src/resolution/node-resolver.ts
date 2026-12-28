@@ -36,9 +36,12 @@ import {
 import {DataContext} from './data-context.js';
 import {
   BehaviorNode,
+  copyCompactedArraySourceIndices,
   GenericBinder,
+  getCompactedArraySourceIndices,
   getSafeChildList,
   scrapeComponentBehavior,
+  setCompactedArraySourceIndices,
 } from './generic-binder.js';
 import {extractRefFields, RefFields} from './ref-fields.js';
 import {ResolvedBinding, sameBinding, WritableBinding} from './resolved-binding.js';
@@ -913,9 +916,12 @@ export class NodeResolver<
           const rawProp = modelProps?.[key];
           const fromTemplate = rawProp !== undefined && !Array.isArray(rawProp);
           const safeValue = getSafeChildList(value);
+          const origSourceIndices = getCompactedArraySourceIndices(value);
+          const nextSourceIndices: number[] | undefined = origSourceIndices ? [] : undefined;
           const resolvedNested: unknown[] = [];
           for (let index = 0; index < safeValue.length; index++) {
             const item = safeValue[index];
+            const srcIdx = origSourceIndices ? origSourceIndices[index] : index;
             if (typeof item === 'string' && item) {
               const child = resolveChild(slotKey, item, record.node.dataPath);
               if (!child) {
@@ -925,10 +931,12 @@ export class NodeResolver<
                 continue;
               }
               resolvedNested.push(child);
+              nextSourceIndices?.push(srcIdx);
               continue;
             }
             if (!item || typeof item !== 'object' || Array.isArray(item)) {
               resolvedNested.push(item);
+              nextSourceIndices?.push(srcIdx);
               continue;
             }
             const rawEntry = item as Record<string, unknown>;
@@ -942,8 +950,10 @@ export class NodeResolver<
                   continue;
                 }
                 resolvedNested.push(child);
+                nextSourceIndices?.push(srcIdx);
               } else {
                 resolvedNested.push(item);
+                nextSourceIndices?.push(srcIdx);
               }
               continue;
             }
@@ -952,6 +962,7 @@ export class NodeResolver<
             );
             if (!hasNestedKey) {
               resolvedNested.push(item);
+              nextSourceIndices?.push(srcIdx);
               continue;
             }
             const entry = {...rawEntry};
@@ -979,6 +990,10 @@ export class NodeResolver<
               }
             }
             resolvedNested.push(resolvedAny ? entry : item);
+            nextSourceIndices?.push(srcIdx);
+          }
+          if (nextSourceIndices) {
+            setCompactedArraySourceIndices(resolvedNested, nextSourceIndices);
           }
           next[key] = resolvedNested;
           break;
@@ -1168,8 +1183,14 @@ function wrapDynamicValues(
         return value;
       }
       const rawItems = Array.isArray(raw) ? raw : [];
+      const sourceIndices = getCompactedArraySourceIndices(value);
       return value.map((item, index) =>
-        wrapDynamicValues(item, behavior.element, rawItems[index], dataContext),
+        wrapDynamicValues(
+          item,
+          behavior.element,
+          rawItems[sourceIndices ? sourceIndices[index] : index],
+          dataContext,
+        ),
       );
     }
     case 'OBJECT': {
@@ -1356,6 +1377,18 @@ function pruneOmittedValue(resolved: unknown, rawValue: unknown, behavior?: Beha
     return rawValue;
   }
   if (behavior?.type === 'STRUCTURAL' && Array.isArray(rawValue)) {
+    if (Array.isArray(resolved)) {
+      const sourceIndices = getCompactedArraySourceIndices(resolved);
+      const pruned = resolved
+        .slice(0, rawValue.length)
+        .map((item, index) =>
+          pruneOmittedValue(item, rawValue[sourceIndices ? sourceIndices[index] : index]),
+        );
+      if (sourceIndices) {
+        copyCompactedArraySourceIndices(resolved, pruned);
+      }
+      return pruned;
+    }
     return [...rawValue];
   }
   if (
@@ -1371,9 +1404,20 @@ function pruneOmittedValue(resolved: unknown, rawValue: unknown, behavior?: Beha
     Array.isArray(rawValue)
   ) {
     const elementBehavior = behavior?.type === 'ARRAY' ? behavior.element : undefined;
-    return resolved
+    const sourceIndices = getCompactedArraySourceIndices(resolved);
+    const pruned = resolved
       .slice(0, rawValue.length)
-      .map((item, index) => pruneOmittedValue(item, rawValue[index], elementBehavior));
+      .map((item, index) =>
+        pruneOmittedValue(
+          item,
+          rawValue[sourceIndices ? sourceIndices[index] : index],
+          elementBehavior,
+        ),
+      );
+    if (sourceIndices) {
+      copyCompactedArraySourceIndices(resolved, pruned);
+    }
+    return pruned;
   }
   return resolved;
 }

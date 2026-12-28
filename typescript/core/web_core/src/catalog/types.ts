@@ -30,10 +30,18 @@ import {isAtLeastVersion} from '../common/semver.js';
 import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.js';
 import {assertUax31Identifier} from '../common/uax31.js';
 import {SpecVersion} from '../spec_versions.js';
+import {assertZodUrlMarksSupported} from '../security/url_schema.js';
 import {AgentFunction, bindAgentFunctionDefs, isAgentFunction} from './agent_function.js';
+import {loadedDefinition} from './json_entries.js';
 import {getRuntimeArgumentSchema, registerRuntimeArgumentSchema} from './runtime_schema.js';
-import {getDeclaredSchemaKeys, isZodSchema, parseCatalogSchema} from './schema_loader.js';
-import type {JsonSchemaObject} from './spec_annotations.js';
+import {
+  assertUrlMarksSupported,
+  getDeclaredSchemaKeys,
+  isZodSchema,
+  normalizeRawThemeJsonSchema,
+  parseCatalogSchema,
+} from './schema_loader.js';
+import {getSpecAnnotation, type JsonSchemaObject} from './spec_annotations.js';
 import {generateValidationSchema} from './schema_generator.js';
 import {
   THEME_DOCUMENT_KEYS,
@@ -769,6 +777,10 @@ export class Catalog<
       ? stripLegacyThemeExtensionFields(this.extensionFields)
       : this.extensionFields;
     const nextBaseDefs = nextIsAtLeastV10 ? stripLegacyThemeDef(baseDefs) : baseDefs;
+    const nextDefModels =
+      nextIsAtLeastV10 && this.defModels
+        ? this.defModels.filter(m => getSpecAnnotation(m)?.defName !== 'theme')
+        : this.defModels;
     const beforeExtraRoots =
       nextIsAtLeastV10 && baseDefs && Object.prototype.hasOwnProperty.call(baseDefs, 'theme')
         ? [this.extensionFields, baseDefs['theme']]
@@ -795,7 +807,7 @@ export class Catalog<
       extensionFields: nextExtensionFields,
       commonTypesUri: this.commonTypesUri,
       themeLocation: this.themeLocation,
-      defModels: this.defModels,
+      defModels: nextDefModels,
     });
   }
 
@@ -987,6 +999,145 @@ export class Catalog<
     this.commonTypesUri = options.commonTypesUri;
     this.themeLocation = options.themeLocation;
     this.defModels = options.defModels ? Object.freeze([...options.defModels]) : undefined;
+    for (const comp of components) {
+      if (loadedDefinition(comp) === undefined && comp.schema) {
+        assertZodUrlMarksSupported(
+          comp.schema,
+          `component '${comp.name}'`,
+          false,
+          true,
+          new Set(),
+          true,
+        );
+        const mixins = getSpecAnnotation(comp.schema)?.mixins;
+        if (mixins) {
+          for (const mixin of mixins) {
+            if (isZodSchema(mixin)) {
+              assertZodUrlMarksSupported(
+                mixin,
+                `component '${comp.name}' mixin`,
+                false,
+                true,
+                new Set(),
+                true,
+              );
+            }
+          }
+        }
+      }
+    }
+    for (const fn of functions) {
+      if (loadedDefinition(fn) === undefined) {
+        if (fn.schema) {
+          assertZodUrlMarksSupported(fn.schema, `function '${fn.name}'`, true, false);
+        }
+        if (isAgentFunction(fn) && fn.jsonSchema) {
+          const fnDefs =
+            fn.jsonSchema.$defs &&
+            typeof fn.jsonSchema.$defs === 'object' &&
+            !Array.isArray(fn.jsonSchema.$defs)
+              ? (fn.jsonSchema.$defs as Record<string, unknown>)
+              : undefined;
+          const mergedRoot: Record<string, unknown> = this.defs
+            ? {...fn.jsonSchema, $defs: {...this.defs, ...fnDefs}}
+            : fn.jsonSchema;
+          assertUrlMarksSupported(fn.jsonSchema, `function '${fn.name}'`, mergedRoot, true);
+        }
+      }
+    }
+    const rawDefs = options.defs;
+    const rawExtensionFields = options.extensionFields;
+    const extConsumedThemeKey =
+      !isAtLeastV10 && this.themeSchema !== undefined && rawExtensionFields
+        ? rawExtensionFields['theme'] != null
+          ? 'theme'
+          : rawExtensionFields['themeSchema'] != null
+            ? 'themeSchema'
+            : rawExtensionFields['styles'] != null
+              ? 'styles'
+              : undefined
+        : undefined;
+    if (rawDefs) {
+      const defsRoot: Record<string, unknown> = {$defs: rawDefs};
+      for (const [defName, defSchema] of Object.entries(rawDefs)) {
+        const isEnvelopeUnion = defName === 'anyComponent' || defName === 'anyFunction';
+        const isUnsupportedDef =
+          isEnvelopeUnion ||
+          (defName === 'theme' &&
+            (isAtLeastV10 || this.themeSchema === undefined || extConsumedThemeKey !== undefined));
+        const isThemeRoot = defName === 'theme' && !isUnsupportedDef;
+        assertUrlMarksSupported(
+          defSchema,
+          `catalog $defs.${defName}`,
+          defsRoot,
+          isUnsupportedDef,
+          new Set(),
+          isThemeRoot,
+          isEnvelopeUnion,
+        );
+      }
+    }
+    if (rawExtensionFields) {
+      const extRoot: Record<string, unknown> = rawDefs
+        ? {...rawExtensionFields, $defs: rawDefs}
+        : {...rawExtensionFields};
+      for (const [key, value] of Object.entries(rawExtensionFields)) {
+        if (key === extConsumedThemeKey) {
+          if (value && typeof value === 'object' && !Array.isArray(value)) {
+            assertUrlMarksSupported(
+              normalizeRawThemeJsonSchema(value as Record<string, unknown>),
+              `catalog.${key}`,
+              extRoot,
+              false,
+              new Set(),
+              true,
+            );
+          }
+          continue;
+        }
+        if (key === 'definitions' && value && typeof value === 'object' && !Array.isArray(value)) {
+          for (const [defName, defSchema] of Object.entries(value as Record<string, unknown>)) {
+            const isEnvelopeUnion = defName === 'anyComponent' || defName === 'anyFunction';
+            const isUnsupportedDef = isEnvelopeUnion || defName === 'theme';
+            assertUrlMarksSupported(
+              defSchema,
+              `catalog definitions.${defName}`,
+              extRoot,
+              isUnsupportedDef,
+              new Set(),
+              false,
+              isEnvelopeUnion,
+            );
+          }
+          continue;
+        }
+        assertUrlMarksSupported(value, `catalog.${key}`, extRoot, true);
+      }
+    }
+    if (this.themeSchema) {
+      // `MessageProcessor.sanitizeThemeUrls` enforces `catalog.themeSchema`
+      // whenever present (including `basicCatalog` v1.0's `BasicCatalogThemeSchema`).
+      assertZodUrlMarksSupported(this.themeSchema, 'catalog theme', false, true, new Set(), true);
+    }
+    if (this.defModels) {
+      for (const defModel of this.defModels) {
+        const defName = getSpecAnnotation(defModel)?.defName;
+        const isUnsupportedDef =
+          defName === 'anyComponent' ||
+          defName === 'anyFunction' ||
+          (defName === 'theme' &&
+            (isAtLeastV10 || this.themeSchema === undefined || extConsumedThemeKey !== undefined));
+        const isThemeRoot = defName === 'theme' && !isUnsupportedDef;
+        assertZodUrlMarksSupported(
+          defModel,
+          defName ? `catalog $defs.${defName}` : 'catalog defModel',
+          isUnsupportedDef,
+          isThemeRoot,
+          new Set(),
+          isThemeRoot,
+        );
+      }
+    }
     this.invoker = createCatalogInvoker(this.id, this.protocolVersion, this.functions, this);
   }
 

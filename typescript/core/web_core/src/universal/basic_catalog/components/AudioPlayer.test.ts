@@ -131,7 +131,7 @@ describe('AudioPlayer Component', () => {
     assert.strictEqual(audio?.getAttribute('src'), dataUrl);
   });
 
-  it('should omit src when url uses a disallowed scheme', async () => {
+  it('should omit the audio element when url uses a disallowed scheme', async () => {
     const disallowedUrls = [
       'javascript:alert(1)',
       'vbscript:msgbox(1)',
@@ -171,12 +171,7 @@ describe('AudioPlayer Component', () => {
       });
 
       const audio = el.querySelector('audio');
-      assert.notStrictEqual(audio, null);
-      assert.strictEqual(
-        audio?.getAttribute('src'),
-        null,
-        `Expected src to be omitted for ${badUrl}`,
-      );
+      assert.strictEqual(audio, null, `Expected audio not to render for ${badUrl}`);
     }
   });
 

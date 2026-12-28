@@ -537,13 +537,14 @@ describe('BASIC_FUNCTIONS', () => {
             input: 'https://sub.domain.co.uk:8080/p?q=1',
             expected: 'https://sub.domain.co.uk:8080/p?q=1',
           },
-          {input: '/relative-path', expected: 'https://example.com/relative-path'},
-          {input: 'relative/nested/path', expected: 'https://example.com/sub/relative/nested/path'},
-          {input: '../parent-path', expected: 'https://example.com/parent-path'},
-          {input: '?tab=profile', expected: 'https://example.com/sub/page?tab=profile'},
+          {input: 'mailto:help@example.com', expected: 'mailto:help@example.com'},
         ];
 
         const invalidCases = [
+          '/relative-path',
+          'relative/nested/path',
+          '../parent-path',
+          '?tab=profile',
           'javascript:alert(document.domain)',
           '  javascript:alert(1)',
           'javascript://%0Aalert(1)',
@@ -571,9 +572,8 @@ describe('BASIC_FUNCTIONS', () => {
         for (const input of invalidCases) {
           assert.throws(
             () => invoke('openUrl', {url: input}, context),
-            (err: any) =>
-              err instanceof A2uiExpressionError && err.message.includes('Unsupported URL scheme'),
-            `Expected input "${input}" to throw an Unsupported URL scheme error`,
+            (err: any) => err instanceof A2uiExpressionError && err.code === 'URL_BLOCKED',
+            `Expected input "${input}" to be blocked by the URL baseline`,
           );
         }
 

@@ -15,7 +15,12 @@
  */
 
 import {ComponentApi, type InferredComponentApiSchemaType} from '../../../catalog/types.js';
-import type {ResolveA2uiProps} from '../../../resolution/generic-binder.js';
+import {
+  resolvedUrlContextForProperty,
+  resolvedUrlContextForSchema,
+  type ResolveA2uiProps,
+} from '../../../resolution/generic-binder.js';
+import {checkUrlBaseline, sanitizeCustomOptIns} from '../../../security/url_security_policy.js';
 import {A2uiLitElement} from '../../index.js';
 import {computeColorVariant, injectBasicCatalogStyles} from '../styles/default.js';
 import {isValidCssColor} from '../theme.js';
@@ -48,6 +53,82 @@ export abstract class BasicCatalogA2uiLitElement<Api extends ComponentApi> exten
   Api,
   ResolveA2uiProps<InferredComponentApiSchemaType<Api>>
 > {
+  private fallbackUrlCache?: Map<
+    string,
+    {
+      rawUrl: string;
+      policy: unknown;
+      surface: unknown;
+      model: unknown;
+      result: string | undefined;
+    }
+  >;
+
+  /**
+   * Checks a media URL prop before the element loads it.
+   *
+   * When the schema bound by the controller already enforced a URL policy
+   * context (`'media'`, `'navigation'`, or `'embed'`), this runs only the
+   * built-in baseline so a proxy-rewritten URL is not checked against the
+   * allowlist a second time. When the bound schema has no active URL mark (for
+   * example, an unmarked custom catalog, a property marked `'none'`, or a
+   * subclass pinning its own unmarked `api`), this delegates to
+   * `this.context.sanitizeUrl(url, 'media', {propertyName})` and memoizes the
+   * result per `(propertyName, surface, model, url, policy)` so re-renders do
+   * not re-invoke rewriting hooks.
+   *
+   * @param url The resolved prop value.
+   * @param propertyName Name of the component property (defaults to `'url'`).
+   * @return The URL, or `undefined` if blocked.
+   */
+  protected checkedMediaUrl(url: unknown, propertyName = 'url'): string | undefined {
+    const context = this.context;
+    const binderUrlContext =
+      !this.node && this.api
+        ? resolvedUrlContextForSchema(this.api.schema, propertyName)
+        : context
+          ? resolvedUrlContextForProperty(context, propertyName)
+          : undefined;
+    const binderChecked =
+      binderUrlContext === 'media' ||
+      binderUrlContext === 'navigation' ||
+      binderUrlContext === 'embed';
+    const surface = context?.dataContext?.surface;
+    const model = context?.componentModel;
+    const policy = surface?.urlSecurityPolicy;
+    if (!binderChecked && context) {
+      if (typeof url !== 'string') {
+        this.fallbackUrlCache?.delete(propertyName);
+        return undefined;
+      }
+      const cached = this.fallbackUrlCache?.get(propertyName);
+      if (
+        cached &&
+        cached.rawUrl === url &&
+        cached.policy === policy &&
+        cached.surface === surface &&
+        cached.model === model
+      ) {
+        return cached.result;
+      }
+      const result = context.sanitizeUrl(url, 'media', {propertyName});
+      this.fallbackUrlCache ??= new Map();
+      this.fallbackUrlCache.set(propertyName, {rawUrl: url, policy, surface, model, result});
+      return result;
+    }
+    let allowedMediaDataTypes: readonly string[] | undefined;
+    let allowRelative: readonly ('media' | 'navigation' | 'embed')[] | undefined;
+    if (policy) {
+      try {
+        ({allowedMediaDataTypes, allowRelative} = sanitizeCustomOptIns(policy));
+      } catch {
+        return undefined;
+      }
+    }
+    const baselineContext = binderChecked ? binderUrlContext : 'media';
+    return checkUrlBaseline(url, baselineContext, allowedMediaDataTypes, allowRelative);
+  }
+
   /**
    * Lifecycle hook invoked when the element is connected to the DOM.
    * Injects global basic catalog CSS.

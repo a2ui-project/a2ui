@@ -133,7 +133,7 @@ describe('Video Component', () => {
     assert.strictEqual(video?.getAttribute('src'), dataUrl);
   });
 
-  it('should omit src when url uses a disallowed scheme', async () => {
+  it('should omit the video element when url uses a disallowed scheme', async () => {
     const disallowedUrls = [
       'javascript:alert(1)',
       'vbscript:msgbox(1)',
@@ -173,12 +173,7 @@ describe('Video Component', () => {
       });
 
       const video = el.querySelector('video');
-      assert.notStrictEqual(video, null);
-      assert.strictEqual(
-        video?.getAttribute('src'),
-        null,
-        `Expected src to be omitted for ${badUrl}`,
-      );
+      assert.strictEqual(video, null, `Expected video not to render for ${badUrl}`);
     }
   });
 

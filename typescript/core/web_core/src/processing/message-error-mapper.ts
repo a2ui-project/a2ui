@@ -25,6 +25,7 @@ import {
   A2uiRecursionError,
   A2uiRpcError,
   A2uiStateError,
+  A2uiUrlBlockedError,
   A2uiValidationError,
 } from '../errors.js';
 
@@ -211,6 +212,20 @@ function normalizeOutputVersion(version: string | undefined): 'v0.8' | 'v0.9' | 
   return 'v0.9';
 }
 
+interface UrlBlockedPayload {
+  code: 'URL_BLOCKED';
+  message?: unknown;
+  surfaceId?: unknown;
+  functionCallId?: unknown;
+  path?: unknown;
+}
+
+function isUrlBlockedPayload(err: unknown): err is UrlBlockedPayload {
+  return (
+    typeof err === 'object' && err !== null && (err as {code?: unknown}).code === 'URL_BLOCKED'
+  );
+}
+
 function resolveErrorCode(err: unknown, isV1: boolean): string {
   if (err instanceof A2uiRecursionError) return 'RECURSION_LIMIT_EXCEEDED';
   if (err instanceof A2uiIntegrityError || err instanceof A2uiStateError) {
@@ -218,6 +233,9 @@ function resolveErrorCode(err: unknown, isV1: boolean): string {
   }
   if (err instanceof A2uiCatalogError) return 'CATALOG_NOT_FOUND';
   if (err instanceof A2uiDataError) return 'DATA_ERROR';
+  if (err instanceof A2uiUrlBlockedError || isUrlBlockedPayload(err)) {
+    return isV1 ? 'EXECUTION_ERROR' : 'URL_BLOCKED';
+  }
   if (err instanceof A2uiExpressionError) return 'EXPRESSION_ERROR';
   if (err instanceof A2uiValidationError) {
     if (err.code === 'UNALLOWED_PARENT' || err.code === 'UNALLOWED_CHILD') {
@@ -244,9 +262,26 @@ export function mapErrorToRendererMessage(
   const version = normalizeOutputVersion(context.version);
   const isV1 = version === '1.0';
   const a2uiErr = err instanceof A2uiError ? err : undefined;
-  const message = err instanceof Error ? err.message : String(err);
+  const blockedPayload = isUrlBlockedPayload(err) ? err : undefined;
+  const message =
+    err instanceof Error
+      ? err.message
+      : blockedPayload && typeof blockedPayload.message === 'string'
+        ? blockedPayload.message
+        : String(err);
 
-  const functionCallId = a2uiErr?.functionCallId ?? context.functionCallId;
+  const payloadFunctionCallId =
+    blockedPayload && typeof blockedPayload.functionCallId === 'string'
+      ? blockedPayload.functionCallId
+      : undefined;
+  const payloadSurfaceId =
+    blockedPayload && typeof blockedPayload.surfaceId === 'string'
+      ? blockedPayload.surfaceId
+      : undefined;
+  const payloadPath =
+    blockedPayload && typeof blockedPayload.path === 'string' ? blockedPayload.path : undefined;
+
+  const functionCallId = a2uiErr?.functionCallId ?? payloadFunctionCallId ?? context.functionCallId;
   const isRpcError =
     err instanceof A2uiRpcError ||
     (isV1 &&
@@ -255,7 +290,12 @@ export function mapErrorToRendererMessage(
         functionCallId !== undefined));
 
   if (isRpcError) {
-    const rpcCode = err instanceof A2uiRpcError ? err.code : 'INVALID_FUNCTION_CALL';
+    const rpcCode =
+      err instanceof A2uiRpcError
+        ? err.code
+        : err instanceof A2uiUrlBlockedError || blockedPayload !== undefined
+          ? 'EXECUTION_ERROR'
+          : 'INVALID_FUNCTION_CALL';
     if (functionCallId !== undefined) {
       return {
         version,
@@ -266,7 +306,7 @@ export function mapErrorToRendererMessage(
         },
       };
     }
-    const surfaceId = a2uiErr?.surfaceId ?? context.surfaceId ?? '';
+    const surfaceId = a2uiErr?.surfaceId ?? payloadSurfaceId ?? context.surfaceId ?? '';
     return {
       version,
       error: {
@@ -278,9 +318,10 @@ export function mapErrorToRendererMessage(
   }
 
   const code = resolveErrorCode(err, isV1);
-  const surfaceId = a2uiErr?.surfaceId ?? context.surfaceId ?? '';
+  const surfaceId = a2uiErr?.surfaceId ?? payloadSurfaceId ?? context.surfaceId ?? '';
   const rawPath =
     a2uiErr?.path ??
+    payloadPath ??
     (err instanceof A2uiValidationError
       ? extractPathFromZodDetails(err.details, context.actionType)
       : undefined);
