@@ -31,6 +31,7 @@ import {findFailedArgument, isThenable, settleDeep} from '../common/settle_deep.
 import {assertUax31Identifier} from '../common/uax31.js';
 import {SpecVersion} from '../spec_versions.js';
 import {AgentFunction, bindAgentFunctionDefs, isAgentFunction} from './agent_function.js';
+import {getRuntimeArgumentSchema, registerRuntimeArgumentSchema} from './runtime_schema.js';
 import {getDeclaredSchemaKeys, isZodSchema, parseCatalogSchema} from './schema_loader.js';
 import type {JsonSchemaObject} from './spec_annotations.js';
 import {generateValidationSchema} from './schema_generator.js';
@@ -141,62 +142,9 @@ export type ResolvedDynamic<T> = T extends (infer U)[]
  */
 export type ResolvedFunctionArgs<Schema extends z.ZodTypeAny> = z.infer<Schema>;
 
-const runtimeArgumentSchemas = new WeakMap<FunctionApi, z.ZodTypeAny>();
+export {registerRuntimeArgumentSchema};
 
-/**
- * Package-internal helper that attaches a runtime-only argument schema to a
- * `FunctionImplementation` (used by `createCatalogInvoker`), leaving
- * `fn.schema` untouched for static wire validation and `Catalog.toJson()`.
- *
- * @internal
- */
-export function registerRuntimeArgumentSchema(fn: FunctionApi, runtimeSchema: z.ZodTypeAny): void {
-  runtimeArgumentSchemas.set(fn, runtimeSchema);
-}
-
-function getRuntimeArgumentSchema(fn: FunctionApi): z.ZodTypeAny {
-  return runtimeArgumentSchemas.get(fn) ?? fn.schema;
-}
-
-/**
- * Creates a typed FunctionImplementation from an API definition and an execution callback.
- *
- * @param api The function API definition containing name, schema, and metadata.
- * @param execute The execution handler callback.
- * @return A complete FunctionImplementation object.
- */
-export function createFunctionImplementation<
-  Schema extends z.ZodTypeAny = z.ZodTypeAny,
-  TReturn extends A2uiReturnType = A2uiReturnType,
->(
-  api: {
-    name: string;
-    returnType: TReturn;
-    schema: Schema;
-    allowedCallers?: 'rendererOnly' | 'agentOnly' | 'rendererOrAgent';
-    requiresUserActivation?: boolean;
-    description?: string;
-  },
-  execute: (
-    args: ResolvedFunctionArgs<Schema>,
-    context: DataContext,
-    abortSignal?: AbortSignal,
-  ) => InferA2uiReturnType<TReturn> | Signal<InferA2uiReturnType<TReturn>>,
-): FunctionImplementation {
-  return {
-    name: api.name,
-    returnType: api.returnType,
-    schema: api.schema,
-    allowedCallers: api.allowedCallers,
-    requiresUserActivation: api.requiresUserActivation,
-    description: api.description,
-    execute: execute as (
-      args: Record<string, unknown>,
-      ctx: DataContext,
-      ab?: AbortSignal,
-    ) => unknown,
-  };
-}
+export {createFunctionImplementation} from './function_implementation.js';
 
 import {FunctionInvoker} from './function_invoker.js';
 

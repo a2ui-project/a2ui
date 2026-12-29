@@ -95,19 +95,22 @@ String? replyToPost(TriageAnalysis analysis) {
 
 /// The people whose review applying [analysis] requests on [item]: when
 /// [analysis] assigns a pull request for triage, by adding
-/// [assignedForTriageLabel], its assignees and the [analysis]'s new
-/// assignees, including the ones that [analysis] unassigns, so that the pull
-/// request is also in their review queue. Empty for an issue,
-/// and for any other change.
+/// [assignedForTriageLabel], the assignees it has once [analysis] is
+/// applied, so that the pull request is also in their review queue. Empty
+/// for an issue, and for any other change.
 ///
-/// The pull request's author is left out, since GitHub does not request a
-/// review from the author.
+/// The people that [analysis] unassigns are left out, since they no longer
+/// finish the triage, and so is the pull request's author, since GitHub does
+/// not request a review from the author.
 List<String> reviewersToRequest(TriageItem item, TriageAnalysis analysis) {
   if (!item.isPullRequest ||
       !analysis.addedLabels.contains(assignedForTriageLabel)) {
     return const [];
   }
-  final seen = <String>{?item.author?.toLowerCase()};
+  final seen = <String>{
+    ?item.author?.toLowerCase(),
+    for (final login in analysis.removedAssignees) login.toLowerCase(),
+  };
   return [
     for (final login in [...item.assignees, ...analysis.newAssignees])
       if (seen.add(login.toLowerCase())) login,

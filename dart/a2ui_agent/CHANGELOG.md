@@ -1,5 +1,12 @@
 # [a2ui_agent](https://pub.dev/packages/a2ui_agent) Changelog
 
+## 0.8.0
+
+<!-- release-notes: dart-a2ui_agent 0.8.0 range dart/a2ui_agent/v0.7.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Breaking: Requires `a2ui_core` `^0.12.0` for compatibility with the breaking `a2ui_core` `0.12.0` release (see `dart-a2ui_core` `0.12.0` in upstream release notes). Migration: update your `a2ui_core` dependency constraint to `^0.12.0` and adapt to `a2ui_core` `0.12.0`'s breaking changes (`MessageProcessor.addCatalog` now propagates newly registered catalogs to existing protocol-compatible surfaces, and `ExpressionParser` now parses `null` as `null` instead of `''`).
+- Fix `CatalogSchemaHelper` in A2UI Express to search `$ref` and `allOf`/`oneOf`/`anyOf` combinators before falling back to `additionalProperties`, so properties declared inside combinators alongside `additionalProperties` (such as `action` on list items) resolve properly ([#4600](https://github.com/a2ui-project/a2ui/pull/4600)).
+
 ## 0.7.0
 
 <!-- release-notes: dart-a2ui_agent 0.7.0 range dart/a2ui_agent/v0.6.0..f247affbfb1aaa5e2adb3f57c8fa5102fbfa8701 -->

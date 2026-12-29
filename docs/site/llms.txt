@@ -34,6 +34,8 @@ Parallel Markdown editions of documentation pages are available by appending `.m
 - [Quickstart](https://a2ui.org/quickstart/) ([Markdown](https://a2ui.org/quickstart.md)): run Travel A2UI, a Python agent server with React and Flutter clients from A2UI Labs, from one prompt to a coding agent
 - [Step-by-Step Walkthrough](https://a2ui.org/quickstart/step-by-step/) ([Markdown](https://a2ui.org/quickstart/step-by-step.md)): the same, by hand, then how A2UI works from what is on screen
 - Quickstart agent guides, for coding agents asked to give someone the quickstart: [web and mobile apps](https://a2ui.org/quickstart/agent.md) (the default), [web app only](https://a2ui.org/quickstart/agent/web.md), [mobile app only](https://a2ui.org/quickstart/agent/mobile.md)
+- [Decision Models Quickstart](https://a2ui.org/quickstart/decision-models/) ([Markdown](https://a2ui.org/quickstart/decision-models.md)): run the A2UI Labs decision model samples with no API key: Card Dealer, where a decision model picks the card for a text-only chat agent, then a full tour of Typeahead, where decision models build a meeting card while the user types
+- Decision models quickstart agent guides, for coding agents asked to give someone that quickstart: [Card Dealer](https://a2ui.org/quickstart/decision-models/agent/card-dealer.md) (the default), [Typeahead](https://a2ui.org/quickstart/decision-models/agent/typeahead.md)
 - [Overview: How A2UI Works](https://a2ui.org/concepts/overview/) ([Markdown](https://a2ui.org/concepts/overview.md))
 - [Messages](https://a2ui.org/concepts/messages/) ([Markdown](https://a2ui.org/concepts/messages.md))
 - [Catalogs](https://a2ui.org/concepts/catalogs/) ([Markdown](https://a2ui.org/concepts/catalogs.md))

@@ -228,6 +228,17 @@ export function cleanMdxOutsideFences(markdown, sourceDir = null) {
           'Or follow the [step-by-step walkthrough](/quickstart/step-by-step/).',
         ].join('\n'),
       )
+      .replace(
+        /^\s*<AgentPrompt\s+prompts=\{DECISION_PROMPTS\}[\s\S]*?\/>\s*$/gm,
+        [
+          '',
+          'Paste one of these prompts into your coding agent:',
+          '',
+          '- **Card Dealer (quick):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/card-dealer.md to run the A2UI decision models quickstart with the Card Dealer sample and explain it to me.`',
+          '- **Typeahead (full tour):** `Follow the steps at https://a2ui.org/quickstart/decision-models/agent/typeahead.md to run the A2UI decision models quickstart with the Typeahead sample and explain it to me.`',
+          '',
+        ].join('\n'),
+      )
       .replace(/^\s*<ArchitecturePipelineOverview(?:\s[\s\S]*?)?\/>\s*$/gm, '');
     const withoutDiagrams = replaceDiagramComponents(stripped, diagramComponents, sourceDir);
 

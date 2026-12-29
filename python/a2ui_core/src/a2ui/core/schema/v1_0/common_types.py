@@ -43,6 +43,7 @@ from ..common_types import (
     SpecBaseModel,
     StrictBaseModel,
     TemplateChildList as _BaseTemplateChildList,
+    _IdentifierReference,
 )
 
 
@@ -131,17 +132,7 @@ class FunctionCall(SpecBaseModel):
     )
 
 
-def _validate_component_id(value: SingleReference) -> SingleReference:
-    if not is_identifier_key(value):
-        raise ValueError(f"ComponentId must be a Unicode identifier: {value!r}")
-    return value
-
-
-ComponentId = Annotated[
-    SingleReference,
-    AfterValidator(_validate_component_id),
-    SchemaKeywords({"pattern": "^[\\p{XID_Start}_][\\p{XID_Continue}]*$"}),
-]
+ComponentId = _IdentifierReference
 
 
 CallId = TypeAliasType("CallId", str)

@@ -20,8 +20,8 @@ import 'package:shared/shared.dart';
 import 'analysis_draft.dart';
 import 'applier.dart';
 import 'github_item.dart';
-import 'log_entry.dart';
 import 'milestone_change.dart';
+import 'triage_assignment.dart';
 import 'triage_item.dart';
 import 'triage_service.dart';
 import 'triage_session.dart';
@@ -135,7 +135,6 @@ class TriageController extends ChangeNotifier {
   final Set<ItemRef> _changedOnGitHub = {};
   final Map<ItemRef, AnalysisDraft> _drafts = {};
   final Map<ItemRef, ApplyResult> _results = {};
-  final Map<ItemRef, List<LogEntry>> _logs = {};
   final Set<ItemRef> _applying = {};
 
   /// The items in the **Needs triage** group, in the order the list shows them.
@@ -371,7 +370,7 @@ class TriageController extends ChangeNotifier {
   final Map<ItemRef, Future<void>> _linkedFetches = {};
 
   /// [item] and all the items linked to it, whether or not they need
-  /// triage, which the details show as tabs and apply together.
+  /// triage, which the details show as columns and apply together.
   ///
   /// A linked item that is not loaded yet is left out, and loaded in the
   /// background; the group includes it once it is.
@@ -418,12 +417,6 @@ class TriageController extends ChangeNotifier {
 
   ApplyResult? lastResult(ItemRef item) => _results[item];
 
-  /// What the tool did to [item] in this session, and what it found out
-  /// about it, oldest first. Kept across refreshes.
-  List<LogEntry> logOf(ItemRef item) => _logs[item] ?? const [];
-
-  void _log(ItemRef item, LogEntry entry) => (_logs[item] ??= []).add(entry);
-
   /// The draft for [item], which starts as [initial], or as the item's
   /// analysis if [initial] is null, and removes `status: needs-triage`
   /// if the item has it.
@@ -444,6 +437,14 @@ class TriageController extends ChangeNotifier {
           ),
         ),
       );
+
+  /// Changes the draft of each of [items] to assign it for triage to
+  /// [login] alone, as [assignForTriage] does for one item.
+  void assignAllForTriage(List<TriageItem> items, String login) {
+    for (final i in items) {
+      assignForTriage(i, draftFor(i), login);
+    }
+  }
 
   /// Undoes the triager's changes to the drafts of [items].
   void revert(List<TriageItem> items) {
@@ -512,7 +513,7 @@ class TriageController extends ChangeNotifier {
     _linkedFetches.clear();
   });
 
-  /// Loads [items] again, such as the items in the details' tabs, and
+  /// Loads [items] again, such as the items in the details' columns, and
   /// resets the drafts of the ones that changed on GitHub, as [refresh] does
   /// for all the items.
   ///
@@ -542,7 +543,7 @@ class TriageController extends ChangeNotifier {
   });
 
   /// If [fresh] was updated on GitHub since [before] loaded, resets its
-  /// draft and last apply result, and logs that.
+  /// draft and last apply result.
   ///
   /// An item that is being applied changes by the apply itself, so it keeps
   /// its draft; the apply loads it again when it ends.
@@ -554,13 +555,6 @@ class TriageController extends ChangeNotifier {
     session.forgetReply(n);
     _drafts.remove(n)?.dispose();
     _results.remove(n);
-    _log(
-      n,
-      LogEntry(
-        'A refresh found that the item changed on GitHub, and reset '
-        'its analysis to the current state',
-      ),
-    );
   }
 
   /// Selects [item], loading it first if it is not loaded.
@@ -677,13 +671,6 @@ class TriageController extends ChangeNotifier {
         milestones: repositoryInfo(item.repository).milestones,
       );
       _results[n] = result;
-      _log(
-        n,
-        LogEntry(
-          result.succeeded ? 'Applied the suggestion' : 'Some changes failed',
-          steps: result.steps,
-        ),
-      );
       if (result.succeeded) {
         session.recordApplied(item, analysis);
         if (analysis.addedLabels.contains(needsTeamInputLabel)) {
@@ -694,7 +681,6 @@ class TriageController extends ChangeNotifier {
       _results[n] = ApplyResult([
         StepResult('Apply', StepStatus.failed, error: '$e'),
       ]);
-      _log(n, LogEntry('The apply failed: $e'));
     } finally {
       await _finish(n);
     }

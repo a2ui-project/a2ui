@@ -14,7 +14,16 @@
  * limitations under the License.
  */
 
-import {Component, EnvironmentInjector, Input, ChangeDetectionStrategy, Type} from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  createComponent,
+  EnvironmentInjector,
+  input,
+  Input,
+  type Provider,
+  Type,
+} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {SurfaceComponent} from './surface.component';
 import {ComponentHostComponent} from './component-host.component';
@@ -24,6 +33,7 @@ import {SurfaceNodeResolver} from './surface-node-resolver.service';
 import {initializeAngularReactivity} from './reactivity';
 import {CatalogComponentInstance} from './catalog_component_instance';
 import {AngularCatalog, createComponentImplementation} from '../catalog/types';
+import {MessageProcessor as MessageProcessorV08, Surface as SurfaceV08} from '../v0_8';
 import {ComponentModel, SurfaceModel} from '@a2ui/web_core';
 import {DynamicStringSchema} from '@a2ui/web_core/v0_9';
 import {z} from 'zod';
@@ -141,5 +151,121 @@ describe('SurfaceComponent', () => {
     ).toBe(preMountListeners);
     expect(fixture.nativeElement.textContent).not.toContain('Hello');
     expect(fixture.nativeElement.textContent).toContain('Second Surface');
+  });
+
+  async function mountHost<T>(
+    hostType: Type<T>,
+    extraProviders: Provider[] = [],
+  ): Promise<ComponentFixture<T>> {
+    // Discard the uninitialized SurfaceComponent fixture from beforeEach before configuring a host.
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [hostType],
+      providers: [{provide: A2uiRendererService, useValue: mockRendererService}, ...extraProviders],
+    }).compileComponents();
+    initializeAngularReactivity(TestBed.inject(EnvironmentInjector));
+
+    const hostFixture = TestBed.createComponent(hostType);
+    hostFixture.detectChanges();
+    return hostFixture;
+  }
+
+  it('should mount with the <a2ui-surface> selector', async () => {
+    @Component({
+      imports: [SurfaceComponent],
+      template: '<a2ui-surface [surfaceId]="surfaceId" />',
+      standalone: true,
+      changeDetection: ChangeDetectionStrategy.OnPush,
+    })
+    class Host {
+      surfaceId = 'test-surface';
+    }
+
+    const hostFixture = await mountHost(Host);
+    const surfaceEl: HTMLElement | null = hostFixture.nativeElement.querySelector('a2ui-surface');
+    expect(surfaceEl).toBeTruthy();
+    expect(surfaceEl?.textContent).toContain('Hello');
+    expect(hostFixture.debugElement.query(By.directive(SurfaceComponent))).toBeTruthy();
+  });
+
+  it('should mount with the deprecated <a2ui-v09-surface> selector alias', async () => {
+    @Component({
+      imports: [SurfaceComponent],
+      template: '<a2ui-v09-surface [surfaceId]="surfaceId" />',
+      standalone: true,
+      changeDetection: ChangeDetectionStrategy.OnPush,
+    })
+    class Host {
+      surfaceId = 'test-surface';
+    }
+
+    const hostFixture = await mountHost(Host);
+    const surfaceEl: HTMLElement | null =
+      hostFixture.nativeElement.querySelector('a2ui-v09-surface');
+    expect(surfaceEl).toBeTruthy();
+    expect(surfaceEl?.textContent).toContain('Hello');
+    expect(hostFixture.debugElement.query(By.directive(SurfaceComponent))).toBeTruthy();
+  });
+
+  it('should infer an a2ui-surface host element when created with createComponent', () => {
+    const ref = createComponent(SurfaceComponent, {
+      environmentInjector: TestBed.inject(EnvironmentInjector),
+    });
+    try {
+      ref.setInput('surfaceId', 'test-surface');
+      ref.changeDetectorRef.detectChanges();
+
+      const hostEl = ref.location.nativeElement as HTMLElement;
+      expect(hostEl.localName).toBe('a2ui-surface');
+      expect(hostEl.textContent).toContain('Hello');
+    } finally {
+      ref.destroy();
+    }
+  });
+
+  it('should coexist with the deprecated v0.8 Surface via a standalone wrapper', async () => {
+    @Component({
+      selector: 'test-v08-surface-wrapper',
+      imports: [SurfaceV08],
+      template: '<a2ui-surface [surfaceId]="surfaceId()" />',
+      standalone: true,
+      changeDetection: ChangeDetectionStrategy.OnPush,
+    })
+    class SurfaceV08Wrapper {
+      readonly surfaceId = input.required<string>();
+    }
+
+    @Component({
+      imports: [SurfaceComponent, SurfaceV08Wrapper],
+      template: `
+        <a2ui-surface surfaceId="test-surface" />
+        <test-v08-surface-wrapper surfaceId="v08-surface" />
+      `,
+      standalone: true,
+      changeDetection: ChangeDetectionStrategy.OnPush,
+    })
+    class CoexistenceHost {}
+
+    const mockProcessorV08 = jasmine.createSpyObj<MessageProcessorV08>('MessageProcessor', [
+      'getSurfaces',
+      'version',
+    ]);
+    mockProcessorV08.getSurfaces.and.returnValue(new Map());
+
+    const hostFixture = await mountHost(CoexistenceHost, [
+      {provide: MessageProcessorV08, useValue: mockProcessorV08},
+    ]);
+
+    const surfaceDebug = hostFixture.debugElement.query(By.directive(SurfaceComponent));
+    expect(surfaceDebug).toBeTruthy();
+    expect(surfaceDebug.componentInstance.surfaceId()).toBe('test-surface');
+    expect((surfaceDebug.nativeElement as HTMLElement).localName).toBe('a2ui-surface');
+    expect((surfaceDebug.nativeElement as HTMLElement).textContent).toContain('Hello');
+
+    const v08Debug = hostFixture.debugElement.query(By.directive(SurfaceV08));
+    expect(v08Debug).toBeTruthy();
+    expect(v08Debug.componentInstance.surfaceId()).toBe('v08-surface');
+    expect((v08Debug.nativeElement as HTMLElement).localName).toBe('a2ui-surface');
+    expect(mockProcessorV08.getSurfaces).toHaveBeenCalled();
   });
 });

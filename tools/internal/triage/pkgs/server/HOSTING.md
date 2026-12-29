@@ -100,8 +100,10 @@ chmod 600 ~/.config/a2ui-triage/deploy.env
 `SESSION_SECRET` encrypts the cookies that hold the triagers' tokens. Without
 the OAuth App settings, the triage UI only offers **Use a token**.
 
-If other team members deploy too, share the file with them securely, so that
-everyone deploys the same `SESSION_SECRET`. A new one signs everyone out.
+Other deployers don't need the file. Without it, or without `SESSION_SECRET`
+in it, `deploy.sh` keeps the secrets of the deployed service, and never reads
+them. Only whoever changes a secret needs a file with all of them: a new
+`SESSION_SECRET` signs everyone out.
 
 ## 4. Deploy
 

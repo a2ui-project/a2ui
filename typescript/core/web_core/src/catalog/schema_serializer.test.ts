@@ -24,13 +24,14 @@ import {z} from 'zod';
 
 import {basicCatalog as v10BasicCatalog} from '../catalogs/basic/v1/catalog.js';
 import {A2uiText as V10Text} from '../catalogs/basic/v1/components/index.js';
-import {A2uiCatalogError, A2uiValidationError} from '../errors.js';
+import {A2uiCatalogError, A2uiExpressionError, A2uiValidationError} from '../errors.js';
 import {MessageProcessor, STRICT_VALIDATION} from '../processing/message-processor.js';
+import {activeCallCatalogId, DataContext, withoutAgentRouting} from '../resolution/index.js';
 import {basicCatalog as v08BasicCatalog} from '../v0_8/basic_catalog/catalog.js';
 import {basicCatalog as v09BasicCatalog} from '../v0_9/basic_catalog/catalog.js';
 import {A2uiText as V09Text} from '../v0_9/basic_catalog/components/index.js';
 import {exclusiveUnion} from './exclusive_union.js';
-import {JsonComponentApi, JsonFunctionApi} from './json_entries.js';
+import {copyLoadedDefinition, JsonComponentApi, JsonFunctionApi, withStringValue} from './index.js';
 import {generateValidationSchema} from './schema_generator.js';
 import {DEFAULT_PROTOCOL_VERSION} from './schema_loader.js';
 import {getSpecAnnotation, spec, specDef} from './spec_annotations.js';
@@ -1352,6 +1353,399 @@ describe('entry definitions', () => {
       'variant',
       'weight',
     ]);
+  });
+
+  it('preserves a loaded component definition via copyLoadedDefinition without eagerly deriving schema', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedText = loaded.components.get('Text')!;
+    let schemaReads = 0;
+    const rawComp = (loadedText as JsonComponentApi).jsonSchema;
+    const countedApi = new JsonComponentApi('Text', rawComp, () => {
+      schemaReads++;
+      return loadedText.schema;
+    });
+
+    const wrapped: ComponentApi & {tagName: string} = {
+      name: countedApi.name,
+      get schema() {
+        return countedApi.schema;
+      },
+      get allowedParents() {
+        return countedApi.allowedParents;
+      },
+      get allowedChildren() {
+        return countedApi.allowedChildren;
+      },
+      get metadata() {
+        return countedApi.metadata;
+      },
+      tagName: 'custom-text',
+    };
+    copyLoadedDefinition(countedApi, wrapped);
+
+    assert.strictEqual(schemaReads, 0, 'wrapping does not evaluate schema');
+    const rebuilt = loaded.withEntries([wrapped], []);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().components as Record<string, unknown>).Text,
+      document.components.Text,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(wrapped.schema, loadedText.schema);
+    assert.strictEqual(schemaReads, 1);
+  });
+
+  it('preserves a loaded function definition and keeps schema lazy in createFunctionImplementation', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedFormatNumber = loaded.functions.get('formatNumber') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedApi = new JsonFunctionApi('formatNumber', loadedFormatNumber.jsonSchema, () => {
+      schemaReads++;
+      return loadedFormatNumber.schema;
+    });
+
+    const impl = createFunctionImplementation(countedApi, args =>
+      String((args as {value: number}).value),
+    );
+    assert.strictEqual(schemaReads, 0, 'createFunctionImplementation does not evaluate schema');
+
+    const rebuilt = loaded.withEntries([], [impl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).formatNumber,
+      document.functions.formatNumber,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(rebuilt.invoker('formatNumber', {value: 42}, {} as DataContext), '42');
+    assert.strictEqual(schemaReads, 1, 'invoker derives schema lazily on first call');
+    assert.strictEqual(impl.schema, loadedFormatNumber.schema);
+    assert.strictEqual(schemaReads, 1, 'derived schema stays cached after invocation');
+    assert.throws(
+      () => rebuilt.invoker('formatNumber', {value: 'not-a-number'}, {} as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError &&
+        /Validation failed for function 'formatNumber'/.test(err.message),
+    );
+
+    // Spreading the implementation drops the WeakMap-backed definition so an
+    // overridden schema serializes from the new Zod schema instead.
+    const altered = {
+      ...impl,
+      schema: z.object({customArg: z.string()}),
+    };
+    const alteredOut = new Catalog('https://example.com/altered', '1.0', [], [altered]).toJson();
+    const alteredFunctions = alteredOut.functions as Record<
+      string,
+      {properties: {args: {properties: Record<string, unknown>}}}
+    >;
+    assert.deepStrictEqual(Object.keys(alteredFunctions.formatNumber.properties.args.properties), [
+      'customArg',
+    ]);
+  });
+
+  it('enforces permission getters through invoker on wrapped JsonFunctionApi', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedOpenUrl = loaded.functions.get('openUrl') as JsonFunctionApi;
+    const opened: string[] = [];
+    const openUrlImpl = createFunctionImplementation(loadedOpenUrl, args => {
+      opened.push((args as {url: string}).url);
+    });
+    assert.strictEqual(openUrlImpl.requiresUserActivation, true);
+
+    const rebuilt = loaded.withEntries([], [openUrlImpl]);
+    assert.throws(
+      () =>
+        rebuilt.invoker('openUrl', {url: 'https://example.com'}, {
+          isPassiveEvaluation: true,
+        } as unknown as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError && /requires user activation/.test(err.message),
+    );
+    assert.deepStrictEqual(opened, []);
+
+    rebuilt.invoker('openUrl', {url: 'https://example.com'}, {
+      isUserActivated: true,
+    } as unknown as DataContext);
+    assert.deepStrictEqual(opened, ['https://example.com']);
+
+    const agentOnlyDoc = {
+      catalogId: 'https://example.com/agent-only',
+      protocolVersion: '1.0',
+      components: {},
+      functions: {
+        secretOp: {
+          type: 'object',
+          description: 'Agent-only operation.',
+          returnType: 'string',
+          allowedCallers: 'agentOnly',
+          properties: {
+            '@call': {const: 'secretOp'},
+            args: {
+              type: 'object',
+              properties: {token: {type: 'string'}},
+              required: ['token'],
+              unevaluatedProperties: false,
+            },
+          },
+          required: ['@call', 'args'],
+        },
+      },
+    };
+    const agentLoaded = Catalog.fromJson(agentOnlyDoc);
+    const secretImpl = createFunctionImplementation(
+      agentLoaded.functions.get('secretOp') as JsonFunctionApi,
+      args => (args as {token: string}).token,
+    );
+    assert.strictEqual(secretImpl.allowedCallers, 'agentOnly');
+
+    const agentRebuilt = agentLoaded.withEntries([], [secretImpl]);
+    assert.throws(
+      () => agentRebuilt.invoker('secretOp', {token: 'abc'}, {} as DataContext),
+      (err: unknown) =>
+        err instanceof A2uiExpressionError &&
+        /cannot be called by renderer \(allowedCallers is agentOnly\)/.test(err.message),
+    );
+  });
+
+  it('preserves a loaded v0.9 function definition in createFunctionImplementation', () => {
+    const document = readRepoJson('catalogs/basic/v0_9/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    assert.strictEqual(loaded.protocolVersion, '0.9');
+
+    const loadedFormatNumber = loaded.functions.get('formatNumber') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedApi = new JsonFunctionApi('formatNumber', loadedFormatNumber.jsonSchema, () => {
+      schemaReads++;
+      return loadedFormatNumber.schema;
+    });
+
+    const impl = createFunctionImplementation(
+      countedApi,
+      args => `v0.9:${(args as {value: number}).value}`,
+    );
+    assert.strictEqual(schemaReads, 0, 'createFunctionImplementation does not evaluate schema');
+
+    const rebuilt = loaded.withEntries([], [impl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).formatNumber,
+      document.functions.formatNumber,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson uses the loaded definition without deriving schema');
+    assert.strictEqual(rebuilt.invoker('formatNumber', {value: 7}, {} as DataContext), 'v0.9:7');
+    assert.strictEqual(schemaReads, 1);
+  });
+
+  it('preserves prototype and this-bound getters in createFunctionImplementation', () => {
+    const reads = {
+      returnType: 0,
+      schema: 0,
+      allowedCallers: 0,
+      requiresUserActivation: 0,
+      description: 0,
+    };
+    class CustomFnApi {
+      readonly name = 'custom';
+      private readonly _returnType = 'string' as const;
+      private readonly _schema = z.object({x: z.string()});
+      private readonly _allowedCallers = 'rendererOrAgent' as const;
+      private readonly _requiresUserActivation = true;
+      private readonly _description = 'Custom description';
+
+      get returnType(): 'string' {
+        reads.returnType++;
+        return this._returnType;
+      }
+      get schema(): z.ZodObject<{x: z.ZodString}> {
+        reads.schema++;
+        return this._schema;
+      }
+      get allowedCallers(): 'rendererOrAgent' {
+        reads.allowedCallers++;
+        return this._allowedCallers;
+      }
+      get requiresUserActivation(): boolean {
+        reads.requiresUserActivation++;
+        return this._requiresUserActivation;
+      }
+      get description(): string {
+        reads.description++;
+        return this._description;
+      }
+    }
+    const api = new CustomFnApi();
+    const impl = createFunctionImplementation(api, args => args.x);
+    assert.deepStrictEqual(reads, {
+      returnType: 0,
+      schema: 0,
+      allowedCallers: 0,
+      requiresUserActivation: 0,
+      description: 0,
+    });
+    assert.strictEqual(impl.returnType, api.returnType);
+    assert.strictEqual(impl.schema, api.schema);
+    assert.strictEqual(impl.allowedCallers, api.allowedCallers);
+    assert.strictEqual(impl.requiresUserActivation, api.requiresUserActivation);
+    assert.strictEqual(impl.description, api.description);
+    assert.deepStrictEqual(reads, {
+      returnType: 2,
+      schema: 2,
+      allowedCallers: 2,
+      requiresUserActivation: 2,
+      description: 2,
+    });
+  });
+
+  it('widens runtime argument schemas lazily via withStringValue without affecting toJson', () => {
+    const document = readRepoJson('catalogs/basic/v1/catalog.json');
+    const loaded = Catalog.fromJson(document);
+    const loadedNumeric = loaded.functions.get('numeric') as JsonFunctionApi;
+    let schemaReads = 0;
+    const countedNumeric = new JsonFunctionApi('numeric', loadedNumeric.jsonSchema, () => {
+      schemaReads++;
+      return loadedNumeric.schema;
+    });
+
+    const numericImpl = withStringValue(
+      createFunctionImplementation(countedNumeric, args => {
+        const value = (args as {value: unknown}).value;
+        return {valid: typeof value === 'string' || typeof value === 'number'};
+      }),
+    );
+    assert.strictEqual(schemaReads, 0, 'withStringValue does not eagerly derive schema');
+
+    const rebuilt = loaded.withEntries([], [numericImpl]);
+    assert.deepStrictEqual(
+      (rebuilt.toJson().functions as Record<string, unknown>).numeric,
+      document.functions.numeric,
+    );
+    assert.strictEqual(schemaReads, 0, 'toJson stays lazy after withStringValue');
+
+    // Accepts bound numeric strings, null, and undefined while preserving anyOf (min/max) refine.
+    assert.deepStrictEqual(rebuilt.invoker('numeric', {value: '42', min: 10}, {} as DataContext), {
+      valid: true,
+    });
+    assert.strictEqual(schemaReads, 1, 'runtime schema builds lazily on first invocation');
+    assert.deepStrictEqual(rebuilt.invoker('numeric', {value: null, min: 10}, {} as DataContext), {
+      valid: false,
+    });
+    assert.deepStrictEqual(
+      rebuilt.invoker('numeric', {value: undefined, min: 10}, {} as DataContext),
+      {valid: false},
+    );
+    assert.strictEqual(schemaReads, 1, 'widened runtime schema stays cached');
+
+    // Omitted required key and violated anyOf(min/max) refine still fail.
+    assert.throws(
+      () => rebuilt.invoker('numeric', {min: 10}, {} as DataContext),
+      A2uiExpressionError,
+    );
+    assert.throws(
+      () => rebuilt.invoker('numeric', {value: '42'}, {} as DataContext),
+      A2uiExpressionError,
+    );
+
+    // Multi-key widening works for custom key names (e.g. a/b).
+    const compareDoc = {
+      catalogId: 'https://example.com/compare',
+      protocolVersion: '1.0',
+      components: {},
+      functions: {
+        comparePair: {
+          type: 'object',
+          returnType: 'boolean',
+          properties: {
+            '@call': {const: 'comparePair'},
+            args: {
+              type: 'object',
+              properties: {
+                a: {type: 'number'},
+                b: {type: 'number'},
+              },
+              required: ['a', 'b'],
+              unevaluatedProperties: false,
+            },
+          },
+          required: ['@call', 'args'],
+        },
+      },
+    };
+    const compareLoaded = Catalog.fromJson(compareDoc);
+    const compareImpl = withStringValue(
+      createFunctionImplementation(
+        compareLoaded.functions.get('comparePair') as JsonFunctionApi,
+        args => Number((args as {a: unknown}).a) < Number((args as {b: unknown}).b),
+      ),
+      ['a', 'b'],
+    );
+    const compareCatalog = compareLoaded.withEntries([], [compareImpl]);
+    assert.strictEqual(
+      compareCatalog.invoker('comparePair', {a: '1', b: '2'}, {} as DataContext),
+      true,
+    );
+    assert.strictEqual(
+      compareCatalog.invoker('comparePair', {a: undefined, b: null}, {} as DataContext),
+      false,
+    );
+    assert.throws(
+      () => compareCatalog.invoker('comparePair', {a: '1'}, {} as DataContext),
+      A2uiExpressionError,
+    );
+  });
+
+  it('exposes activeCallCatalogId and withoutAgentRouting for custom catalog functions', () => {
+    const seenCatalogIds: Array<string | undefined> = [];
+    let agentCalls = 0;
+
+    const customCatalog = new Catalog(
+      'https://example.com/custom',
+      '1.0',
+      [],
+      [
+        createFunctionImplementation(
+          {
+            name: 'evalNested',
+            returnType: 'string',
+            schema: z.object({}).strict(),
+          },
+          (_args, ctx) => {
+            seenCatalogIds.push(activeCallCatalogId(ctx));
+            const blockedCtx = withoutAgentRouting(ctx);
+            const result = blockedCtx.resolveDynamicValue({
+              '@call': 'unimplementedAgentFn',
+              args: {},
+            });
+            return result === undefined ? 'blocked' : String(result);
+          },
+        ),
+      ],
+    );
+
+    const processor = new MessageProcessor([v10BasicCatalog, customCatalog]);
+    processor.processMessages({
+      version: '1.0',
+      createSurface: {surfaceId: 's1', catalogId: v10BasicCatalog.id},
+    });
+    const surface = processor.model.getSurface('s1')!;
+    surface.agentFunctionCaller = async () => {
+      agentCalls++;
+      return 'from-agent';
+    };
+    const errors: string[] = [];
+    surface.onError.subscribe(e => {
+      errors.push(e.message);
+    });
+
+    const ctx = new DataContext(surface, '/');
+    const out = ctx.resolveDynamicValue({
+      '@call': 'evalNested',
+      catalogId: customCatalog.id,
+      args: {},
+    });
+    assert.strictEqual(out, 'blocked');
+    assert.deepStrictEqual(seenCatalogIds, [customCatalog.id]);
+    assert.strictEqual(agentCalls, 0);
+    assert.ok(errors.some(m => m.includes('unimplementedAgentFn')));
   });
 
   it('cannot be changed through the catalog', () => {

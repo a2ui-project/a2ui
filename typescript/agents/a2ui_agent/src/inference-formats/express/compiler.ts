@@ -31,6 +31,13 @@ import {
   type CatalogApi,
 } from '../../internal/web-core.js';
 import {
+  CatalogSchemaHelper,
+  envelopeKey,
+  expectsOptionObjects,
+  isActionSlot,
+  type ReservedKeys,
+} from '../../utils/schema-helper.js';
+import {
   buildSchemaHelpers,
   catalogsDefining,
   resolveExpressVersion,
@@ -52,13 +59,6 @@ import {
   ExpressUnknownPropertyError,
   ExpressValidationError,
 } from './errors.js';
-import {
-  CatalogSchemaHelper,
-  envelopeKey,
-  expectsOptionObjects,
-  isActionSlot,
-  type ReservedKeys,
-} from './schema-helper.js';
 import {
   isExpressNode,
   parseExpress,

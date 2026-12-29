@@ -150,9 +150,12 @@ function findNodeInList(
  *
  * Usually, you'll use the higher-level {@link SurfaceComponent} which automatically
  * sets up a host for the 'root' component.
+ *
+ * Use `<a2ui-component-host>` in new templates; `<a2ui-v09-component-host>` is a
+ * deprecated alias kept for backwards compatibility.
  */
 @Component({
-  selector: 'a2ui-v09-component-host',
+  selector: 'a2ui-component-host, a2ui-v09-component-host',
   imports: [NgComponentOutlet],
   // The Angular component this host mounts marks its elements in these.
   providers: [provideAccessibilityTargets()],

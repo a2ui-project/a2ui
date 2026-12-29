@@ -19,6 +19,11 @@ import 'package:meta/meta.dart';
 import '../validation/component_graph.dart';
 import '../validation/component_refs.dart';
 
+/// Largest exact integer representable on both Dart VM (64-bit) and web
+/// (IEEE-754 double). Exceeding this marks the bound as overflowed so
+/// [ComponentGraphBound.admits] falls back to the full graph check.
+const int _maxSafeExpandedSize = 9007199254740991;
+
 /// What a check found about a surface's component graph, which had no
 /// self-reference and no cycle: the references each component holds, and an
 /// upper bound on the longest chain of references below each.
@@ -65,7 +70,11 @@ class ComponentGraphBound {
           final String child = children[childIndex];
           childIndex++;
           if (!graph.containsKey(child)) {
-            expandedSize += 1;
+            if (expandedSize >= _maxSafeExpandedSize) {
+              bound._expandedSizeOverflowed = true;
+            } else {
+              expandedSize += 1;
+            }
             continue;
           }
           final int? below = bound._heights[child];
@@ -81,7 +90,13 @@ class ComponentGraphBound {
             break;
           }
           if (below >= height) height = below + 1;
-          expandedSize += bound._expandedSizes[child] ?? 1;
+          final int childSize = bound._expandedSizes[child] ?? 1;
+          if (childSize > _maxSafeExpandedSize - expandedSize) {
+            bound._expandedSizeOverflowed = true;
+            expandedSize = _maxSafeExpandedSize;
+          } else {
+            expandedSize += childSize;
+          }
         }
         if (!ready) continue;
         bound._heights[frame.id] = height;
@@ -117,6 +132,10 @@ class ComponentGraphBound {
 
   /// At least the largest of [_expandedSizes].
   int _maxExpandedSize = 0;
+
+  /// True when an expanded size exceeded [_maxSafeExpandedSize] during
+  /// construction, forcing [admits] to fall back to the full graph check.
+  bool _expandedSizeOverflowed = false;
 
   /// The reference fields each type's references were read through.
   final Map<String, ComponentRefFields?> _fields = {};
@@ -205,6 +224,21 @@ class ComponentGraphBound {
     return _admitsExpandedSizes(batch, holds, maxExpandedNodes);
   }
 
+  bool _addPendingDelta(
+    Map<String, int> pendingDelta,
+    String parent,
+    int delta,
+    int mult,
+    int maxExpandedNodes,
+  ) {
+    if (delta > maxExpandedNodes ~/ mult) return false;
+    final int contribution = delta * mult;
+    final int existing = pendingDelta[parent] ?? 0;
+    if (contribution > maxExpandedNodes - existing) return false;
+    pendingDelta[parent] = existing + contribution;
+    return true;
+  }
+
   /// Updates expanded subtree size upper bounds for [batch] and propagates only
   /// positive deltas upward in ascending height order (O(1) per ancestor edge,
   /// avoiding O(degree) sibling re-summation when streaming children one by
@@ -215,7 +249,9 @@ class ComponentGraphBound {
     int maxExpandedNodes,
   ) {
     if (maxExpandedNodes < 1) return false;
-    if (_maxExpandedSize > maxExpandedNodes) return false;
+    if (_expandedSizeOverflowed || _maxExpandedSize > maxExpandedNodes) {
+      return false;
+    }
 
     final List<String> batchOrdered = batch.keys.toList()
       ..sort((a, b) => (_heights[a] ?? 0).compareTo(_heights[b] ?? 0));
@@ -229,7 +265,6 @@ class ComponentGraphBound {
         if (childSize > maxExpandedNodes - size) return false;
         size += childSize;
       }
-      if (size > maxExpandedNodes) return false;
       _expandedSizes[id] = size;
       if (size > _maxExpandedSize) _maxExpandedSize = size;
 
@@ -239,8 +274,15 @@ class ComponentGraphBound {
         if (parents != null) {
           for (final MapEntry(key: String parent, value: int mult)
               in parents.entries) {
-            if (!batch.containsKey(parent)) {
-              pendingDelta[parent] = (pendingDelta[parent] ?? 0) + delta * mult;
+            if (!batch.containsKey(parent) &&
+                !_addPendingDelta(
+                  pendingDelta,
+                  parent,
+                  delta,
+                  mult,
+                  maxExpandedNodes,
+                )) {
+              return false;
             }
           }
         }
@@ -273,7 +315,15 @@ class ComponentGraphBound {
       if (parents != null) {
         for (final MapEntry(key: String parent, value: int mult)
             in parents.entries) {
-          pendingDelta[parent] = (pendingDelta[parent] ?? 0) + delta * mult;
+          if (!_addPendingDelta(
+            pendingDelta,
+            parent,
+            delta,
+            mult,
+            maxExpandedNodes,
+          )) {
+            return false;
+          }
         }
       }
     }

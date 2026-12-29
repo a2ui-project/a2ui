@@ -23,10 +23,10 @@
 
 import {A2uiCatalogError} from '../errors.js';
 import {checkMixedCatalogs, surfaceCatalogId} from '../inference-formats/express/catalogs.js';
-import {CatalogSchemaHelper, isActionSlot} from '../inference-formats/express/schema-helper.js';
 import {type CatalogApi, isAtLeastVersion, type ProtocolVersion} from '../internal/web-core.js';
 import {warnExperimental} from './experimental-warning.js';
 import {toWireProtocolVersion} from './protocol-version.js';
+import {CatalogSchemaHelper, isActionSlot} from './schema-helper.js';
 
 export type PropertyKind =
   | 'child'

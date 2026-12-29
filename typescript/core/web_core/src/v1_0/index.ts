@@ -137,6 +137,8 @@ export {
   V10_VALIDATION_FUNCTION_IMPLEMENTATIONS,
 } from './functions/validation_functions.js';
 export {
+  copyLoadedDefinition,
+  withStringValue,
   JsonComponentApi,
   JsonFunctionApi,
   spec,
@@ -252,6 +254,8 @@ export {
   resolveContextIndex,
   MAX_DYNAMIC_VALUE_DEPTH,
   DataContext,
+  activeCallCatalogId,
+  withoutAgentRouting,
   scrapeComponentBehavior,
   scrapeSchemaBehavior,
   getSafeChildList,

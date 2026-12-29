@@ -783,6 +783,12 @@ package enum A2UISchemaGenerator {
       let escapedComponentName = escapeSwiftStringLiteral(compName)
       let v09Body = try formatEmbeddedJSON(v09Schema, indent: 8)
       let v10Body = try formatEmbeddedJSON(v10Schema, indent: 8)
+      let v10Properties = v10Schema["properties"] as? [String: Any]
+      let childrenRef = (v10Properties?["children"] as? [String: Any])?["$ref"] as? String
+      let staticChildrenValidation =
+        childrenRef == "\(v10BaseURI)#/$defs/ChildList"
+        ? ".enablingStaticStringChildrenValidation()"
+        : ""
       let formatValidatorsArg =
         compName == "DateTimeInput"
         ? ",\n      formatValidators: DefaultFormatValidators.all"
@@ -813,7 +819,7 @@ package enum A2UISchemaGenerator {
                 \"\"\",
               remoteSchemas: A2UICommonSchema.allSchemas\(formatValidatorsArg)
             )
-          )
+          )\(staticChildrenValidation)
         }
         """
       )

@@ -324,7 +324,7 @@ class NodeResolver:
         self._nodes_by_edge: dict[str, MutableComponentNode] = {}
         self._nodes_by_component_id: dict[str, set[MutableComponentNode]] = {}
         self._pending_parents: dict[str, set[MutableComponentNode]] = {}
-        self._truncated_parents: set[MutableComponentNode] = set()
+        self._truncated_parents: dict[MutableComponentNode, None] = {}
         self._dispatched_errors: dict[str, dict[str, set[str]]] = {}
         self._model_subs: list[Subscription] = []
         self._root_record: _NodeRecord | None = None
@@ -389,13 +389,15 @@ class NodeResolver:
             ),
         })
 
-    def _maybe_reset_node_limit(self) -> None:
-        if (
-            self._materialize_depth == 0
-            and not self._recovering_truncated
-            and self._node_limit_reported
-            and not self._truncated_parents
-        ):
+    def _finalize_node_limit(self) -> None:
+        if self._materialize_depth != 0 or self._recovering_truncated or self._disposed:
+            return
+        for parent in list(self._truncated_parents):
+            if parent.disposed or parent not in self._records:
+                self._truncated_parents.pop(parent, None)
+        if self._truncated_parents:
+            self._report_node_limit_exceeded()
+        elif self._node_limit_reported:
             self._node_limit_reported = False
 
     def _recover_truncated_parents(self) -> None:
@@ -410,7 +412,7 @@ class NodeResolver:
                         break
                     rec = self._records.get(parent)
                     if rec is None or parent.disposed:
-                        self._truncated_parents.discard(parent)
+                        self._truncated_parents.pop(parent, None)
                         continue
                     if parent not in self._truncated_parents:
                         continue
@@ -435,16 +437,21 @@ class NodeResolver:
     def _on_component_created(self, component: ComponentModel) -> None:
         if self._disposed:
             return
-        if component.id == self.root_id:
-            self._reconcile_root_on_created()
-        waiting = self._pending_parents.pop(component.id, None)
-        if waiting:
-            for parent in list(waiting):
-                rec = self._records.get(parent)
-                if rec is not None and not parent.disposed:
-                    self._materialize(rec)
-        self._recover_truncated_parents()
-        self._maybe_reset_node_limit()
+        self._materialize_depth += 1
+        try:
+            if component.id == self.root_id:
+                self._reconcile_root_on_created()
+            waiting = self._pending_parents.pop(component.id, None)
+            if waiting:
+                for parent in list(waiting):
+                    rec = self._records.get(parent)
+                    if rec is not None and not parent.disposed:
+                        self._materialize(rec)
+        finally:
+            self._materialize_depth -= 1
+            if self._materialize_depth == 0:
+                self._recover_truncated_parents()
+                self._finalize_node_limit()
 
     def _reconcile_root_on_created(self) -> None:
         current = self.surface.components_model.get(self.root_id)
@@ -466,15 +473,20 @@ class NodeResolver:
         affected = self._nodes_by_component_id.get(comp_id)
         if not affected:
             return
-        parents_to_refresh, root_affected = self._collect_affected_parents(affected)
-        if root_affected and self._root_record is not None:
-            self._reconcile_root_on_deleted(comp_id)
-        for parent in parents_to_refresh:
-            rec = self._records.get(parent)
-            if rec is not None and not parent.disposed:
-                self._materialize(rec)
-        self._recover_truncated_parents()
-        self._maybe_reset_node_limit()
+        self._materialize_depth += 1
+        try:
+            parents_to_refresh, root_affected = self._collect_affected_parents(affected)
+            if root_affected and self._root_record is not None:
+                self._reconcile_root_on_deleted(comp_id)
+            for parent in parents_to_refresh:
+                rec = self._records.get(parent)
+                if rec is not None and not parent.disposed:
+                    self._materialize(rec)
+        finally:
+            self._materialize_depth -= 1
+            if self._materialize_depth == 0:
+                self._recover_truncated_parents()
+                self._finalize_node_limit()
 
     def _collect_affected_parents(
         self, affected: set[MutableComponentNode]
@@ -744,8 +756,8 @@ class NodeResolver:
                 return existing
             self._dispose_node(existing)
         if len(self._records) >= self._max_nodes:
-            self._truncated_parents.add(parent)
-            self._report_node_limit_exceeded()
+            if not parent.disposed and parent in self._records:
+                self._truncated_parents[parent] = None
             return None
         return self._create_node(component_id, norm_path, edge_key, parent, occurrence)
 
@@ -770,8 +782,8 @@ class NodeResolver:
         if existing is not None and not existing.disposed:
             self._dispose_node(existing)
         if len(self._records) >= self._max_nodes:
-            self._truncated_parents.add(parent)
-            self._report_node_limit_exceeded()
+            if not parent.disposed and parent in self._records:
+                self._truncated_parents[parent] = None
             return None
         self._dispatch_once(
             "CYCLIC_REFERENCE",
@@ -885,10 +897,10 @@ class NodeResolver:
             self._materialize_depth -= 1
             if self._materialize_depth == 0:
                 self._recover_truncated_parents()
-                self._maybe_reset_node_limit()
+                self._finalize_node_limit()
 
     def _materialize_inner(self, record: _NodeRecord) -> None:
-        self._truncated_parents.discard(record.node)
+        self._truncated_parents.pop(record.node, None)
         raw = dict(
             record.last_binder_props
             if record.last_binder_props is not None
@@ -899,6 +911,11 @@ class NodeResolver:
 
         disposed_placeholders: set[str] = set()
         new_edges = self._resolve_all_child_refs(record, raw, disposed_placeholders)
+        if record.node.disposed or record.node not in self._records:
+            for child in new_edges.values():
+                if not child.disposed:
+                    self._dispose_node(child)
+            return
         self._cleanup_unreferenced_edges(record, new_edges, disposed_placeholders)
         record.child_edges = new_edges
 
@@ -944,6 +961,8 @@ class NodeResolver:
 
         def resolve_one(slot: str, comp_id: str, path: str) -> ComponentNode | None:
             nonlocal matched_existing, stale_retired
+            if record.node.disposed or record.node not in self._records:
+                return None
             norm = _normalize_data_path(path)
             occ_key = f"{_escape_id_part(comp_id)}@{_escape_id_part(norm)}"
             occ = occurrences.get(occ_key, 0) + 1
@@ -1151,7 +1170,7 @@ class NodeResolver:
             by_id.discard(node)
             if not by_id:
                 self._nodes_by_component_id.pop(node.component_id, None)
-        self._truncated_parents.discard(node)
+        self._truncated_parents.pop(node, None)
         self._remove_node_from_pending_parents(node)
         if node.state == "cyclic":
             self._clear_dispatched(node.component_id, node.data_path)

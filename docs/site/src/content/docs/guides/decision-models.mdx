@@ -219,7 +219,9 @@ card: ('order_details', 0.3333333333333333)
 
 The stand-in scorer splits the probability evenly, so the choice question gives a third each to `order_details`, `refund_form` and `none`. Pass `my_decision_model` anywhere this page passes `MockDecisionModel()`. If your service can answer a whole batch in one request, send the batch in one request instead of one per question.
 
-The A2UI repository has HTTP adapters for Google's `gemini-decision-1` and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service.
+The A2UI repository has HTTP adapters for the Gemini Decisions API from Google and for [Jev](https://docs.typesafe.ai/) from TypeSafe in [`tools/decision_adapters`](https://github.com/a2ui-project/a2ui/tree/main/tools/decision_adapters). It is an internal package used by the samples and evaluations and is not published on PyPI, but it shows a complete adapter for each service. The Gemini adapter takes the model ID as an argument or from `GEMINI_DECISION_MODEL`, such as `gemini-decision-2`.
+
+The adapters scale each probability with a calibration profile fitted for one model, keyed by backend and model ID, such as `gemini/gemini-decision-2`. Thresholds tuned for one model do not carry over to another, so when you change models, check `gate_threshold`, `min_template_confidence` and the `DecisionFormatConfig` thresholds against labelled turns from your own traffic.
 
 </TabItem>
 <TabItem label="TypeScript">
@@ -625,7 +627,7 @@ See it running in the [Typeahead sample](#typeahead-build-a-screen-while-the-use
 
 ## Run the samples
 
-Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. The recordings below were captured on `gemini-decision-1`. The trace panel on the right of each recording lists every decision call with its question id and probability.
+Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) run these strategies end to end. Each one starts without an API key on a labelled keyword stand-in (`RuleStandIn`) and switches to a real decision model when you set `DECISION_BACKEND`. With `DECISION_BACKEND=gemini`, set `GEMINI_DECISION_MODEL=gemini-decision-2` to run on Gemini Decision 2. The recordings below were captured on `gemini-decision-2`. The trace panel on the right of each recording lists every decision call with its question id and probability. To run them yourself, step by step or from one prompt to your coding agent, see the [Decision Models Quickstart](../../quickstart/decision-models/).
 
 ### Typeahead: build a screen while the user types
 
@@ -634,7 +636,7 @@ Two samples in the [A2UI labs repository](https://github.com/a2ui-project/labs) 
 <DemoVideo
   id="guides/decision-models/typeahead-demo"
   label="Typeahead sample: a meeting card forms as the user types, the agenda check rejects and then accepts an agenda, a factual question stays text-only, and an unmatched request falls back to Express."
-  caption="Typeahead on gemini-decision-1. About 40 seconds, no sound."
+  caption="Typeahead on gemini-decision-2. About 40 seconds, no sound."
 />
 
 What happens in the recording:
@@ -662,7 +664,7 @@ Where each strategy is in the code:
 <DemoVideo
   id="guides/decision-models/card-dealer-demo"
   label="Card Dealer sample: an order reply gets an order card, a Linux troubleshooting reply stays text, and in Direct Prose mode an order reply and a ski resort reply each get a card."
-  caption="Card Dealer on gemini-decision-1. About 40 seconds, no sound."
+  caption="Card Dealer on gemini-decision-2. About 40 seconds, no sound."
 />
 
 What happens in the recording:
@@ -682,20 +684,18 @@ Where each part is in the code:
 
 Each sample's README lists its prerequisites, the `./run.sh` launcher and the inputs used in the recording.
 
-### Decision playground
-
-The [decision playground](https://github.com/a2ui-project/labs/tree/main/samples/decision-playground) in A2UI Labs runs each strategy behind an ADK agent, with a Lit client that shows each decision batch and the messages it produced.
-
 ## Latency and evaluation
 
-The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of five questions, over 30 batches per model:
+The [Typeahead sample](https://github.com/a2ui-project/labs/tree/main/samples/typeahead) reports the latency of one decision batch with a median of six questions, over 30 batches per model:
 
 | Decision model      | Median | 95th percentile |
 | :------------------ | -----: | --------------: |
-| Jev (`jev-1.14.0`)  | 113 ms |          221 ms |
-| `gemini-decision-1` | 428 ms |          803 ms |
+| Jev (`jev-1.14.0`)  | 117 ms |          211 ms |
+| `gemini-decision-2` | 289 ms |          461 ms |
 
-These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network.
+Jev is faster on this benchmark for simple workloads. For larger catalogs and requests that include media, `gemini-decision-2` is preferred because it accepts up to 262k tokens per request, compared to 64k for Jev, and also supports images, audio, video and PDFs.
+
+These are per-batch figures from the sample's benchmark script, not end-to-end turn times. Timings vary by region and network. To reproduce the Gemini row, run the sample's `scripts/benchmark.py` with `DECISION_BACKEND=gemini` and `GEMINI_DECISION_MODEL=gemini-decision-2`.
 
 The [A2UI evaluation framework](https://github.com/a2ui-project/a2ui/tree/main/eval) also has a `decision` strategy that runs `DecisionFormat` on the project's datasets next to Express, for maintainers comparing the two formats.
 

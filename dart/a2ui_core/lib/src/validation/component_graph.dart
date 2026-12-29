@@ -457,6 +457,15 @@ void checkComponentGraph(
   ValidationConfig config, {
   String defaultRootId = 'root',
 }) {
+  final int expandedLimit =
+      config.maxExpandedNodes ?? maxExpandedComponentNodes;
+  if (expandedLimit < 1) {
+    throw RangeError.value(
+      expandedLimit,
+      'maxExpandedNodes',
+      'must be a positive integer',
+    );
+  }
   if (ids.isEmpty) return;
   final String rootId = config.rootId ?? defaultRootId;
 
@@ -503,52 +512,84 @@ void checkComponentGraph(
     referencesOf,
     rootId: rootId,
     allowMissingRoot: config.allowMissingRoot,
-    maxExpandedNodes: config.maxExpandedNodes,
+    maxExpandedNodes: expandedLimit,
   );
 }
 
-/// Computes memoized bottom-up expanded subtree node counts in O(V + E) and
-/// throws [A2uiRecursionError] as soon as the expanded count exceeds
-/// [maxExpandedNodes] (which defaults to [maxExpandedComponentNodes]).
+/// Computes memoized bottom-up expanded subtree node counts iteratively in
+/// O(V + E) and throws [A2uiRecursionError] as soon as the expanded count
+/// exceeds [maxExpandedNodes].
 void _checkExpandedNodeLimit(
   Set<String> ids,
   Iterable<ComponentReference> Function(String id) referencesOf, {
   required String rootId,
   required bool allowMissingRoot,
-  int? maxExpandedNodes,
+  required int maxExpandedNodes,
 }) {
-  final int limit = maxExpandedNodes ?? maxExpandedComponentNodes;
-  if (limit < 1) {
-    throw RangeError.value(
-      limit,
-      'maxExpandedNodes',
-      'must be a positive integer',
-    );
-  }
-
+  final limit = maxExpandedNodes;
   final memo = <String, int>{};
 
-  int countSubtree(String nodeId) {
-    final int? cached = memo[nodeId];
-    if (cached != null) return cached;
-    var total = 1;
-    if (total > limit) {
-      throw A2uiRecursionError(
-        'Expanded component tree limit exceeded: node count > $limit',
-      );
-    }
-    for (final ComponentReference reference in referencesOf(nodeId)) {
-      final String childId = reference.id;
-      final int childCount = ids.contains(childId) ? countSubtree(childId) : 1;
-      if (childCount > limit - total) {
-        throw A2uiRecursionError(
-          'Expanded component tree limit exceeded: node count > $limit',
-        );
+  void countSubtree(String startId) {
+    if (memo.containsKey(startId)) return;
+    final stack =
+        <({String id, List<ComponentReference> refs, int index, int total})>[
+          (
+            id: startId,
+            refs: referencesOf(startId).toList(),
+            index: 0,
+            total: 1,
+          ),
+        ];
+    while (stack.isNotEmpty) {
+      final ({String id, List<ComponentReference> refs, int index, int total})
+      frame = stack.last;
+      final List<ComponentReference> refs = frame.refs;
+      int index = frame.index;
+      int total = frame.total;
+      var pushed = false;
+      while (index < refs.length) {
+        final String childId = refs[index].id;
+        index++;
+        final int childCount;
+        if (ids.contains(childId)) {
+          final int? cached = memo[childId];
+          if (cached == null) {
+            if (stack.length >= limit) {
+              throw A2uiRecursionError(
+                'Expanded component tree limit exceeded: node count > $limit',
+              );
+            }
+            stack[stack.length - 1] = (
+              id: frame.id,
+              refs: refs,
+              index: index - 1,
+              total: total,
+            );
+            stack.add((
+              id: childId,
+              refs: referencesOf(childId).toList(),
+              index: 0,
+              total: 1,
+            ));
+            pushed = true;
+            break;
+          }
+          childCount = cached;
+        } else {
+          childCount = 1;
+        }
+        if (childCount > limit - total) {
+          throw A2uiRecursionError(
+            'Expanded component tree limit exceeded: node count > $limit',
+          );
+        }
+        total += childCount;
       }
-      total += childCount;
+      if (!pushed) {
+        memo[frame.id] = total;
+        stack.removeLast();
+      }
     }
-    memo[nodeId] = total;
-    return total;
   }
 
   if (allowMissingRoot) {
