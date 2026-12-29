@@ -14,10 +14,12 @@
  * limitations under the License.
  */
 
+import type {ComponentProps, ReactNode} from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent} from '@testing-library/react';
 import {SidebarWidgets} from './sidebar-widgets';
 import {useWidgets} from '@/contexts/widgets-context';
+import type {Widget} from '@/types/widget';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/',
@@ -25,7 +27,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 vi.mock('next/link', () => ({
-  default: ({children, href, ...props}: any) => (
+  default: ({children, href, ...props}: ComponentProps<'a'>) => (
     <a href={href} {...props}>
       {children}
     </a>
@@ -34,10 +36,10 @@ vi.mock('next/link', () => ({
 
 // Render the menu items in place so the test can reach Rename without driving Radix.
 vi.mock('@/components/ui/dropdown-menu', () => ({
-  DropdownMenu: ({children}: any) => <div>{children}</div>,
-  DropdownMenuTrigger: ({children}: any) => <span>{children}</span>,
-  DropdownMenuContent: ({children}: any) => <div>{children}</div>,
-  DropdownMenuItem: ({children, onClick}: any) => (
+  DropdownMenu: ({children}: {children?: ReactNode}) => <div>{children}</div>,
+  DropdownMenuTrigger: ({children}: {children?: ReactNode}) => <span>{children}</span>,
+  DropdownMenuContent: ({children}: {children?: ReactNode}) => <div>{children}</div>,
+  DropdownMenuItem: ({children, onClick}: {children?: ReactNode; onClick?: () => void}) => (
     <button type="button" onClick={onClick}>
       {children}
     </button>
@@ -49,6 +51,17 @@ vi.mock('@/contexts/widgets-context', () => ({
 }));
 
 const updateWidget = vi.fn();
+
+const widget: Widget = {
+  id: 'w1',
+  name: 'Weather',
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+  specVersion: '0.9',
+  root: 'root',
+  components: [],
+  dataStates: [],
+};
 
 function startRename() {
   render(<SidebarWidgets />);
@@ -62,11 +75,13 @@ describe('SidebarWidgets rename', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(useWidgets).mockReturnValue({
-      widgets: [{id: 'w1', name: 'Weather'}],
+      widgets: [widget],
       loading: false,
+      addWidget: vi.fn(),
       updateWidget,
       removeWidget: vi.fn(),
-    } as any);
+      getWidget: vi.fn(),
+    });
   });
 
   it('renames on Enter', () => {
