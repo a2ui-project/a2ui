@@ -51,7 +51,7 @@ function canonicalizeMessages(messages: AgentToRendererMessage[]): AgentToRender
   const coalesced: Array<Record<string, unknown>> = [];
   const openBySurface = new Map<string, number>();
 
-  for (const rawMsg of messages) {
+  for (const rawMsg of messages as unknown[]) {
     if (!isRecord(rawMsg)) {
       continue;
     }

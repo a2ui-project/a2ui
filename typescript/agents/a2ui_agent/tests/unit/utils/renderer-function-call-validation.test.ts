@@ -153,7 +153,7 @@ function call(
   return {version: '1.0', callRendererFunction: body};
 }
 
-function create(surfaceId = 's', catalogId = BASIC_ID): Message {
+function create(surfaceId = 's', catalogId: string = BASIC_ID): Message {
   return {version: '1.0', createSurface: {surfaceId, catalogId}};
 }
 

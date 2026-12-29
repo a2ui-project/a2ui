@@ -77,11 +77,11 @@ describe('generated Express parser', () => {
     );
     for (let i = 0; i < tsAtn.states.length; i++) {
       const tsTransitions = tsAtn.states[i]!.transitions.map(t => [
-        t.serializationType,
+        t.transitionType,
         t.target.stateNumber,
       ]);
       const pyTransitions = pyAtn.states[i]!.transitions.map(t => [
-        t.serializationType,
+        t.transitionType,
         t.target.stateNumber,
       ]);
       expect(tsTransitions).toEqual(pyTransitions);

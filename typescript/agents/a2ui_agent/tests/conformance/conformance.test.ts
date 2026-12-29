@@ -66,7 +66,7 @@ const basicCatalogV10 = loadBasicCatalog('1.0');
 const basicCatalogV09 = loadBasicCatalog('v0.9');
 
 // We map category strings to actual error classes for assertions
-const CATEGORY_TO_ERROR: Record<string, new (...args: string[]) => Error> = {
+const CATEGORY_TO_ERROR: Record<string, new (message: string) => Error> = {
   'ParseError': ParseError,
   'ValidationError': A2uiValidationError,
   'CatalogError': A2uiCatalogError,
@@ -177,7 +177,7 @@ function runParseFullCase(testCase: LoadedCase): void {
         // The parser's own reader repairs the payload, as the payload fixer
         // these cases were written for did.
         const messages = parser.compile(p.a2uiRaw);
-        parts.push({type: 'a2ui', a2uiRaw: p.a2uiRaw, a2ui: messages, isFinal: true});
+        parts.push({type: 'a2ui', a2ui: messages});
       } else {
         parts.push(p);
       }
