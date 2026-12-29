@@ -14331,7 +14331,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"fast-json-patch@npm:^3.2.1":
+"fast-json-patch@npm:3.2.1":
   version: 3.2.1
   resolution: "fast-json-patch@npm:3.2.1"
   checksum: 10c0/fab27a629059eadcb582d7924ce236f61f09300034207149be44b0d7cc8cf0fff11208dc203df9dd1ed6aa17981c934e399f3f42e61b358d43dd680408f32994
