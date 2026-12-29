@@ -154,6 +154,54 @@
       taskId: "t_1"
       missing: null
 
+- name: test_action_v10_event_with_nested_missing_data_binding
+  features: [F-CORE-14, F-CORE-23]
+  description: Verifies a v1.0 @path bound to a missing path inside an object of a context entry is dispatched as null, not dropped.
+  action: dispatch_action
+  protocolVersion: "1.0"
+  dataModel:
+    task:
+      id: "t_1"
+  actionPayload:
+    event:
+      name: "complete_task"
+      context:
+        info:
+          id:
+            "@path": "/task/id"
+          due:
+            "@path": "/task/due"
+  expectDispatched:
+    name: "complete_task"
+    context:
+      info:
+        id: "t_1"
+        due: null
+
+- name: test_action_v10_event_with_missing_data_binding_in_list
+  features: [F-CORE-14, F-CORE-23]
+  description: Verifies a v1.0 @path bound to a missing path inside an object of a list in a context entry is dispatched as null, not dropped.
+  action: dispatch_action
+  protocolVersion: "1.0"
+  dataModel:
+    task:
+      id: "t_1"
+  actionPayload:
+    event:
+      name: "complete_task"
+      context:
+        tasks:
+          - id:
+              "@path": "/task/id"
+            due:
+              "@path": "/task/due"
+  expectDispatched:
+    name: "complete_task"
+    context:
+      tasks:
+        - id: "t_1"
+          due: null
+
 - name: test_action_event_with_user_message
   features: [F-CORE-23]
   description: Verifies event action preserves and dispatches userMessage.
