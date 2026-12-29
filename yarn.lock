@@ -14331,10 +14331,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"fast-json-patch@npm:3.1.1":
-  version: 3.1.1
-  resolution: "fast-json-patch@npm:3.1.1"
-  checksum: 10c0/8a0438b4818bb53153275fe5b38033610e8c9d9eb11869e6a7dc05eb92fa70f3caa57015e344eb3ae1e71c7a75ad4cc6bc2dc9e0ff281d6ed8ecd44505210ca8
+"fast-json-patch@npm:^3.2.1":
+  version: 3.2.1
+  resolution: "fast-json-patch@npm:3.2.1"
+  checksum: 10c0/fab27a629059eadcb582d7924ce236f61f09300034207149be44b0d7cc8cf0fff11208dc203df9dd1ed6aa17981c934e399f3f42e61b358d43dd680408f32994
   languageName: node
   linkType: hard
 
