@@ -187,6 +187,11 @@ A file path is a link, not a bare path in backticks, in every text posted to Git
 - Instead of: "The prompt is built in `dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart`."
 - Write: "The prompt is built in [dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart](https://github.com/a2ui-project/a2ui/blob/35351bb756ca4fc4184d3f7a92cf6fc7263e794e/dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart)."
 
+In text posted to GitHub (issues, PR descriptions, reviews, and comments), refer to an issue or a pull request with a bare reference, not a Markdown link. GitHub shows the state of an autolinked reference, so the reader sees at a glance which items are open, merged, or closed: a closed issue or merged PR turns purple. A Markdown link stays plain blue. Write `#4540` for an item in the same repository, and `owner/repo#123` or the full URL for an item in another repository.
+
+- Instead of: "Merge [#4540](https://github.com/a2ui-project/a2ui/pull/4540) first."
+- Write: "Merge #4540 first."
+
 ## 6. Communication (chat context)
 
 Avoid collaborative filler at the start of responses, such as "Certainly!", "Here is the information," or "I hope this helps." State the content directly.
