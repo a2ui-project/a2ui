@@ -1511,10 +1511,11 @@ void _checkTemplates(
     )) {
       final name = call[callKey]! as String;
       if (name.startsWith('@')) continue;
+      final Object? catalogId = call['catalogId'];
       final Catalog<ComponentApi, FunctionImplementation> catalog;
       try {
         catalog = surface.resolveCatalog(
-          call['catalogId'] is String ? call['catalogId']! as String : null,
+          catalogId is String ? catalogId : null,
         );
       } on A2uiError {
         // The call's own catalog check reports a catalog the surface lacks.
