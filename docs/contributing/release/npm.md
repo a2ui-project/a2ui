@@ -5,7 +5,7 @@ This guide outlines the workflow for project maintainers publishing web packages
 
 ## Prerequisites: Authentication
 
-Set up the
+Publishing requires access to Google's internal Artifact Registry. Set up the
 authentication described in go/a2ui-release before starting. The release
 scripts read the access token from that setup when needed.
 
