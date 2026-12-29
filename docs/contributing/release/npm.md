@@ -5,15 +5,9 @@ This guide outlines the workflow for project maintainers publishing web packages
 
 ## Prerequisites: Authentication
 
-Publishing requires access to Google's internal Artifact Registry. Google Cloud
-CLI must be authenticated before starting:
-
-```sh
-gcloud auth login
-```
-
-The release scripts retrieve this authentication token using
-`gcloud auth print-access-token` when needed.
+Publishing requires access to Google's internal Artifact Registry. Set up the
+authentication that go/a2ui-release describes before starting. The release
+scripts read the access token from that setup when needed.
 
 The `--trust-ci` option of `publish_npm.mjs` also needs the
 [GitHub CLI](https://cli.github.com/), authenticated with an account that can
@@ -83,8 +77,8 @@ By default, the script runs in dry-run mode to prevent accidental uploads; the
 ./typescript/scripts/publish_npm.mjs --package=lit --package=web_core --no-dry-run
 ```
 
-Artifacts are uploaded to: [go/a2ui-oss-exit-gate-artifacts](https://go/a2ui-oss-exit-gate-artifacts).
-This URL points to a web app that allows verifying that the packages have been uploaded correctly.
+go/a2ui-release links the web app that lists the uploaded artifacts, where the
+upload can be verified.
 
 For each package it should be checked:
 
@@ -123,7 +117,7 @@ For each package it should be checked:
 ### 3. Trigger Public Release (from `main`)
 
 Once packages are verified in staging, a release manifest must be uploaded to
-trigger the internal Exit Gate pipeline, which publishes them to npm:
+trigger the internal release pipeline, which publishes them to npm:
 
 ```sh
 ./typescript/scripts/upload_manifest.mjs --package=web_core --package=lit
@@ -136,14 +130,14 @@ Similarly to `publish_npm.mjs`, this script runs in dry-run by default, so the
 ./typescript/scripts/upload_manifest.mjs --package=web_core --package=lit --no-dry-run
 ```
 
-Confirmation emails from Exit Gate and npm reporting on the progress of the
+Confirmation emails from the release pipeline and npm reporting on the progress of the
 actual publishing will be sent automatically. Publishing normally takes around
 5 minutes.
 
 **CLI parameters for `upload_manifest.mjs`:**
 
 - `-p, --package=<name>`: Package(s) to trigger release for (e.g., `--package=lit`). Can be specified multiple times.
-- `--no-dry-run`: Actually trigger the public release via Exit Gate. By default, the script runs in dry-run mode.
+- `--no-dry-run`: Actually trigger the public release. By default, the script runs in dry-run mode.
 
 ### 4. Post-registry tagging
 
