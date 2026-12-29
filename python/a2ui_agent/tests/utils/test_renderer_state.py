@@ -664,6 +664,26 @@ _OTHER_TEXT = Catalog.from_json(
     catalog_id="other",
     protocol_version="1.0",
 )
+_DELETE_V10 = {"version": "1.0", "deleteSurface": {"surfaceId": "s"}}
+
+
+def _v10_meta(note: str) -> dict[str, Any]:
+    """A v1.0 metadata envelope carrying one extension note."""
+    return {"extensions": {"acme": {"note": note}}}
+
+
+def _v10_create(*, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"surfaceId": "s", "catalogId": _BASIC_V10.catalog_id}
+    if metadata is not None:
+        body["metadata"] = metadata
+    return {"version": "1.0", "createSurface": body}
+
+
+def _v10_update(*components: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "version": "1.0",
+        "updateComponents": {"surfaceId": "s", "components": list(components)},
+    }
 
 
 @pytest.mark.parametrize(
@@ -747,6 +767,112 @@ def test_a_rollback_keeps_the_component_order_of_a_restored_deleted_surface():
 
     assert _order(state) == before
     assert _snapshot(state) == snapshot
+
+
+def _v10_surface_with_metadata(state: RendererState) -> None:
+    """Adds a v1.0 surface whose root and child carry metadata."""
+    _turn(
+        state,
+        _v10_create(metadata=_v10_meta("surface")),
+        _v10_update(
+            {
+                "id": "root",
+                "component": "Column",
+                "children": ["a"],
+                "@metadata": _v10_meta("root"),
+            },
+            {
+                "id": "a",
+                "component": "Text",
+                "text": "Hello",
+                "@metadata": _v10_meta("first"),
+            },
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [{"@metadata": _v10_meta("second")}, {}],
+    ids=["changed", "removed"],
+)
+def test_a_rollback_restores_the_metadata_of_a_component_updated_in_place(metadata):
+    state = RendererState([_BASIC_V10])
+    _v10_surface_with_metadata(state)
+
+    with pytest.raises(A2uiValidationError):
+        with state.transaction():
+            state.apply(
+                _v10_update({"id": "a", "component": "Text", "text": "Bye", **metadata})
+            )
+            state.apply(_v10_update({"id": "x", "component": "Unknown"}))
+
+    surface = state.get_surface("s")
+    assert surface is not None
+    component = surface.components_model.get("a")
+    assert component is not None
+    assert component.properties["text"] == "Hello"
+    assert component.metadata == _v10_meta("first")
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"id": "a", "component": "Divider", "@metadata": _v10_meta("second")},
+        {
+            "id": "a",
+            "component": "Text",
+            "text": "Bye",
+            "@catalogId": "other",
+            "@metadata": _v10_meta("second"),
+        },
+    ],
+    ids=["type", "catalog"],
+)
+def test_a_rollback_restores_the_metadata_of_a_replaced_component(update):
+    state = RendererState([_BASIC_V10, _OTHER_TEXT])
+    _v10_surface_with_metadata(state)
+
+    with pytest.raises(A2uiValidationError):
+        with state.transaction():
+            state.apply(_v10_update(update))
+            state.apply(_v10_update({"id": "x", "component": "Unknown"}))
+
+    surface = state.get_surface("s")
+    assert surface is not None
+    component = surface.components_model.get("a")
+    assert component is not None
+    assert component.type == "Text"
+    assert component.properties["text"] == "Hello"
+    assert component.metadata == _v10_meta("first")
+
+
+def test_a_rollback_restores_the_metadata_of_a_surface_deleted_and_created_again():
+    state = RendererState([_BASIC_V10])
+    _v10_surface_with_metadata(state)
+
+    with pytest.raises(A2uiValidationError):
+        with state.transaction():
+            state.apply([
+                _DELETE_V10,
+                _v10_create(),
+                _v10_update(
+                    {"id": "root", "component": "Column", "children": ["a"]},
+                    {"id": "a", "component": "Text", "text": "New"},
+                ),
+            ])
+            state.apply(_v10_update({"id": "x", "component": "Unknown"}))
+
+    surface = state.get_surface("s")
+    assert surface is not None
+    assert surface.metadata == _v10_meta("surface")
+    for component_id, metadata in [
+        ("root", _v10_meta("root")),
+        ("a", _v10_meta("first")),
+    ]:
+        component = surface.components_model.get(component_id)
+        assert component is not None
+        assert component.metadata == metadata
 
 
 @pytest.mark.parametrize("root", [[], 0, False, ""])
