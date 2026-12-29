@@ -11,6 +11,10 @@ date_added: 2026-09-22
 
 ## Glossary
 
+### Terms from the global glossary
+
+[A2UI message](../../docs/site/src/content/docs/concepts/glossary.mdx#a2ui-message), [Action](../../docs/site/src/content/docs/concepts/glossary.mdx#action), [Agent](../../docs/site/src/content/docs/concepts/glossary.mdx#agent), [Agent SDK](../../docs/site/src/content/docs/concepts/glossary.mdx#agent-sdk), [Basic catalog](../../docs/site/src/content/docs/concepts/glossary.mdx#basic-catalog), [@call](../../docs/site/src/content/docs/concepts/glossary.mdx#call), [Catalog](../../docs/site/src/content/docs/concepts/glossary.mdx#catalog), [CheckRule](../../docs/site/src/content/docs/concepts/glossary.mdx#checkrule), [ChildList](../../docs/site/src/content/docs/concepts/glossary.mdx#childlist), [Component](../../docs/site/src/content/docs/concepts/glossary.mdx#component), [Core SDK](../../docs/site/src/content/docs/concepts/glossary.mdx#core-sdk), [Data binding](../../docs/site/src/content/docs/concepts/glossary.mdx#data-binding), [Data model](../../docs/site/src/content/docs/concepts/glossary.mdx#data-model), [Function](../../docs/site/src/content/docs/concepts/glossary.mdx#function), [Function call](../../docs/site/src/content/docs/concepts/glossary.mdx#function-call), [Macro](../../docs/site/src/content/docs/concepts/glossary.mdx#macro), [@path](../../docs/site/src/content/docs/concepts/glossary.mdx#path), [Renderer](../../docs/site/src/content/docs/concepts/glossary.mdx#renderer), [Surface](../../docs/site/src/content/docs/concepts/glossary.mdx#surface)
+
 ### Tree and IDs
 
 | Term                           | Definition                                                                                                                                                                | Rules                                                                                                                                                                        |
