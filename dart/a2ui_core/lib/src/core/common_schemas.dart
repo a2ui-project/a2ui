@@ -363,9 +363,8 @@ class CommonSchemasV1 {
   /// does not compile `\p{...}` in Unicode mode; `PayloadValidator` and
   /// `MessageProcessor` enforce UAX #31 directly in Dart.
   ///
-  /// Also works for single-child component slots in hand-built v1.0 catalogs
-  /// (`Catalog.refMap`, `MessageProcessor`, and Express treat `ComponentId`
-  /// identically to v1.0's `common_types.json#/$defs/Child`).
+  /// For single-child component slots in hand-built v1.0 catalogs, prefer
+  /// [child], which mirrors `common_types.json#/$defs/Child`.
   static final Schema componentId = _withRef(
     Schema.string(
       description:
@@ -373,6 +372,18 @@ class CommonSchemasV1 {
           'and references within the same surface.',
     ),
     'ComponentId',
+  );
+
+  /// A reference to a single child component within a surface.
+  ///
+  /// Mirrors `common_types.json#/$defs/Child` for single-child slots (see also
+  /// [componentId] and [childList]). Like [componentId], omits the spec's
+  /// UAX #31 `pattern` because `json_schema_builder` does not compile `\p{...}`
+  /// in Unicode mode; `PayloadValidator` and `MessageProcessor` enforce UAX #31
+  /// directly in Dart.
+  static final Schema child = _withRef(
+    Schema.string(description: 'A reference to a single child component ID.'),
+    'Child',
   );
 
   /// A static list of child component ids or a data-model list template.

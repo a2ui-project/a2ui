@@ -2609,8 +2609,8 @@ surface("s1")
   });
 
   group('CommonSchemasV1 hand-built catalog', () {
-    test('recognizes CommonSchemasV1 componentId, childList, and action in '
-        'hand-built catalogs for prompting, compiling, and decompiling', () {
+    test('recognizes CommonSchemasV1 componentId, child, childList, and action '
+        'in hand-built catalogs for prompting, compiling, and decompiling', () {
       final handBuilt = Catalog<ComponentApi, FunctionApi>(
         id: 'https://example.com/hand_built_v1.json',
         protocolVersion: A2uiProtocolVersion.v1_0,
@@ -2620,6 +2620,7 @@ surface("s1")
             schema: Schema.object(
               properties: {
                 'header': CommonSchemasV1.componentId,
+                'body': CommonSchemasV1.child,
                 'items': CommonSchemasV1.childList,
                 'onSelect': CommonSchemasV1.action,
                 'score': CommonSchemasV1.dynamicNumber,
@@ -2640,7 +2641,7 @@ surface("s1")
       expect(
         snippet,
         contains(
-          '• CustomCard(header? (component ID), items?, '
+          '• CustomCard(header? (component ID), body? (component ID), items?, '
           'onSelect (action), score?)',
         ),
       );
@@ -2648,8 +2649,9 @@ surface("s1")
       final List<AgentToRendererMessage> compiled = ExpressCompiler([handBuilt])
           .compile(
             'hdr = Leaf("Title")\n'
+            'body = Leaf("Body")\n'
             'c1 = Leaf("Item 1")\n'
-            'root = CustomCard(hdr, [c1], Event("picked"), 5)',
+            'root = CustomCard(hdr, body, [c1], Event("picked"), 5)',
           );
       final CreateSurfaceMessage created = compiled
           .whereType<CreateSurfaceMessage>()
@@ -2658,6 +2660,7 @@ surface("s1")
         (c) => c['id'] == 'root',
       );
       expect(rootComp['header'], 'hdr');
+      expect(rootComp['body'], 'body');
       expect(rootComp['items'], ['c1']);
       expect(rootComp['onSelect'], {
         'event': {'name': 'picked'},
@@ -2668,7 +2671,7 @@ surface("s1")
           .decompile(compiled);
       expect(
         decompiled,
-        contains('root = CustomCard(hdr, [c1], Event("picked"), 5)'),
+        contains('root = CustomCard(hdr, body, [c1], Event("picked"), 5)'),
       );
     });
   });

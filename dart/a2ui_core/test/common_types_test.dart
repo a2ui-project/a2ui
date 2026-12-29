@@ -190,6 +190,7 @@ void main() {
         CommonSchemasV1.accessibilityAttributes,
         CommonSchemasV1.checkRule,
         CommonSchemasV1.componentId,
+        CommonSchemasV1.child,
         CommonSchemasV1.childList,
         CommonSchemasV1.action,
         CommonSchemasV1.componentCommon,
@@ -198,93 +199,102 @@ void main() {
       }
     });
 
-    test('v1.0 ComponentId, ChildList, and Action validate v1.0 shapes', () {
-      void expectSchema(
-        Schema schema, {
-        required List<Object?> valid,
-        required List<Object?> invalid,
-      }) {
-        for (final value in valid) {
-          expect(schema.validateSync(value), isEmpty, reason: 'valid: $value');
+    test(
+      'v1.0 ComponentId, Child, ChildList, and Action validate v1.0 shapes',
+      () {
+        void expectSchema(
+          Schema schema, {
+          required List<Object?> valid,
+          required List<Object?> invalid,
+        }) {
+          for (final value in valid) {
+            expect(
+              schema.validateSync(value),
+              isEmpty,
+              reason: 'valid: $value',
+            );
+          }
+          for (final value in invalid) {
+            expect(
+              schema.validateSync(value),
+              isNotEmpty,
+              reason: 'invalid: $value',
+            );
+          }
         }
-        for (final value in invalid) {
-          expect(
-            schema.validateSync(value),
-            isNotEmpty,
-            reason: 'invalid: $value',
-          );
-        }
-      }
 
-      expectSchema(
-        CommonSchemasV1.componentId,
-        valid: ['btn_1'],
-        invalid: [42],
-      );
+        expectSchema(
+          CommonSchemasV1.componentId,
+          valid: ['btn_1'],
+          invalid: [42],
+        );
 
-      expectSchema(
-        CommonSchemasV1.childList,
-        valid: [
-          ['a', 'b'],
-          <String>[],
-          {'componentId': 'item_card', 'path': '/items'},
-        ],
-        invalid: [
-          [1],
-          'a',
-          {'componentId': 'item_card'},
-          {'componentId': 'item_card', 'path': '/items', 'extra': true},
-        ],
-      );
+        expectSchema(CommonSchemasV1.child, valid: ['btn_1'], invalid: [42]);
 
-      expectSchema(
-        CommonSchemasV1.action,
-        valid: [
-          {
-            'event': {'name': 'submit'},
-          },
-          {
-            'event': {
-              'name': 'rate',
-              'userMessage': {'@path': '/label'},
-              'context': {
-                'stars': {'@path': '/stars'},
-                'tag': 'review',
-                'computed': {'@call': 'formatString'},
+        expectSchema(
+          CommonSchemasV1.childList,
+          valid: [
+            ['a', 'b'],
+            <String>[],
+            {'componentId': 'item_card', 'path': '/items'},
+          ],
+          invalid: [
+            [1],
+            'a',
+            {'componentId': 'item_card'},
+            {'componentId': 'item_card', 'path': '/items', 'extra': true},
+          ],
+        );
+
+        expectSchema(
+          CommonSchemasV1.action,
+          valid: [
+            {
+              'event': {'name': 'submit'},
+            },
+            {
+              'event': {
+                'name': 'rate',
+                'userMessage': {'@path': '/label'},
+                'context': {
+                  'stars': {'@path': '/stars'},
+                  'tag': 'review',
+                  'computed': {'@call': 'formatString'},
+                },
               },
             },
-          },
-          {
-            'functionCall': {
-              '@call': 'openUrl',
-              'args': {'url': 'https://example.com'},
-              'catalogId': BasicCatalog.v1_0Id,
-            },
-          },
-        ],
-        invalid: [
-          {
-            'functionCall': {'call': 'openUrl'},
-          },
-          {
-            'event': {'name': 'submit', 'unknown': true},
-          },
-          {
-            'event': {
-              'name': 'submit',
-              'context': {
-                'bad': {'@if': true},
+            {
+              'functionCall': {
+                '@call': 'openUrl',
+                'args': {'url': 'https://example.com'},
+                'catalogId': BasicCatalog.v1_0Id,
               },
             },
-          },
-          {
-            'event': {'name': 'submit'},
-            'functionCall': {'@call': 'openUrl'},
-          },
-          <String, Object?>{},
-        ],
-      );
-    });
+          ],
+          invalid: [
+            {
+              'functionCall': {'call': 'openUrl'},
+            },
+            {
+              'event': {'name': 'submit', 'unknown': true},
+            },
+            {
+              'event': {
+                'name': 'submit',
+                'context': {
+                  'bad': {'@if': true},
+                },
+              },
+            },
+            {
+              'event': {'name': 'submit'},
+              'functionCall': {'@call': 'openUrl'},
+            },
+            <String, Object?>{},
+          ],
+        );
+      },
+    );
 
     test(
       'v1.0 custom catalog serializes and resolves CommonSchemasV1 refs',
@@ -298,6 +308,7 @@ void main() {
               schema: Schema.object(
                 properties: {
                   'header': CommonSchemasV1.componentId,
+                  'body': CommonSchemasV1.child,
                   'items': CommonSchemasV1.childList,
                   'onSelect': CommonSchemasV1.action,
                 },
@@ -321,6 +332,7 @@ void main() {
 
         for (final MapEntry<String, String> entry in const {
           'header': r'common_types.json#/$defs/ComponentId',
+          'body': r'common_types.json#/$defs/Child',
           'items': r'common_types.json#/$defs/ChildList',
           'onSelect': r'common_types.json#/$defs/Action',
         }.entries) {
@@ -333,6 +345,7 @@ void main() {
 
         final RefFields refs = catalog.refMap.fieldsFor('CustomCard');
         expect(refs['header'], isA<SingleRef>());
+        expect(refs['body'], isA<SingleRef>());
         expect(
           refs['items'],
           isA<ListRef>().having((r) => r.inferred, 'inferred', isFalse),
@@ -347,6 +360,7 @@ void main() {
         void createCard(
           String surfaceId, {
           Object? header,
+          Object? body,
           Object? items,
           Object onSelect = const {
             'event': {'name': 'picked'},
@@ -364,6 +378,7 @@ void main() {
                     'id': 'root',
                     'component': 'CustomCard',
                     'header': ?header,
+                    'body': ?body,
                     'items': ?items,
                     'onSelect': onSelect,
                   },
@@ -377,12 +392,14 @@ void main() {
         createCard(
           's1',
           header: 'hdr',
+          body: 'body_leaf',
           items: ['child_1'],
           onSelect: {
             'event': {'name': 'picked', 'userMessage': 'Picked'},
           },
           extra: [
             {'id': 'hdr', 'component': 'Leaf', 'text': 'Header'},
+            {'id': 'body_leaf', 'component': 'Leaf', 'text': 'Body'},
             {'id': 'child_1', 'component': 'Leaf', 'text': 'Item 1'},
           ],
         );
@@ -421,6 +438,7 @@ void main() {
         );
         expect(() => createCard('s4', header: 'bad-id'), throwsUax31Error);
         expect(() => createCard('s5', items: ['bad-id']), throwsUax31Error);
+        expect(() => createCard('s6', body: 'bad-id'), throwsUax31Error);
       },
     );
 
@@ -451,6 +469,7 @@ void main() {
         'DynamicString': CommonSchemasV1.dynamicString,
         'DynamicBoolean': CommonSchemasV1.dynamicBoolean,
         'ComponentId': CommonSchemasV1.componentId,
+        'Child': CommonSchemasV1.child,
         'ChildList': CommonSchemasV1.childList,
         'Action': CommonSchemasV1.action,
       };
@@ -483,11 +502,16 @@ void main() {
       );
     });
 
-    test('v1.0 Action event property descriptions match the v1.0 spec', () {
+    test('v1.0 Child and Action descriptions match the v1.0 spec', () {
       final Map<String, Object?> document = PayloadValidator.commonTypesFor(
         A2uiProtocolVersion.v1_0,
       );
-      final specAction = (document[r'$defs']! as Map)['Action']! as Map;
+      final defs = document[r'$defs']! as Map;
+      expect(
+        CommonSchemasV1.child.value['description'],
+        (defs['Child']! as Map)['description'],
+      );
+      final specAction = defs['Action']! as Map;
       final specEventProps =
           ((((specAction['oneOf']! as List).first as Map)['properties']!
                       as Map)['event']!
