@@ -77,7 +77,7 @@ By default, the script runs in dry-run mode to prevent accidental uploads; the
 ./typescript/scripts/publish_npm.mjs --package=lit --package=web_core --no-dry-run
 ```
 
-go/a2ui-release links the web app that lists the uploaded artifacts, where the
+The go/a2ui-release page links the web app that lists the uploaded artifacts, where the
 upload can be verified.
 
 For each package it should be checked:
