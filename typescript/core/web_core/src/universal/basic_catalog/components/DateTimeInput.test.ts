@@ -313,11 +313,14 @@ describe('DateTimeInput Component', () => {
     assert.strictEqual(timeInput.value, '');
     assert.strictEqual(await change(timeInput, '09:00'), '2024-06-15T09:00:00');
 
-    // Clearing the date keeps the time alone; picking a date again keeps that time
+    // Clearing the date keeps the time alone; changing the time keeps the date empty; picking a
+    // date again keeps that time
     assert.strictEqual(await change(dateInput, ''), '09:00:00');
     assert.strictEqual(dateInput.value, '');
     assert.strictEqual(timeInput.value, '09:00');
-    assert.strictEqual(await change(dateInput, '2025-01-20'), '2025-01-20T09:00:00');
+    assert.strictEqual(await change(timeInput, '11:00'), '11:00:00');
+    assert.strictEqual(dateInput.value, '');
+    assert.strictEqual(await change(dateInput, '2025-01-20'), '2025-01-20T11:00:00');
 
     // Clearing both writes an empty value
     await change(dateInput, '');

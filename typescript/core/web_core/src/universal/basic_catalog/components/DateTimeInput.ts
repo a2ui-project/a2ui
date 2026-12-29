@@ -199,7 +199,15 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
       const time = (event.target as HTMLInputElement).value;
       if (enableDate) {
         const date = getDatePart(rawValue);
-        props.setValue?.(time ? `${date || getLocalIsoDate()}T${time}:00` : date);
+        if (!time) {
+          props.setValue?.(date);
+        } else if (date) {
+          props.setValue?.(`${date}T${time}:00`);
+        } else {
+          // Today's date only for a time picked on an empty value: a time
+          // changed after the date was cleared stays alone.
+          props.setValue?.(rawValue ? `${time}:00` : `${getLocalIsoDate()}T${time}:00`);
+        }
       } else {
         props.setValue?.(time);
       }
