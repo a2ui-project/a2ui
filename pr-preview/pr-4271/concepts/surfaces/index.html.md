@@ -131,7 +131,7 @@ In v1.0, `createSurface` designates the default catalog (`basic`). The subsequen
           "child": "chartWidget"
         },
         {
-          "child": "chartWidget",
+          "id": "chartWidget",
           "component": "TimeSeriesChart",
           "@catalogId": "https://example.com/catalogs/charts/v1/catalog.json",
           "title": "Quarterly Revenue",
