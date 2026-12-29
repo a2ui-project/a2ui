@@ -15,8 +15,9 @@
  */
 
 import type {ColorValue, CustomColor} from '@a2ui/catalog-foundation/v1';
+import {a2uiStoryParameters} from '@a2ui/storybook-addon';
 import {waitForA2uiSurface} from '@a2ui/storybook-addon/testing';
-import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
 import {expect, userEvent} from 'storybook/test';
 
