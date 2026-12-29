@@ -16,9 +16,9 @@
 
 import type {ComponentApi} from '@a2ui/web_core';
 
+import {DEFAULT_HOST_SELECTOR} from '../constants.js';
 import type {A2uiActionLogEntry, A2uiSurfaceController} from '../core/surface-controller.js';
 
-const DEFAULT_HOST_SELECTOR = 'a2ui-story-host, [data-a2ui-story-host]';
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_POLL_INTERVAL_MS = 16;
 
@@ -109,9 +109,6 @@ function queryDeepAll<T extends Element = HTMLElement>(root: ParentNode, selecto
       visit(node.shadowRoot);
     }
     for (const child of children) {
-      if (child.shadowRoot) {
-        visit(child.shadowRoot);
-      }
       visit(child);
     }
   };
@@ -256,9 +253,14 @@ export async function waitForA2uiSurface(
     return pollUntil(
       async () => {
         await settleCustomElements(host);
-        return controller.state.actions.find(
-          entry => (afterId === undefined || entry.id > afterId) && predicate(entry),
-        );
+        const entries = controller.state.actions;
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          const entry = entries[i]!;
+          if ((afterId === undefined || entry.id > afterId) && predicate(entry)) {
+            return entry;
+          }
+        }
+        return undefined;
       },
       waitOptions,
       () => {

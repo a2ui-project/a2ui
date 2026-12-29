@@ -20,16 +20,29 @@ import {previewAnnotations} from './preset.js';
 import {parameters as previewDocsParameters} from './preview-docs.js';
 
 describe('preset previewAnnotations', () => {
-  it('omits preview-docs when @storybook/addon-docs is not registered', () => {
-    const entries = ['@storybook/addon-a11y/preview', '/path/to/preview.js'];
+  it('omits preview-docs when @storybook/addon-docs is not registered or only a third-party addon-docs name matches', () => {
+    const entries = [
+      '@storybook/addon-a11y/preview',
+      '/path/to/preview.js',
+      'my-custom-addon-docs/preview',
+      {
+        bare: 'third-party-addon-docs/preview',
+        absolute: '/node_modules/third-party-addon-docs/preview.js',
+      },
+    ];
     expect(previewAnnotations(entries)).toEqual(entries);
   });
 
-  it('appends preview-docs when @storybook/addon-docs is present as a string or object entry', () => {
+  it('appends preview-docs when @storybook/addon-docs is present as a POSIX, Windows, or object entry', () => {
     const stringEntries = ['/node_modules/@storybook/addon-docs/dist/preview.js'];
     const resultFromString = previewAnnotations(stringEntries);
     expect(resultFromString).toHaveLength(2);
     expect(String(resultFromString[1])).toMatch(/preview-docs\.js$/);
+
+    const windowsEntries = ['C:\\repo\\node_modules\\@storybook\\addon-docs\\dist\\preview.js'];
+    const resultFromWindows = previewAnnotations(windowsEntries);
+    expect(resultFromWindows).toHaveLength(2);
+    expect(String(resultFromWindows[1])).toMatch(/preview-docs\.js$/);
 
     const objectEntries = [
       {

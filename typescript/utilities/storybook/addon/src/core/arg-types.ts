@@ -20,8 +20,10 @@ import {
   collectComponentProperties,
   extractEnumValues,
   extractLocalDefName,
+  primarySchemaType,
   resolveCommonTypesRef,
   resolveLocalRef,
+  STRUCTURAL_COMMON_DEFS,
 } from './schema-resolver.js';
 
 /** Standard Storybook control names supported in generated `argTypes`. */
@@ -104,8 +106,6 @@ export const DEFAULT_OMIT_PROPS: ReadonlySet<string> = new Set([
   '@accessibility',
 ]);
 
-const STRUCTURAL_COMMON_DEFS: ReadonlySet<string> = new Set(['Child', 'ChildList', 'ComponentId']);
-
 /** Options configuring {@link argTypesFromCatalog}. */
 export interface CatalogArgTypesOptions {
   /**
@@ -160,19 +160,6 @@ function formatDefaultSummary(value: unknown): string {
     return `'${value}'`;
   }
   return JSON.stringify(value);
-}
-
-function primarySchemaType(schema: CatalogJsonSchemaNode): string | undefined {
-  if (typeof schema.type === 'string') {
-    return schema.type;
-  }
-  if (Array.isArray(schema.type)) {
-    if (schema.type.includes('object') || schema.type.includes('array')) {
-      return 'object';
-    }
-    return schema.type.find(t => t !== 'null') ?? schema.type[0];
-  }
-  return undefined;
 }
 
 function buildNumberControl(

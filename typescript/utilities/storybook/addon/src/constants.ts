@@ -18,6 +18,9 @@ export const ADDON_ID = 'a2ui/storybook-addon';
 export const PANEL_ID = `${ADDON_ID}/inspector-panel`;
 export const DOCS_ACTIONS_TOOL_ID = `${ADDON_ID}/docs-actions`;
 
+/** Internal CSS selector locating mounted A2UI story host elements across adapters. */
+export const DEFAULT_HOST_SELECTOR = 'a2ui-story-host, [data-a2ui-story-host]';
+
 export const CHANNEL_EVENTS = {
   STATE: 'a2ui/state',
   ACTION: 'a2ui/action',

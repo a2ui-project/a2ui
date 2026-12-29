@@ -80,6 +80,9 @@ export function createStableDocsRenderer(
           return;
         }
 
+        if (rendered?.element === element) {
+          rendered = undefined;
+        }
         const promise = Promise.resolve(inner.render(context, docsParameter, element)).then(() => {
           if (inFlight?.promise === promise) {
             rendered = tuple;

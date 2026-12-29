@@ -15,14 +15,6 @@
  */
 
 export {
-  type A2uiStoryParameters,
-  a2uiStoryParameters,
-  type A2uiStoryParametersOverrides,
-  type A2uiStoryRenderContext,
-  type CatalogStoryHelpers,
-  type RenderA2uiSurfaceOptions,
-} from '@a2ui/storybook-addon';
-export {
   A2uiStoryHostElement,
   createCatalogStoryHelpers,
   renderA2uiSurface,

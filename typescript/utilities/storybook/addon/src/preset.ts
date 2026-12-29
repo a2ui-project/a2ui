@@ -31,15 +31,19 @@ const PRESET_DIR = dirname(fileURLToPath(import.meta.url));
 const PREVIEW_DOCS_ENTRY = join(PRESET_DIR, 'preview-docs.js');
 const PREVIEW_DOCS_SPECIFIER = '@a2ui/storybook-addon/preview-docs';
 
+function normalizePath(value: string): string {
+  return value.replaceAll('\\', '/');
+}
+
 function entryMentionsPackage(item: unknown, token: string): boolean {
   if (typeof item === 'string') {
-    return item.includes(token);
+    return normalizePath(item).includes(token);
   }
   if (item && typeof item === 'object' && !Array.isArray(item)) {
     const rec = item as {bare?: unknown; absolute?: unknown};
     return (
-      (typeof rec.bare === 'string' && rec.bare.includes(token)) ||
-      (typeof rec.absolute === 'string' && rec.absolute.includes(token))
+      (typeof rec.bare === 'string' && normalizePath(rec.bare).includes(token)) ||
+      (typeof rec.absolute === 'string' && normalizePath(rec.absolute).includes(token))
     );
   }
   return false;
@@ -71,7 +75,7 @@ export function previewAnnotations(
   if (options?.stableDocsRenderer === false) {
     return [...entry];
   }
-  if (!entry.some(item => entryMentionsPackage(item, 'addon-docs'))) {
+  if (!entry.some(item => entryMentionsPackage(item, '@storybook/addon-docs'))) {
     return [...entry];
   }
   if (entry.some(item => isSamePreviewEntry(item, PREVIEW_DOCS_ENTRY))) {

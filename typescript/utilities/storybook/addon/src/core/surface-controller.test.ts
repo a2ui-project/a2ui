@@ -472,4 +472,94 @@ describe('A2uiSurfaceController', () => {
     expect(c1.state.error).toBe('');
     expect(c1.state.actions).toEqual([]);
   });
+
+  it('advances appliedCount per message on partial batch failure so Next does not replay createSurface', () => {
+    const catalog = createTestCatalog();
+    const fake = createFakeChannel();
+    const controller = new A2uiSurfaceController({
+      catalogs: [catalog],
+      channel: fake.channel,
+    });
+    controllers.push(controller);
+
+    const messages = [
+      {version: '1.0', createSurface: {surfaceId: 'partial', catalogId: catalog.id}},
+      // Invalid updateComponents payload causes message 1 to throw while message 0 already created the surface.
+      {version: '1.0', updateComponents: {surfaceId: 'missing-surface', components: []}},
+      {version: '1.0', updateDataModel: {surfaceId: 'partial', path: '/', value: {ok: true}}},
+    ];
+
+    controller.loadMessages(messages);
+    expect(controller.surface?.id).toBe('partial');
+    expect(controller.state.appliedCount).toBe(1);
+    expect(controller.state.error).not.toBe('');
+
+    // Rewinding and pressing Play All also stops at appliedCount === 1 rather than staying at 0.
+    fake.trigger(CHANNEL_EVENTS.STEP_RESET);
+    expect(controller.state.appliedCount).toBe(0);
+    fake.trigger(CHANNEL_EVENTS.APPLY_ALL);
+    expect(controller.surface?.id).toBe('partial');
+    expect(controller.state.appliedCount).toBe(1);
+    expect(controller.state.error).not.toBe('');
+  });
+
+  it('ignores in-flight async onAction callbacks after deleteSurface on the same MessageProcessor', async () => {
+    const catalog = createTestCatalog();
+    let rejectPending: ((err: Error) => void) | undefined;
+    let invoked = 0;
+
+    const controller = new A2uiSurfaceController({
+      catalogs: [catalog],
+      onAction: () => {
+        invoked += 1;
+        return new Promise<void>((_resolve, reject) => {
+          rejectPending = reject;
+        });
+      },
+    });
+    controllers.push(controller);
+
+    controller.loadMessages(
+      [
+        {version: '1.0', createSurface: {surfaceId: 'ephemeral', catalogId: catalog.id}},
+        {version: '1.0', deleteSurface: {surfaceId: 'ephemeral'}},
+      ],
+      1,
+    );
+
+    // Dispatch action on the active surface; onAction runs in a microtask.
+    const actionPromise = controller.surface!.dispatchAction({name: 'save', context: {}}, 'btn');
+    // Delete the surface on the SAME MessageProcessor before the microtask resolves.
+    controller.stepNext();
+    expect(controller.surface).toBeUndefined();
+    await actionPromise;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Microtask guard skipped invoking onAction because activeSurface changed.
+    expect(invoked).toBe(0);
+
+    // Now test an already-started async onAction whose rejection settles after deleteSurface.
+    controller.loadMessages(
+      [
+        {version: '1.0', createSurface: {surfaceId: 'ephemeral-2', catalogId: catalog.id}},
+        {version: '1.0', deleteSurface: {surfaceId: 'ephemeral-2'}},
+      ],
+      1,
+    );
+    await controller.surface!.dispatchAction({name: 'slow_save', context: {}}, 'btn');
+    await Promise.resolve();
+    expect(invoked).toBe(1);
+
+    controller.stepNext();
+    expect(controller.surface).toBeUndefined();
+    const actionCountBeforeReject = controller.state.actions.length;
+
+    rejectPending?.(new Error('stale surface error'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(controller.state.error).toBe('');
+    expect(controller.state.actions).toHaveLength(actionCountBeforeReject);
+  });
 });

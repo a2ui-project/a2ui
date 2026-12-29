@@ -307,11 +307,9 @@ export class A2uiSurfaceController<T extends ComponentApi = ComponentApi> {
       return;
     }
     const processor = this.processor;
-    const nextMessage = this.activeMessages[this.appliedCount];
     this.runSuppressed(() => {
       this.error = '';
-      processor.processMessages([structuredClone(nextMessage)] as ProcessableMessage[]);
-      this.appliedCount += 1;
+      this.applyMessagesStepwise(processor, this.appliedCount + 1);
     });
     this.publishState();
   }
@@ -322,11 +320,9 @@ export class A2uiSurfaceController<T extends ComponentApi = ComponentApi> {
       return;
     }
     const processor = this.processor;
-    const remaining = this.activeMessages.slice(this.appliedCount);
     this.runSuppressed(() => {
       this.error = '';
-      processor.processMessages(structuredClone(remaining) as ProcessableMessage[]);
-      this.appliedCount = this.activeMessages.length;
+      this.applyMessagesStepwise(processor, this.activeMessages.length);
     });
     this.publishState();
   }
@@ -383,6 +379,14 @@ export class A2uiSurfaceController<T extends ComponentApi = ComponentApi> {
     this.disposeProcessor();
   }
 
+  private applyMessagesStepwise(processor: MessageProcessor<T>, targetCount: number): void {
+    while (this.appliedCount < targetCount) {
+      const nextMessage = this.activeMessages[this.appliedCount];
+      processor.processMessages([structuredClone(nextMessage)] as ProcessableMessage[]);
+      this.appliedCount += 1;
+    }
+  }
+
   private runSuppressed(fn: () => void): void {
     this.suppressDataSync = true;
     this.suppressPublish = true;
@@ -425,13 +429,21 @@ export class A2uiSurfaceController<T extends ComponentApi = ComponentApi> {
             if (this.onAction) {
               Promise.resolve()
                 .then(() => {
-                  if (this.disposed || this.processor !== processor) {
+                  if (
+                    this.disposed ||
+                    this.processor !== processor ||
+                    this.activeSurface !== surface
+                  ) {
                     return;
                   }
                   return this.onAction?.(payload, {processor, surface, controller: this});
                 })
                 .catch(err => {
-                  if (this.disposed || this.processor !== processor) {
+                  if (
+                    this.disposed ||
+                    this.processor !== processor ||
+                    this.activeSurface !== surface
+                  ) {
                     return;
                   }
                   const message = err instanceof Error ? err.message : String(err);
@@ -479,10 +491,7 @@ export class A2uiSurfaceController<T extends ComponentApi = ComponentApi> {
 
     if (targetCount > 0) {
       this.runSuppressed(() => {
-        processor.processMessages(
-          structuredClone(this.activeMessages.slice(0, targetCount)) as ProcessableMessage[],
-        );
-        this.appliedCount = targetCount;
+        this.applyMessagesStepwise(processor, targetCount);
       });
     }
 

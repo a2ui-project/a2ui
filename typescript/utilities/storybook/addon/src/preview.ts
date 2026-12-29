@@ -17,6 +17,7 @@
 import {addons, useEffect} from 'storybook/preview-api';
 import type {ViewportMap} from 'storybook/viewport';
 
+import {DEFAULT_HOST_SELECTOR} from './constants.js';
 import {isA2uiDisabledForParameters, isA2uiEnabledForParameters} from './core/story-parameters.js';
 import {
   type A2uiDocsSourceContext,
@@ -28,7 +29,6 @@ import {A2UI_DEFAULT_VIEWPORTS, type A2uiPreviewParameters} from './viewports.js
 
 export {A2UI_DEFAULT_VIEWPORTS, type A2uiPreviewParameters};
 
-const DEFAULT_HOST_SELECTOR = 'a2ui-story-host, [data-a2ui-story-host]';
 const DEFAULT_HEALTH_CHECK_TIMEOUT_MS = 2000;
 
 /** Storybook preview decorator signature for `@a2ui/storybook-addon`. */

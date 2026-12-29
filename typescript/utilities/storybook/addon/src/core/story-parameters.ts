@@ -15,6 +15,7 @@
  */
 
 import type {A2uiPreviewParameters} from '../viewports.js';
+import {isPlainRecord} from './data-binding-sync.js';
 import {type A2uiDocsSourceContext, transformA2uiStorySource} from './story-source-registry.js';
 
 /** Optional overrides merged onto {@link a2uiStoryParameters}. */
@@ -54,10 +55,6 @@ export interface A2uiStoryParameters {
     [key: string]: unknown;
   };
   [key: string]: unknown;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

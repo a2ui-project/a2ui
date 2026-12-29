@@ -54,6 +54,27 @@ export interface MergedObjectSchema {
 const LOCAL_DEF_PREFIX = '#/$defs/';
 const COMMON_TYPES_REF_PATTERN = /(?:^|\/)common_types\.json#\/\$defs\/([^/]+)$/;
 
+/** Common-type references representing structural component-graph links rather than scalar props. */
+export const STRUCTURAL_COMMON_DEFS: ReadonlySet<string> = new Set([
+  'Child',
+  'ChildList',
+  'ComponentId',
+]);
+
+/** Returns the primary JSON Schema type for a node, resolving nullable or union type arrays. */
+export function primarySchemaType(schema: CatalogJsonSchemaNode): string | undefined {
+  if (typeof schema.type === 'string') {
+    return schema.type;
+  }
+  if (Array.isArray(schema.type)) {
+    if (schema.type.includes('object') || schema.type.includes('array')) {
+      return 'object';
+    }
+    return schema.type.find(t => t !== 'null') ?? schema.type[0];
+  }
+  return undefined;
+}
+
 /** Extracts the definition name from a `common_types.json#/$defs/<Name>` ref. */
 export function extractCommonTypesDefName(ref: string | undefined): string | undefined {
   if (!ref) {

@@ -20,7 +20,8 @@ export type MessageSyncPlan =
   | {kind: 'noop-already-synced'}
   | {kind: 'data-model-only'; dataModelMessages: readonly unknown[]};
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+/** Returns `true` when `value` is a non-null, non-array object record. */
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

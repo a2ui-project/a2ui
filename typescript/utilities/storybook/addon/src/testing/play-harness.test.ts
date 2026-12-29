@@ -158,4 +158,57 @@ describe('waitForA2uiSurface play() harness', () => {
       erroredHandle.waitForAction('never_fired', {timeoutMs: 40, pollIntervalMs: 10}),
     ).rejects.toThrow(/waiting for A2UI action "never_fired"/i);
   });
+
+  it('observes burst actions in oldest-to-newest dispatch order and traverses nested shadow roots once', async () => {
+    const canvas = document.createElement('div');
+    document.body.appendChild(canvas);
+
+    const host = document.createElement('div') as A2uiTestableHostElement;
+    host.setAttribute('data-a2ui-story-host', '');
+    canvas.appendChild(host);
+
+    // Build nested open shadow roots and spy on querySelectorAll call count.
+    const outer = document.createElement('div');
+    const outerShadow = outer.attachShadow({mode: 'open'});
+    const inner = document.createElement('div');
+    const innerShadow = inner.attachShadow({mode: 'open'});
+    const leaf = document.createElement('button');
+    leaf.className = 'deep-leaf';
+    innerShadow.appendChild(leaf);
+    outerShadow.appendChild(inner);
+    host.appendChild(outer);
+
+    const catalog = createSampleCatalog();
+    const controller = new A2uiSurfaceController<ComponentApi>({catalogs: [catalog]});
+    controllers.push(controller);
+    controller.loadMessages([
+      {version: '1.0', createSurface: {surfaceId: 'burst', catalogId: catalog.id}},
+    ]);
+    Object.defineProperty(host, 'controller', {value: controller, configurable: true});
+
+    const a2ui = await waitForA2uiSurface(canvas, {timeoutMs: 500});
+
+    let innerShadowQueries = 0;
+    const origQueryAll = innerShadow.querySelectorAll.bind(innerShadow);
+    innerShadow.querySelectorAll = ((sel: string) => {
+      innerShadowQueries += 1;
+      return origQueryAll(sel);
+    }) as typeof innerShadow.querySelectorAll;
+
+    expect(a2ui.queryAll('.deep-leaf')).toHaveLength(1);
+    expect(innerShadowQueries).toBe(1);
+
+    // Dispatch two matching actions back-to-back before awaiting either.
+    await controller.surface!.dispatchAction({name: 'step', context: {seq: 1}}, 'root');
+    await controller.surface!.dispatchAction({name: 'step', context: {seq: 2}}, 'root');
+
+    const first = await a2ui.waitForAction('step', {timeoutMs: 500});
+    expect(first.payload).toEqual({seq: 1});
+
+    const second = await a2ui.waitForAction('step', {
+      afterActionId: first.id,
+      timeoutMs: 500,
+    });
+    expect(second.payload).toEqual({seq: 2});
+  });
 });

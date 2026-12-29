@@ -172,4 +172,41 @@ describe('createStableDocsRenderer', () => {
     expect(renderCalls).toBe(2);
     expect(host.innerHTML).toBe('<div>fresh</div>');
   });
+
+  it('re-renders the previous page after navigating to another Docs page whose render writes DOM and rejects', async () => {
+    let renderCalls = 0;
+    const ctxA = {id: 'page-a--docs'};
+    const ctxB = {id: 'page-b--docs'};
+    const docsParameter = {page: 'Autodocs'};
+
+    const factory = createStableDocsRenderer(() => ({
+      render(context, _docsParameter, element) {
+        renderCalls += 1;
+        if (context === ctxB) {
+          element.innerHTML = '<div class="error-view">failed</div>';
+          return Promise.reject(new Error('page B render failed'));
+        }
+        element.innerHTML = `<div class="page-a">render-${renderCalls}</div>`;
+        return;
+      },
+      unmount() {},
+    }));
+
+    const renderer = await factory();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    await renderer.render(ctxA, docsParameter, host);
+    expect(host.innerHTML).toBe('<div class="page-a">render-1</div>');
+
+    await expect(renderer.render(ctxB, docsParameter, host)).rejects.toThrow(
+      'page B render failed',
+    );
+    expect(host.innerHTML).toBe('<div class="error-view">failed</div>');
+
+    // Navigating back to ctxA must not treat stale cached tupleA as still mounted.
+    await renderer.render(ctxA, docsParameter, host);
+    expect(renderCalls).toBe(3);
+    expect(host.innerHTML).toBe('<div class="page-a">render-3</div>');
+  });
 });

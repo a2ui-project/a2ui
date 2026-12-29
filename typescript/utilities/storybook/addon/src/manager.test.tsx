@@ -59,7 +59,11 @@ vi.mock('storybook/internal/components', () => ({
       {children}
     </div>
   ),
-  Badge: ({children}: {children?: React.ReactNode}) => <span data-testid="badge">{children}</span>,
+  Badge: ({children, status}: {children?: React.ReactNode; status?: string}) => (
+    <span data-testid="badge" data-status={status}>
+      {children}
+    </span>
+  ),
   Button: React.forwardRef<
     HTMLButtonElement,
     {children?: React.ReactNode; onClick?: () => void; tooltip?: string}
@@ -519,7 +523,81 @@ describe('manager UI (A2uiInspectorPanel and A2uiDocsActionsTool)', () => {
     expect(mockState.emitted).toEqual([]);
     expect(container.textContent).toContain('Invalid JSON');
     const alerts = Array.from(container.querySelectorAll('[role="alert"]'));
-    expect(alerts.length).toBeGreaterThanOrEqual(2);
+    expect(alerts.length).toBe(2);
+
+    // Blurring an invalid Data Model draft preserves the draft and error across incoming STATE updates.
+    act(() => {
+      dataModelTextarea.dispatchEvent(new FocusEvent('focusin', {bubbles: true}));
+      dataModelTextarea.dispatchEvent(new FocusEvent('focusout', {bubbles: true}));
+    });
+    act(() => {
+      emitFromPreview(CHANNEL_EVENTS.STATE, {
+        ...baseState,
+        dataModelJson: '{"count":99}',
+      });
+    });
+    expect(dataModelTextarea.value).toBe('{bad json');
+    expect(container.textContent).toContain('Invalid JSON');
+
+    // Fixing the JSON and blurring formats it cleanly and resumes syncing STATE updates.
+    act(() => {
+      setNativeValue.call(dataModelTextarea, '{"count":3}');
+      dataModelTextarea.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    act(() => {
+      dataModelTextarea.dispatchEvent(new FocusEvent('focusout', {bubbles: true}));
+    });
+    expect(dataModelTextarea.value).toBe('{\n  "count": 3\n}');
+
+    // Inspector Clear button emits CLEAR_ACTIONS when actions are present.
+    act(() => {
+      emitFromPreview(CHANNEL_EVENTS.STATE, {
+        ...baseState,
+        catalogs: [
+          {
+            id: 'https://example.test/cat.json',
+            title: 'Sample Catalog',
+            protocolVersion: '1.0',
+            componentCount: 4,
+            functions: ['formatCurrency'],
+          },
+        ],
+        actions: [
+          {
+            id: 901,
+            timestamp: '12:00:00.000',
+            kind: 'action',
+            name: 'submit',
+            payload: {ok: true},
+          },
+        ],
+      });
+    });
+
+    // Toggling Catalog Info expands and collapses catalog metadata.
+    expect(container.querySelector('[data-a2ui-catalog-info]')).toBeNull();
+    act(() => {
+      findButtonByText('Catalog Info').click();
+    });
+    expect(container.querySelector('[data-a2ui-catalog-info]')?.textContent).toContain(
+      'Sample Catalog',
+    );
+    expect(container.querySelector('[data-a2ui-catalog-info]')?.textContent).toContain(
+      'formatCurrency',
+    );
+    act(() => {
+      findButtonByText('Hide Catalog Info').click();
+    });
+    expect(container.querySelector('[data-a2ui-catalog-info]')).toBeNull();
+
+    mockState.emitted.length = 0;
+    act(() => {
+      findButtonByText('Clear').click();
+    });
+    expect(mockState.emitted).toContainEqual({
+      eventName: CHANNEL_EVENTS.CLEAR_ACTIONS,
+      args: [],
+    });
   });
 
   it('resets Docs actions and clears toasts on storyId change, and ignores actions in story viewMode', () => {
@@ -570,6 +648,37 @@ describe('manager UI (A2uiInspectorPanel and A2uiDocsActionsTool)', () => {
       root.render(<ToolHost />);
     });
     expect(mockState.clearedNotifications).toContain(toastId);
+    expect(container.querySelector('[data-testid="badge"]')).toBeNull();
+
+    // Error entries emit an "A2UI Error" toast, negative badge, and can be cleared via the popover Clear button.
+    act(() => {
+      emitFromPreview(CHANNEL_EVENTS.ACTION, {
+        id: 403,
+        timestamp: '12:02:02.000',
+        kind: 'error',
+        name: 'validation_failed',
+        sourceComponentId: 'email_input',
+        payload: {message: 'Invalid email'},
+      } satisfies A2uiActionLogEntry);
+    });
+    const errorToast = mockState.notifications.at(-1)!;
+    expect(errorToast.content.headline).toBe('A2UI Error: validation_failed (email_input)');
+    expect(container.querySelector('[data-testid="badge"]')?.getAttribute('data-status')).toBe(
+      'negative',
+    );
+
+    // Open the popover and click Clear to wipe Docs actions.
+    act(() => {
+      (container.querySelector('button') as HTMLButtonElement).click();
+    });
+    const popoverClearBtn = container.querySelector(
+      '[data-a2ui-docs-actions-popover] button',
+    ) as HTMLButtonElement;
+    expect(popoverClearBtn.disabled).toBe(false);
+    act(() => {
+      popoverClearBtn.click();
+    });
+    expect(mockState.clearedNotifications).toContain(errorToast.id);
     expect(container.querySelector('[data-testid="badge"]')).toBeNull();
   });
 

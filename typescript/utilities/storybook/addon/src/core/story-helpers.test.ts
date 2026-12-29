@@ -152,6 +152,98 @@ describe('createCatalogStoryHelpers', () => {
         open: true,
       }),
     ).toEqual({open: true});
+
+    // Preserves `@path` and `@call` dynamic binding objects across DynamicString, DynamicNumber, and DynamicBoolean.
+    expect(
+      helpers.pickProps('Button', {
+        labelText: {'@path': '/button/label'},
+        disabled: {'@call': 'not', args: {value: {'@path': '/ready'}}},
+        visible: {'@path': '/showButton'},
+      }),
+    ).toEqual({
+      labelText: {'@path': '/button/label'},
+      disabled: {'@call': 'not', args: {value: {'@path': '/ready'}}},
+      visible: {'@path': '/showButton'},
+    });
+    expect(
+      helpers.pickProps('Slider', {
+        value: {'@path': '/volume'},
+        min: {'@call': 'minValue', args: {}},
+        max: {unrelated: true},
+      }),
+    ).toEqual({
+      value: {'@path': '/volume'},
+      min: {'@call': 'minValue', args: {}},
+    });
+    expect(
+      helpers.pickProps('Button', {
+        labelText: {notABinding: true},
+        visible: {notABinding: true},
+      }),
+    ).toEqual({});
+
+    // Honors custom omitProps and includeStructuralRefs in pickProps and via defaultArgTypesOptions/componentMeta.
+    expect(
+      structuralHelpers.pickProps(
+        'Popover',
+        {anchor: 'btn_1', body: 'panel_1', open: true},
+        {includeStructuralRefs: true, omitProps: new Set(['component'])},
+      ),
+    ).toEqual({anchor: 'btn_1', body: 'panel_1', open: true});
+
+    const capturedRender: A2uiSurfaceRenderer<readonly unknown[]> = opts => (args, ctx) =>
+      opts.buildMessages(args, ctx);
+    const customOptionsHelpers = createCatalogStoryHelpers({
+      catalogSchema: {
+        catalogId: 'https://example.test/structural.json',
+        $defs: {
+          Accent: {type: 'string', enum: ['primary', 'secondary']},
+        },
+        components: {
+          Popover: {
+            type: 'object',
+            properties: {
+              component: {const: 'Popover'},
+              child: {$ref: 'common_types.json#/$defs/Child'},
+              accent: {$ref: '#/$defs/Accent'},
+              title: {$ref: 'common_types.json#/$defs/DynamicString'},
+            },
+          },
+        },
+      },
+      defaultArgTypesOptions: {
+        omitProps: new Set(['component']),
+        includeStructuralRefs: true,
+        refOverrides: {
+          Accent: {control: {type: 'inline-radio'}},
+          title: {description: 'Default title description'},
+        },
+      },
+      renderSurface: capturedRender,
+    });
+    const customMeta = customOptionsHelpers.componentMeta({
+      component: 'Popover',
+      argTypes: {
+        refOverrides: {
+          title: {description: 'Per-story title override'},
+        },
+      },
+    });
+    // Per-call refOverrides merge cleanly on top of defaultArgTypesOptions.refOverrides.
+    expect(customMeta.argTypes['accent']?.control).toEqual({type: 'inline-radio'});
+    expect(customMeta.argTypes['title']?.description).toBe('Per-story title override');
+    expect(customMeta.argTypes['child']).toBeDefined();
+
+    const customMessages = customMeta.render({child: 'body_1', accent: 'primary'}, {});
+    const customRoot = (
+      customMessages[1] as {updateComponents: {components: Array<Record<string, unknown>>}}
+    ).updateComponents.components[0];
+    expect(customRoot).toEqual({
+      id: 'root',
+      component: 'Popover',
+      child: 'body_1',
+      accent: 'primary',
+    });
   });
 
   it('builds actionEvent payloads and componentDocs/storyDocs parameters cleanly', () => {

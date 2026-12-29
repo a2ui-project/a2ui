@@ -39,7 +39,10 @@ For custom wire-message or multi-catalog flow stories, combine `a2uiStoryParamet
 
 ```ts
 import type {Meta, StoryObj} from '@storybook/web-components-vite';
-import {a2uiStoryParameters, renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+import {a2uiStoryParameters} from '@a2ui/storybook-addon';
+import {renderA2uiSurface} from '@a2ui/storybook-addon-web-components';
+
+import {foundationStories} from './helpers.js';
 
 const meta: Meta<{label: string}> = {
   title: 'Flows/Custom Surface',

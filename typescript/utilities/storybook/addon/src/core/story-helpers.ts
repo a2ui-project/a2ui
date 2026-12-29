@@ -22,13 +22,15 @@ import {
   DEFAULT_OMIT_PROPS,
   type StorybookArgTypes,
 } from './arg-types.js';
+import {isPlainRecord} from './data-binding-sync.js';
 import {
   type A2uiCatalogSchema,
-  type CatalogJsonSchemaNode,
   collectComponentProperties,
   extractEnumValues,
+  primarySchemaType,
   resolveCommonTypesRef,
   resolveLocalRef,
+  STRUCTURAL_COMMON_DEFS,
 } from './schema-resolver.js';
 import {
   type A2uiStoryParameters,
@@ -37,8 +39,6 @@ import {
 } from './story-parameters.js';
 import type {A2uiStoryRenderContext, RenderA2uiSurfaceOptions} from './story-runtime.js';
 import type {A2uiActionHandler} from './surface-controller.js';
-
-const STRUCTURAL_COMMON_DEFS: ReadonlySet<string> = new Set(['Child', 'ChildList', 'ComponentId']);
 
 /** Structural match for an `@a2ui/web_core` `Catalog` instance exposing its schema JSON. */
 export interface CatalogSchemaProvider {
@@ -69,6 +69,17 @@ export interface CatalogStoryHelpersOptions<TRenderResult = unknown> {
 export interface PickCatalogPropsOptions {
   /** Component property names to skip even when present in Storybook args. */
   exclude?: readonly string[];
+  /**
+   * Property names omitted from picked props. Defaults to
+   * `defaultArgTypesOptions.omitProps` or {@link DEFAULT_OMIT_PROPS}.
+   */
+  omitProps?: ReadonlySet<string>;
+  /**
+   * Whether to pick properties whose schema resolves to a structural
+   * component-graph reference (`Child`, `ChildList`, `ComponentId`).
+   * Defaults to `defaultArgTypesOptions.includeStructuralRefs` or `false`.
+   */
+  includeStructuralRefs?: boolean;
 }
 
 /** Result returned by {@link CatalogComponentMetaOptions.build}. */
@@ -160,8 +171,12 @@ export interface CatalogStoryHelpers<TRenderResult = unknown> {
   componentMeta(options: CatalogComponentMetaOptions): CatalogComponentMeta<TRenderResult>;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function isDynamicBindingRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    isPlainRecord(value) &&
+    (Object.prototype.hasOwnProperty.call(value, '@path') ||
+      Object.prototype.hasOwnProperty.call(value, '@call'))
+  );
 }
 
 function toKebabCase(name: string): string {
@@ -169,19 +184,6 @@ function toKebabCase(name: string): string {
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
     .toLowerCase();
-}
-
-function primarySchemaType(schema: CatalogJsonSchemaNode): string | undefined {
-  if (typeof schema.type === 'string') {
-    return schema.type;
-  }
-  if (Array.isArray(schema.type)) {
-    if (schema.type.includes('object') || schema.type.includes('array')) {
-      return 'object';
-    }
-    return schema.type.find(t => t !== 'null') ?? schema.type[0];
-  }
-  return undefined;
 }
 
 function mergeArgTypesOptions(
@@ -279,11 +281,15 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
 
     const defs = resolvedSchema.$defs;
     const {properties} = collectComponentProperties(componentSchema, defs);
+    const omitProps =
+      pickOptions?.omitProps ?? defaultArgTypesOptions?.omitProps ?? DEFAULT_OMIT_PROPS;
+    const includeStructuralRefs =
+      pickOptions?.includeStructuralRefs ?? defaultArgTypesOptions?.includeStructuralRefs ?? false;
     const excluded = pickOptions?.exclude ? new Set(pickOptions.exclude) : undefined;
     const picked: Record<string, unknown> = {};
 
     for (const [propName, rawProp] of Object.entries(properties)) {
-      if (DEFAULT_OMIT_PROPS.has(propName) || excluded?.has(propName)) {
+      if (omitProps.has(propName) || excluded?.has(propName)) {
         continue;
       }
       if (!Object.prototype.hasOwnProperty.call(args, propName)) {
@@ -295,7 +301,7 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
       }
 
       const commonDefName = resolveCommonTypesRef(rawProp, defs);
-      if (commonDefName && STRUCTURAL_COMMON_DEFS.has(commonDefName)) {
+      if (!includeStructuralRefs && commonDefName && STRUCTURAL_COMMON_DEFS.has(commonDefName)) {
         continue;
       }
 
@@ -323,7 +329,10 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
       ) {
         if (typeof val === 'string' && val !== '') {
           picked[propName] = val;
-        } else if (isUnion && isPlainRecord(val)) {
+        } else if (
+          (isUnion && isPlainRecord(val)) ||
+          (commonDefName === 'DynamicString' && isDynamicBindingRecord(val))
+        ) {
           picked[propName] = val;
         }
         continue;
@@ -341,12 +350,16 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
           if (Number.isFinite(parsed)) {
             picked[propName] = parsed;
           }
+        } else if (commonDefName === 'DynamicNumber' && isDynamicBindingRecord(val)) {
+          picked[propName] = val;
         }
         continue;
       }
 
       if (commonDefName === 'DynamicBoolean' || schemaType === 'boolean') {
         if (typeof val === 'boolean') {
+          picked[propName] = val;
+        } else if (commonDefName === 'DynamicBoolean' && isDynamicBindingRecord(val)) {
           picked[propName] = val;
         }
         continue;
@@ -413,10 +426,28 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
     }
 
     const surfaceId = metaOptions.surfaceId ?? `${toKebabCase(metaOptions.component)}-story`;
+    const mergedArgTypesOptions = mergeArgTypesOptions(
+      defaultArgTypesOptions,
+      metaOptions.argTypes,
+    );
     const resolvedArgTypes: StorybookArgTypes = {
-      ...argTypes(metaOptions.component, metaOptions.argTypes),
+      ...argTypesFromCatalog(resolvedSchema, metaOptions.component, mergedArgTypesOptions),
       ...metaOptions.extraArgTypes,
     };
+    const effectivePickOptions: PickCatalogPropsOptions | undefined =
+      metaOptions.pickProps ||
+      mergedArgTypesOptions?.omitProps !== undefined ||
+      mergedArgTypesOptions?.includeStructuralRefs !== undefined
+        ? {
+            ...(mergedArgTypesOptions?.omitProps !== undefined
+              ? {omitProps: mergedArgTypesOptions.omitProps}
+              : {}),
+            ...(mergedArgTypesOptions?.includeStructuralRefs !== undefined
+              ? {includeStructuralRefs: mergedArgTypesOptions.includeStructuralRefs}
+              : {}),
+            ...metaOptions.pickProps,
+          }
+        : undefined;
 
     const baseDocs = componentDocs(metaOptions.component);
     const userDocs = isPlainRecord(metaOptions.parameters?.['docs'])
@@ -448,7 +479,7 @@ export function createCatalogStoryHelpers<TRenderResult = unknown>(
     const buildMessages =
       metaOptions.buildMessages ??
       ((args: Record<string, unknown>): readonly unknown[] => {
-        const picked = pickProps(metaOptions.component, args, metaOptions.pickProps);
+        const picked = pickProps(metaOptions.component, args, effectivePickOptions);
         const built = metaOptions.build?.(args, picked);
         const mergedProps: Record<string, unknown> = {
           ...picked,

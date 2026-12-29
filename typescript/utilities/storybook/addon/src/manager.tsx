@@ -236,8 +236,10 @@ function A2uiInspectorPanel({active}: InspectorPanelProps): React.ReactElement {
   const wireFocusedRef = useRef<boolean>(false);
   const wireDirtyRef = useRef<boolean>(false);
   const dataModelFocusedRef = useRef<boolean>(false);
+  const dataModelErrorRef = useRef<boolean>(false);
 
   wireDirtyRef.current = wireDirty;
+  dataModelErrorRef.current = Boolean(dataModelError);
 
   const emit = useChannel({
     [CHANNEL_EVENTS.STATE]: (nextState: A2uiInspectorState) => {
@@ -245,7 +247,7 @@ function A2uiInspectorPanel({active}: InspectorPanelProps): React.ReactElement {
       if (!wireFocusedRef.current && !wireDirtyRef.current) {
         setWireDraft(nextState.wireJson);
       }
-      if (!dataModelFocusedRef.current) {
+      if (!dataModelFocusedRef.current && !dataModelErrorRef.current) {
         setDataModelDraft(nextState.dataModelJson);
         setDataModelError('');
       }
@@ -256,6 +258,7 @@ function A2uiInspectorPanel({active}: InspectorPanelProps): React.ReactElement {
     wireFocusedRef.current = false;
     wireDirtyRef.current = false;
     dataModelFocusedRef.current = false;
+    dataModelErrorRef.current = false;
     setState(INITIAL_STATE);
     setWireDraft('[]');
     setWireDirty(false);
@@ -298,9 +301,11 @@ function A2uiInspectorPanel({active}: InspectorPanelProps): React.ReactElement {
     setDataModelDraft(value);
     try {
       JSON.parse(value);
+      dataModelErrorRef.current = false;
       setDataModelError('');
       emit(CHANNEL_EVENTS.SET_DATA_MODEL, value);
     } catch (err) {
+      dataModelErrorRef.current = true;
       setDataModelError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -310,9 +315,11 @@ function A2uiInspectorPanel({active}: InspectorPanelProps): React.ReactElement {
     try {
       const parsed: unknown = JSON.parse(dataModelDraft);
       setDataModelDraft(JSON.stringify(parsed, null, 2));
+      dataModelErrorRef.current = false;
       setDataModelError('');
     } catch {
       // Keep invalid draft visible until user fixes it.
+      dataModelErrorRef.current = true;
     }
   };
 
