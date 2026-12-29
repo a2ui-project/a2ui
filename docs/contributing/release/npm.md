@@ -6,7 +6,7 @@ This guide outlines the workflow for project maintainers publishing web packages
 ## Prerequisites: Authentication
 
 Publishing requires access to Google's internal Artifact Registry. Set up the
-authentication that go/a2ui-release describes before starting. The release
+authentication described in go/a2ui-release before starting. The release
 scripts read the access token from that setup when needed.
 
 The `--trust-ci` option of `publish_npm.mjs` also needs the
