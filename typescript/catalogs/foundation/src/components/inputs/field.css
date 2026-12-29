@@ -1,0 +1,164 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* Shared field, input-wrap, helper/error, and check-row primitives used across inputs. */
+
+.a2ui-f-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.a2ui-f-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--a2ui-sys-color-foreground);
+}
+
+.a2ui-f-required {
+  color: var(--a2ui-sys-color-danger);
+  margin-inline-start: 0.15rem;
+}
+
+.a2ui-f-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.375rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--a2ui-sys-color-outline);
+  border-radius: var(--a2ui-field-radius, var(--a2ui-sys-shape-medium));
+  background: var(--a2ui-field-bg, var(--a2ui-sys-color-surface));
+  color: var(--a2ui-sys-color-foreground);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.a2ui-f-input-wrap[data-variant='filled'] {
+  background: var(--a2ui-field-bg, var(--a2ui-sys-color-surface-muted));
+  border-color: transparent;
+  border-bottom: 2px solid var(--a2ui-sys-color-outline);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.a2ui-f-input-wrap:focus-within {
+  border-color: var(--a2ui-focus-color, var(--a2ui-sys-color-primary));
+  box-shadow: 0 0 0 2px
+    color-mix(in oklab, var(--a2ui-focus-color, var(--a2ui-sys-color-primary)) 22%, transparent);
+}
+
+.a2ui-f-input-wrap[data-variant='filled']:focus-within {
+  border-color: transparent;
+  border-bottom-color: var(--a2ui-focus-color, var(--a2ui-sys-color-primary));
+  box-shadow: none;
+}
+
+.a2ui-f-input-wrap[data-invalid='true'],
+.a2ui-f-input-wrap:has([aria-invalid='true']),
+input.a2ui-f-input-wrap[aria-invalid='true'] {
+  border-color: var(--a2ui-sys-color-danger);
+}
+
+.a2ui-f-input-wrap[data-variant='filled'][data-invalid='true'],
+.a2ui-f-input-wrap[data-variant='filled']:has([aria-invalid='true']) {
+  border-color: transparent;
+  border-bottom-color: var(--a2ui-sys-color-danger);
+}
+
+@media (forced-colors: active) {
+  .a2ui-f-input-wrap:focus-within,
+  input.a2ui-f-input-wrap:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
+
+.a2ui-f-input-wrap:has(> .a2ui-f-control:disabled),
+input.a2ui-f-input-wrap:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+input.a2ui-f-input-wrap {
+  display: block;
+  width: 100%;
+  font-size: 0.875rem;
+  outline: none;
+}
+
+input.a2ui-f-input-wrap:is([type='date'], [type='time']) {
+  position: relative;
+  padding-inline-end: 2.25rem;
+}
+
+input.a2ui-f-input-wrap:is([type='date'], [type='time'])::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset-inline-end: 0.625rem;
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+input.a2ui-f-input-wrap:is([type='date'], [type='time'])::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+.a2ui-f-control {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.a2ui-f-control:disabled {
+  cursor: not-allowed;
+}
+
+.a2ui-f-affix {
+  font-size: 0.8125rem;
+  color: var(--a2ui-sys-color-foreground-muted);
+  flex-shrink: 0;
+}
+
+.a2ui-f-helper {
+  font-size: 0.75rem;
+  color: var(--a2ui-sys-color-foreground-muted);
+}
+
+.a2ui-f-error {
+  font-size: 0.75rem;
+  color: var(--a2ui-sys-color-danger);
+}
+
+.a2ui-f-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.a2ui-f-check-row[data-disabled='true'] {
+  opacity: 0.5;
+  pointer-events: none;
+}

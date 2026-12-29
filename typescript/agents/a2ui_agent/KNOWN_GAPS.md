@@ -43,10 +43,24 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 
 ### Some blueprint conformance suites are not run
 
-- **What it is:** Merging `main` into `v1_0` reorganized `conformance/agent/`. The parser and inference format suites this harness runs moved unchanged to `agent/legacy/`, and the harness still reads `legacy/parser.yaml` and `legacy/inference_format.yaml` there, skipping the cases the newer suites replaced. The blueprint suites `agent/catalog_provider.yaml`, `agent/catalog_resolution.yaml`, `agent/catalog_transformer.yaml`, `agent/multi_catalog_formats.yaml`, `agent/request_processor.yaml`, `agent/skill.yaml`, every `agent/direct_json/*.yaml` file and every `agent/express/*.yaml` file run. The timing suites among them, `agent/direct_json/scaling.yaml` and `agent/express/scaling.yaml`, run with `yarn test:timing` rather than `yarn test`. `agent/builder/` and `agent/macros/` do not run.
+- **What it is:** Merging `main` into `v1_0` reorganized `conformance/agent/`. The parser and inference format suites this harness runs moved unchanged to `agent/legacy/`, and the harness still reads `legacy/parser.yaml` and `legacy/inference_format.yaml` there, skipping the cases the newer suites replaced. The blueprint suites `agent/catalog_provider.yaml`, `agent/catalog_resolution.yaml`, `agent/catalog_transformer.yaml`, `agent/multi_catalog_formats.yaml`, `agent/request_processor.yaml`, `agent/skill.yaml`, every `agent/direct_json/*.yaml` file, every `agent/express/*.yaml` file and `agent/macros/macros.yaml` run. The timing suites among them, `agent/direct_json/scaling.yaml` and `agent/express/scaling.yaml`, run with `yarn test:timing` rather than `yarn test`. `agent/builder/` does not run.
 - **Why it exists:** Those suites exercise blueprint APIs this package does not implement yet.
 - **What it risks:** Behaviour they pin can drift in this package without a failing test.
 - **Done looks like:** The harness runs every blueprint suite and stops reading `agent/legacy/`, which the conformance README keeps for the earlier agent interface.
+
+### Macros support v1.0 only
+
+- **What it is:** The `Macros` API targets v1.0, and `MacroExpander` rejects catalogs and messages of other versions. The cases of `conformance/agent/macros/macros.yaml` that need v0.9 macros are skipped: the v0.9 cases other than `13` and `16`, which don't depend on the version of the macros, and `40a`, `40b` and `40d`, which combine v0.9 macros with v1.0. Python's macros support v0.9 too.
+- **Why it exists:** A scope decision: the team decided not to add v0.9 macros to TypeScript ([#4595](https://github.com/a2ui-project/a2ui/issues/4595#issuecomment-8051846536)).
+- **What it blocks:** Agents on v0.9 can't use macros.
+- **Done looks like:** Nothing is planned. The skipped cases stay skipped unless the team revisits that decision.
+
+### No typed component builder
+
+- **What it is:** `ComponentBuilderNode` takes any properties and writes only the ones its author set. Python's builder classes, generated from the catalogs, check property names and types, and on v1.0 they stamp each component with the ID of the catalog they were generated from (`@catalogId`). `conformance/agent/builder/builder.yaml` doesn't run, since its v1.0 goldens hold those stamps.
+- **Why it exists:** The first port covers the component tree that macros need. Generating builder classes is separate work.
+- **What it risks:** A macro that doesn't set `@catalogId` lowers to different messages than its Python twin, and a misspelled property shows up only when the messages are validated against the catalog.
+- **Done looks like:** Builder classes that extend `ComponentBuilderNode`, generated from the catalogs by a TypeScript emitter in `dart/a2ui_cli`, and `builder.yaml` running.
 
 ### `no-explicit-any` lint warnings
 
@@ -64,14 +78,14 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 - **What it risks:** Forces a double cast (`as unknown as Catalog<ComponentApi, FunctionImplementation>[]`) in `processor.ts` when passing schema-only catalogs.
 - **Done looks like:** `MessageProcessor` relaxes its type constraint to allow omitting `FunctionImplementation` when no action handler is provided.
 
-### No v0.9.1 basic catalog
+### `@google/adk` cannot be used in this monorepo
 
-### The Node sample answers in v0.9, not v0.9.1
-
-- **What it is:** The Node sample loads the v0.9 basic catalog and sends v0.9 messages with the v0.9.1 MIME type (`application/a2ui+json`), which v0.9.1 renderers accept. The repository has a v0.9.1 basic catalog (`catalogs/basic/v0_9_1/catalog.json`), but the sample does not use it, and the conformance harness runs only v0.9 and v1.0.
-- **Why it exists:** The sample clients render v0.9. Moving to `"version": "v0.9.1"` would also break the Flutter sample client: genui 0.8.0 accepts only `"v0.9"` (`lib/src/model/a2ui_message.dart`).
-- **What it risks:** An agent built from the sample cannot answer fully in v0.9.1.
-- **Done looks like:** `@a2ui/agent` runs the v0.9.1 conformance cases, and the Node sample's `V0_9` profile moves to v0.9.1 and its catalog once the sample clients accept it.
+- **What it is:** `@google/adk@2.1.0` requires `zod ^4.2.1`. The root `resolutions` block pins `zod` to `^3.25.76`, so ADK fails at import time with `z.object(...).loose is not a function`.
+- **Why it exists:** `web_core` is built on Zod 3 APIs, and the v1.0 catalog that `@a2ui/agent` consumes is a tree of Zod 3 `ZodObject`s that web_core converts to JSON Schema for the prompt. The Zod major is load-bearing for the agent-side path, so the pin cannot simply be relaxed.
+- **What it risks:** A JavaScript sample or downstream consumer wanting ADK hits this wall. Working around it means either carrying two Zod majors and guaranteeing they never meet, or migrating `web_core` to Zod 4.
+- **Status:** Deferred by decision. Nothing in the monorepo uses `@google/adk` today.
+- **Untested assumption:** The "guarantee they never meet" option was never actually tried. `@a2ui/agent` declares no Zod dependency. The catalogs it loads get their Zod schemas inside `web_core`, and the only Zod objects it handles itself are `web_core`'s message schemas, which it uses to validate envelopes. The Direct JSON prompt embeds the protocol's JSON Schema files directly. ADK would use Zod 4 for its own tool schemas while `web_core` uses Zod 3 for catalogs, and the two may never exchange a Zod object. Whoever revisits this should test lifting the root `resolutions` pin before assuming a `web_core` migration is required.
+- **Done looks like:** Either the two majors are shown to coexist and the root pin is scoped rather than global, or `web_core` is migrated to Zod 4 and the pin is lifted, at which point ADK becomes usable.
 
 ## 3. Specification & Blueprints
 
@@ -91,7 +105,7 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 
 ### Behaviours TypeScript enforces that no conformance case pins
 
-- **What it is:** TypeScript's Express throws in several places where no conformance case says what should happen: an inline component id that collides with a declared variable (`ExpressIdCollisionError`); decompiling messages for a catalog the decompiler was not given (`A2uiCatalogError`); and catalogs, or a requested version, from different release lines such as v0.9 and v1.0 (`A2uiCatalogError`).
+- **What it is:** TypeScript's Express throws in several places where no conformance case says what should happen: an inline component id that collides with a declared variable (`ExpressIdCollisionError`); decompiling messages for a catalog the decompiler was not given (`A2uiCatalogError`); and catalogs, or a requested version, from different release lines such as v0.9 and v1.0 (`A2uiCatalogError`). `MacroExpander` checks that a primitive, enum or accessibility argument matches its parameter's type and values, where Python passes a primitive or enum to the macro unchecked. It treats an argument set to `null` as left out, so a required parameter rejects it, where Python passes `None` to the macro. It also rejects two macros with the same name, where Python keeps the last one. Each of these rejections throws `A2uiValidationError`.
 - **Why it exists:** Each was decided while making TypeScript follow the suite: throwing is preferred to silently producing wrong output.
 - **What it risks:** Python may choose differently, and nothing would catch the drift.
 - **Done looks like:** Conformance cases pin each behaviour, so both SDKs are held to it.
@@ -154,9 +168,9 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 - **Why it exists:** Python's helper collects properties only from a component's own `properties` and from inline `allOf` entries, missing local `$ref`s.
 - **Done looks like:** Python's helper follows local `$defs` references to match the TypeScript port.
 
-### Python's Express cannot decompile the restaurant finder's v0.9 examples
+### Python's Express cannot decompile multi-message v0.9 examples
 
-- **What it is:** Decompiling `samples/agent/adk/restaurant_finder/examples/0.9/*.json` to Express gives text that does not compile in Python. Although Python now derives variable names with `id="..."` for pre-v1.0 non-identifier component ids such as `title-heading`, `updateDataModel.path` is still ignored (so `{"path": "/title", "value": "Found Restaurants"}` becomes `$ = "Found Restaurants"` instead of `$/title = ...`), `createSurface` and `updateComponents` each write a `surface("default")` line (and a program with two `surface` lines fails with "Root target 'root' is not defined"), and `createSurface.theme` is dropped without notice.
+- **What it is:** Decompiling a v0.9 example that sets `updateDataModel.path`, or that sends `createSurface` and `updateComponents` as separate messages, to Express gives text that does not compile in Python. Although Python now derives variable names with `id="..."` for pre-v1.0 non-identifier component ids such as `title-heading`, `updateDataModel.path` is still ignored (so `{"path": "/title", "value": "Found Restaurants"}` becomes `$ = "Found Restaurants"` instead of `$/title = ...`), `createSurface` and `updateComponents` each write a `surface("default")` line (and a program with two `surface` lines fails with "Root target 'root' is not defined"), and `createSurface.theme` is dropped without notice.
 - **TypeScript:** The TypeScript decompiler honours `updateDataModel.path` (mapping non-root paths to `$/path` leaf assignments), groups messages per surface to emit a single `surface` block, decompiles standalone `updateComponents` into blocks without a `root`, quotes keyword dictionary keys, and derives variable names with `id="..."` for pre-v1.0 non-identifier component ids like `title-heading` (while rejecting non-UAX 31 component ids from v1.0 with `A2uiValidationError`). The TS compiler now successfully compiles blocks with component assignments but no `root` target into `updateComponents`.
 - **Why it exists:** The decompiler handles each message on its own and was written against v1.0, where one `createSurface` carries the components and the data model.
 - **What it risks:** In Python, v0.9 examples written for Direct JSON that use `updateDataModel.path` or separate `createSurface` and `updateComponents` messages cannot be reused for Express as they are. TypeScript handles both and derives variable names with `id="..."` for pre-v1.0 non-identifier component ids.
@@ -194,39 +208,9 @@ Most of these are deliberate scope boundaries rather than defects. However, a fe
 - **What it risks:** A Python example that resets a field to an empty or zero value shows the model a block without that reset.
 - **Done looks like:** Python skips only empty objects, and a conformance case in `agent/express/decompiler.yaml` pins it.
 
-## 5. Node Sample (`samples/agent/node/restaurant_finder`)
-
-### Only the first streamed message reaches the client (Resolved)
-
-- **What it was:** `@a2a-js/sdk` ends the SSE stream at the first `message` event (`dist/server/index.js:290`: `if (event.kind === "message" || event.kind === "status-update" && event.final) break`). The sample published one `message` per chunk, so with a live model only the first reached the client.
-- **Resolution:** The sample now publishes each batch of parts as a non-final `working` status update carrying `status.message`, as the Python sample does, and ends the turn with one final status update.
-
-### The sample picks the A2UI version from capabilities, not from the A2A extension
-
-- **What it is:** Python's sample picks the A2UI version from the A2UI extension the client activates, and answers with plain text when the client activates none. The Node sample does not advertise or activate the extension. It reads the version and catalogs from the renderer capabilities in the message metadata (`a2uiRendererCapabilities` for v1.0, `a2uiClientCapabilities` for v0.9), and answers in v0.9 when there are none.
-- **Why it exists:** The A2UI extension specification makes activation optional, and no sample client reads the activation result. The lit, angular and react clients send no capabilities and render v0.9, so a v0.9 default serves them without configuration.
-- **What it risks:** A client that wants text gets A2UI, and a client that only activates the v1.0 extension gets v0.9 unless it also sends v1.0 capabilities.
-- **Done looks like:** A text-only mode, if a client needs one.
-
 ### Python sends the draft MIME type for v0.9
 
-- **What it is:** The Node sample labels every A2UI data part `application/a2ui+json`, the v0.9.1 and v1.0 MIME type. Python's `create_a2ui_part` (`python/a2ui_a2a/src/a2ui/a2a/parts.py`) still sends the draft `application/json+a2ui` for v0.9 and v0.8.
+- **What it is:** Python's `create_a2ui_part` (`python/a2ui_a2a/src/a2ui/a2a/parts.py`) still sends the draft `application/json+a2ui` for v0.9 and v0.8. v0.9.1 and v1.0 use `application/a2ui+json`.
 - **Why it exists:** v0.9.1 renamed the MIME type; the Python SDK kept the old one for older versions.
-- **What it risks:** Nothing for the sample clients, which ignore the MIME type on responses. A client that filters on one of the two types sees only one agent's parts.
+- **What it risks:** A client that filters on one of the two types misses the parts that carry the other.
 - **Done looks like:** Python sends `application/a2ui+json` for v0.9 too, keeping the draft type only for v0.8.
-
-### `input-required` turns end with `final: true`
-
-- **What it is:** Python marks only `completed` status updates as final. The Node sample also marks `input-required` as final.
-- **Why it exists:** `@a2a-js/sdk` keeps the SSE stream open until it sees a final status update, so a non-final `input-required` would leave streaming clients waiting.
-- **What it risks:** Nothing found so far. The multi-turn flow continues through `contextId`.
-- **Done looks like:** Nothing, unless the SDK changes.
-
-### `@google/adk` cannot be used in this monorepo
-
-- **What it is:** `@google/adk@2.1.0` requires `zod ^4.2.1`. The root `resolutions` block pins `zod` to `^3.25.76`, so ADK fails at import time with `z.object(...).loose is not a function`. The sample uses `@google/genai` directly instead, losing the structural parallel with the Python ADK sample.
-- **Why it exists:** `web_core` is built on Zod 3 APIs, and the v1.0 catalog that `@a2ui/agent` consumes is a tree of Zod 3 `ZodObject`s that web_core converts to JSON Schema for the prompt. The Zod major is load-bearing for the agent-side path, so the pin cannot simply be relaxed.
-- **What it risks:** Any future JavaScript sample or downstream consumer wanting ADK hits the same wall. Working around it means either carrying two Zod majors and guaranteeing they never meet, or migrating `web_core` to Zod 4.
-- **Status:** Deferred by decision. The Node sample is the only consumer affected, and modernising that sample is a separate question that can be answered later.
-- **Untested assumption:** The "guarantee they never meet" option was never actually tried. `@a2ui/agent` declares no Zod dependency. The catalogs it loads get their Zod schemas inside `web_core`, and the only Zod objects it handles itself are `web_core`'s message schemas, which it uses to validate envelopes. The Direct JSON prompt embeds the protocol's JSON Schema files directly. ADK would use Zod 4 for its own tool schemas while `web_core` uses Zod 3 for catalogs, and the two may never exchange a Zod object. Whoever revisits this should test lifting the root `resolutions` pin before assuming a `web_core` migration is required, because the fallback to `@google/genai` was chosen without that check.
-- **Done looks like:** Either the two majors are shown to coexist and the root pin is scoped rather than global, or `web_core` is migrated to Zod 4 and the pin is lifted, at which point ADK becomes usable and the Node sample can mirror the Python one.

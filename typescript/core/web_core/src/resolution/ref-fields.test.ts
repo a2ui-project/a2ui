@@ -23,6 +23,7 @@ import {Catalog} from '../catalog/types.js';
 import {
   ActionSchema,
   ChildListSchema,
+  ComponentCommonSchema,
   ComponentIdSchema,
   DynamicStringSchema,
 } from '../v0_9/schema/common-types.js';
@@ -801,5 +802,22 @@ describe('extractRefFields', () => {
     assert.strictEqual(refs.has('child'), false);
     assert.strictEqual(refs.has('children'), false);
     assert.deepStrictEqual(refs.get('items'), {kind: 'list'});
+  });
+
+  it('excludes top-level component envelope id while keeping child and nested refs', () => {
+    const mergedSchema = ComponentCommonSchema.extend({
+      slot: ComponentIdSchema.optional(),
+      items: z.array(z.object({id: ComponentIdSchema, label: z.string()})).optional(),
+    });
+    const mergedRefs = extractRefFields(mergedSchema);
+    assert.strictEqual(mergedRefs.has('id'), false);
+    assert.deepStrictEqual(mergedRefs.get('slot'), {kind: 'single'});
+    assert.deepStrictEqual(mergedRefs.get('items'), {kind: 'nested', keys: new Set(['id'])});
+
+    const optionalIdLeaf = z.object({
+      id: ComponentIdSchema.optional(),
+      text: DynamicStringSchema,
+    });
+    assert.strictEqual(extractRefFields(optionalIdLeaf).size, 0);
   });
 });

@@ -3,7 +3,8 @@ name: pr-hygiene
 description: >-
   Enforces pull request scope, atomicity, and software design standards distilled from human
   reviewer feedback across A2UI pull requests. Use when authoring, preparing, splitting, or
-  reviewing a pull request, or when a change introduces new modules, abstractions, or comments.
+  reviewing a pull request, or when a change introduces new modules, abstractions, comments, or a
+  new sample under `samples/`.
 metadata:
   internal: true
 ---
@@ -90,3 +91,17 @@ metadata:
 - **Reviewer / Agent Checklist**:
   - [ ] Does the module expose a narrow, predictable interface relative to the complexity it encapsulates?
   - [ ] Does the change reduce overall complexity rather than pushing burden onto callers?
+
+---
+
+### 7. Send New Samples to A2UI Labs
+
+- **Problem & Rationale**: This repository holds only the simplest sample, [`samples/simple_chat`](../../../samples/simple_chat/README.md). The other samples were deleted or moved to the [A2UI Labs repository](https://github.com/a2ui-project/labs) in [#4843](https://github.com/a2ui-project/a2ui/pull/4843), because nobody maintained them. A sample in this repository has to be kept building and up to date as the SDKs and the protocol change, so each new sample adds permanent maintenance work. New samples, demos, and example apps belong in A2UI Labs. A PR that adds a sample to `samples/` is rejected by default.
+- **Actionable Guidance**:
+  - Contribute a new sample to the [`samples/` folder of A2UI Labs](https://github.com/a2ui-project/labs/tree/main/samples), not to `samples/` in this repository.
+  - To add a sample to this repository, first write a design doc that explains why the sample has to be in this repository, discuss the design doc with the team, and link it in the PR description.
+  - This rule does not apply to changes to `samples/simple_chat`: fixes, SDK and protocol upgrades, and the refresh of the generated examples under `samples/simple_chat/a2ui/` that the [a2ui-refresh-samples skill](../a2ui-refresh-samples/SKILL.md) performs.
+- **Reviewer / Agent Checklist**:
+  - [ ] Does the PR add a new sample under `samples/`, that is, a directory next to `samples/simple_chat`?
+  - [ ] If it does and the PR description links no design doc, request changes: ask the author to move the sample to A2UI Labs, or to link the design doc that the team discussed.
+  - [ ] If a design doc is linked, does it cover this sample, and does it show that the team discussed it? If you cannot tell, ask the author before approving.

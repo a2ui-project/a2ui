@@ -36,6 +36,8 @@ const Map<String, Set<String>> _knownKeys = {
     'payload',
     'response',
     'expect_surfaces',
+    'expect_touched',
+    'expect_surface_catalogs',
     'expectError',
     'expect_error',
   },
@@ -55,6 +57,9 @@ const Map<String, String> _v1OnlyCases = {
   'test_renderer_state_template_and_nested_static_child_index_accepted_'
           'and_orphan_preserved':
       _noSystemFunctions,
+  'test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface':
+      'v0.9 createSurface requires a catalogId, so defaultless surfaces run '
+      'in v1.0 only.',
 };
 
 void main() {
@@ -125,13 +130,15 @@ void _runCase(Map<String, Object?> testCase, SuiteVersion version) {
       'turn:renderer_state_turns',
     );
     final Object? error = turn['expect_error'] ?? turn['expectError'];
+    List<String>? touched;
     final void Function() applyTurn;
     if (turn['payload'] case final List<Object?> rawPayload) {
       final List<AgentToRendererMessage> messages = version.messages(
         rawPayload,
       );
-      applyTurn = () =>
-          state.transaction(() => state.checkTopology(state.apply(messages)));
+      applyTurn = () {
+        touched = state.commit(messages);
+      };
     } else {
       final formatName = (turn['format'] ?? 'direct_json') as String;
       final isExpress = formatName == 'express';
@@ -153,6 +160,13 @@ void _runCase(Map<String, Object?> testCase, SuiteVersion version) {
       continue;
     }
     applyTurn();
+    if (turn['expect_touched'] case final List<Object?> expectTouched) {
+      expect(touched, expectTouched);
+    }
+    if (turn['expect_surface_catalogs']
+        case final Map<String, Object?> expectSurfaceCatalogs) {
+      expect(state.surfaceCatalogs, expectSurfaceCatalogs);
+    }
     if (turn['expect_surfaces']
         case final Map<String, Object?> expectSurfaces) {
       _assertExpectedSurfaces(state, expectSurfaces, version);

@@ -12,8 +12,7 @@
         },
         {
           "component": "Divider",
-          "id": "main_card__div_1",
-          "axis": "horizontal"
+          "id": "main_card__div_1"
         },
         {
           "component": "Icon",
@@ -23,8 +22,7 @@
         {
           "component": "Text",
           "id": "main_card__btn_save_text",
-          "text": "Save Changes",
-          "variant": "body"
+          "text": "Save Changes"
         },
         {
           "component": "Button",
@@ -40,16 +38,12 @@
         {
           "component": "Row",
           "id": "main_card__action_row",
-          "children": ["main_card__save_icon", "main_card__btn_save"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["main_card__save_icon", "main_card__btn_save"]
         },
         {
           "component": "Column",
           "id": "main_card__main_col",
-          "children": ["main_card__title", "main_card__div_1", "main_card__action_row"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["main_card__title", "main_card__div_1", "main_card__action_row"]
         },
         {
           "component": "Card",

@@ -71,6 +71,17 @@ class FunctionDefinition(BaseModel):
             " execute. Defaults to false when absent."
         ),
     )
+    deprecated: bool | None = Field(
+        default=None, description="Marks this function as deprecated."
+    )
+    x_deprecated_reason: str | None = Field(
+        default=None,
+        alias="x-deprecated-reason",
+        description=(
+            "Optional human-readable explanation and migration guidance for a"
+            " deprecated function."
+        ),
+    )
 
     @model_validator(mode="after")
     def _validate_user_activation(self) -> FunctionDefinition:

@@ -1,0 +1,100 @@
+{
+  "name": "@a2ui/catalog-foundation-demo",
+  "private": true,
+  "description": "Interactive component gallery for @a2ui/catalog-foundation (v1)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wireit",
+    "build": "wireit",
+    "preview": "vite preview",
+    "test": "wireit",
+    "lint": "wireit",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "clean": "rm -rf dist .wireit"
+  },
+  "wireit": {
+    "build:deps": {
+      "dependencies": [
+        "..:build",
+        "../../../renderers/lit:build",
+        "../../../renderers/markdown-it:build"
+      ]
+    },
+    "dev": {
+      "command": "vite",
+      "service": true,
+      "dependencies": [
+        "build:deps"
+      ]
+    },
+    "build": {
+      "command": "tsc --noEmit && vite build",
+      "dependencies": [
+        "build:deps"
+      ],
+      "files": [
+        "public/**",
+        "src/**/*.ts",
+        "src/**/*.css",
+        "index.html",
+        "tsconfig.json",
+        "vite.config.ts"
+      ],
+      "output": [
+        "dist/"
+      ]
+    },
+    "test": {
+      "command": "vitest run",
+      "dependencies": [
+        "build:deps"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "src/**/*.css",
+        "../../../../catalogs/foundation/v1/catalog.json",
+        "index.html",
+        "tsconfig.json",
+        "vite.config.ts"
+      ],
+      "output": []
+    },
+    "lint": {
+      "command": "eslint .",
+      "dependencies": [
+        "build:deps"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "eslint.config.mjs",
+        "vite.config.ts",
+        "tsconfig.json",
+        "../../../../eslint.preset.mjs"
+      ],
+      "output": []
+    }
+  },
+  "dependencies": {
+    "@a2ui/catalog-foundation": "workspace:*",
+    "@a2ui/lit": "workspace:*",
+    "@a2ui/markdown-it": "workspace:*",
+    "@a2ui/web_core": "workspace:*",
+    "basecoat-css": "^1.4.5",
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.0",
+    "@types/node": "^25.9.3",
+    "eslint": "^10.4.1",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.8.4",
+    "tailwindcss": "^4.3.0",
+    "typescript": "6.0.3",
+    "vite": "^8.1.7",
+    "vitest": "^4.1.8",
+    "wireit": "^0.15.0-pre.2"
+  }
+}

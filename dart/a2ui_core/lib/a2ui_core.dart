@@ -96,7 +96,10 @@ export 'src/resolution/resolved_binding.dart';
 export 'src/rpc/rpc_handler.dart';
 // Payload validation.
 export 'src/validation/component_graph.dart'
-    show checkDuplicateComponentIds, checkPathsAndRecursion;
+    show
+        checkDuplicateComponentIds,
+        checkPathsAndRecursion,
+        maxExpandedComponentNodes;
 export 'src/validation/schema_resolution.dart'
     show inlineLocalRefs, resolveSchemaRefs;
 export 'src/validation/validation_config.dart';

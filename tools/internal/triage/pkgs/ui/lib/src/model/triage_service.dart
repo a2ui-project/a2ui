@@ -95,13 +95,60 @@ class TriageService {
           'cursor': cursor,
         }))['search'],
       );
-      items.addAll(nodesOf(search).map(TriageItem.fromGraphQL));
-      final Map<String, Object?> page = asMap(search['pageInfo']);
-      cursor = page['hasNextPage'] == true
-          ? page['endCursor'] as String?
-          : null;
+      // Several pull requests of a page can have further pages of files.
+      // Only those take a place in a batch, so that they load together.
+      final List<Map<String, Object?>> nodes = nodesOf(search);
+      final List<int> paginated = [
+        for (var i = 0; i < nodes.length; i++)
+          if (nodes[i]['files'] != null &&
+              nextCursorOf(nodes[i]['files']) != null)
+            i,
+      ];
+      final List<Map<String, Object?>> expanded = await inBatches(
+        paginated,
+        (int i) => _withAllFiles(nodes[i]),
+      );
+      for (var i = 0; i < paginated.length; i++) {
+        nodes[paginated[i]] = expanded[i];
+      }
+      items.addAll(nodes.map(TriageItem.fromGraphQL));
+      cursor = nextCursorOf(search);
     } while (cursor != null);
     return items;
+  }
+
+  /// [node], an item of [searchQuery] or [itemQuery], with every file that a
+  /// pull request changes. GitHub returns 100 files a page, and the node
+  /// has the first page.
+  Future<Map<String, Object?>> _withAllFiles(Map<String, Object?> node) async {
+    Object? page = node['files'];
+    if (page == null) return node;
+    String? cursor = nextCursorOf(page);
+    if (cursor == null) return node;
+    final List<Map<String, Object?>> files = nodesOf(page);
+    while (cursor != null) {
+      // The pull request can be deleted or transferred after the first
+      // page, and then it has no further pages.
+      final Object? pr = (await _client.graphql(pullRequestFilesQuery, {
+        'id': node['id'],
+        'cursor': cursor,
+      }))['node'];
+      if (pr == null) break;
+      final Object? next = asMap(pr)['files'];
+      if (next == null) break;
+      page = next;
+      files.addAll(nodesOf(page));
+      cursor = nextCursorOf(page);
+    }
+    // The files read, with no page to follow.
+    return {
+      ...node,
+      'files': {
+        ...asMap(page),
+        'nodes': files,
+        'pageInfo': const {'hasNextPage': false, 'endCursor': null},
+      },
+    };
   }
 
   /// The item that [item] refers to, or null if there is none.
@@ -111,7 +158,9 @@ class TriageService {
       'number': item.number,
     });
     final Object? node = asMap(data['repository'])['issueOrPullRequest'];
-    return node == null ? null : TriageItem.fromGraphQL(asMap(node));
+    return node == null
+        ? null
+        : TriageItem.fromGraphQL(await _withAllFiles(asMap(node)));
   }
 
   /// The labels, assignable people and open milestones of [name], such as

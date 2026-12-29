@@ -240,6 +240,7 @@ final Map<String, Matcher> _errors = {
   'ParseError': isA<A2uiParseError>(),
   'ValidationError': isA<A2uiValidationError>(),
   'CatalogError': isA<A2uiCatalogError>(),
+  'LookupError': isA<ArgumentError>(),
 };
 
 /// Expects [body] to throw the error category (and optional message pattern)
@@ -259,8 +260,8 @@ void expectThrowsCategory(
   final Matcher matcher = switch (error['message']) {
     final String pattern => allOf(
       categoryMatcher,
-      isA<A2uiError>().having(
-        (e) => e.message,
+      isA<Object>().having(
+        (e) => e is A2uiError ? e.message : e.toString(),
         'message',
         matches(RegExp(pattern, caseSensitive: false)),
       ),

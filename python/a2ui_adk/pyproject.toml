@@ -22,9 +22,9 @@ license = { text = "Apache-2.0" }
 keywords = ["a2ui", "adk", "agent", "ui"]
 dependencies = [
   # 0.8.0 is the last agent SDK release that still ships `a2ui.a2a` and
-  # `a2ui.adk` itself, and 0.10.0 is the last one that does not ship
-  # `a2ui.rpc`.
-  "a2ui-agent-sdk>0.10.0",
+  # `a2ui.adk` itself, 0.10.0 is the last one without `a2ui.rpc`, and 0.13.0 is
+  # the last one without `RendererState(..., assume_unknown_surfaces=...)`.
+  "a2ui-agent-sdk>0.13.0",
   "google-adk>=1.28.1",
   "google-genai>=1.27.0",
 ]

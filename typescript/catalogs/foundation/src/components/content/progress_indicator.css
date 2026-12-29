@@ -1,0 +1,73 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+a2ui-foundation-progress-indicator {
+  display: block;
+}
+
+.a2ui-f-progress-linear {
+  position: relative;
+  width: 100%;
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: var(--a2ui-sys-shape-full);
+  background: var(--a2ui-sys-color-surface-muted);
+}
+
+.a2ui-f-progress-linear-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--a2ui-progress-color, var(--a2ui-sys-color-primary));
+  transition: width 180ms ease;
+}
+
+.a2ui-f-progress-linear[data-indeterminate='true'] .a2ui-f-progress-linear-bar {
+  width: 40%;
+  animation: a2ui-f-indeterminate-linear 1.4s ease-in-out infinite;
+}
+
+.a2ui-f-progress-circular {
+  width: 2rem;
+  height: 2rem;
+  color: var(--a2ui-progress-color, var(--a2ui-sys-color-primary));
+}
+
+.a2ui-f-progress-circular[data-indeterminate='true'] {
+  animation: a2ui-f-spin 1s linear infinite;
+}
+
+@keyframes a2ui-f-indeterminate-linear {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+@keyframes a2ui-f-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .a2ui-f-progress-linear[data-indeterminate='true'] .a2ui-f-progress-linear-bar,
+  .a2ui-f-progress-circular[data-indeterminate='true'] {
+    animation-duration: 6s;
+  }
+}

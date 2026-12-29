@@ -321,6 +321,9 @@ def build_slot_question(
             True,
         )
 
+    if slot.kind is SlotKind.STRUCTURED and not slot.required:
+        return None, True
+
     return _build_pointer_slot_question(
         qid, node_name, target, slot, desc_suffix, pointers, data_model
     )

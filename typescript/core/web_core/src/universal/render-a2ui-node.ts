@@ -48,6 +48,10 @@ class A2uiElementDirective extends Directive {
     if (!node && context !== undefined) {
       this.element.context = context;
     }
+    const componentId = node?.componentId ?? context?.componentModel.id;
+    if (componentId !== undefined) {
+      this.element.setAttribute('data-a2ui-id', componentId);
+    }
     // `render` runs before Lit inserts the element, so dispatch after the commit.
     const element = this.element;
     queueMicrotask(() => dispatchA2uiElementConnected(element));

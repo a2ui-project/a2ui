@@ -30,4 +30,4 @@ If you need help, consider asking for advice on the [discussion board].
 [Contributors Guide]: https://github.com/a2ui-project/a2ui/blob/main/CONTRIBUTING.md
 [discussion board]: https://github.com/a2ui-project/a2ui/discussions
 [Style Guide]: https://github.com/a2ui-project/a2ui/blob/main/CONTRIBUTING.md#coding-style
-[sample]: https://github.com/a2ui-project/a2ui/blob/main/samples/README.md#samples
+[sample]: https://github.com/a2ui-project/a2ui/blob/main/samples/simple_chat/README.md

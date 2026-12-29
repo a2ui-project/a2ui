@@ -92,29 +92,3 @@ export function rendererCatalogs<T extends ComponentApi>(version: ProtocolVersio
   }
   return [basicCatalogV09 as unknown as Catalog<T>];
 }
-
-interface RenderedElement extends Element {
-  node?: {componentId?: string};
-  context?: {componentModel?: {id?: string}};
-}
-
-/**
- * Writes each rendered component's id onto its element, as it is added.
- *
- * The web components keep the component they render in a property; a test can only locate
- * by attribute, so the shell copies the id across whenever the subtree changes.
- */
-export function markComponentIds(root: Element): () => void {
-  const mark = () => {
-    for (const element of root.querySelectorAll<RenderedElement>('*')) {
-      const id = element.node?.componentId ?? element.context?.componentModel?.id;
-      if (id !== undefined && element.getAttribute(COMPONENT_ID_ATTRIBUTE) !== id) {
-        element.setAttribute(COMPONENT_ID_ATTRIBUTE, id);
-      }
-    }
-  };
-  const observer = new MutationObserver(mark);
-  observer.observe(root, {childList: true, subtree: true});
-  mark();
-  return () => observer.disconnect();
-}

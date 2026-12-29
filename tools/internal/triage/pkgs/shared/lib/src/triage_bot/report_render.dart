@@ -149,13 +149,14 @@ _Sections _sections(Report report) {
           : 'Triaged $byKind.',
     );
   }
-  final List<ItemActions> sent = [
+  final List<ItemActions> needTeamInput = [
     for (final item in items)
       if (item.addedLabels.contains(needsTeamInputLabel)) item,
   ];
-  if (sent.isNotEmpty) {
+  if (needTeamInput.isNotEmpty) {
     summary.add(
-      'Sent ${_kinds(sent.map((item) => item.isPullRequest))} to the team.',
+      'Set "$needsTeamInputLabel" on '
+      '${_kinds(needTeamInput.map((item) => item.isPullRequest))}.',
     );
   }
   summary.add('Remaining: ${report.stillNeedTriage}.');

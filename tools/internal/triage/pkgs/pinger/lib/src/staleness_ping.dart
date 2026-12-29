@@ -21,14 +21,15 @@ import 'package:shared/shared.dart';
 import 'direct_messages.dart';
 import 'github.dart';
 
-/// A staleness ping, as a GitHub comment and as the text of the direct
-/// message to each assignee.
+/// A staleness ping, as a GitHub comment and as the item's entry in the
+/// direct message to each assignee, which [directMessageText] makes.
 typedef PingText = ({String comment, String chat});
 
 /// The ping on [item], which is stale as [staleness] says at [now].
 ///
-/// The comment mentions every assignee on GitHub. The direct message has
-/// the item's title and link, and asks the assignee in the same words.
+/// The comment mentions every assignee on GitHub. The entry for the direct
+/// message has the item's number, title and link, and asks the assignee in
+/// the same words.
 PingText pingText(Item item, Staleness staleness, DateTime now) {
   final StaleCase staleCase = staleness.staleCase;
   final kind = item.isPullRequest ? 'PR' : 'issue';
@@ -59,10 +60,27 @@ PingText pingText(Item item, Staleness staleness, DateTime now) {
         '**From triage bot, ping:** $gitHubMentions $message\n'
         '${pingMarker(staleCase)}\n',
     chat:
-        '*From triage bot, ping:* '
-        '<${item.htmlUrl}|${_escapeForChat(item.title)}>\n'
+        '<${item.htmlUrl}|#${item.number}: ${_escapeForChat(item.title)}>\n'
         '${message[0].toUpperCase()}${message.substring(1)}',
   );
+}
+
+/// The direct message to an assignee, with the [entries] of the items that
+/// a run pinged them on, as [pingText] makes them, so that each assignee
+/// gets one message per run, however many items they have.
+///
+/// One entry follows the prefix directly. More entries go in a list under a
+/// line that counts them.
+///
+/// Throws an [ArgumentError] if [entries] is empty.
+String directMessageText(List<String> entries) {
+  if (entries.isEmpty) {
+    throw ArgumentError.value(entries, 'entries', 'Must not be empty.');
+  }
+  const prefix = '*From triage bot, ping:*';
+  if (entries.length == 1) return '$prefix ${entries.single}';
+  return '$prefix ${entries.length} items need your action:\n\n'
+      '${entries.map((entry) => '• $entry').join('\n\n')}';
 }
 
 /// [text] on one line, with the characters that Google Chat reads as
@@ -82,10 +100,10 @@ String _escapeForChat(String text) => text
 typedef PingRun = ({int due, int pinged, int failed});
 
 /// Pings the assignees of every stale item in [github] that has no current
-/// ping: posts a comment on the item, and, if [outbox] is given, adds a
+/// ping: posts a comment on the item, and, if [outbox] is given, adds one
 /// direct message to each assignee that [chatUsers] maps to a Google
-/// account, by lowercase login, as [parseChatUsers] reads it. The triage bot
-/// sends the messages.
+/// account, by lowercase login, as [parseChatUsers] reads it, with every
+/// item that the run pinged them on. The triage bot sends the messages.
 ///
 /// With [dryRun], it writes each comment and message to [log] instead of
 /// posting or adding it.
@@ -140,6 +158,21 @@ Future<PingRun> pingStaleItems(
   }
   due.sort((a, b) => a.item.number.compareTo(b.item.number));
 
+  // The entries of the direct messages, by Google account, in the order of
+  // the first item that pings each assignee.
+  final messages = <String, ({String login, List<String> entries})>{};
+  void addEntries(List<String> assignees, String entry) {
+    for (final login in assignees) {
+      if (chatUsers[login.toLowerCase()] case final String to) {
+        final List<String> entries = messages
+            .putIfAbsent(to, () => (login: login, entries: []))
+            .entries;
+        // Two assignees can map to one Google account: list the item once.
+        if (!entries.contains(entry)) entries.add(entry);
+      }
+    }
+  }
+
   for (final (:Item item, staleness: Staleness listed) in due) {
     final StaleCase staleCase = listed.staleCase;
     final String url = item.htmlUrl;
@@ -175,11 +208,7 @@ Future<PingRun> pingStaleItems(
           'Would ping $url — ${staleCase.marker}, mentioning $mentioned:\n'
           '${text.comment}',
         );
-        for (final String login in fresh.assignees) {
-          if (chatUsers[login.toLowerCase()] case final String to) {
-            log.writeln('Would message $to:\n${text.chat}');
-          }
-        }
+        addEntries(fresh.assignees, text.chat);
         continue;
       }
 
@@ -215,24 +244,36 @@ Future<PingRun> pingStaleItems(
 
       if (outbox == null) continue;
       for (final String login in fresh.assignees) {
-        final String? to = chatUsers[login.toLowerCase()];
-        if (to == null) {
+        if (!chatUsers.containsKey(login.toLowerCase())) {
           log.writeln(
             'No direct message to @$login: TRIAGE_CHAT_USERS has no Google '
             'account for them.',
           );
-          continue;
-        }
-        try {
-          await outbox.add((login: login, to: to, text: text.chat));
-        } on Object catch (e) {
-          failed += 1;
-          errorLog.writeln('Failed to add the direct message to $to: $e');
         }
       }
+      addEntries(fresh.assignees, text.chat);
     } on Object catch (e) {
       failed += 1;
       errorLog.writeln('Failed to ping $url: $e');
+    }
+  }
+
+  // One message per assignee, after the loop, so that an assignee of
+  // several stale items gets a single message with all of them. The loop
+  // ends early only after it deleted a ping, so every entry here is for an
+  // item that has its GitHub comment.
+  for (final MapEntry(key: String to, value: (:String login, :entries))
+      in messages.entries) {
+    final String text = directMessageText(entries);
+    if (dryRun) {
+      log.writeln('Would message $to:\n$text');
+    } else if (outbox != null) {
+      try {
+        await outbox.add((login: login, to: to, text: text));
+      } on Object catch (e) {
+        failed += 1;
+        errorLog.writeln('Failed to add the direct message to $to: $e');
+      }
     }
   }
 

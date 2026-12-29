@@ -240,6 +240,323 @@ struct ComponentGraphBatchCheckTests {
     }
   }
 
+  @Test func dagBombDepth12IsRejectedByGraphTopologyValidator() throws {
+    let catalog = try plainCatalog()
+    var components: [[String: JSONValue]] = [
+      column("root", children: ["L11", "L11", "L11", "L11"])
+    ]
+    for level in stride(from: 11, through: 2, by: -1) {
+      let id = String(format: "L%02d", level)
+      let next = String(format: "L%02d", level - 1)
+      components.append(column(id, children: [next, next, next, next]))
+    }
+    components.append(column("L01", children: ["leaf", "leaf", "leaf", "leaf"]))
+    components.append(text("leaf"))
+
+    do {
+      try GraphTopologyValidator.validate(
+        components: components,
+        rootID: "root",
+        config: .strict,
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIRecursionError for depth-12 4-way DAG bomb")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("Expanded component tree limit exceeded"))
+    }
+  }
+
+  @Test func maxExpandedNodesExactBoundary() throws {
+    let catalog = try plainCatalog()
+    // root -> [c1, c1], c1 -> [leaf, leaf] => 1 + 2 * (1 + 2 * 1) = 7 expanded nodes.
+    let components: [[String: JSONValue]] = [
+      column("root", children: ["c1", "c1"]),
+      column("c1", children: ["leaf", "leaf"]),
+      text("leaf"),
+    ]
+
+    try GraphTopologyValidator.validate(
+      components: components,
+      rootID: "root",
+      config: ValidationConfig(maxExpandedNodes: 7),
+      catalogs: [Self.catalogID: catalog],
+      defaultCatalogID: Self.catalogID
+    )
+
+    do {
+      try GraphTopologyValidator.validate(
+        components: components,
+        rootID: "root",
+        config: ValidationConfig(maxExpandedNodes: 6),
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIRecursionError at maxExpandedNodes == 6")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("Expanded component tree limit exceeded: node count > 6"))
+    }
+  }
+
+  @Test func maxExpandedNodesCountsDanglingPlaceholdersWithAllowMissingRoot() throws {
+    let catalog = try plainCatalog()
+    // L2 -> [L1, L1], L1 -> [missing, missing] => 1 + 2 * (1 + 2 * 1) = 7 expanded nodes.
+    let components: [[String: JSONValue]] = [
+      column("L2", children: ["L1", "L1"]),
+      column("L1", children: ["missing", "missing"]),
+    ]
+
+    try GraphTopologyValidator.validate(
+      components: components,
+      rootID: "root",
+      config: ValidationConfig(
+        allowDanglingReferences: true,
+        allowMissingRoot: true,
+        maxExpandedNodes: 7
+      ),
+      catalogs: [Self.catalogID: catalog],
+      defaultCatalogID: Self.catalogID
+    )
+
+    do {
+      try GraphTopologyValidator.validate(
+        components: components,
+        rootID: "root",
+        config: ValidationConfig(
+          allowDanglingReferences: true,
+          allowMissingRoot: true,
+          maxExpandedNodes: 6
+        ),
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIRecursionError at maxExpandedNodes == 6")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("Expanded component tree limit exceeded"))
+    }
+  }
+
+  @Test(arguments: [0, -1])
+  func invalidMaxExpandedNodesThrowsValidationError(badLimit: Int) throws {
+    let catalog = try plainCatalog()
+    let components: [[String: JSONValue]] = [text("root")]
+    do {
+      try GraphTopologyValidator.validate(
+        components: components,
+        rootID: "root",
+        config: ValidationConfig(maxExpandedNodes: badLimit),
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIValidationError for maxExpandedNodes == \(badLimit)")
+    } catch let error as A2UIValidationError {
+      #expect(!(error is A2UIRecursionError))
+      #expect(error.message.contains("maxExpandedNodes"))
+    }
+  }
+
+  @Test func createSurfaceForwardsMaxExpandedNodesAndRejectsInvalidValues() throws {
+    let catalog = try plainCatalog()
+    let processor = try makeProcessor(catalog: catalog, maxExpandedNodes: 42)
+    let surface = try #require(processor.surfaceGroupModel.surfacesMap["s"])
+    #expect(surface.nodeResolver.maxNodes == 42)
+
+    for badLimit in [0, -1] {
+      do {
+        _ = try makeProcessor(catalog: catalog, maxExpandedNodes: badLimit)
+        Issue.record("Expected A2UIValidationError for maxExpandedNodes == \(badLimit)")
+      } catch let error as A2UIValidationError {
+        #expect(!(error is A2UIRecursionError))
+        #expect(error.message.contains("maxExpandedNodes"))
+      }
+    }
+  }
+
+  @Test func maxExpandedNodesWithAllowCyclicReferencesDoesNotMemoizeCyclePath() throws {
+    let catalog = try plainCatalog()
+    // root -> [a, b], a -> [b], b -> [a].
+    // Under a: a -> b -> a(cycle: 1) => 3 nodes (hitCycle = true, so b is not memoized as 2).
+    // Under b: b -> a -> b(cycle: 1) => 3 nodes.
+    // Total from root: 1 + 3 + 3 = 7.
+    let components: [[String: JSONValue]] = [
+      column("root", children: ["a", "b"]),
+      column("a", children: ["b"]),
+      column("b", children: ["a"]),
+    ]
+
+    try GraphTopologyValidator.validate(
+      components: components,
+      rootID: "root",
+      config: ValidationConfig(allowCyclicReferences: true, maxExpandedNodes: 7),
+      catalogs: [Self.catalogID: catalog],
+      defaultCatalogID: Self.catalogID
+    )
+
+    do {
+      try GraphTopologyValidator.validate(
+        components: components,
+        rootID: "root",
+        config: ValidationConfig(allowCyclicReferences: true, maxExpandedNodes: 6),
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIRecursionError at maxExpandedNodes == 6")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("Expanded component tree limit exceeded: node count > 6"))
+    }
+  }
+
+  @Test func maxExpandedNodesHandlesDeepLeafFirstChainBoundary() throws {
+    // Validates the 5,000-node leaf-first boundary (the companion cycle test below
+    // exercises deep explicit-stack traversal above a cycle in sorted ID order).
+    let catalog = try plainCatalog()
+    let depth = 5_000
+    var components: [[String: JSONValue]] = [text("n0000")]
+    components.reserveCapacity(depth)
+    for index in 1..<depth {
+      let id = String(format: "n%04d", index)
+      let childID = String(format: "n%04d", index - 1)
+      components.append(column(id, children: [childID]))
+    }
+
+    try GraphTopologyValidator.validate(
+      components: components,
+      rootID: "root",
+      config: ValidationConfig(
+        allowMissingRoot: true,
+        allowCyclicReferences: true,
+        maxExpandedNodes: depth
+      ),
+      catalogs: [Self.catalogID: catalog],
+      defaultCatalogID: Self.catalogID
+    )
+
+    do {
+      try GraphTopologyValidator.validate(
+        components: components,
+        rootID: "root",
+        config: ValidationConfig(
+          allowMissingRoot: true,
+          allowCyclicReferences: true,
+          maxExpandedNodes: depth - 1
+        ),
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIRecursionError at maxExpandedNodes == \(depth - 1)")
+    } catch let error as A2UIRecursionError {
+      #expect(
+        error.message.contains("Expanded component tree limit exceeded: node count > \(depth - 1)")
+      )
+    }
+  }
+
+  @Test func maxExpandedNodesHandlesDeepLeafFirstChainAboveSmallCycleIteratively() throws {
+    let catalog = try plainCatalog()
+    let chainLength = 5_000
+    // Small 2-node cycle: a -> b -> a (expands to 3 nodes from a: a, b, a(cycle)).
+    // Leaf-first chain n0000 -> a, n0001 -> n0000, ..., n4999 -> n4998 expands to 5000 + 3 = 5003.
+    var components: [[String: JSONValue]] = [
+      column("a", children: ["b"]),
+      column("b", children: ["a"]),
+      column("n0000", children: ["a"]),
+    ]
+    components.reserveCapacity(chainLength + 2)
+    for index in 1..<chainLength {
+      let id = String(format: "n%04d", index)
+      let childID = String(format: "n%04d", index - 1)
+      components.append(column(id, children: [childID]))
+    }
+
+    let expectedTotal = chainLength + 3
+    try GraphTopologyValidator.validate(
+      components: components,
+      rootID: "root",
+      config: ValidationConfig(
+        allowMissingRoot: true,
+        allowCyclicReferences: true,
+        maxExpandedNodes: expectedTotal
+      ),
+      catalogs: [Self.catalogID: catalog],
+      defaultCatalogID: Self.catalogID
+    )
+
+    do {
+      try GraphTopologyValidator.validate(
+        components: components,
+        rootID: "root",
+        config: ValidationConfig(
+          allowMissingRoot: true,
+          allowCyclicReferences: true,
+          maxExpandedNodes: expectedTotal - 1
+        ),
+        catalogs: [Self.catalogID: catalog],
+        defaultCatalogID: Self.catalogID
+      )
+      Issue.record("Expected A2UIRecursionError at maxExpandedNodes == \(expectedTotal - 1)")
+    } catch let error as A2UIRecursionError {
+      #expect(
+        error.message.contains(
+          "Expanded component tree limit exceeded: node count > \(expectedTotal - 1)"
+        )
+      )
+    }
+  }
+
+  @Test func streamedDagBombIsRejectedByIncrementalGraphBound() throws {
+    let processor = try makeProcessor(catalog: try plainCatalog(), maxExpandedNodes: 50)
+
+    // Stream leaf and levels one batch at a time so ComponentGraphBound.admits runs on each update.
+    try send([text("leaf")], to: processor)
+    try send([column("L1", children: ["leaf", "leaf", "leaf", "leaf"])], to: processor)
+    try send([column("L2", children: ["L1", "L1", "L1", "L1"])], to: processor)
+    // L2 has 1 + 4 * 5 = 21 expanded nodes; L3 -> [L2 x 4] has 1 + 4 * 21 = 85 > 50.
+    do {
+      try send([column("L3", children: ["L2", "L2", "L2", "L2"])], to: processor)
+      Issue.record("Expected A2UIRecursionError for streamed DAG bomb")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("Expanded component tree limit exceeded"))
+    }
+  }
+
+  @Test func topDownStreamedDagBombTriggersDeltaPropagationInGraphBound() throws {
+    let processor = try makeProcessor(catalog: try plainCatalog(), maxExpandedNodes: 50)
+
+    // Stream parents before children so deltas propagate upward via parentMultiplicity.
+    try send([column("L3", children: ["L2", "L2", "L2", "L2"])], to: processor)
+    try send([column("L2", children: ["L1", "L1", "L1", "L1"])], to: processor)
+    do {
+      try send([column("L1", children: ["leaf", "leaf", "leaf", "leaf"])], to: processor)
+      Issue.record("Expected A2UIRecursionError when upward delta propagation exceeds 50")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("Expanded component tree limit exceeded"))
+    }
+  }
+
+  @Test func depth12DagBombRejectedBeforeNodeResolverAllocates() throws {
+    let processor = try makeProcessor(catalog: try plainCatalog())
+    let surface = try #require(processor.surfaceGroupModel.surfacesMap["s"])
+
+    var components: [[String: JSONValue]] = [
+      column("root", children: ["L11", "L11", "L11", "L11"])
+    ]
+    for level in stride(from: 11, through: 2, by: -1) {
+      let id = String(format: "L%02d", level)
+      let next = String(format: "L%02d", level - 1)
+      components.append(column(id, children: [next, next, next, next]))
+    }
+    components.append(column("L01", children: ["leaf", "leaf", "leaf", "leaf"]))
+    components.append(text("leaf"))
+
+    do {
+      try send(components, to: processor)
+      Issue.record("Expected A2UIRecursionError for depth-12 4-way DAG bomb")
+    } catch let error as A2UIRecursionError {
+      #expect(error.message.contains("Expanded component tree limit exceeded"))
+    }
+    #expect(surface.nodeResolver.activeNodeCount == 0)
+  }
+
   // MARK: - Helpers
 
   private func runRandomSequences(catalog: AnyCatalog, seed: UInt64) throws {
@@ -322,10 +639,12 @@ struct ComponentGraphBatchCheckTests {
   ///   ``ValidationConfig/allowCyclicReferences``.
   private func makeProcessor(
     catalog: AnyCatalog,
-    allowsCycles: Bool = false
+    allowsCycles: Bool = false,
+    maxExpandedNodes: Int? = nil
   ) throws -> MessageProcessor {
     var config = ValidationConfig.relaxed
     config.allowCyclicReferences = allowsCycles
+    config.maxExpandedNodes = maxExpandedNodes
     let processor = MessageProcessor(catalogs: [catalog], validationConfig: config)
     try processor.processMessages(
       .array([

@@ -194,7 +194,7 @@ class ExpressionParser {
     }
     if (scanner.matchesKeyword('true')) return true;
     if (scanner.matchesKeyword('false')) return false;
-    if (scanner.matchesKeyword('null')) return '';
+    if (scanner.matchesKeyword('null')) return null;
 
     // Identifiers (Function calls or Path starts)
     final String token = _scanPathOrIdentifier(scanner);

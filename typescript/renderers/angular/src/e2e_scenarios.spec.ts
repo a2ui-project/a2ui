@@ -36,9 +36,7 @@ import {
   type HarnessState,
   type ManifestRecord,
 } from './adapter_harness';
-import {type AngularCatalog} from './catalog/types';
 import {SurfaceComponent} from './core/surface.component';
-import {BasicCatalogBase as V09BasicCatalogBase} from './v0_9';
 
 const E2E_SCENARIO_KNOWN_KEYS = new Set([
   'name',
@@ -245,14 +243,6 @@ export function assertOutbound(
   }
 }
 
-function registerV09BasicCatalog(state: HarnessState): void {
-  const v09Cat = new V09BasicCatalogBase();
-  const internal = state.rendererService as unknown as {
-    _catalogs: AngularCatalog[];
-  };
-  internal._catalogs.unshift(v09Cat);
-}
-
 function attachGroupErrorForwarding(state: HarnessState): void {
   const isV09 = state.protocolVersion.startsWith('v0.9') || state.protocolVersion.startsWith('0.9');
   const version = isV09 ? 'v0.9' : state.protocolVersion;
@@ -295,9 +285,6 @@ async function selectSurface(state: HarnessState, surfaceId: string): Promise<vo
 export async function runScenario(scenario: E2eScenario): Promise<void> {
   const protocolVersion = scenario.protocolVersion === 'v0.9.1' ? 'v0.9' : scenario.protocolVersion;
   const state = mountSurface({protocolVersion});
-  if (protocolVersion.startsWith('v0.9') || protocolVersion.startsWith('0.9')) {
-    registerV09BasicCatalog(state);
-  }
   attachGroupErrorForwarding(state);
 
   try {

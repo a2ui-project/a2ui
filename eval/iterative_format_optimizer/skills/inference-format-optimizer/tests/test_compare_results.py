@@ -603,6 +603,100 @@ class TestCompareResults(unittest.TestCase):
         finally:
             shutil.rmtree(temp_dir)
 
+    def test_three_stage_scorers_extract_metrics_and_optimization_report(self) -> None:
+        from utils.reporter import generate_optimization_report
+
+        three_stage_log = {
+            "eval": {"task": "three_stage_eval", "model": "google/gemini-3.6-flash"},
+            "results": {"scores": []},
+            "samples": [
+                {
+                    "id": "s_pass",
+                    "input": "Show weather",
+                    "metadata": {
+                        "name": "s_pass",
+                        "inference_duration_seconds": 1.2,
+                        "inference_input_tokens": 300,
+                        "inference_output_tokens": 120,
+                    },
+                    "scores": {
+                        "stage1_schema_scorer": {"value": 1.0, "explanation": "ok"},
+                        "stage2_assertions_scorer": {
+                            "value": 1.0,
+                            "explanation": "ok",
+                        },
+                        "stage3_rubric_judge": {"value": 1.0, "explanation": "good"},
+                    },
+                },
+                {
+                    "id": "s_stage2_fail",
+                    "input": "Show form",
+                    "metadata": {
+                        "name": "s_stage2_fail",
+                        "inference_duration_seconds": 1.8,
+                        "inference_input_tokens": 400,
+                        "inference_output_tokens": 150,
+                    },
+                    "scores": {
+                        "stage1_schema_scorer": {"value": 1.0, "explanation": "ok"},
+                        "stage2_assertions_scorer": {
+                            "value": 0.0,
+                            "explanation": "Missing required action submit",
+                        },
+                    },
+                },
+                {
+                    "id": "s_judge_fail",
+                    "input": "Show card",
+                    "metadata": {
+                        "name": "s_judge_fail",
+                        "inference_duration_seconds": 2.1,
+                        "inference_input_tokens": 350,
+                        "inference_output_tokens": 140,
+                    },
+                    "scores": {
+                        "stage1_schema_scorer": {"value": 1.0, "explanation": "ok"},
+                        "stage2_assertions_scorer": {
+                            "value": 1.0,
+                            "explanation": "ok",
+                        },
+                        "stage3_rubric_judge": {
+                            "value": 0.0,
+                            "explanation": "Wrong date format",
+                        },
+                    },
+                },
+            ],
+        }
+        temp_dir = tempfile.mkdtemp()
+        try:
+            res_json = os.path.join(temp_dir, "three_stage.json")
+            with open(res_json, "w") as f:
+                json.dump(three_stage_log, f)
+            metrics = extract_metrics(res_json, label_name="three_stage")
+            self.assertEqual(metrics["sample_count"], 3)
+            self.assertAlmostEqual(metrics["schema_acc"], 1.0)
+            self.assertAlmostEqual(metrics["quality_acc"], 0.5)
+
+            report_md = generate_optimization_report(
+                three_stage_log,
+                {"success": True},
+                None,
+                "",
+                "express",
+                "google/gemini-3.6-flash",
+            )
+            self.assertIn("Missing required action submit", report_md)
+            self.assertIn("Wrong date format", report_md)
+            self.assertIn("`s_stage2_fail`", report_md)
+            # s_stage2_fail lacks stage3_rubric_judge -> must not print "> N/A".
+            stage2_section = report_md.split("### ❌ Sample: `s_stage2_fail`")[1].split(
+                "### ❌ Sample: `s_judge_fail`"
+            )[0]
+            self.assertNotIn("LLM Judge Explanation", stage2_section)
+        finally:
+            shutil.rmtree(temp_dir)
+
 
 if __name__ == "__main__":
     unittest.main()

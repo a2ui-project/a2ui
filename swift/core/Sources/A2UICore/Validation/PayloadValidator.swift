@@ -321,7 +321,16 @@ public final class PayloadValidator: Sendable {
       }
     }
 
-    let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: schemaTargetDict))
+    var validationTarget = schemaTargetDict
+    var usedReducedStaticChildren = false
+    if componentAPI.canReduceStaticStringChildren(schemaTargetDict["children"]) {
+      // The generated v1.0 `ComponentId` pattern accepts every ASCII identifier.
+      // The empty array keeps the property present while validating the rest of the component.
+      validationTarget["children"] = .array([])
+      usedReducedStaticChildren = true
+    }
+
+    let instance: JSONValue = .object(OrderedDictionary(uniqueKeysWithValues: validationTarget))
     var validationResult = componentAPI.schema.validate(instance)
     if unresolvedLegacyAccessibility != nil, !validationResult.isValid {
       let classification = Self.classifyAccessibilityErrors(
@@ -333,16 +342,17 @@ public final class PayloadValidator: Sendable {
         !Self.schemaEvaluatedProperty("accessibility", in: validationResult)
       {
         schemaTargetDict.removeValue(forKey: "accessibility")
+        validationTarget.removeValue(forKey: "accessibility")
         let fallbackInstance: JSONValue = .object(
-          OrderedDictionary(uniqueKeysWithValues: schemaTargetDict)
+          OrderedDictionary(uniqueKeysWithValues: validationTarget)
         )
         validationResult = componentAPI.schema.validate(fallbackInstance)
       }
     }
 
-    let leafErrors = collectComponentLeafErrors(
+    var leafErrors = collectComponentLeafErrors(
       from: validationResult.errors ?? [],
-      componentSchema: componentAPI.schema.jsonValue
+      componentSchema: schemaJSON
     )
     let onlyUnknownProperties =
       config.allowUnknownElements && !(validationResult.errors ?? []).isEmpty && leafErrors.isEmpty
@@ -353,6 +363,17 @@ public final class PayloadValidator: Sendable {
         try validateAccessibility(accessibility)
       }
       return
+    }
+
+    if usedReducedStaticChildren {
+      let fullInstance: JSONValue = .object(
+        OrderedDictionary(uniqueKeysWithValues: schemaTargetDict)
+      )
+      validationResult = componentAPI.schema.validate(fullInstance)
+      leafErrors = collectComponentLeafErrors(
+        from: validationResult.errors ?? [],
+        componentSchema: schemaJSON
+      )
     }
 
     let errorDetails = buildComponentErrorDetails(

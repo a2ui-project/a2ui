@@ -52,7 +52,6 @@
       btn1:
         component: Button
         child: "btn1_label"
-        title: "Mute"
         action:
           event:
             name: "tap"
@@ -191,7 +190,6 @@
       submit_btn:
         component: Button
         child: "submit_btn_label"
-        title: "Submit Form"
         action:
           event:
             name: "tap"
@@ -261,7 +259,6 @@
       btn:
         component: Button
         child: "btn_label"
-        title: "Submit"
         action:
           event:
             name: "tap"
@@ -280,7 +277,6 @@
         component: CheckBox
         label: "I agree to terms"
         value: true
-        checked: true
         "@accessibility":
           label: "Accept Terms and Conditions"
       choice_picker:
@@ -292,7 +288,6 @@
             value: "1"
           - label: "Option 2"
             value: "2"
-        selectedIndex: 0
         "@accessibility":
           label: "Select Preference"
   assertions:
@@ -353,6 +348,16 @@
             "@accessibility":
               hidden:
                 "@path": "/isStatusHidden"
+    - version: "1.0"
+      updateDataModel:
+        surfaceId: "a11y_surface"
+        path: "/buttonLabel"
+        value: "Unmute Audio"
+    - version: "1.0"
+      updateDataModel:
+        surfaceId: "a11y_surface"
+        path: "/isButtonHidden"
+        value: true
   steps:
     - messages:
         - version: "1.0"
@@ -426,7 +431,6 @@
       dynamic_btn:
         component: Button
         child: "dynamic_btn_label"
-        title: "Dynamic Action"
         action:
           event:
             name: "tap"
@@ -450,13 +454,10 @@
       - "aria-hidden-focus"
     accessibilityTree:
       dynamic_btn:
-        label:
-          path: "/buttonLabel"
-        hidden:
-          path: "/isButtonHidden"
+        label: "Unmute Audio"
+        hidden: true
       dynamic_status:
-        hidden:
-          path: "/isStatusHidden"
+        hidden: true
 
 # --- v1.0 transition: legacy bare `accessibility` dual-read ---
 #

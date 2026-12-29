@@ -18,82 +18,79 @@ import {ApplicationRef} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {getCanvas, loadExample, wait, Version} from '../utils';
 
-for (const useUniversal of [false, true]) {
-  // Angular components keep their own selector (`a2ui-custom-grid`,
-  // `a2ui-custom-slider`) in both modes, wrapped in `a2ui-ng-<name>` only
-  // when rendered inside a universal Web Component container.
-  const tag = {
-    grid: 'a2ui-custom-grid',
-    slider: 'a2ui-custom-slider',
-    card: useUniversal ? 'a2ui-card' : 'a2ui-v09-card',
-    button: useUniversal ? 'a2ui-basic-button' : 'a2ui-v09-button',
-  };
+// Angular components keep their own selector (`a2ui-custom-grid`,
+// `a2ui-custom-slider`), wrapped in `a2ui-ng-<name>` only when rendered
+// inside a universal Web Component container.
+const tag = {
+  grid: 'a2ui-custom-grid',
+  slider: 'a2ui-custom-slider',
+  card: 'a2ui-card',
+  button: 'a2ui-basic-button',
+};
 
-  describe(`Example: Native Angular Grid (useUniversalComponents: ${useUniversal})`, () => {
-    let canvas: HTMLElement;
+describe('Example: Native Angular Grid', () => {
+  let canvas: HTMLElement;
 
-    beforeEach(async () => {
-      await loadExample({
-        name: 'Native Grid',
-        version: Version.V0_9,
-        useUniversalComponents: useUniversal,
-      });
-      await wait(50);
-      TestBed.inject(ApplicationRef).tick();
-      canvas = getCanvas();
+  beforeEach(async () => {
+    await loadExample({
+      name: 'Native Grid',
+      version: Version.V0_9,
     });
-
-    it('should render the native Angular container component and header content', () => {
-      const textContent = canvas.textContent || '';
-      expect(textContent).toContain('Native Container Component Showcase');
-      expect(textContent).toContain('Interactive 2x2 Component Grid');
-      expect(canvas.querySelector(tag.grid)).toBeTruthy();
-    });
-
-    it('should instantiate native Angular component children (CustomSlider)', () => {
-      const textContent = canvas.textContent || '';
-      expect(textContent).toContain('Master Volume (Native)');
-      expect(textContent).toContain('Brightness Level (Native)');
-
-      const customSliders = canvas.querySelectorAll(tag.slider);
-      expect(customSliders.length).toBe(3);
-    });
-
-    it('should host a native component inside a universal component', async () => {
-      const nested = canvas.querySelectorAll(`${tag.card} ${tag.slider}`);
-      expect(nested.length).toBe(1);
-      expect(nested[0].textContent).toContain('Contrast (Native, inside universal Card)');
-
-      const slider = nested[0].querySelector('input[type="range"]') as HTMLInputElement;
-      slider.value = '80';
-      slider.dispatchEvent(new Event('input'));
-      await wait(50);
-      TestBed.inject(ApplicationRef).tick();
-
-      expect(canvas.textContent || '').toContain('Contrast: 80%');
-    });
-
-    it('should instantiate universal web component children (Card, Text, Button)', () => {
-      const textContent = canvas.textContent || '';
-      expect(textContent).toContain('Universal Web Component: Text & Card');
-      expect(textContent).toContain('Universal Button Action');
-
-      expect(canvas.querySelector(tag.card)).toBeTruthy();
-      expect(canvas.querySelector(tag.button)).toBeTruthy();
-    });
-
-    it('should update reactive data binding across native and universal components', async () => {
-      const [volume] = Array.from(canvas.querySelectorAll(tag.slider));
-      expect(volume.textContent).toContain('Master Volume (Native)');
-      const slider = volume.querySelector('input[type="range"]') as HTMLInputElement;
-
-      slider.value = '80';
-      slider.dispatchEvent(new Event('input'));
-      await wait(50);
-      TestBed.inject(ApplicationRef).tick();
-
-      const textContent = canvas.textContent || '';
-      expect(textContent).toContain('Vol: 80% | Bright: 30%');
-    });
+    await wait(50);
+    TestBed.inject(ApplicationRef).tick();
+    canvas = getCanvas();
   });
-}
+
+  it('should render the native Angular container component and header content', () => {
+    const textContent = canvas.textContent || '';
+    expect(textContent).toContain('Native Container Component Showcase');
+    expect(textContent).toContain('Interactive 2x2 Component Grid');
+    expect(canvas.querySelector(tag.grid)).toBeTruthy();
+  });
+
+  it('should instantiate native Angular component children (CustomSlider)', () => {
+    const textContent = canvas.textContent || '';
+    expect(textContent).toContain('Master Volume (Native)');
+    expect(textContent).toContain('Brightness Level (Native)');
+
+    const customSliders = canvas.querySelectorAll(tag.slider);
+    expect(customSliders.length).toBe(3);
+  });
+
+  it('should host a native component inside a universal component', async () => {
+    const nested = canvas.querySelectorAll(`${tag.card} ${tag.slider}`);
+    expect(nested.length).toBe(1);
+    expect(nested[0].textContent).toContain('Contrast (Native, inside universal Card)');
+
+    const slider = nested[0].querySelector('input[type="range"]') as HTMLInputElement;
+    slider.value = '80';
+    slider.dispatchEvent(new Event('input'));
+    await wait(50);
+    TestBed.inject(ApplicationRef).tick();
+
+    expect(canvas.textContent || '').toContain('Contrast: 80%');
+  });
+
+  it('should instantiate universal web component children (Card, Text, Button)', () => {
+    const textContent = canvas.textContent || '';
+    expect(textContent).toContain('Universal Web Component: Text & Card');
+    expect(textContent).toContain('Universal Button Action');
+
+    expect(canvas.querySelector(tag.card)).toBeTruthy();
+    expect(canvas.querySelector(tag.button)).toBeTruthy();
+  });
+
+  it('should update reactive data binding across native and universal components', async () => {
+    const [volume] = Array.from(canvas.querySelectorAll(tag.slider));
+    expect(volume.textContent).toContain('Master Volume (Native)');
+    const slider = volume.querySelector('input[type="range"]') as HTMLInputElement;
+
+    slider.value = '80';
+    slider.dispatchEvent(new Event('input'));
+    await wait(50);
+    TestBed.inject(ApplicationRef).tick();
+
+    const textContent = canvas.textContent || '';
+    expect(textContent).toContain('Vol: 80% | Bright: 30%');
+  });
+});

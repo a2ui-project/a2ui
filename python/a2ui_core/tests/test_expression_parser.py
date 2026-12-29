@@ -148,3 +148,13 @@ def test_scan_identifier_preserves_xid_continue_starts(parser):
         parser.parse_expression("add(0a: 1)")
     with pytest.raises(A2uiExpressionError, match="after argument name"):
         parser.parse_expression("add(1: 2)")
+
+
+def test_parses_null_keyword_literal_and_function_argument(parser):
+    assert parser.parse_expression("null") is None
+    assert parser.parse_expression("fn(x: null)") == {
+        "call": "fn",
+        "args": {"x": None},
+        "returnType": "any",
+    }
+    assert parser.parse_expression("nullable") == {"path": "nullable"}

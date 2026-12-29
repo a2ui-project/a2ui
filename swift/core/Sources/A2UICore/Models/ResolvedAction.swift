@@ -28,6 +28,9 @@ public struct ResolvedAction: Sendable {
   /// The ID of the component that originated this action, if known.
   public let sourceComponentID: String?
 
+  /// The catalog ID of the component that originated this action, captured when the action fired.
+  package let sourceCatalogID: String?
+
   /// The data model path that relative paths in this action resolve against when triggered,
   /// or `nil` for the root scope.
   ///
@@ -55,6 +58,7 @@ public struct ResolvedAction: Sendable {
   ) {
     self.identity = identity
     self.sourceComponentID = sourceComponentID
+    self.sourceCatalogID = nil
     self.dataContextPath = dataContextPath
     self.rawUserMessage = rawUserMessage
     self.metadata = metadata
@@ -73,6 +77,7 @@ public struct ResolvedAction: Sendable {
   ) {
     self.identity = identity
     self.sourceComponentID = sourceComponentID
+    self.sourceCatalogID = nil
     self.dataContextPath = dataContextPath
     self.rawUserMessage = rawUserMessage
     self.metadata = metadata
@@ -83,6 +88,7 @@ public struct ResolvedAction: Sendable {
   package init(
     identity: Identity,
     sourceComponentID: String? = nil,
+    sourceCatalogID: String? = nil,
     dataContextPath: String? = nil,
     rawUserMessage: JSONValue? = nil,
     metadata: [String: JSONValue]? = nil,
@@ -92,6 +98,7 @@ public struct ResolvedAction: Sendable {
   ) {
     self.identity = identity
     self.sourceComponentID = sourceComponentID
+    self.sourceCatalogID = sourceCatalogID
     self.dataContextPath = dataContextPath
     self.rawUserMessage = rawUserMessage
     self.metadata = metadata
@@ -104,6 +111,7 @@ public struct ResolvedAction: Sendable {
     ResolvedAction(
       identity: identity,
       sourceComponentID: sourceComponentID,
+      sourceCatalogID: sourceCatalogID,
       dataContextPath: dataContextPath,
       rawUserMessage: rawUserMessage,
       metadata: metadata,

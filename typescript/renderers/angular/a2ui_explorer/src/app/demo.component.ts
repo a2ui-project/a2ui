@@ -15,17 +15,18 @@
  */
 
 import {
+  ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
   OnInit,
   inject,
+  input,
   OnDestroy,
   effect,
   signal,
   computed,
   HostListener,
   ElementRef,
-  InjectionToken,
 } from '@angular/core';
 import {CommonModule} from '@angular/common';
 import {
@@ -48,28 +49,17 @@ import {ActionDispatcher} from './action-dispatcher.service';
 import {Catalog as CatalogV08, DEFAULT_CATALOG as DEFAULT_CATALOG_V08} from '@a2ui/angular/v0_8';
 import {observeMcpApps} from './mcp';
 
-/**
- * Forces `useUniversalComponents` in the explorer (tests only); `null` leaves the decision to
- * the `?useUniversalComponents=` query parameter.
- */
-export const A2UI_USE_UNIVERSAL_COMPONENTS = new InjectionToken<boolean | null>(
-  'A2UI_USE_UNIVERSAL_COMPONENTS',
-  {
-    providedIn: 'root',
-    factory: () => null,
-  },
-);
-
-/**
- * Universal Web Components are on by default, like `provideA2Ui`, so catalogs made of them (the
- * MCP catalog) render; `?useUniversalComponents=false` (or `0`) switches to native components.
- */
-function getUseUniversalComponents(): boolean {
-  if (typeof window !== 'undefined' && window.location) {
-    const val = new URLSearchParams(window.location.search).get('useUniversalComponents');
-    return !(val === 'false' || val === '0');
-  }
-  return true;
+/** Isolates the deprecated v0.8 Surface selector so it does not collide with SurfaceComponent. */
+@Component({
+  selector: 'a2ui-v08-surface-wrapper',
+  standalone: true,
+  imports: [SurfaceV08],
+  host: {style: 'display: contents;'},
+  template: `<a2ui-surface [surfaceId]="surfaceId()" />`,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class SurfaceV08Wrapper {
+  readonly surfaceId = input.required<string>();
 }
 
 /**
@@ -80,7 +70,7 @@ function getUseUniversalComponents(): boolean {
 @Component({
   selector: 'a2ui-v0-9-demo',
   standalone: true,
-  imports: [CommonModule, SurfaceComponentV09, SurfaceV08],
+  imports: [CommonModule, SurfaceComponentV09, SurfaceV08Wrapper],
   template: `
     <div class="dashboard">
       <!-- Sidebar Navigation -->
@@ -223,14 +213,14 @@ function getUseUniversalComponents(): boolean {
         <div class="canvas-frame">
           <div class="rendered-content" [class.protocol-version-08]="version === Version.V0_8">
             <ng-container *ngIf="surfaceId()">
-              <a2ui-v09-surface
+              <a2ui-surface
                 *ngIf="version === Version.V0_9 || version === Version.V1_0"
                 [surfaceId]="surfaceId()"
-              ></a2ui-v09-surface>
-              <a2ui-surface
+              ></a2ui-surface>
+              <a2ui-v08-surface-wrapper
                 *ngIf="version === Version.V0_8"
                 [surfaceId]="surfaceId()"
-              ></a2ui-surface>
+              ></a2ui-v08-surface-wrapper>
             </ng-container>
             <div *ngIf="!surfaceId()" class="empty-canvas">
               Surface not initialized. Click '+1 Message' to begin.
@@ -893,19 +883,11 @@ function getUseUniversalComponents(): boolean {
         catalogV10: DemoCatalogV10,
         mcpDemoCatalog: McpDemoCatalog,
         dispatcher: ActionDispatcher,
-        injectedUniversal: boolean | null,
       ) => ({
         catalogs: [catalog, catalogV10, mcpDemoCatalog],
-        useUniversalComponents: injectedUniversal ?? getUseUniversalComponents(),
         actionHandler: (action: A2uiClientAction) => dispatcher.dispatch(action),
       }),
-      deps: [
-        AngularCatalog,
-        DemoCatalogV10,
-        McpDemoCatalog,
-        ActionDispatcher,
-        A2UI_USE_UNIVERSAL_COMPONENTS,
-      ],
+      deps: [AngularCatalog, DemoCatalogV10, McpDemoCatalog, ActionDispatcher],
     },
   ],
 })

@@ -25,4 +25,4 @@ Widget buildRow(
   ComponentNode<ComponentImplementation> node,
   ComponentProps props,
   ChildWidgetBuilder buildChild,
-) => flexContainer(Axis.horizontal, props, buildChild);
+) => flexContainer(Axis.horizontal, props);

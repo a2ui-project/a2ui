@@ -26,10 +26,15 @@ import {afterEach, beforeEach, describe, it} from 'node:test';
 import reconcileDocsSitePreviews, {
   collectChangedPreviewLinks,
   commitAndPushGhPages,
+  DEFAULT_STALE_PREVIEW_DAYS,
   formatActivePreviewComment,
   formatRemovedPreviewComment,
   injectNoindexMeta,
+  notifyRemovedPreviews,
+  partitionActiveOpenPrs,
   PREVIEW_COMMENT_MARKER,
+  prunePreviewDirectory,
+  reconcileMainSitePreviews,
   resolveWorkflowRunPr,
   runCli,
   sanitizePreviewHtml,
@@ -667,6 +672,395 @@ describe('docs_site_preview', () => {
           }),
         /does not match authoritative open PR/,
       );
+    });
+
+    it('prunes stale open PR previews, uses distinct stale comments/commit messages, and keeps actively deploying PRs', async () => {
+      const ghPagesDir = path.join(tmpDir, 'gh-pages');
+      const distDir = path.join(tmpDir, 'dist');
+      const bundleDir = path.join(tmpDir, 'bundle');
+      const now = new Date('2026-12-11T00:00:00Z');
+
+      writeFile(ghPagesDir, 'pr-preview/pr-101/index.html', '<html>Closed PR</html>');
+      writeFile(ghPagesDir, 'pr-preview/pr-202/index.html', '<html>Stale Open PR</html>');
+      writeFile(ghPagesDir, 'pr-preview/pr-303/index.html', '<html>Active Open PR</html>');
+      writeFile(distDir, 'index.html', '<html><head></head><body>Deploying Stale PR</body></html>');
+      stagePreviewBundle({distDir, outDir: bundleDir, prNumber: 404, headSha: SHA_A});
+
+      const commentsByIssue = new Map([
+        [
+          101,
+          [
+            {
+              id: 11,
+              user: {login: 'github-actions[bot]', type: 'Bot'},
+              body: formatActivePreviewComment({prNumber: 101, headSha: SHA_B}),
+            },
+          ],
+        ],
+        [
+          202,
+          [
+            {
+              id: 22,
+              user: {login: 'github-actions[bot]', type: 'Bot'},
+              body: formatActivePreviewComment({prNumber: 202, headSha: SHA_B}),
+            },
+          ],
+        ],
+        [404, []],
+      ]);
+      const updatedComments = [];
+      const commitMessages = [];
+
+      const github = {
+        paginate: async (fn, params) => fn(params).then(r => r.data),
+        rest: {
+          pulls: {
+            list: async () => ({
+              data: [
+                {number: 202, state: 'open', updated_at: '2026-11-01T00:00:00Z'},
+                {number: 303, state: 'open', updated_at: '2026-12-01T00:00:00Z'},
+                {
+                  number: 404,
+                  state: 'open',
+                  updated_at: '2026-10-01T00:00:00Z',
+                  head: {ref: 'rerun', sha: SHA_A, repo: {owner: {login: 'contrib'}}},
+                },
+              ],
+            }),
+            listFiles: async () => ({data: []}),
+          },
+          issues: {
+            listComments: async ({issue_number}) => ({
+              data: commentsByIssue.get(issue_number) || [],
+            }),
+            createComment: async () => ({data: {id: 44}}),
+            updateComment: async ({comment_id, body}) => {
+              updatedComments.push({comment_id, body});
+              return {data: {id: comment_id}};
+            },
+          },
+        },
+      };
+
+      const context = {
+        eventName: 'workflow_run',
+        repo: {owner: 'a2ui-project', repo: 'a2ui'},
+        payload: {
+          workflow_run: {
+            id: 777,
+            head_sha: SHA_A,
+            head_branch: 'rerun',
+            head_repository: {owner: {login: 'contrib'}},
+            html_url: 'https://github.com/a2ui-project/a2ui/actions/runs/777',
+            pull_requests: [],
+          },
+        },
+      };
+
+      const execGit = args => {
+        if (args[0] === 'status') return 'M  pr-preview\n';
+        if (args[0] === 'commit') commitMessages.push(args[2]);
+        return '';
+      };
+
+      const result = await reconcileDocsSitePreviews({
+        github,
+        context,
+        ghPagesDir,
+        bundleDir,
+        execGit,
+        now,
+      });
+
+      assert.equal(result.deployedPrNumber, 404);
+      assert.deepEqual(result.removedPrNumbers, [101, 202]);
+      assert.deepEqual(result.closedRemovedPrNumbers, [101]);
+      assert.deepEqual(result.staleRemovedPrNumbers, [202]);
+      assert.equal(fs.existsSync(path.join(ghPagesDir, 'pr-preview/pr-101')), false);
+      assert.equal(fs.existsSync(path.join(ghPagesDir, 'pr-preview/pr-202')), false);
+      assert.equal(fs.existsSync(path.join(ghPagesDir, 'pr-preview/pr-303/index.html')), true);
+      assert.equal(fs.existsSync(path.join(ghPagesDir, 'pr-preview/pr-404/index.html')), true);
+      assert.match(commitMessages[0], /prune closed PR previews \(#101\)/);
+      assert.match(commitMessages[0], /prune stale PR previews \(#202\)/);
+
+      assert.equal(updatedComments.length, 2);
+      assert.deepEqual(updatedComments[0], {
+        comment_id: 11,
+        body: formatRemovedPreviewComment({prNumber: 101, reason: 'closed'}),
+      });
+      assert.deepEqual(updatedComments[1], {
+        comment_id: 22,
+        body: formatRemovedPreviewComment({
+          prNumber: 202,
+          reason: 'stale',
+          staleAfterDays: DEFAULT_STALE_PREVIEW_DAYS,
+        }),
+      });
+      assert.match(updatedComments[1].body, /30 days of inactivity/);
+      assert.match(updatedComments[1].body, /Pushing a new commit/);
+    });
+  });
+
+  describe('partitionActiveOpenPrs', () => {
+    const now = new Date('2026-12-11T00:00:00Z');
+
+    it('partitions stale vs active PRs, keeps exact 30-day boundary and missing/invalid timestamps active', () => {
+      const openPrs = [
+        {number: 10, updated_at: '2026-11-10T23:59:59Z'}, // 30d + 1s -> stale
+        {number: 20, updated_at: '2026-11-11T00:00:00Z'}, // exact 30d -> active
+        {number: 30, updated_at: '2026-12-10T00:00:00Z'}, // 1d -> active
+        {number: 40}, // missing updated_at -> active
+        {number: 50, updated_at: 'not-a-date'}, // invalid updated_at -> active
+      ];
+
+      const result = partitionActiveOpenPrs(openPrs, {now});
+      assert.deepEqual(result.activePrNumbers, [20, 30, 40, 50]);
+      assert.deepEqual(result.stalePrNumbers, [10]);
+
+      const numericNow = partitionActiveOpenPrs(openPrs, {now: now.getTime()});
+      assert.deepEqual(numericNow, result);
+
+      const stringDays = partitionActiveOpenPrs(openPrs, {now, staleAfterDays: '30'});
+      assert.deepEqual(stringDays, result);
+    });
+
+    it('reflects numeric, string, or disabled staleAfterDays in preview comments', () => {
+      const custom = formatActivePreviewComment({
+        prNumber: 42,
+        headSha: SHA_A,
+        staleAfterDays: '14',
+      });
+      assert.match(custom, /when the PR closes or after 14 days of inactivity\./);
+
+      const removed = formatRemovedPreviewComment({
+        prNumber: 42,
+        reason: 'stale',
+        staleAfterDays: '14',
+      });
+      assert.match(removed, /after 14 days of inactivity/);
+
+      const disabled = formatActivePreviewComment({
+        prNumber: 42,
+        headSha: SHA_A,
+        staleAfterDays: null,
+      });
+      assert.match(disabled, /when the PR closes\./);
+      assert.doesNotMatch(disabled, /days of inactivity/);
+    });
+
+    it('keeps keepPrNumber active even when stale, and disables staleness when staleAfterDays is null', () => {
+      const openPrs = [
+        {number: 10, updated_at: '2026-09-01T00:00:00Z'},
+        {number: 20, updated_at: '2026-09-01T00:00:00Z'},
+      ];
+
+      const kept = partitionActiveOpenPrs(openPrs, {now, keepPrNumber: 10});
+      assert.deepEqual(kept.activePrNumbers, [10]);
+      assert.deepEqual(kept.stalePrNumbers, [20]);
+
+      const disabled = partitionActiveOpenPrs(openPrs, {now, staleAfterDays: null});
+      assert.deepEqual(disabled.activePrNumbers, [10, 20]);
+      assert.deepEqual(disabled.stalePrNumbers, []);
+    });
+  });
+
+  describe('prunePreviewDirectory, reconcileMainSitePreviews & notifyRemovedPreviews', () => {
+    const now = new Date('2026-12-11T00:00:00Z');
+
+    it('prunes closed and stale directories from siteDir without creating .nojekyll and removes empty pr-preview/', () => {
+      const siteDir = path.join(tmpDir, 'dist');
+      writeFile(siteDir, 'index.html', '<html>Main Site</html>');
+      writeFile(siteDir, 'pr-preview/pr-10/index.html', '<html>Closed</html>');
+      writeFile(siteDir, 'pr-preview/pr-20/index.html', '<html>Stale</html>');
+      writeFile(siteDir, 'pr-preview/pr-30/index.html', '<html>Active</html>');
+
+      const partial = prunePreviewDirectory({
+        siteDir,
+        openPrs: [
+          {number: 20, updated_at: '2026-10-01T00:00:00Z'},
+          {number: 30, updated_at: '2026-12-05T00:00:00Z'},
+        ],
+        now,
+      });
+
+      assert.deepEqual(partial, {
+        removedPrNumbers: [10, 20],
+        closedRemovedPrNumbers: [10],
+        staleRemovedPrNumbers: [20],
+      });
+      assert.equal(fs.existsSync(path.join(siteDir, '.nojekyll')), false);
+      assert.equal(fs.existsSync(path.join(siteDir, 'pr-preview/pr-10')), false);
+      assert.equal(fs.existsSync(path.join(siteDir, 'pr-preview/pr-20')), false);
+      assert.equal(fs.existsSync(path.join(siteDir, 'pr-preview/pr-30/index.html')), true);
+
+      const full = prunePreviewDirectory({siteDir, openPrs: [], now});
+      assert.deepEqual(full, {
+        removedPrNumbers: [30],
+        closedRemovedPrNumbers: [30],
+        staleRemovedPrNumbers: [],
+      });
+      assert.equal(fs.existsSync(path.join(siteDir, 'pr-preview')), false);
+      assert.equal(fs.existsSync(path.join(siteDir, 'index.html')), true);
+    });
+
+    it('skips GitHub API calls when pr-preview/ is absent in reconcileMainSitePreviews', async () => {
+      const siteDir = path.join(tmpDir, 'dist');
+      writeFile(siteDir, 'index.html', '<html>Main Site</html>');
+      let apiCalls = 0;
+
+      const github = {
+        paginate: async () => {
+          apiCalls++;
+          return [];
+        },
+        rest: {pulls: {list: async () => ({data: []})}},
+      };
+
+      const result = await reconcileMainSitePreviews({
+        github,
+        context: {repo: {owner: 'a2ui-project', repo: 'a2ui'}},
+        siteDir,
+        now,
+      });
+
+      assert.equal(apiCalls, 0);
+      assert.deepEqual(result, {
+        removedPrNumbers: [],
+        closedRemovedPrNumbers: [],
+        staleRemovedPrNumbers: [],
+      });
+
+      await assert.rejects(
+        () =>
+          reconcileMainSitePreviews({
+            github,
+            context: {repo: {owner: 'a2ui-project', repo: 'a2ui'}},
+            siteDir: '',
+            now,
+          }),
+        /siteDir must be a non-empty path string/,
+      );
+    });
+
+    it('fails open without deleting previews when pulls.list throws in reconcileMainSitePreviews', async () => {
+      const siteDir = path.join(tmpDir, 'dist');
+      writeFile(siteDir, 'pr-preview/pr-55/index.html', '<html>Keep Me</html>');
+
+      const github = {
+        paginate: async () => {
+          throw new Error('GitHub API 503 Service Unavailable');
+        },
+        rest: {pulls: {list: async () => ({data: []})}},
+      };
+
+      const result = await reconcileMainSitePreviews({
+        github,
+        context: {repo: {owner: 'a2ui-project', repo: 'a2ui'}},
+        siteDir,
+        now,
+      });
+
+      assert.deepEqual(result, {
+        removedPrNumbers: [],
+        closedRemovedPrNumbers: [],
+        staleRemovedPrNumbers: [],
+      });
+      assert.equal(fs.existsSync(path.join(siteDir, 'pr-preview/pr-55/index.html')), true);
+    });
+
+    it('isolates per-PR comment failures in notifyRemovedPreviews and handles JSON handoff from reconcileMainSitePreviews', async () => {
+      const siteDir = path.join(tmpDir, 'dist');
+      writeFile(siteDir, 'pr-preview/pr-10/index.html', '<html>Closed 10</html>');
+      writeFile(siteDir, 'pr-preview/pr-11/index.html', '<html>Closed 11</html>');
+      writeFile(siteDir, 'pr-preview/pr-20/index.html', '<html>Stale 20</html>');
+
+      const commentsByIssue = new Map([
+        [
+          10,
+          [
+            {
+              id: 100,
+              user: {login: 'github-actions[bot]', type: 'Bot'},
+              body: formatActivePreviewComment({prNumber: 10, headSha: SHA_A}),
+            },
+          ],
+        ],
+        [
+          11,
+          [
+            {
+              id: 110,
+              user: {login: 'github-actions[bot]', type: 'Bot'},
+              body: formatActivePreviewComment({prNumber: 11, headSha: SHA_A}),
+            },
+          ],
+        ],
+        [
+          20,
+          [
+            {
+              id: 200,
+              user: {login: 'github-actions[bot]', type: 'Bot'},
+              body: formatActivePreviewComment({prNumber: 20, headSha: SHA_A}),
+            },
+          ],
+        ],
+      ]);
+      const updated = [];
+
+      const github = {
+        paginate: async (fn, params) => fn(params).then(r => r.data),
+        rest: {
+          pulls: {
+            list: async () => ({
+              data: [{number: 20, state: 'open', updated_at: '2026-10-01T00:00:00Z'}],
+            }),
+          },
+          issues: {
+            listComments: async ({issue_number}) => {
+              if (issue_number === 10) {
+                throw new Error('403 Resource not accessible');
+              }
+              return {data: commentsByIssue.get(issue_number) || []};
+            },
+            updateComment: async ({comment_id, body}) => {
+              updated.push({comment_id, body});
+              return {data: {id: comment_id}};
+            },
+          },
+        },
+      };
+
+      const pruned = await reconcileMainSitePreviews({
+        github,
+        context: {repo: {owner: 'a2ui-project', repo: 'a2ui'}},
+        siteDir,
+        now,
+      });
+
+      // Mirror docs.yml job-output JSON serialization handoff.
+      const closedJson = JSON.stringify(pruned.closedRemovedPrNumbers);
+      const staleJson = JSON.stringify(pruned.staleRemovedPrNumbers);
+      assert.equal(pruned.removedPrNumbers.length > 0, true);
+
+      await notifyRemovedPreviews({
+        github,
+        owner: 'a2ui-project',
+        repo: 'a2ui',
+        closedRemovedPrNumbers: JSON.parse(closedJson),
+        staleRemovedPrNumbers: JSON.parse(staleJson),
+      });
+
+      assert.equal(updated.length, 2);
+      assert.deepEqual(updated[0], {
+        comment_id: 110,
+        body: formatRemovedPreviewComment({prNumber: 11, reason: 'closed'}),
+      });
+      assert.deepEqual(updated[1], {
+        comment_id: 200,
+        body: formatRemovedPreviewComment({prNumber: 20, reason: 'stale'}),
+      });
     });
   });
 });

@@ -1,40 +1,32 @@
 # [a2ui_core](https://pub.dev/packages/a2ui_core) Changelog
 
-## Unreleased
+## 0.12.0
 
-- **Breaking:** (v1_0) The basic catalog's `email` check fails with code
-  `INVALID_EMAIL`, severity `error` and the message "Please enter a valid email
-  address (e.g. user@example.com).", as in the other SDKs, instead of "Must be a
-  valid email address.". A check's own `message` still replaces it
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- **Breaking:** (v1_0) A `MessageProcessor` running without a
-  `ValidationConfig`, or with one that sets `allowUnknownElements` such as
-  `ValidationConfig.relaxed`, drops the `theme` of a `createSurface` and
-  creates the surface as if it had none, instead of rejecting the message.
-  Strict validation still rejects it
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- Allow the basic catalog's `numeric`, `pluralize`, `formatNumber`, and
-  `formatCurrency` functions to accept resolved `String` values (such as values
-  written by `TextField(variant: "number")`) at runtime without altering
-  `Catalog.toJson()`, and treat blank strings as invalid numbers instead of `0`
-  ([#4460](https://github.com/a2ui-project/a2ui/issues/4460)).
-- Add `AgentToRendererMessage.schemaFor`, which returns the agent-to-renderer
-  message schema the specification publishes for a protocol version:
-  `server_to_client.json` for v0.9 and v0.9.1, and `agent_to_renderer.json` for
-  v1.0. Each call returns a fresh document
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- `Catalog.fromJson` keeps `oneOf`, `anyOf` and the other keywords that
-  constrain a component beyond its properties, whether written in an inline
-  `allOf` member, beside a `$ref` in one, or in the local `$defs` entry one
-  refers to, as `allOf` members of `resolvedComponentSchemas`, so
-  `PayloadValidator` checks properties declared only in those branches instead
-  of rejecting them as unknown. Annotations such as `title` and `$comment`
-  are not kept
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
-- A function call whose arguments do not match the function's schema is
-  reported as "Validation failed for function '<name>' in catalog '<id>'", as
-  in the TypeScript and Python SDKs
-  ([#4377](https://github.com/a2ui-project/a2ui/pull/4377)).
+<!-- release-notes: dart-a2ui_core 0.12.0 range dart/a2ui_core/v0.11.0..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Breaking: `MessageProcessor.addCatalog` now propagates newly registered catalogs to existing protocol-compatible surfaces. Migration: do not rely on active surfaces remaining isolated from compatible catalogs added later via `addCatalog`. ([#4801](https://github.com/a2ui-project/a2ui/pull/4801))
+- Breaking: `ExpressionParser` now parses the `null` keyword literal as `null` instead of `''`, so expressions and function-call arguments such as `${f(x: null)}` pass `null`. Migration: handle `null` in custom functions invoked with `null` arguments (`val == ''` -> `val == null`). ([#4801](https://github.com/a2ui-project/a2ui/pull/4801))
+- Emit optional `catalogId` on outbound event action payloads in `SurfaceModel.dispatchAction` (accepting an optional `sourceCatalogId` parameter) when the originating component's catalog differs from the surface's default catalog (or on defaultless surfaces). ([#4802](https://github.com/a2ui-project/a2ui/pull/4802))
+- Add `Catalog.metadata`, validate v1.0+ catalog-root and component `metadata` (throwing `A2uiCatalogError` on invalid metadata), and omit `theme` from v1.0+ catalogs. ([#4803](https://github.com/a2ui-project/a2ui/pull/4803))
+- Add `maxExpandedComponentNodes` (default `10000`), `ValidationConfig.maxExpandedNodes`, and optional `maxNodes` on `NodeResolver` to cap expanded component node counts during topology validation and node resolution, using iterative traversal, overflow-safe bounds, and deterministic truncated-parent recovery. ([#4879](https://github.com/a2ui-project/a2ui/pull/4879), [#4885](https://github.com/a2ui-project/a2ui/pull/4885))
+- (v1_0) Align embedded v1.0 wire, common-types, and basic catalog schemas with the settled v1.0 specification and enforce the UAX #31 identifier pattern on v1.0 component IDs in `MessageProcessor` and `PayloadValidator`. ([#4798](https://github.com/a2ui-project/a2ui/pull/4798), [#4840](https://github.com/a2ui-project/a2ui/pull/4840))
+- (v0_9, v1_0) Preserve `x-a2ui-url-context` annotations in `Catalog` and built-in basic catalog media URL fields (`Image.url`, `Video.url`, `Video.posterUrl`, `AudioPlayer.url`, and v0.9 theme URL schemas). ([#4102](https://github.com/a2ui-project/a2ui/pull/4102))
+- Fix `GenericBinder` to coerce resolved primitive `bool` and `num` values (and JSON-encode `Map`/`List` values) bound to `DynamicString` component properties to strings. ([#4804](https://github.com/a2ui-project/a2ui/pull/4804))
+- Fix numeric formatting helpers in `basic_catalog` to preserve digits of whole numbers outside the signed 64-bit integer range (`[-2^63, 2^63)`) on the Dart VM and Wasm instead of clamping to 64-bit integer limits. ([#4196](https://github.com/a2ui-project/a2ui/pull/4196))
+
+## 0.11.0
+
+<!-- release-notes: dart-a2ui_core 0.11.0 range dart/a2ui_core/v0.10.0..f247affbfb1aaa5e2adb3f57c8fa5102fbfa8701 -->
+
+- Breaking: (v1_0) `BasicCatalog`'s `email` check now fails with code `INVALID_EMAIL`, severity `error`, and message `Please enter a valid email address (e.g. user@example.com).` instead of `Must be a valid email address.` (a check's own `message` still overrides it). Migration: update tests or UI matching the default message (`Must be a valid email address.` -> `Please enter a valid email address (e.g. user@example.com).`) or check `code == 'INVALID_EMAIL'`. ([#4377](https://github.com/a2ui-project/a2ui/pull/4377))
+- Breaking: (v1_0) `MessageProcessor` running without a `ValidationConfig`, or with one that sets `allowUnknownElements: true` (such as `ValidationConfig.relaxed`), now drops `theme` from v1.0 `createSurface` messages and creates the surface instead of rejecting the message; strict validation (`allowUnknownElements: false`) still rejects `theme`. Migration: pass a `ValidationConfig` with `allowUnknownElements: false` if you rely on rejecting v1.0 `createSurface` messages containing `theme` (`MessageProcessor(catalogs: ...)` -> `MessageProcessor(catalogs: ..., validationConfig: ValidationConfig(allowUnknownElements: false))`). ([#4377](https://github.com/a2ui-project/a2ui/pull/4377))
+- Breaking: `ExpressionParser` now validates non-empty, non-`@`-prefixed function names and named-argument identifiers as UAX #31 identifiers (`XID_Start` or `_`, followed by `XID_Continue`), throwing `A2uiExpressionError` for `/`, `.`, or `-` in function names, non-`XID_Start` or digit-leading starts, and empty argument names before `:`; function names containing `~` now use the unified `Invalid function name '<name>'` message. Migration: rename custom expression function and argument names to start with `XID_Start` or `_` and drop `/`, `.`, and `-` from function names (`my-fn(1a: x)` -> `my_fn(_1a: x)`). ([#4448](https://github.com/a2ui-project/a2ui/pull/4448))
+- Add `AgentToRendererMessage.schemaFor`, returning a fresh copy of the published specification message schema (`server_to_client.json` for v0.9 and v0.9.1; `agent_to_renderer.json` for v1.0). ([#4377](https://github.com/a2ui-project/a2ui/pull/4377))
+- Allow `BasicCatalog`'s `numeric`, `pluralize`, `formatNumber`, and `formatCurrency` functions to accept resolved `String` values (such as values written by `TextField(variant: "number")`) at runtime without altering `Catalog.toJson()`, treat blank strings as invalid numbers instead of `0`, and reject non-finite or non-decimal strings (such as `"Infinity"` or `"0x10"`). ([#4577](https://github.com/a2ui-project/a2ui/pull/4577))
+- Preserve JSON Schema applicator and assertion keywords (`oneOf`, `anyOf`, `not`, `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`, `patternProperties`, `propertyNames`, `minProperties`, `maxProperties`, `const`, `enum`) from inline `allOf` members, beside `$ref`, or in referenced local `$defs` during `Catalog.fromJson` flattening so `PayloadValidator` validates properties declared only in those branches instead of rejecting them as unknown. ([#4377](https://github.com/a2ui-project/a2ui/pull/4377))
+- Update `CatalogInvokerExtension.invoke` schema failure errors to report `Validation failed for function '<name>' in catalog '<id>'` to match the TypeScript and Python SDKs. ([#4377](https://github.com/a2ui-project/a2ui/pull/4377))
+- Fix `DataModel.set` to validate the full path before mutating data so invalid writes (out-of-bounds list indices, non-numeric list segments, or primitive intermediates) throw `A2uiDataError` without leaving partial state or notifying subscribers. ([#4703](https://github.com/a2ui-project/a2ui/pull/4703))
+- Fix `MessageProcessor` to honor per-call `ValidationConfig` in fallback error wire versions, `updateDataModel` leading-slash path checks, `callRendererFunction` pre-checks, and `processMessagesAsync` payload unwrapping, and populate `version`, `surfaceId`, and `functionCallId` on apply-phase errors returned by `processMessagesWithErrors` for typed `AgentToRendererMessage` inputs. ([#4689](https://github.com/a2ui-project/a2ui/pull/4689))
 
 ## 0.10.0
 

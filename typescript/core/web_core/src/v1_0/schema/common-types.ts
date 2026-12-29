@@ -23,6 +23,9 @@ import {markChildRef} from '../../types/child-ref-helpers.js';
 export const ComponentIdSchema = markChildRef(
   z
     .string()
+    .refine(isValidUax31Identifier, val => ({
+      message: `Component id '${val}' must be a valid Unicode identifier (UAX #31).`,
+    }))
     .describe(
       'REF:#/$defs/ComponentId|The unique identifier for a component, used for both definitions and references within the same surface.',
     ),
@@ -62,7 +65,7 @@ export const FunctionCallSchema = z
     if (keys.length > 0) ctx.addIssue({code: z.ZodIssueCode.unrecognized_keys, keys});
   })
   .describe(
-    'REF:#/$defs/FunctionCall|Invokes a named function, combining common function properties with the catalog function definition.',
+    'REF:#/$defs/FunctionCall|Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog.',
   );
 export type FunctionCall = z.infer<typeof FunctionCallSchema>;
 
@@ -205,7 +208,12 @@ export const CheckRuleSchema = z
       .describe(
         'Path or function call evaluating to a structured validation result object or a boolean.',
       ),
-    'message': z.string().describe('Optional fallback error message.').optional(),
+    'message': z
+      .string()
+      .describe(
+        'Optional error message. Overrides the default message returned by a condition function call; used as a fallback when a @path-bound ValidationResult omits message.',
+      )
+      .optional(),
   })
   .strict()
   .describe(
@@ -264,7 +272,12 @@ export type Surface = z.infer<typeof SurfaceSchema>;
 export const FunctionResponseSchema = z
   .object({
     'functionCallId': CallIdSchema,
-    'value': z.any().describe('The return value of the function.').optional(),
+    'value': z
+      .any()
+      .describe(
+        "The return value of the function. For functions with returnType 'void', set value to null.",
+      )
+      .optional(),
     'error': z
       .object({'code': z.string(), 'message': z.string()})
       .strict()

@@ -148,6 +148,7 @@ export {
   ExpressResponseStream,
 } from './inference-formats/express/response-stream.js';
 export {ExpressPromptGenerator} from './inference-formats/express/prompt-generator.js';
+export {ExpressCompiler} from './inference-formats/express/compiler.js';
 export {ExpressDecompiler} from './inference-formats/express/decompiler.js';
 export {
   ExpressCompilerError,
@@ -190,6 +191,21 @@ export {
   SkillGenerator,
   SkillSet,
 } from './skill/index.js';
+
+// Component trees
+export {
+  ComponentBuilderNode,
+  type ComponentBuilderNodeProperties,
+  ComponentRef,
+} from './component-tree/component-builder-node.js';
+export {
+  type FlatComponent,
+  flattenComponentTree,
+  type FlattenComponentTreeOptions,
+} from './component-tree/flatten.js';
+
+// Macros
+export * as Macros from './macros/index.js';
 
 // Renderer-to-agent messages
 export {

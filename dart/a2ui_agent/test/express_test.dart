@@ -607,6 +607,85 @@ surface("s1")
         ]),
       );
     });
+
+    test('compile accepts optional surfaceId override', () {
+      final compiler = ExpressCompiler([v1Basic]);
+
+      final List<AgentToRendererMessage> implicitSurface = compiler.compile(
+        'root = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (implicitSurface.single.toJson()['createSurface']! as Map)['surfaceId'],
+        'custom_surface',
+      );
+
+      final List<AgentToRendererMessage> directiveWithoutId = compiler.compile(
+        'surface(sendDataModel=true)\nroot = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (directiveWithoutId.single.toJson()['createSurface']!
+            as Map)['surfaceId'],
+        'custom_surface',
+      );
+
+      final List<AgentToRendererMessage> explicitDirective = compiler.compile(
+        'surface("explicit_surface")\nroot = Text("Hello")',
+        surfaceId: 'custom_surface',
+      );
+      expect(
+        (explicitDirective.single.toJson()['createSurface']!
+            as Map)['surfaceId'],
+        'explicit_surface',
+      );
+
+      final List<AgentToRendererMessage> dataOnly = compiler.compile(
+        r'$/count = 1',
+        surfaceId: 'data_surface',
+      );
+      expect(
+        (dataOnly.single.toJson()['updateDataModel']! as Map)['surfaceId'],
+        'data_surface',
+      );
+
+      final CatalogApi fnCatalog = Catalog.fromJson({
+        'catalogId': 'https://example.com/fn_surface.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'Text': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Text'},
+              'text': {'type': 'string'},
+            },
+            'required': ['component', 'text'],
+          },
+        },
+        'functions': {
+          'notify': {
+            'description': 'Shows a notification.',
+            'allowedCallers': 'agentOnly',
+            'parameters': {
+              'type': 'object',
+              'properties': {
+                'message': {'type': 'string'},
+              },
+              'required': ['message'],
+            },
+            'returnType': 'void',
+          },
+        },
+      });
+      final List<AgentToRendererMessage> callThenSurface = ExpressCompiler([
+        fnCatalog,
+      ]).compile('notify("Saved")\nroot = Text("Hi")', surfaceId: 'call_surf');
+      expect(callThenSurface, hasLength(2));
+      expect(
+        (callThenSurface[1].toJson()['createSurface']! as Map)['surfaceId'],
+        'call_surf',
+      );
+    });
   });
 
   group('rejects', () {
@@ -1909,6 +1988,48 @@ surface("s1")
         {'label': 'Docs', 'action': wrappedOpenUrl},
       ]);
       expect(root['shortcuts'], {'help': wrappedOpenUrl});
+    });
+
+    test('finds an action declared next to additionalProperties', () {
+      final CatalogApi menu = Catalog.fromJson({
+        'catalogId': 'https://example.com/menu.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'Menu': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Menu'},
+              'entries': {
+                'type': 'array',
+                'items': {
+                  'type': 'object',
+                  'allOf': [
+                    {
+                      'properties': {
+                        'label': {'type': 'string'},
+                        'action': {r'$ref': r'common_types.json#/$defs/Action'},
+                      },
+                    },
+                  ],
+                  // Covers only the fields the allOf member does not declare.
+                  'additionalProperties': {'description': 'Passed as written.'},
+                },
+              },
+            },
+            'required': ['component', 'entries'],
+          },
+        },
+        'functions': {'openUrl': openUrlFunction},
+      });
+      expect(
+        rootOf(
+          menu,
+          'root = Menu([{label: "Docs", action: openUrl("https://a2ui.org")}])',
+        )['entries'],
+        [
+          {'label': 'Docs', 'action': wrappedOpenUrl},
+        ],
+      );
     });
 
     test('follows a definition that refers to itself without looping', () {

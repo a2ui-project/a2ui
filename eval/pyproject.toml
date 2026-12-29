@@ -21,7 +21,9 @@ requires-python = ">=3.10"
 dependencies = [
     # inspect-ai imports acp.helpers, which agent-client-protocol 1.0 removed.
     "agent-client-protocol<1.0",
+    "a2ui-agent-experimental",
     "a2ui-agent-sdk",
+    "a2ui-decision-adapters",
     "google-genai>=1.27.0",
     "inspect-ai>=0.3.217",
     "jsonschema>=4.26.0",
@@ -54,5 +56,7 @@ url = "https://pypi.org/simple"
 default = true
 
 [tool.uv.sources]
+a2ui-agent-experimental = { workspace = true }
 a2ui-agent-sdk = { workspace = true }
 a2ui-core = { workspace = true }
+a2ui-decision-adapters = { workspace = true }

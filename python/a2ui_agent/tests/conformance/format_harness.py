@@ -77,6 +77,7 @@ CATEGORY_TO_EXCEPTION = {
     "IntegrityError": A2uiIntegrityError,
     "RecursionError": A2uiRecursionError,
     "CompilationError": A2uiCompilationError,
+    "LookupError": KeyError,
 }
 
 # The canonical form (`to_canonical_version`) of each protocol version this
