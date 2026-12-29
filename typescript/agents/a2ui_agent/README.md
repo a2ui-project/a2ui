@@ -91,6 +91,12 @@ In `wrapped: true` mode, `openStream` strips Markdown code fences and inline bac
 
 ### An app that is both agent and renderer
 
+Every Express answer that assigns `root` creates the surface `main` unless the model specifies a custom surface ID using `surface("id")`. On a shared `MessageProcessor`, the second answer then fails with `Surface main already exists`. To avoid this, use one of these:
+
+1. Create a `MessageProcessor` for each answer.
+2. Create a processor per request with its own surface ID: `generator.createProcessor(capabilities, new ExpressFormatFactory({surfaceId: 'turn-2'}))`, using a new ID for each request. `ExpressFormatFactory` is exported from `@a2ui/agent`.
+3. Tell the model in the system prompt to start each answer with `surface("turn-N")`, using a new ID every time.
+
 An app that calls the model and renders its answer itself, such as a chat in the browser, checks and renders each message once by giving the stream a state on the processor it renders from:
 
 ```ts
