@@ -66,7 +66,15 @@ function generateCommonTypes() {
 
     if (name === 'ComponentId') {
       const parts = code.split('\nexport type ');
-      const schemaExp = parts[0].replace(`export const ComponentIdSchema = `, '').trim();
+      let schemaExp = parts[0].replace(`export const ComponentIdSchema = `, '').trim();
+      if (rawDef.pattern === '^[\\p{XID_Start}_][\\p{XID_Continue}]*$') {
+        schemaExp = schemaExp.replace(
+          'z.string()',
+          `z.string().refine(isValidUax31Identifier, val => ({
+      message: \`Component id '\${val}' must be a valid Unicode identifier (UAX #31).\`,
+    }))`,
+        );
+      }
       const typePart = parts[1] || 'ComponentId = z.infer<typeof ComponentIdSchema>';
       code = `export const ComponentIdSchema = markChildRef(\n  ${schemaExp},\n  'component-id',\n);\nexport type ${typePart}`;
     } else if (name === 'ChildList') {
@@ -177,7 +185,12 @@ export type Extensions = z.infer<typeof ExtensionsSchema>;`;
       code = `export const FunctionResponseSchema = z
   .object({
     'functionCallId': CallIdSchema,
-    'value': z.any().describe('The return value of the function.').optional(),
+    'value': z
+      .any()
+      .describe(
+        "The return value of the function. For functions with returnType 'void', set value to null.",
+      )
+      .optional(),
     'error': z
       .object({'code': z.string(), 'message': z.string()})
       .strict()

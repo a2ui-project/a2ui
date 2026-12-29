@@ -277,6 +277,12 @@ export function prepareRef(node, parentDefName, lazyEdges, topologicalOrder) {
       continue;
     } else if (k === 'patternProperties' && parentDefName === 'Extensions') {
       continue;
+    } else if (
+      k === 'pattern' &&
+      parentDefName === 'ComponentId' &&
+      v === '^[\\p{XID_Start}_][\\p{XID_Continue}]*$'
+    ) {
+      continue;
     } else {
       res[k] = prepareRef(v, parentDefName, lazyEdges, topologicalOrder);
     }

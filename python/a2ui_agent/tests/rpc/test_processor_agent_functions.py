@@ -400,10 +400,13 @@ class TestErrors:
         assert calls == []
 
     @pytest.mark.asyncio
-    async def test_empty_function_name_is_an_invalid_call(self) -> None:
+    @pytest.mark.parametrize("bad_name", ["", "@index", "@custom"])
+    async def test_empty_or_reserved_function_name_is_an_invalid_call(
+        self, bad_name: str
+    ) -> None:
         processor = _processor(_fx(_constant(1.08)))
 
-        response = await _handle(processor, _call("", catalog_id=None))
+        response = await _handle(processor, _call(bad_name, catalog_id=None))
 
         body = _response(response)
         assert body["functionCallId"] == "fx-1"

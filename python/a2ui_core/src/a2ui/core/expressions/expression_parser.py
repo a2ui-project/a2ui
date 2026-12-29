@@ -219,7 +219,7 @@ class ExpressionParser:
         if scanner.matches_keyword("false"):
             return False
         if scanner.matches_keyword("null"):
-            return ""
+            return None
 
         # 2. Identifiers (Function calls or Path starts)
         token = self.scan_path_or_identifier(scanner)

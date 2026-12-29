@@ -81,9 +81,9 @@ export const FunctionCallSchema = z
     message: "Either '@call' or 'call' must be provided.",
   })
   .describe(
-    'REF:common_types.json#/$defs/FunctionCall|Invokes a named function, combining common function properties with the catalog function definition.',
+    'REF:common_types.json#/$defs/FunctionCall|Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog.',
   );
-/** REF:common_types.json#/$defs/FunctionCall|Invokes a named function, combining common function properties with the catalog function definition. */
+/** REF:common_types.json#/$defs/FunctionCall|Invokes a named function, either a reserved system function (such as @index) or a catalog/agent function validated against its resolved catalog. */
 export type FunctionCall = z.infer<typeof FunctionCallSchema>;
 
 export type FunctionCallType = FunctionCall;
@@ -226,7 +226,12 @@ export const CheckRuleSchema = z
       .describe(
         'Path or function call evaluating to a structured validation result object or a boolean.',
       ),
-    'message': z.string().describe('Optional fallback error message.').optional(),
+    'message': z
+      .string()
+      .describe(
+        'Optional error message. Overrides the default message returned by a condition function call; used as a fallback when a @path-bound ValidationResult omits message.',
+      )
+      .optional(),
   })
   .describe(
     'REF:common_types.json#/$defs/CheckRule|A single validation check rule applied to an input component. The condition function or path evaluates to a structured validation result object or a boolean (which is coerced to a validation result object).',
@@ -371,7 +376,12 @@ export type Surface = z.infer<typeof SurfaceSchema>;
 export const FunctionResponseSchema = z
   .object({
     'functionCallId': CallIdSchema,
-    'value': z.unknown().describe('The return value of the function.').optional(),
+    'value': z
+      .unknown()
+      .describe(
+        "The return value of the function. For functions with returnType 'void', set value to null.",
+      )
+      .optional(),
     'error': z
       .object({
         'code': z.string(),

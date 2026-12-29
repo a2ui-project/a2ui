@@ -101,6 +101,15 @@ Do not populate "See Also" sections with broad, generic terms. Links must be dir
 
 Avoid vague "weasel words" like "Experts argue," "Observers have noted," or "Several sources indicate" unless you cite specific people immediately. Do not claim a subject interacts with a "broader" history or trend unless a source explicitly says so.
 
+### 2.8. Do not address the reader as "you"
+
+Do not write "you", "your", or "yourself" in documentation, guides, READMEs, and design documents. Name the actor instead (the agent, the renderer, the developer), use the passive voice, or give an instruction in the imperative. Second person stays only inside quoted or sample text, such as a message the model shows to an end user.
+
+- Instead of: "You write a macro once as a function, and your renderer displays it."
+- Write: "A macro is written once as a function, and the renderer displays it."
+- Instead of: "If you pass `--lang python`, you get a Python module."
+- Write: "Pass `--lang python` to generate a Python module."
+
 ## 3. Sentence structure
 
 ### 3.1. No negative parallelism
@@ -172,6 +181,16 @@ Link everything the reader may want to open: files, functions, test and conforma
 2. In long-lived documents, such as READMEs, documentation, skills, and code comments, link to the file or its section, without line ranges. A line range in one long-lived document has to be updated every time the document it points to changes.
 3. Link only to what the reader can see at the link target. If your change is not pushed yet, link to the current version, or post the text after the push.
 4. Before posting, check that every link resolves.
+
+A file path is a link, not a bare path in backticks, in every text posted to GitHub: issues, PR descriptions, and comments. Keep the path as the link text, so the reader sees where the file is and can open it with one click. A path stays in backticks only when there is nothing to open: the file does not exist yet, or it is build output. Before posting, search the text for a backticked path, such as with ``grep -nE '`[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+`'``, and turn every match into a link.
+
+- Instead of: "The prompt is built in `dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart`."
+- Write: "The prompt is built in [dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart](https://github.com/a2ui-project/a2ui/blob/35351bb756ca4fc4184d3f7a92cf6fc7263e794e/dart/a2ui_agent/lib/src/inference_formats/express/prompt_generator.dart)."
+
+In text posted to GitHub (issues, PR descriptions, reviews, and comments), refer to an issue or a pull request with a bare reference, not a Markdown link. GitHub shows the state of an autolinked reference, so the reader sees at a glance which items are open, merged, or closed: a closed issue or merged PR turns purple. A Markdown link stays plain blue. Write `#4540` for an item in the same repository, and `owner/repo#123` or the full URL for an item in another repository.
+
+- Instead of: "Merge [#4540](https://github.com/a2ui-project/a2ui/pull/4540) first."
+- Write: "Merge #4540 first."
 
 ## 6. Communication (chat context)
 

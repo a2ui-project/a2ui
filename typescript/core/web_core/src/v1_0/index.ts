@@ -137,6 +137,8 @@ export {
   V10_VALIDATION_FUNCTION_IMPLEMENTATIONS,
 } from './functions/validation_functions.js';
 export {
+  copyLoadedDefinition,
+  withStringValue,
   JsonComponentApi,
   JsonFunctionApi,
   spec,
@@ -252,6 +254,8 @@ export {
   resolveContextIndex,
   MAX_DYNAMIC_VALUE_DEPTH,
   DataContext,
+  activeCallCatalogId,
+  withoutAgentRouting,
   scrapeComponentBehavior,
   scrapeSchemaBehavior,
   getSafeChildList,
@@ -262,6 +266,7 @@ export {
   MAX_DYNAMIC_CHILD_LIST_SIZE,
   GenericBinder,
   NodeResolver,
+  type NodeResolverOptions,
   extractRefFields,
   type RefKind,
   type RefFields,
@@ -295,6 +300,7 @@ export {
   PayloadValidator,
   getComponentReferences,
   validateRecursionAndPaths,
+  MAX_EXPANDED_NODES,
   MAX_GLOBAL_DEPTH,
   RELAXED_PATH_PATTERN,
   type ChildRefAnalysis,

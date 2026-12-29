@@ -417,7 +417,8 @@
         "iconUrl": {
           "description": "A URL for an image that identifies the agent or tool associated with the surface.",
           "format": "uri",
-          "type": "string"
+          "type": "string",
+          "x-a2ui-url-context": "media"
         },
         "primaryColor": {
           "description": "The primary brand color used for highlights (e.g., primary buttons, active borders). Renderers may generate variants of this color for different contexts. Format: Hexadecimal code (e.g., '#00BFFF').",
@@ -450,7 +451,8 @@
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the audio to be played."
+          "description": "The URL of the audio to be played.",
+          "x-a2ui-url-context": "media"
         },
         "weight": {
           "description": "The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.",
@@ -1017,7 +1019,8 @@
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the image to display."
+          "description": "The URL of the image to display.",
+          "x-a2ui-url-context": "media"
         },
         "variant": {
           "default": "mediumFeature",
@@ -1412,7 +1415,8 @@
         },
         "url": {
           "$ref": "#/$defs/DynamicString",
-          "description": "The URL of the video to display."
+          "description": "The URL of the video to display.",
+          "x-a2ui-url-context": "media"
         },
         "weight": {
           "description": "The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column.",

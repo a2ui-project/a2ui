@@ -34,7 +34,7 @@ Python code across the repository spans SDK libraries, agent implementations, ev
   - Versioned by protocol (e.g. `a2ui.builder.v0_9`) to ensure protocol immutability.
 - **`catalogs/mcp`** (`python/catalogs/mcp/`):
   - Model Context Protocol (MCP) catalog bindings.
-- **Evaluators, Tools, Scripts, and Samples** (`eval/`, `tools/`, `scripts/`, `samples/agent/`):
+- **Evaluators, Tools, Scripts, and Samples** (`eval/`, `tools/`, `scripts/`, `samples/`):
   - Evaluation harnesses, developer utilities, repository automation scripts, and sample agents that consume or support the Python SDKs.
   - Must adhere to the same architectural standards, clean facade imports, and code hygiene rules.
 

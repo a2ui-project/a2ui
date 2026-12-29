@@ -16,6 +16,7 @@
 """Lowers conformance/core/adapter_conformance.yaml cases from v1.0 to v0.9."""
 
 import argparse
+from collections.abc import Iterator
 import copy
 import json
 from pathlib import Path
@@ -64,6 +65,8 @@ COMPONENT_RESERVED_KEYS = {
     "@checks": "checks",
     "@accessibility": "accessibility",
 }
+
+V10_ONLY_ACCESSIBILITY_KEYS = frozenset({"live", "hidden"})
 
 V09_BASIC_CATALOG_ID = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
 V10_BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
@@ -155,6 +158,69 @@ def _build_validator() -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(server_to_client_schema, registry=registry)
 
 
+def _strip_v10_keys(mapping: dict[str, Any]) -> bool:
+    v10_keys = [k for k in mapping if k in V10_ONLY_ACCESSIBILITY_KEYS]
+    for key in v10_keys:
+        del mapping[key]
+    return bool(v10_keys)
+
+
+def _iter_step_components(step: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    for msg in step.get("messages", []):
+        update_components = (
+            msg.get("updateComponents") if isinstance(msg, dict) else None
+        )
+        components = (
+            update_components.get("components")
+            if isinstance(update_components, dict)
+            else None
+        )
+        if not isinstance(components, list):
+            continue
+        yield from (comp for comp in components if isinstance(comp, dict))
+
+
+def _strip_v10_accessibility_from_expect_tree(step: dict[str, Any]) -> bool:
+    expect_tree = step.get("expectAccessibilityTree")
+    if not isinstance(expect_tree, dict):
+        return False
+
+    stripped = False
+    for comp_id in list(expect_tree):
+        fields = expect_tree[comp_id]
+        if isinstance(fields, dict) and _strip_v10_keys(fields):
+            stripped = True
+            if not fields:
+                del expect_tree[comp_id]
+    if stripped and not expect_tree:
+        del step["expectAccessibilityTree"]
+    return stripped
+
+
+def _strip_v10_accessibility_from_step(step: dict[str, Any]) -> bool:
+    """Removes v1.0-only accessibility fields (`live`, `hidden`) from a lowered step.
+
+    Strips v1.0-only fields from component `accessibility` objects and
+    `expectAccessibilityTree` entries while keeping the components themselves
+    intact so `child`, `children`, `expectViewTree`, and cross-step references
+    remain valid.
+
+    Returns True if any v1.0-only accessibility fields were removed.
+    """
+    stripped = False
+    for comp in _iter_step_components(step):
+        a11y = comp.get("accessibility")
+        if isinstance(a11y, dict) and _strip_v10_keys(a11y):
+            stripped = True
+            if not a11y:
+                del comp["accessibility"]
+
+    if _strip_v10_accessibility_from_expect_tree(step):
+        stripped = True
+
+    return stripped
+
+
 def lower_case(case: dict[str, Any]) -> dict[str, Any] | None:
     """Lowers a single v1.0 adapter conformance case to v0.9."""
     name = case.get("name", "")
@@ -211,6 +277,14 @@ def lower_case(case: dict[str, Any]) -> dict[str, Any] | None:
                         ob_c["version"] = "v0.9"
                     lowered_ob.append(ob_c)
                 step["expectOutbound"] = lowered_ob
+
+            if _strip_v10_accessibility_from_step(step):
+                desc = lowered.get("description")
+                if isinstance(desc, str):
+                    lowered["description"] = desc.replace(
+                        "(label, description, live, hidden)",
+                        "(label, description)",
+                    )
 
     return lowered
 

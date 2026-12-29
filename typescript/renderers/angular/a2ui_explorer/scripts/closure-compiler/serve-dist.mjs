@@ -16,7 +16,7 @@
 
 /**
  * Static HTTP server for the minified A2UI Explorer build.
- * Serves artifacts from `dist/a2ui_explorer/browser` during Playwright
+ * Serves artifacts from `dist/closure-compiler/browser` during Playwright
  * E2E testing (`test:closure-compiler`) and local verification (`dev:closure-compiler`).
  */
 import http from 'http';
@@ -25,7 +25,7 @@ import path from 'path';
 import {fileURLToPath} from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const distDir = path.resolve(__dirname, '../../dist/browser');
+const distDir = path.resolve(__dirname, '../../dist/closure-compiler/browser');
 const port = 4200;
 
 const mimeTypes = {

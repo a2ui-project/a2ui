@@ -16,6 +16,7 @@ from collections.abc import ItemsView, KeysView, Mapping, ValuesView
 from ..catalog import CatalogApi
 from ..common.events import EventSource
 from ..common.semver import is_at_least_version
+from ..common.uax31 import is_valid_uax31_identifier
 from ..exceptions import (
     A2uiError,
     A2uiErrorDetail,
@@ -27,6 +28,7 @@ from ..schema import ProtocolVersion
 from .component_graph_bound import ComponentGraphBound
 from .component_model import ComponentModel
 from .validation_helpers import (
+    MAX_EXPANDED_NODES,
     MAX_GLOBAL_DEPTH,
     ROOT_ID,
     analyze_topology,
@@ -248,6 +250,30 @@ class SurfaceComponentsModel:
         surface_id: str | None,
     ) -> None:
         """Validates each component in the batch and raises if any fail."""
+        for idx, comp_model in enumerate(new_components):
+            ver = comp_model.catalog.protocol_version
+            if (
+                ver
+                and is_at_least_version(ver, ProtocolVersion.V1_0)
+                and not is_valid_uax31_identifier(comp_model.id)
+            ):
+                msg = (
+                    f"Component id '{comp_model.id}' must be a valid UAX #31 identifier"
+                )
+                raise A2uiValidationError(
+                    msg,
+                    details=[
+                        A2uiErrorDetail(
+                            path=f"components.{comp_model.id}.id",
+                            code="invalid_identifier",
+                            message=msg,
+                            surface_id=surface_id,
+                        )
+                    ],
+                    path=f"/components/{idx}/id",
+                    surface_id=surface_id,
+                )
+
         all_errors: list[A2uiErrorDetail] = []
         comp_summaries: list[str] = []
         first_err_path: str | None = None
@@ -403,10 +429,16 @@ class SurfaceComponentsModel:
                     if config.max_depth is not None
                     else MAX_GLOBAL_DEPTH
                 )
+                max_expanded = (
+                    config.max_expanded_nodes
+                    if config.max_expanded_nodes is not None
+                    else MAX_EXPANDED_NODES
+                )
                 if bound.admits(
                     batch,
                     limit,
                     lambda comp_id: comp_id in batch or comp_id in self._components,
+                    max_expanded_nodes=max_expanded,
                 ):
                     bound.record_batch(batch)
                     self._keep_bound(bound, new_components)

@@ -4,7 +4,7 @@ The terms are defined in [core.blueprint.md](../../core.blueprint.md). The [tria
 
 A triage analysis says what the triager should do with an issue or a PR. It goes through these steps:
 
-1. The triage bot, the [a2ui-triage-bot](../../../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill, takes each open item with `status: needs-triage`, or each item named in its prompt. An item with `status: needs-team-input` waits for the team, so it gets no analysis, only [response comments](response.blueprint.md). If the item has no [current analysis](#current-and-outdated-analyses), the triage bot:
+1. The triage bot, the [a2ui-triage-bot](../../../../../../.agents/skills/a2ui-triage-bot/SKILL.md) skill, takes each open item with `status: needs-triage` or `status: needs-team-input`, or each item named in its prompt. An item with `status: needs-team-input` waits for the team, and gets analyses too, so that the team discusses it with current facts, and the analysis answers the [requests to the triage bot](requests.blueprint.md). If the item has no [current analysis](#current-and-outdated-analyses), the triage bot:
 
    1. Researches the item and decides what the triager should do.
    2. If the item has no analysis, or the activity after it changes it significantly, writes the decision as a [`TriageAnalysis`](#the-triageanalysis-component) A2UI component, and posts it in a new [analysis comment](#the-analysis-comment).
@@ -33,7 +33,7 @@ A mention of the item in another item does not count: the triage bot's analyses 
 
 ## The analysis comment
 
-The analysis comment is a [triage bot](../../core.blueprint.md#contributors) comment with an `<a2ui>` block. It follows the template below: the line `**From triage bot, analysis:**`, two collapsed sections, and a disclaimer. **For humans** has the analysis in plain English and the command that opens the item in the triage UI, and **For software** has the analysis as a component for the triage UI. Both sections say the same thing.
+The analysis comment is a [triage bot](../../core.blueprint.md#contributors) comment with an `<a2ui>` block. It follows the template below: the line `**From triage bot, analysis:**`, two collapsed sections, and a disclaimer. **For humans** has the analysis in plain English, what a PR changes, and the command that opens the item in the triage UI, and **For software** has the analysis as a component for the triage UI. Both sections say the same thing.
 
 For example, the analysis comment on an illustrative issue #1235:
 
@@ -48,7 +48,7 @@ Case: this issue highlights a problem.
 Suggestion: set P1 and assign for triage to an expert.
 
 **Summary:**
-The issue highlights the problem: Flutter renderer throws an exception when a `Row` has an empty `children` list. [Per blueprint](response.blueprint.md), it should not.
+The issue highlights the problem: Flutter renderer throws an exception when a `Row` has an empty `children` list. [Per blueprint](requests.blueprint.md), it should not.
 
 **Targeting PRs:**
 https://github.com/a2ui-project/a2ui/pull/3001
@@ -116,10 +116,12 @@ The parts of the comment, in order:
 1. The line `**From triage bot, analysis:**`.
 2. The **For humans** section, collapsed:
    1. The `tldr`, under **TL;DR**. The part is left out when there is no TL;DR.
-   2. The `summary`, the `targeting_prs`, the `targeted_issues`, the `reason` and the `suggestion`, as paragraphs under **Summary**, **Targeting PRs**, **Targeted issues**, **Why flagged for triage** and **Suggestion**. **Targeting PRs** and **Targeted issues** have the URL of each item on its own line. The **Targeting PRs**, **Targeted issues** and **Why flagged for triage** paragraphs are left out when their property has no value.
-   3. The other properties that have values, as a numbered list: **Close as**, **Add labels**, **Remove labels**, **Assign**, **Unassign**, **Related items**. An example of **Close as** is "Close as: duplicate of #1100".
-   4. The `reply`, quoted, under **Reply**, after the heading that the triage UI posts it under (see `reply` below).
-   5. The link to the item in the hosted triage UI, and the command that opens it in the triage UI on macOS.
+   2. The `summary`, under **Summary**.
+   3. For a PR, the two lines that say [what the PR changes](../../core.blueprint.md#pr-changes), as in "Lines: +67 / -5" and "Files: 2 ts, 1 md". [pr_changes.dart](../../../pkgs/shared/bin/pr_changes.dart) prints them for the triage bot. The component does not have them: the triage UI reads them from GitHub.
+   4. The `targeting_prs`, the `targeted_issues`, the `reason` and the `suggestion`, as paragraphs under **Targeting PRs**, **Targeted issues**, **Why flagged for triage** and **Suggestion**. **Targeting PRs** and **Targeted issues** have the URL of each item on its own line. The **Targeting PRs**, **Targeted issues** and **Why flagged for triage** paragraphs are left out when their property has no value.
+   5. The other properties that have values, as a numbered list: **Close as**, **Add labels**, **Remove labels**, **Assign**, **Unassign**, **Related items**. An example of **Close as** is "Close as: duplicate of #1100".
+   6. The `reply`, quoted, under **Reply**, after the heading that the triage UI posts it under (see `reply` below).
+   7. The link to the item in the hosted triage UI, and the command that opens it in the triage UI on macOS.
 3. The **For software** section, collapsed: the component.
 4. The line that [Updating an analysis](#updating-an-analysis) adds, if the triage bot updated the analysis.
 5. The disclaimer: "This analysis is auto-created to help humans to triage this item. Please, do not treat it as a team decision."
@@ -149,7 +151,7 @@ Otherwise, the triage bot does not post a new analysis. It edits the latest anal
 This analysis does not change after taking the later submitted comments into account: [comment](https://github.com/a2ui-project/a2ui/issues/1235#issuecomment-1) from `octocat`.
 ```
 
-A later update replaces the line, and lists everything since the analysis was posted. The edit makes the analysis current.
+A later update replaces the line, and lists everything since the analysis was posted. On a PR, the edit also sets the two lines that say what the PR changes to the current ones, since new commits change them. The edit makes the analysis current.
 
 ## Balanced assignments for triage
 
@@ -162,7 +164,9 @@ When an item needs an expert to finish its triage, the analysis suggests assigni
 
 When candidates with more commits are not first, the `suggestion` names the one of them with the most commits and says why, so that the triager can choose them anyway.
 
-Two rules come before the balance: a team member who started reviewing a PR is suggested for that PR, and related items get the same person.
+Two rules come before the balance: a team member who started reviewing a PR is suggested for that PR, and related items get the same person. Linked items, an issue and the PRs that target it, go further: when one of them that has `status: needs-triage` gets `status: assigned-for-triage`, every linked item with `status: needs-triage` gets it too, with the same expert. The triage bot then posts a new analysis on each linked item whose latest analysis suggests something else, even when that analysis is current.
+
+`Varun-S10` verifies new issues and PRs and passes them to the team, so an item assigned to them has no owner yet. The analysis of such an item suggests unassigning them, and never suggests them as an assignee or an expert.
 
 ## The `TriageAnalysis` component
 

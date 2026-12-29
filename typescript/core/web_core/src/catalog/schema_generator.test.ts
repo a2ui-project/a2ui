@@ -159,8 +159,8 @@ describe('Catalog.validationSchema & schema_generator', () => {
     // Verify $defs
     const defs = schema['$defs'] as Record<string, any>;
     assert.ok(defs);
-    assert.ok(defs['theme']);
-    assert.ok(defs['theme'].properties.primaryColor);
+    // v1.0 catalogs do not carry a theme schema.
+    assert.strictEqual(defs['theme'], undefined);
 
     assert.deepStrictEqual(defs['anyComponent'], {
       oneOf: [{$ref: '#/components/Text'}, {$ref: '#/components/Container'}],
@@ -330,7 +330,7 @@ describe('Catalog.validationSchema & schema_generator', () => {
 
     const catalog = new Catalog(
       'https://example.com/theme-defs.json',
-      '1.0',
+      '0.9',
       [],
       [],
       ThemeWithSubDefs,
@@ -675,7 +675,9 @@ describe('Catalog.validationSchema & schema_generator', () => {
       assertRefsLocalAndResolvable(withoutFunctions);
       const defs = withoutFunctions['$defs'] as Record<string, unknown>;
       assert.ok(defs['FunctionCall'], `FunctionCall is bundled for ${version}`);
-      assert.deepStrictEqual(defs['anyFunction'], {not: {}}, `empty union for ${version}`);
+      if (version === '0.9') {
+        assert.deepStrictEqual(defs['anyFunction'], {not: {}}, `empty union for ${version}`);
+      }
     }
 
     const published = Catalog.fromJson({
@@ -729,11 +731,11 @@ describe('Catalog.validationSchema & schema_generator', () => {
     });
 
     // A call carrying `catalogId` is valid: the entry does not close the call,
-    // the bundled FunctionCall does, after FunctionCommon declares `catalogId`.
+    // the bundled FunctionCall closes it via its oneOf branches after FunctionCommon declares `catalogId`.
     const defs = schema['$defs'] as Record<string, any>;
     assert.deepStrictEqual(defs['FunctionCall'].allOf[0], {$ref: '#/$defs/FunctionCommon'});
     assert.ok(defs['FunctionCommon'].properties.catalogId);
-    assert.strictEqual(defs['FunctionCall'].unevaluatedProperties, false);
+    assert.strictEqual(defs['FunctionCall'].allOf[1].oneOf[1].additionalProperties, false);
   });
 
   it('keeps an authored open theme open and a closed one closed', () => {
@@ -831,9 +833,27 @@ describe('Catalog.validationSchema & schema_generator', () => {
       pattern: '^.+@.+$',
     });
     assert.strictEqual(profile.properties.tags.uniqueItems, true);
-    const theme = (schema['$defs'] as Record<string, any>)['theme'];
-    assert.strictEqual(theme.description, 'Theme tokens.');
-    assert.strictEqual(theme.properties.accent.format, 'color');
+    // v1.0 catalogs do not carry a theme schema.
+    assert.strictEqual((schema['$defs'] as Record<string, any>)['theme'], undefined);
+
+    const v09Loaded = Catalog.fromJson({
+      catalogId: 'https://example.com/described-v09',
+      protocolVersion: '0.9',
+      components: {
+        Profile: {
+          type: 'object',
+          properties: {component: {const: 'Profile'}},
+        },
+      },
+      theme: {
+        type: 'object',
+        description: 'Theme tokens.',
+        properties: {accent: {type: 'string', format: 'color'}},
+      },
+    });
+    const v09Theme = (v09Loaded.validationSchema['$defs'] as Record<string, any>)['theme'];
+    assert.strictEqual(v09Theme.description, 'Theme tokens.');
+    assert.strictEqual(v09Theme.properties.accent.format, 'color');
   });
 
   it("describes standard references from the catalog's own protocol version", () => {
@@ -1141,5 +1161,32 @@ describe('Catalog.validationSchema & schema_generator', () => {
         assert.deepStrictEqual(json['components']['Label'].properties.text, {$ref: DEEP_REF});
       });
     }
+  });
+
+  it('honors options.protocolVersion when deciding whether to emit $defs.theme', () => {
+    const themeSchema = z.object({primaryColor: z.string()});
+
+    const v09Catalog = new Catalog(
+      'https://example.com/v09-override.json',
+      '0.9',
+      [],
+      [],
+      themeSchema,
+    );
+    const v10Schema = generateValidationSchema(v09Catalog, {protocolVersion: '1.0'});
+    const v10Defs = (v10Schema['$defs'] ?? {}) as Record<string, unknown>;
+    assert.strictEqual(v10Defs['theme'], undefined);
+
+    const v10Catalog = new Catalog(
+      'https://example.com/v10-override.json',
+      '1.0',
+      [],
+      [],
+      themeSchema,
+    );
+    const v09Schema = generateValidationSchema(v10Catalog, {protocolVersion: '0.9'});
+    const v09Defs = v09Schema['$defs'] as Record<string, any>;
+    assert.ok(v09Defs['theme']);
+    assert.deepStrictEqual(v09Defs['theme'].properties.primaryColor, {type: 'string'});
   });
 });

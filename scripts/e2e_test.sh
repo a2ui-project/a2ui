@@ -51,8 +51,6 @@ STATUS=0
 # The model every live test asks. The workflow pins it; the code defaults to
 # the same model for local runs.
 export A2UI_E2E_MODEL="${A2UI_E2E_MODEL:-gemini-3.6-flash}"
-# The Python restaurant agent reads its model from MODEL_NAME.
-export MODEL_NAME="$A2UI_E2E_MODEL"
 
 # Where the tests write their recordings. The v0.9 tests write under
 # v0_9_1/, as the goldens are laid out under conformance/e2e.
@@ -66,11 +64,6 @@ DART_DEFINES=(
 
 # A failed `cd` stops the script, because the tests would run in the wrong
 # directory.
-cd "$REPO_ROOT/samples/client/flutter/restaurant_finder/e2e_test" || exit 1
-# Parallel tests are disabled to avoid conflicts on environment.
-flutter test --concurrency=1 "${DART_DEFINES[@]}" \
-  --dart-define=A2UI_E2E_RECORD_DIR="$A2UI_E2E_RECORD_DIR" || STATUS=1
-
 cd "$REPO_ROOT/dart/a2ui_agent/e2e_test" || exit 1
 dart test || STATUS=1
 

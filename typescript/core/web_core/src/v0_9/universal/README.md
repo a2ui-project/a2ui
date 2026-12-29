@@ -9,7 +9,7 @@ The universal component submodule provides primitives for creating A2UI componen
 - **`WebComponentImplementation`**: Type of a catalog entry: a component API (`name`, `schema`) paired with the custom element `tagName` and `element` class.
 - **`registerUniversalElement(component)`**: Defines `component.element` under `component.tagName` in `customElements` if it is not defined yet. Renderers call it for every catalog entry before rendering a surface.
 - **`isWebComponentImplementation(obj)`**: Type guard to identify `WebComponentImplementation` objects.
-- **`renderA2uiNode(context, catalog)`**: Renders a dynamic A2UI node into a Lit `TemplateResult` using the catalog.
+- **`renderA2uiNode(context, catalog)`**: Renders a dynamic A2UI node into a Lit `TemplateResult` using the catalog, and sets `data-a2ui-id` on the element to the component id.
 
 ## Quick Example
 
@@ -62,6 +62,6 @@ The exported `myBadgeComponent` can be registered directly:
 
 - **In Lit**: `new Catalog('my-catalog', '0.9', [...basicCatalog.components.values(), myBadgeComponent], BASIC_FUNCTIONS)`
 - **In React**: `new Catalog('my-catalog', '0.9', [...basicCatalog.components.values(), myBadgeComponent], BASIC_FUNCTIONS)`
-- **In Angular**: `new AngularCatalog('my-catalog', '0.9', [...BASIC_COMPONENTS, myBadgeComponent], BASIC_FUNCTIONS)` with `useUniversalComponents: true` in `A2UI_RENDERER_CONFIG`
+- **In Angular**: `new AngularCatalog('my-catalog', '0.9', [...BASIC_COMPONENTS, myBadgeComponent], BASIC_FUNCTIONS)`
 
 For the full developer guide and advanced patterns (nested children, user actions, two-way data binding), see [Authoring Universal Components](../../../../../../docs/site/src/content/docs/guides/authoring-universal-components.mdx).

@@ -25,7 +25,7 @@ No model is called. For each input sample and each requested mutation a new
 entry named `<name>__<mutation>` is produced:
 
 * `multi_catalog`: the sample's catalog becomes the first of two `catalogs`,
-  the second being the MCP app catalog for the sample's protocol version. When
+  the second being the MCP catalog for the sample's protocol version. When
   the sample already carries `assertions`, `assertions.catalog_ids` pins the
   primary catalog id.
 * `pruned`: the primary catalog is pruned to `assertions.required_components`
@@ -62,9 +62,7 @@ SCHEMA_PATH = DATASETS_DIR / "dataset_schema.json"
 
 LAYOUT_COMPONENTS = ("Column", "Row", "Card", "Text", "Button")
 MCP_CATALOG_V1_0 = "catalogs/mcp/v1/catalog.json"
-MCP_CATALOG_V0_9 = (
-    "samples/community/agent/adk/mcp_app_proxy/catalogs/0.9/mcp_app_catalog.json"
-)
+MCP_CATALOG_V0_9 = "catalogs/mcp/catalog.json"
 FOLLOW_UP_PROMPT = (
     "Update the surface you already created: change the heading text to "
     "'Updated' and leave everything else unchanged."
@@ -180,7 +178,7 @@ def _derive(sample: dict[str, Any], mutation: str, tag: str) -> dict[str, Any]:
 def mutate_multi_catalog(
     sample: dict[str, Any], version_dir: str
 ) -> dict[str, Any] | None:
-    """Adds the MCP app catalog next to the sample's own catalog."""
+    """Adds the MCP catalog next to the sample's own catalog."""
     derived = _derive(sample, "multi_catalog", "multi_catalog")
     primary = _primary_catalog_spec(sample)
     mcp = MCP_CATALOG_V0_9 if version_dir == "v0_9_1" else MCP_CATALOG_V1_0

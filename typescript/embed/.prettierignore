@@ -1,0 +1,10 @@
+# The workspace `format`/`format:check` scripts run Prettier with this folder as
+# the cwd, so they do not pick up the repository-root .prettierignore. Mirror the
+# build-output entries from it here.
+dist
+node_modules
+*.tsbuildinfo
+.wireit
+# Copied from specification/v1_0/json by the copy-spec build step
+src/mcp/server/spec
+tests/fixtures/generated

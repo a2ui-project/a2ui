@@ -19,12 +19,13 @@
         {
           "component": "Text",
           "id": "btn_basic__text_1",
-          "text": "Submit",
-          "variant": "body"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": "Submit"
         },
         {
           "component": "Button",
           "id": "btn_basic",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "btn_basic__text_1",
           "variant": "primary",
           "action": {
@@ -47,12 +48,13 @@
         {
           "component": "Text",
           "id": "btn_standalone__text_1",
-          "text": "Cancel",
-          "variant": "body"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": "Cancel"
         },
         {
           "component": "Button",
           "id": "btn_standalone",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "btn_standalone__text_1",
           "variant": "primary",
           "action": {

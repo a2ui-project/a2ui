@@ -31,6 +31,7 @@ import '../primitives/errors.dart';
 import '../primitives/protocol_version.dart';
 import '../primitives/reactivity.dart';
 import '../primitives/semver.dart';
+import '../primitives/uax31.dart';
 import '../resolution/data_context.dart';
 import '../rpc/rpc_handler.dart';
 import '../validation/component_graph.dart';
@@ -300,9 +301,9 @@ class MessageProcessor<T extends ComponentApi> {
 
   /// Adds [catalog] to the ones this processor holds.
   ///
-  /// `createSurface` messages, renderer function calls and
-  /// [getRendererCapabilities] see the catalog from this call on. Surfaces
-  /// created before the call keep the catalogs they were created with.
+  /// Existing active surfaces whose protocol version is compatible with
+  /// [catalog], future `createSurface` messages, renderer function calls, and
+  /// [getRendererCapabilities] see the catalog from this call on.
   ///
   /// Throws [A2uiCatalogError] when this processor already holds a catalog
   /// with the same id.
@@ -313,8 +314,30 @@ class MessageProcessor<T extends ComponentApi> {
         catalogId: catalog.id,
       );
     }
+    final compatibleSurfaces = <SurfaceModel<T>>[];
+    for (final SurfaceModel<T> surface in model.allSurfaces) {
+      if (surface.protocolVersion != null &&
+          isCatalogVersionCompatible(
+            catalog.protocolVersion?.jsonValue,
+            surface.protocolVersion!,
+          )) {
+        final Catalog<T, FunctionImplementation>? existing =
+            surface.availableCatalogs[catalog.id];
+        if (existing != null && !identical(existing, catalog)) {
+          throw A2uiCatalogError(
+            "Surface '${surface.id}' was given two catalogs with id "
+            "'${catalog.id}'.",
+            catalogId: catalog.id,
+          );
+        }
+        compatibleSurfaces.add(surface);
+      }
+    }
     // The RPC handler holds a view of this same list, so it sees the catalog.
     _catalogs.add(catalog);
+    for (final surface in compatibleSurfaces) {
+      surface.addCatalog(catalog);
+    }
   }
 
   /// The validator for [catalog].
@@ -1402,6 +1425,29 @@ class MessageProcessor<T extends ComponentApi> {
     A2uiProtocolVersion version,
   ) {
     final SurfaceComponentsModel model = surface.componentsModel;
+    if (version.isAtLeast(A2uiProtocolVersion.v1_0)) {
+      for (var i = 0; i < components.length; i++) {
+        final Object? id = components[i]['id'];
+        if (id is String && !isValidUax31Identifier(id)) {
+          final msg = "Component id '$id' must be a valid UAX #31 identifier";
+          throw _rebaseComponentError(
+            A2uiValidationError(
+              msg,
+              path: '/id',
+              errors: [
+                A2uiErrorDetail(
+                  path: '/id',
+                  code: 'invalid_value',
+                  message: msg,
+                ),
+              ],
+            ),
+            i,
+            surface.id,
+          );
+        }
+      }
+    }
     final List<Map<String, Object?>> resolved = [
       for (var i = 0; i < components.length; i++)
         _resolveComponentAt(components[i], i, surface, version),
