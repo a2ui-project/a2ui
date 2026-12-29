@@ -2646,7 +2646,7 @@ See [Catalogs](/concepts/catalogs/), [How to Define a Catalog](/guides/defining-
 
 An [Agent SDK](#agent-sdk) interface (`CatalogTransformer`) that filters or adapts a [catalog](#catalog) before prompt instructions are generated and validation schemas are compiled.
 
-Pruning unused components and functions lowers prompt token consumption and restricts what UI capabilities a model can emit for a specific task or user role. Built-in implementations in the TypeScript, Python, and Dart Agent SDKs include `ComponentPruningTransformer` (which keeps an allowlist of component names) and `FunctionPruningTransformer` (which keeps an allowlist of function names). For server-side composite component expansion, see [`MacroExpander`](#macroexpander).
+Pruning unused components and functions lowers prompt token consumption and restricts what UI capabilities a model can emit for a specific task or user role. Built-in implementations in the TypeScript, Python, and Dart Agent SDKs include `ComponentPruningTransformer` (which keeps an allowlist of component names) and `FunctionPruningTransformer` (which keeps an allowlist of function names). For composite components that the agent expands before transmission, see [Macro](#macro) and [`MacroExpander`](#macroexpander).
 
 See [Agent SDK](/concepts/sdks/#agent-sdk).
 
@@ -2837,11 +2837,19 @@ See [Inference Formats](/concepts/inference-formats/).
 
 ## M
 
+### Macro
+
+A composite [component](#component) that exists only in the [agent](#agent): a function in the agent's code (decorated with `@macro` in the Python [Agent SDK](#agent-sdk)) that takes typed parameters and returns a tree of ordinary [catalog](#catalog) components.
+
+The model sees a macro as one more component in its [inference format](#inference-format) and calls it in one line, such as `root = FlightCard("OS 87", "Vienna to New York", $/flight/status)`. Before the messages leave the agent, [`MacroExpander`](#macroexpander) runs the function and replaces the call with the components it returned, so the [renderer](#renderer) receives only components from catalogs it already supports and never learns that the macro existed. Macros cut output tokens, keep layouts consistent across turns, and can fill components with data the agent looks up from an identifier the model passes.
+
+See [Using Macros](/guides/macros/) and [`MacroExpander`](#macroexpander).
+
 ### MacroExpander
 
-An asymmetric catalog and message transformer in the Python [Agent SDK](#agent-sdk) (`a2ui.transformers.macros`) that lets developers define coarse-grained composite components on the server with the `@macro` decorator and lower them into standard [catalog](#catalog) primitives before wire transmission.
+An asymmetric catalog and message transformer in the Python [Agent SDK](#agent-sdk) (`a2ui.transformers.macros`) that adds [macros](#macro) to the catalog the model sees and expands macro calls in the agent's outgoing messages into standard [catalog](#catalog) components before they reach the [renderer](#renderer).
 
-`MacroExpander.transform_to_inference_catalog` augments a base catalog with component schemas synthesized from `@macro` function type annotations and docstrings for model prompting, and `MacroExpander.transform_to_transport` expands macro components emitted by the model into primitive `createSurface` and `updateComponents` subtrees so client [renderers](#renderer) need no custom widget code.
+`MacroExpander.transform_to_inference_catalog` augments a base catalog with component schemas synthesized from `@macro` function type annotations and docstrings for model prompting, and `MacroExpander.transform_to_transport` expands macro components emitted by the model into primitive `createSurface` and `updateComponents` subtrees so renderers need no custom widget code.
 
 See [Using Macros](/guides/macros/) and [Agent SDK](/concepts/sdks/#agent-sdk).
 
@@ -3888,6 +3896,210 @@ A Renderer SDK connects a Core SDK's resolved surface state to a client UI frame
 On Web, [`@a2ui/web_core`](https://www.npmjs.com/package/@a2ui/web_core) provides the shared Basic Catalog implementation used by React, Lit, and Angular, [`@a2ui/markdown-it`](https://www.npmjs.com/package/@a2ui/markdown-it) ([source](https://github.com/a2ui-project/a2ui/tree/main/typescript/renderers/markdown-it)) renders Markdown inside text components, and [`@a2ui/catalog-mcp`](https://www.npmjs.com/package/@a2ui/catalog-mcp) adds MCP app components (see [Call MCP Tools from A2UI](/guides/mcp-catalog/)).
 
 See [Registering a catalog in a renderer](/concepts/catalogs/#registering-a-catalog-in-a-renderer) and [How to Define a Catalog](/guides/defining-a-catalog/) for Flutter, Web, SwiftUI, and Jetpack Compose examples of setting up a message processor, registering component widgets and local functions, and mounting surfaces, or run a React or Flutter client in the [Quickstart](/quickstart/). Read [Authoring Universal Web Components](/guides/authoring-universal-components/) to share custom components across React, Lit, and Angular, or see the [Android Jetpack Compose guide](https://developer.android.com/develop/ui/compose/agentic) for Android integration. Browse [Community Projects](/ecosystem/renderers/) for community renderers, or consult [`blueprints/modules`](https://github.com/a2ui-project/a2ui/tree/main/blueprints/modules) and [`conformance`](https://github.com/a2ui-project/a2ui/tree/main/conformance) to build a custom framework adapter.
+
+---
+
+# Surfaces
+
+> How A2UI surfaces partition the screen, enable in-place UI updates, manage state across turns, and bind to component catalogs.
+
+Canonical URL: https://a2ui.org/concepts/surfaces/
+
+A **surface** is a contiguous, bounded section of the user interface rendered and managed by an [A2UI Renderer](/concepts/sdks/#renderer-sdk). While traditional conversational AI models stream text tokens into an append-only message log, A2UI organizes dynamic graphical user interfaces into dedicated surfaces that can be created, updated in-place, and deleted over the lifetime of a session.
+
+Each surface functions as an independent UI boundary:
+
+- It maintains its own component hierarchy rooted at a reserved [`Surface`](/specification/v1.0/schemas/#common_types.json/$defs/Surface) container (identified by `"root"`).
+- It maintains its own isolated, reactive [JSON data model](/concepts/data-binding/).
+- It is bound to an initial default [catalog](/concepts/catalogs/) and, in v1.0, can resolve components and functions across multiple catalogs.
+
+---
+
+## The purpose of surfaces: In-place updates
+
+In typical conversational chat applications, providing new information requires appending another message bubble to the end of the history. If an agent wants to update a previous answer or show live progress, it must either overwrite the entire turn or add redundant follow-up messages.
+
+Surfaces solve this by allowing agents to perform **targeted, in-place UI mutations**:
+
+1. **State updates without layout churn**: When a user fills out a form or an agent tool receives fresh data, the agent can send an [`updateDataModel`](/concepts/messages/#updatedatamodel) message. Only the widgets bound to those data paths re-render; the rest of the surface and its component tree remain untouched.
+2. **Dynamic component restructuring**: An agent can modify an existing surface's layout via [`updateComponents`](/concepts/messages/#updatecomponents) without re-emitting the entire screen. For example, a travel agent can replace a loading spinner with a flight card, add options to an existing choice list, or switch a checkout form into a confirmation badge—all within the exact same screen location.
+3. **Bandwidth and token efficiency**: Incremental updates allow language models to emit small, targeted patches rather than regenerating hundreds of lines of UI markup on every turn.
+
+---
+
+## Surface lifecycle
+
+Every surface is managed through a sequence of lifecycle messages sent from the agent to the renderer:
+
+```mermaid
+graph LR
+    A["createSurface"] --> B["updateComponents"]
+    B --> C["updateDataModel"]
+    C --> B
+    C --> D["deleteSurface"]
+    B --> D
+```
+
+1. **[`createSurface`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/CreateSurfaceMessage)**: Allocates a new surface identified by a unique `surfaceId` and sets its default catalog. In v1.0, it can optionally supply an initial data model inline and declare custom surface extensions.
+2. **[`updateComponents`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateComponentsMessage)**: Populates or updates the component tree for that `surfaceId`. Components form a directed acyclic graph (DAG) starting at the root component (`"id": "root"`).
+3. **[`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage)**: Modifies values in the surface's reactive data store using [RFC 6901 JSON Pointers](https://datatracker.ietf.org/doc/html/rfc6901).
+4. **[`deleteSurface`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/DeleteSurfaceMessage)**: Tears down the surface when it is no longer needed, disposing of its component hierarchy, local state, and associated client resources.
+
+---
+
+## Surface IDs and architecture patterns
+
+A `surfaceId` is a string that identifies a specific surface within an A2UI rendering context (the client-side `MessageProcessor` instance). All subsequent layout updates, data changes, user [action events](/concepts/actions-and-functions/), and function RPC calls include this `surfaceId` so the renderer routes each operation to the correct widget tree.
+
+How you manage surfaces and `surfaceId`s depends on how your client application structures its `MessageProcessor` runtime. There are three common architectural patterns:
+
+### Pattern 1: One MessageProcessor per conversation
+
+In this pattern, a single `MessageProcessor` instance lives for the entire user session or conversation thread.
+
+- **Capabilities**: The agent can create multiple surfaces over time (for example, a flight summary card on turn 1, a hotel picker on turn 2, and a car rental options card on turn 3) and can return to update _any_ previously created surface on subsequent turns.
+- **Requirements**: Every surface must have a globally unique `surfaceId` within that conversation. If an agent emits a `createSurface` message with an ID that already exists in the `MessageProcessor`, the request is rejected as a duplicate.
+
+### Pattern 2: One MessageProcessor per turn (Ephemeral)
+
+In this pattern, the host application instantiates a fresh `MessageProcessor` for each conversational turn or creates a new one per chat bubble.
+
+- **Capabilities**: The agent does not need to track previous surface identifiers across turn boundaries. It can use a fixed, constant `surfaceId` (such as `"main"`) on every turn.
+- **Trade-offs**: Previous surfaces become static or read-only once their turn completes. The agent cannot update an earlier turn's UI directly unless state is synchronized through external application channels.
+
+### Pattern 3: One MessageProcessor per application (Dashboard / Fixed layout)
+
+In dashboard, enterprise, or multi-panel applications, the host UI defines fixed, named screen slots ahead of time.
+
+- **Capabilities**: The application layout contains dedicated zones (such as `"header"`, `"kpi-summary"`, `"analytics-chart"`, and `"sidebar"`).
+- **Workflow**: The host application initializes surfaces for these named slots. The agent generates messages targeting these pre-established `surfaceId`s, updating individual panels dynamically without altering the overall application scaffolding.
+
+### Surface ID allocation strategies
+
+When authoring agents, you can choose how `surfaceId`s are assigned:
+
+- **Predefined constant IDs**: The agent system prompt instructs the model to always use specific IDs (e.g. `"main"`, `"card"`, or slot names like `"kpi_panel"`). This eliminates hallucination risks, prevents ID collisions, and guarantees predictable binding to the host UI.
+- **Model-generated IDs**: The language model invents descriptive IDs dynamically (e.g. `"flight-search-results"`, `"hotel-checkout-form"`). This gives the model flexibility to spawn arbitrary numbers of distinct surfaces within a turn, but requires clear prompt guidelines so the model remembers and references the same IDs when updating them later.
+
+---
+
+## Surfaces and catalogs
+
+Every surface interacts closely with component catalogs to determine which native widgets and helper functions it can render.
+
+### Default surface catalog
+
+When creating a surface via `createSurface`, the agent sets `catalogId` to designate the **default catalog** for that surface. Any component declaration in `updateComponents` that omits an explicit catalog specification automatically resolves against this default catalog.
+
+### Multi-catalog surfaces (v1.0)
+
+In A2UI v1.0, a single surface is not limited to a single catalog. An agent can combine components from multiple catalogs on the same surface:
+
+- **Per-component overrides**: A component declaration can include `@catalogId` to specify that it belongs to a secondary catalog (such as pulling `Row` and `Text` from the [basic catalog](/concepts/catalogs/#the-basic-catalog), and a custom `FinanceChart` from a specialized analytics catalog).
+- **Per-call function overrides**: When invoking dynamic functions in bindings or checks, a call can specify `catalogId` to invoke a function defined in another catalog.
+
+### Single-catalog surfaces (v0.9.1)
+
+In v0.9.1, each surface is locked to the single catalog specified in `createSurface` for its entire lifetime. All components rendered on that surface must be defined within that catalog.
+
+---
+
+## Examples
+
+The following wire messages demonstrate creating a surface, establishing its component tree, and updating its data model:
+
+#### v1.0
+
+In v1.0, `createSurface` designates the default catalog (`basic`). The subsequent `updateComponents` renders a layout using components from both the default catalog and an external domain catalog (`chartsCatalog`), while `updateDataModel` populates the initial reactive state:
+
+```json
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "analytics-summary",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+    }
+  },
+  {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "analytics-summary",
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "child": "chartWidget"
+        },
+        {
+          "id": "chartWidget",
+          "component": "TimeSeriesChart",
+          "@catalogId": "https://example.com/catalogs/charts/v1/catalog.json",
+          "title": "Quarterly Revenue",
+          "data": {
+            "@path": "/revenue"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "updateDataModel": {
+      "surfaceId": "analytics-summary",
+      "path": "/revenue",
+      "value": [
+        {"period": "Q1", "amount": 125000},
+        {"period": "Q2", "amount": 148000}
+      ]
+    }
+  }
+]
+```
+
+#### v0.9.1
+
+In v0.9.1, the surface is locked to a single catalog across all messages:
+
+```json
+[
+  {
+    "version": "v0.9",
+    "createSurface": {
+      "surfaceId": "analytics-summary",
+      "catalogId": "https://a2ui.org/specification/v0_9_1/catalogs/basic/catalog.json"
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateComponents": {
+      "surfaceId": "analytics-summary",
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "child": "summary-text"
+        },
+        {
+          "id": "summary-text",
+          "component": "Text",
+          "text": {
+            "path": "/summary"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateDataModel": {
+      "surfaceId": "analytics-summary",
+      "path": "/summary",
+      "value": "All systems operational."
+    }
+  }
+]
+```
 
 ---
 
@@ -7911,6 +8123,8 @@ export const statBadgeComponent: WebComponentImplementation<typeof StatBadgeApi.
   element: StatBadgeElement,
 };
 ```
+
+The example leaves out children that have not resolved. To show the surface's fallback for one instead (a spinner while it loads, an error for an unknown type), create an element of your own in the child's place and call `renderFallbackInto(child, this.node, host)` from `@a2ui/web_core/universal/host` on each render. The adapter mounts its fallback view into `host` (Lit renders its template there), and the call returns `false` when there is no fallback, so you can give that child no slot. When the child arrives, put its element where `host` was.
 
 ---
 
@@ -12288,33 +12502,39 @@ When your package is published, add it to [Agent SDK Extensions](/ecosystem/exte
 
 # Using Macros
 
-> Define composite UI components on the server with @macro and expand them into reusable catalog components supported by the client.
+> Define composite UI components in the agent with @macro and expand them into catalog components the renderer already supports.
 
 Canonical URL: https://a2ui.org/guides/macros/
 
-Macros let you define composite UI components on the server that can programmatically inject server-side data and expand into the flexible, reusable [catalog](/concepts/catalogs/) components your client supports (from the Basic Catalog, your own custom catalogs, or both) before any messages reach the renderer. Because the renderer only receives components the client already implements, you can add or change macros on the server without shipping new client code.
+Define composite UI components as functions in the agent with `@macro`, let the model call them by name, and expand each call into catalog components the renderer already supports before any message leaves the agent.
 
 > **Note**
-  Macros are currently available in the Python [agent SDK](/concepts/sdks/#agent-sdk)
-  (`a2ui-agent-sdk`), with support for other languages coming next.
+  Macros are available in the Python [Agent SDK](/concepts/sdks/#agent-sdk) (`a2ui-agent-sdk`).
+  Support for other languages is in progress.
+
+## Why macros
+
+A macro is a component that only the agent knows about. It is written once as a function that takes typed parameters and returns a tree of ordinary catalog components, from the Basic catalog, custom catalogs, or both. The model sees the macro as one more component and calls it in one line. Before the response leaves the agent, `MacroExpander` runs the function and replaces the call with the components it returned. The renderer never learns that the macro existed.
+
+Without macros, the model assembles every repeated pattern, such as a flight summary or a product card, from low-level components on every turn. That costs output tokens and time, and the layout can change from turn to turn. Macros address this in four ways:
+
+- Fewer output tokens and lower latency: the model writes one call instead of a nested component tree.
+- Consistent layouts: agent code, not the model, decides how the pattern is built, so it looks the same on every turn.
+- Access to agent-side data: a macro can take an identifier from the model, look the record up in a database or an API, and fill the components itself, so the model does not repeat data it was given.
+- New domain components without a renderer release: a macro expands into components the renderer already implements, so macros can be added or changed with an agent deployment alone.
+
+## Terms from the glossary
+
+[Action](/concepts/glossary/#action), [Agent](/concepts/glossary/#agent), [Agent SDK](/concepts/glossary/#agent-sdk), [Basic catalog](/concepts/glossary/#basic-catalog), [@call](/concepts/glossary/#call), [Catalog](/concepts/glossary/#catalog), [CheckRule](/concepts/glossary/#checkrule), [ChildList](/concepts/glossary/#childlist), [Component](/concepts/glossary/#component), [Data binding](/concepts/glossary/#data-binding), [Data model](/concepts/glossary/#data-model), [Inference format](/concepts/glossary/#inference-format), [Macro](/concepts/glossary/#macro), [MacroExpander](/concepts/glossary/#macroexpander), [@path](/concepts/glossary/#path), [Renderer](/concepts/glossary/#renderer), [Surface](/concepts/glossary/#surface)
 
 ## How macros work
 
-When a language model builds UI from low-level primitives on every turn, repeated patterns like flight summaries or product cards take many lines of nested components. With a macro, you write a function once on the server to assemble that pattern.
-
-Macros are useful when you want to:
-
-1. Reduce output tokens and latency by letting the model write one call instead of a nested component tree.
-2. Keep layouts consistent across turns because your server code constructs the component hierarchy.
-3. Look up data from server-side databases and APIs, accepting an identifier from the model and populating the components on the server.
-4. Ship new domain components with a server deployment alone, using catalog components the client already renders.
-
-In the sequence below, [`MacroExpander`](/concepts/glossary/#macroexpander) works on both sides of the model call. Before inference, it adds each macro's component schema to the catalog in the system prompt. After inference, it intercepts each macro call, runs your macro function, and outputs flat catalog components for the renderer.
+`MacroExpander` works on both sides of the model call. Before inference, it adds the component schema of each macro to the catalog the model sees in the system prompt. After inference, it finds each macro call in the parsed messages, runs the macro function, and writes flat catalog components in its place. The renderer receives an ordinary `createSurface` message and renders it as usual.
 
 ```mermaid
 sequenceDiagram
     participant Model
-    participant Agent as Agent server
+    participant Agent
     participant Expander as MacroExpander
     participant Renderer
     Agent->>Expander: Add macro schemas to catalog
@@ -12328,7 +12548,7 @@ sequenceDiagram
 
 ### Example: macro, model call, and expanded output
 
-Here is a `FlightCard` macro. The `flight` and `route` parameters take static strings, while `status` uses `DynamicString` so it can bind to the [data model](/concepts/data-binding/):
+Here is a `FlightCard` macro. The `flight` and `route` parameters take static strings. The `status` parameter uses `DynamicString`, so the model can pass a data binding that stays live on the renderer:
 
 ```python title="flight_macros.py"
 from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
@@ -12354,7 +12574,7 @@ def FlightCard(flight: str, route: str, status: DynamicString) -> Card:
     )
 ```
 
-Using the [Express](/concepts/inference-formats/) inference format, the model calls `FlightCard` in a single line:
+With the [Express](/concepts/inference-formats/) inference format, the model calls `FlightCard` in one line:
 
 ```text title="Model output"
 Your flight is boarding.
@@ -12364,7 +12584,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
 </a2ui>
 ```
 
-`MacroExpander` runs `FlightCard` on the server and sends the expanded components over the wire, with static arguments baked in and the `/flight/status` data binding preserved:
+`MacroExpander` runs `FlightCard` in the agent and sends the expanded components over the wire. The static arguments are baked in, and the `/flight/status` binding into the data model is preserved:
 
 #### v1.0
 
@@ -12471,7 +12691,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
 
 ## Configure a macro
 
-The steps below integrate a macro into a Python agent using `BasicCatalog("1.0")`. You do not need to use the Basic Catalog: the same workflow applies to your own custom catalogs, as shown in [Macros with custom catalogs](#macros-with-custom-catalogs).
+The steps below add a macro to a Python agent that uses `BasicCatalog("1.0")`. The Basic Catalog is not required: the same steps work with custom catalogs, as shown in [Macros with custom catalogs](#macros-with-custom-catalogs).
 
 ### Step 1: Install the Python agent SDK
 
@@ -12483,7 +12703,7 @@ pip install a2ui-agent-sdk
 
 ### Step 2: Define a macro
 
-Decorate a Python function with `@macro` and return a single root builder component. `@macro` inspects the parameter type hints and the `Args:` block in the docstring to generate the component schema that the model sees:
+Decorate a Python function with `@macro` and return a single root builder component. `@macro` reads the parameter type hints and the `Args:` block of the docstring to build the component schema that the model sees:
 
 ```python title="flight_macros.py"
 from a2ui.builder.v1_0 import (
@@ -12523,11 +12743,11 @@ def FlightCard(
     )
 ```
 
-Because a macro is regular Python running on your server, it can also take an identifier (such as `flight_id: str`), look up the record in a database or service, and populate the returned components directly.
+Because a macro is ordinary Python running in the agent, it can also take an identifier (such as `flight_id: str`), look up the record in a database or service, and fill the returned components directly.
 
 ### Step 3: Set up the expander and request processor
 
-Create a `MacroExpander` with your macro list, create an inference catalog that includes the macro schemas, and pass that catalog to `A2uiRequestProcessor`:
+Create a `MacroExpander` with the macros, build an inference catalog that includes the macro schemas, and pass that catalog to `A2uiRequestProcessor`:
 
 ```python title="agent.py"
 from a2ui.core.basic_catalog import BasicCatalog
@@ -12540,14 +12760,14 @@ expander = MacroExpander([FlightCard], on_error="raise")
 inference_catalog = expander.transform_to_inference_catalog(BasicCatalog("1.0"))
 
 processor = A2uiRequestProcessor(catalogs=[inference_catalog])
-system_prompt = processor.prompt_snippet  # Append to your model's system instruction.
+system_prompt = processor.prompt_snippet  # Append to the model's system instruction.
 ```
 
-`MacroExpander` runs alongside `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). Because `MacroExpander` tracks active surface catalogs across turns, create one `MacroExpander` per session (or pass `surface_catalogs` to `transform_to_transport`) in multi-session servers. `A2uiRequestProcessor` uses the Express inference format by default, and works with any format factory you pass via `format_factory`.
+`MacroExpander` runs next to `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry, because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). `MacroExpander` tracks the catalogs of active surfaces across turns, so in an agent that serves several sessions, create one `MacroExpander` per session or pass `surface_catalogs` to `transform_to_transport`. `A2uiRequestProcessor` uses the Express inference format by default and works with any format factory passed via `format_factory`.
 
 ### Step 4: Parse model output and expand macros
 
-After your model responds, parse the response with `processor.parse_response` and pass each `A2uiPart` through `expander.transform_to_transport` before serializing the messages for the client:
+After the model responds, parse the response with `processor.parse_response` and pass each `A2uiPart` through `expander.transform_to_transport` before serializing the messages for the renderer:
 
 ```python title="agent.py (continued)"
 from a2ui.parser import A2uiPart, TextPart
@@ -12570,15 +12790,15 @@ wire_payload = [
 ]
 ```
 
-Send `wire_payload` over your transport to the renderer alongside any conversational text in `text_reply`.
+Send `wire_payload` over the agent's transport to the renderer, together with any conversational text in `text_reply`.
 
 ## Macros with custom catalogs
 
-Macros build component trees using typed Python builder classes. Builder classes for the Basic Catalog ship in `a2ui.builder.v1_0` and `a2ui.builder.v0_9`. When you define a [custom catalog](/guides/defining-a-catalog/), the A2UI CLI (`a2ui`) generates those Python builder classes directly from your catalog JSON file.
+Macros build component trees from typed Python builder classes. Builder classes for the Basic Catalog ship in `a2ui.builder.v1_0` and `a2ui.builder.v0_9`. For a [custom catalog](/guides/defining-a-catalog/), the A2UI CLI (`a2ui`) generates the Python builder classes from the catalog JSON file.
 
 ### Step 1: Install the A2UI CLI
 
-Install the standalone `a2ui` binary using the release installer script. Both scripts verify the SHA-256 checksum of the downloaded archive and do not require administrator privileges:
+Install the standalone `a2ui` binary with the release installer script. Both scripts verify the SHA-256 checksum of the downloaded archive and do not need administrator privileges:
 
 #### macOS and Linux
 
@@ -12586,7 +12806,7 @@ Install the standalone `a2ui` binary using the release installer script. Both sc
 curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | sh
 ```
 
-Installs `a2ui` into `${XDG_BIN_HOME:-$HOME/.local/bin}`. Make sure that directory is on your `PATH`, or pass `A2UI_INSTALL_DIR` (and optionally `A2UI_VERSION`) to `sh`, as in `curl -fsSL ... | A2UI_INSTALL_DIR="$HOME/bin" sh`.
+Installs `a2ui` into `${XDG_BIN_HOME:-$HOME/.local/bin}`. Make sure that directory is on `PATH`, or pass `A2UI_INSTALL_DIR` (and optionally `A2UI_VERSION`) to `sh`, as in `curl -fsSL ... | A2UI_INSTALL_DIR="$HOME/bin" sh`.
 
 #### Windows
 
@@ -12594,11 +12814,11 @@ Installs `a2ui` into `${XDG_BIN_HOME:-$HOME/.local/bin}`. Make sure that directo
 irm https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.ps1 | iex
 ```
 
-Installs `a2ui.exe` into `%LOCALAPPDATA%\Programs\a2ui\bin` and adds it to your user `PATH`. Set `$env:A2UI_INSTALL_DIR` or `$env:A2UI_VERSION` to customize the directory or version.
+Installs `a2ui.exe` into `%LOCALAPPDATA%\Programs\a2ui\bin` and adds it to the user `PATH`. Set `$env:A2UI_INSTALL_DIR` or `$env:A2UI_VERSION` to change the directory or version.
 
-### Step 2: Generate builder classes for your catalog
+### Step 2: Generate builder classes for the catalog
 
-Suppose you have a `travel_catalog.json` file that defines a `BoardingPass` component (and your client renderer registers the matching `BoardingPass` widget).
+Suppose a `travel_catalog.json` file defines a `BoardingPass` component, and the renderer registers the matching `BoardingPass` widget.
 
 <details>
 <summary>Example <code>travel_catalog.json</code></summary>
@@ -12633,13 +12853,13 @@ Suppose you have a `travel_catalog.json` file that defines a `BoardingPass` comp
 
 </details>
 
-Run `a2ui codegen` with `--lang python` to generate a Python builder module from your catalog schema:
+Run `a2ui codegen` with `--lang python` to generate a Python builder module from the catalog schema:
 
 ```bash
 a2ui codegen --lang python --catalog travel_catalog.json --out travel_builders.py --catalog-name travel
 ```
 
-The generated `travel_builders.py` file contains a typed `ComponentBuilderNode` subclass for every component in your catalog:
+The generated `travel_builders.py` file contains a typed `ComponentBuilderNode` subclass for every component in the catalog:
 
 ```python title="travel_builders.py (excerpt)"
 class BoardingPass(ComponentBuilderNode):
@@ -12651,11 +12871,11 @@ class BoardingPass(ComponentBuilderNode):
     gate: str | DataBinding | FunctionCall
 ```
 
-Re-run `a2ui codegen` whenever `travel_catalog.json` changes rather than editing the generated file by hand.
+Re-run `a2ui codegen` whenever `travel_catalog.json` changes instead of editing the generated file by hand.
 
 ### Step 3: Write a macro with the generated builders
 
-Import your generated builder classes into a macro. In A2UI v1.0, a single surface can combine components from multiple catalogs, so a macro can mix your custom `BoardingPass` with layout components from `BasicCatalog("1.0")`:
+Import the generated builder classes into a macro. In A2UI v1.0, a single surface can combine components from several catalogs, so a macro can mix the custom `BoardingPass` with layout components from `BasicCatalog("1.0")`:
 
 ```python title="trip_macros.py"
 from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
@@ -12682,7 +12902,7 @@ def TripSummary(passenger: str, seat: str, gate: DynamicString) -> Card:
     )
 ```
 
-Load your custom catalog with `Catalog.from_json` and pass all transport catalogs to `expander.transform_catalogs`. If your agent uses only your custom catalog without the Basic Catalog, pass `[travel_catalog]` instead:
+Load the custom catalog with `Catalog.from_json` and pass all transport catalogs to `expander.transform_catalogs`. If the agent uses only the custom catalog, pass `[travel_catalog]` instead:
 
 ```python title="agent.py"
 import json
@@ -12715,7 +12935,7 @@ inference_messages = [
 transport_messages = expander.transform_to_transport(inference_messages)
 ```
 
-In v1.0, `transform_catalogs` registers your base catalogs on the expander and appends an inference-only sidecar catalog for the macros. When `transform_to_transport` expands `TripSummary`, it removes the sidecar catalog and stamps the owning `catalogId` onto each expanded `Card`, `Column`, `Text`, and `BoardingPass` component automatically.
+In v1.0, `transform_catalogs` registers the base catalogs on the expander and appends an inference-only sidecar catalog for the macros. When `transform_to_transport` expands `TripSummary`, it removes the sidecar catalog and stamps the owning `catalogId` onto each expanded `Card`, `Column`, `Text`, and `BoardingPass` component.
 
 ## Reference
 
@@ -12724,13 +12944,13 @@ In v1.0, `transform_catalogs` registers your base catalogs on the expander and a
 Parameter annotations control both the JSON Schema shown to the model and whether a value is static or reactive:
 
 - Plain Python types (`str`, `int`, `float`, `bool`) accept only static literal values, which are baked into the expanded components when the macro runs. Passing a data binding to a plain `str` parameter fails validation.
-- Reactive A2UI types (`DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList`) accept either a literal value or a `@path` / `@call` binding. When you pass that parameter to a child component property, the binding remains live on the renderer.
+- Reactive A2UI types (`DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList`) accept either a literal value or a `@path` or `@call` binding. When such a parameter is passed to a child component property, the binding stays live on the renderer.
 
-Always treat macro arguments as untrusted model output, and validate identifiers against your backend data rather than trusting arbitrary strings.
+Treat macro arguments as untrusted model output. Validate identifiers against backend data instead of trusting arbitrary strings.
 
 The table below lists the most common parameter annotations (showing v1.0 schema definitions):
 
-| Python annotation                                                       | Schema exposed to the model                                                                               | Value passed to your macro                                                                                  |
+| Python annotation                                                       | Schema exposed to the model                                                                               | Value passed to the macro                                                                                   |
 | :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
 | `str`, `int`, `float`, `bool`                                           | `string`, `integer`, `number`, `boolean`                                                                  | Static literal value (data bindings rejected).                                                              |
 | `Literal[...]` or `Enum` (with `str` values)                            | `enum`                                                                                                    | Static literal value (`Enum` parameters arrive as raw `str`, not `Enum` members).                           |
@@ -12742,7 +12962,7 @@ The table below lists the most common parameter annotations (showing v1.0 schema
 | `CheckRule` or `Sequence[CheckRule]`                                    | [`CheckRule`](/specification/v1.0/schemas/#common_types.json/$defs/CheckRule) (or `array` of `CheckRule`) | `CheckRule` instance(s) for input validation.                                                               |
 | `AccessibilityAttributes`                                               | [`AccessibilityAttributes`](/specification/v1.0/schemas/#common_types.json/$defs/AccessibilityAttributes) | `AccessibilityAttributes` model.                                                                            |
 
-`@macro` reads parameter descriptions from Google-style (`Args:`) docstrings, Sphinx-style (`:param name:`) docstrings, or `typing.Annotated[T, Field(description="...")]`. For additional annotations, including `DynamicValue`, `Extensions`, catalog sub-models (`TabItem`, `ChoicePickerOption`), and union types, see the [parameter type mapping table in the macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md#parameter-type-mapping).
+`@macro` reads parameter descriptions from Google-style (`Args:`) docstrings, Sphinx-style (`:param name:`) docstrings, or `typing.Annotated[T, Field(description="...")]`. For more annotations, including `DynamicValue`, `Extensions`, catalog sub-models (`TabItem`, `ChoicePickerOption`), and union types, see the [parameter type mapping table in the macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md#parameter-type-mapping).
 
 ### Protocol versions
 
@@ -12752,28 +12972,28 @@ To target A2UI v0.9.1 instead of v1.0, import builders from `a2ui.builder.v0_9` 
 
 #### Custom macro names and descriptions
 
-Override the inferred PascalCase component name or docstring description by passing arguments to `@macro`, such as `@macro("CustomCard")` or `@macro(name="CustomCard", description="...")`.
+Override the inferred PascalCase component name or the docstring description by passing arguments to `@macro`, such as `@macro("CustomCard")` or `@macro(name="CustomCard", description="...")`.
 
 #### Error handling (`on_error`)
 
-With the default `on_error="passthrough"`, a macro that raises an argument or runtime exception during expansion is logged and left unexpanded so sibling components still expand (note that client renderers do not implement unexpanded macro components). Pass `on_error="raise"` to `MacroExpander` to raise `A2uiValidationError` on the server so an agent retry loop can send the error back to the model; structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-version mismatches) always raise.
+With the default `on_error="passthrough"`, a macro that raises an argument or runtime exception during expansion is logged and left unexpanded, so sibling components still expand. Renderers do not implement unexpanded macro components, so such a surface renders incompletely. Pass `on_error="raise"` to `MacroExpander` to raise `A2uiValidationError` in the agent instead, so a retry loop can send the error back to the model. Structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-version mismatches) always raise.
 
 #### Filtering base components (`passthrough_components`)
 
-By default, all components from your base catalogs remain visible to the model alongside your macros. Pass `passthrough_components=["Button"]` to `MacroExpander` to expose only specific base components plus your macros, or `passthrough_components=[]` to expose only your macros.
+By default, all components from the base catalogs stay visible to the model alongside the macros. Pass `passthrough_components=["Button"]` to `MacroExpander` to expose only specific base components plus the macros, or `passthrough_components=[]` to expose only the macros.
 
 #### Explicit `protocol_version`
 
-`MacroExpander` normally infers the protocol version from your macro parameter and return annotations or registered catalogs. If a v1.0 macro uses only version-neutral annotations (such as `str`, `int`, or `Child`, with no v1.0 return type) and you export a standalone macro catalog with `expander.to_catalog()` before registering any v1.0 catalogs, pass `protocol_version="1.0"` to `MacroExpander(...)`.
+`MacroExpander` normally infers the protocol version from the macro parameter and return annotations or from the registered catalogs. If a v1.0 macro uses only version-neutral annotations (such as `str`, `int`, or `Child`, with no v1.0 return type) and a standalone macro catalog is exported with `expander.to_catalog()` before any v1.0 catalogs are registered, pass `protocol_version="1.0"` to `MacroExpander(...)`.
 
 #### Disambiguating duplicate component names (`catalog_id`)
 
-When multiple registered v1.0 catalogs define a component with the same name, specify the owning catalog when instantiating that builder class, such as `BoardingPass(..., catalog_id=TRAVEL_CATALOG_ID)`.
+When several registered v1.0 catalogs define a component with the same name, name the owning catalog when instantiating that builder class, such as `BoardingPass(..., catalog_id=TRAVEL_CATALOG_ID)`.
 
 ### Related resources
 
 - [Macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md) for full `@macro` and `MacroExpander` API details.
-- [Macros sample](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/macros), removed from the repository (the link shows its last version), for a FastAPI agent and React client using server-side macros.
+- [Macros sample](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/macros), removed from the repository (the link shows its last version), for a FastAPI agent and React renderer that use macros.
 - [Inference Formats](/concepts/inference-formats/) for details on Express and Direct JSON.
 
 ---
@@ -16910,33 +17130,36 @@ Community authors and organizations maintain client renderers, domain catalogs, 
 
 The following table lists client-side renderers implemented and maintained by the community across web, mobile, desktop, and terminal environments.
 
-| Renderer                                                                                                                                                                                                                             | Platform / Framework                                      | Versions         | Status       | Description                                                                                                       |
-| :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------- | :--------------- | :----------- | :---------------------------------------------------------------------------------------------------------------- |
-| **[easyops-cn/a2ui-sdk](https://github.com/easyops-cn/a2ui-sdk)**<br />(`@a2ui-sdk/react`) · [Docs](https://a2ui-sdk.js.org/)                                                                                                        | React (Web)                                               | `v0.8`           | Active       | React renderer with Radix UI primitives and Tailwind CSS styling.                                                 |
-| **[lmee/A2UI-Android](https://github.com/lmee/A2UI-Android)**                                                                                                                                                                        | Android (Compose)                                         | `v0.8`           | Active       | Jetpack Compose renderer covering Android 5.0+ with 20+ components and accessibility support.                     |
-| **[sivamrudram-eng/a2ui-react-native](https://github.com/sivamrudram-eng/a2ui-react-native)**                                                                                                                                        | React Native                                              | `v0.8`           | Active       | React Native renderer supporting iOS and Android clients from a single TypeScript codebase.                       |
-| **[zhama/a2ui](https://www.npmjs.com/package/@zhama/a2ui)**                                                                                                                                                                          | React (Web)                                               | `v0.8`           | Active       | React web renderer published on npm.                                                                              |
-| **[jem-computer/A2UI-react](https://github.com/jem-computer/A2UI-react)**                                                                                                                                                            | React (Web)                                               | `v0.8`           | Active       | Community React web renderer implementation.                                                                      |
-| **[BBC6BAE9/a2ui-swift](https://github.com/BBC6BAE9/a2ui-swift)**                                                                                                                                                                    | Apple native (SwiftUI, UIKit, AppKit)                     | `v0.8`, `v0.9.x` | Active       | Native Apple renderer for iOS, iPadOS, macOS, tvOS, visionOS, and watchOS following Human Interface Guidelines.   |
-| **[shawnwang15/a2ui-vue](https://github.com/shawnwang15/a2ui-vue)**<br />(`a2ui-vue`) · [Docs](https://shawnwang15.github.io/a2ui-vue/en/)                                                                                           | Vue (Web)                                                 | `v0.8`, `v0.9.x` | Active       | Vue web renderer with interactive documentation and demos.                                                        |
-| **[AGenUI/AGenUI](https://github.com/AGenUI/AGenUI)**<br />[Website](https://genui.amap.com/)                                                                                                                                        | iOS, Android, HarmonyOS                                   | `v0.9.x`         | Active       | Cross-platform native renderer powered by a shared C++ core, with custom Table, Carousel, and Web components.     |
-| **[lynx-family/lynx-stack](https://github.com/lynx-family/lynx-stack/tree/main/packages/genui/a2ui)**<br />(`@lynx-js/genui`) · [Docs](https://lynxjs.org/react/genui/a2ui.html) · [Playground](https://lynx-stack.dev/genui/#/a2ui) | Lynx (Mobile, Web, Desktop)                               | `v0.9.x`         | Active       | ReactLynx renderer for cross-platform apps, processing messages via a MessageStore.                               |
-| **[BoteAI/a2ui](https://github.com/BoteAI/a2ui)**<br />(`@boteai/a2ui-render`)                                                                                                                                                       | React (Web)                                               | `v0.8`, `v0.9.x` | Active       | Community React renderer package.                                                                                 |
-| **[kokoro-ele/a2ui-ink](https://github.com/kokoro-ele/a2ui-ink)**<br />(`@evanyu/a2ui-ink`)                                                                                                                                          | Terminal / CLI (Ink)                                      | `v0.9.x`         | Active       | Terminal UI renderer built on Ink for rendering A2UI components in command-line environments.                     |
-| **[charmbracelet/a2tea](https://github.com/charmbracelet/a2tea)** · [Docs](https://joestump-agent.github.io/a2tea/)                                                                                                                  | Go / Terminal (Bubble Tea)                                | `v0.9.x`         | Active       | Go terminal renderer bridge mapping A2UI surfaces to interactive Bubble Tea components.                           |
-| **[muncus/a2term](https://github.com/muncus/a2term)**                                                                                                                                                                                | Go / Terminal (Bubble Tea + A2A)                          | `v0.9.x`         | Active       | Go terminal client for A2A agents that renders interactive A2UI surfaces in keyboard-navigable tabs.              |
-| **[yessGlory17/generative-mui](https://github.com/yessGlory17/generative-mui)**<br />(`@yessglory/generative-mui-react`)                                                                                                             | React + Material UI (Web)                                 | `v0.9.x`         | Active       | Material UI renderer that inherits the host app ThemeProvider, with validation checks and streaming placeholders. |
-| **[ChaliceForAuri/a2ui-svelte](https://github.com/ChaliceForAuri/a2ui-svelte)**<br />(`svelte-a2ui`) · [Demo](https://chaliceforauri.github.io/a2ui-svelte/)                                                                         | Svelte 5 (Web)                                            | `v1.0`           | Active       | Svelte 5 runes renderer targeting the v1.0 spec, supporting HTTP JSONL/SSE and A2A transports.                    |
-| **[Language-Lit/material3-expressive-a2ui](https://github.com/Language-Lit/material3-expressive-a2ui)**<br />(`@language-lit/material3-expressive-a2ui`)<br />[Demo & Docs](https://m3e.language-lit.com/a2ui/)                      | React + Material 3 Expressive (Web)                       | `v0.9.x`, `v1.0` | Active       | Material 3 Expressive React renderer built on `@a2ui/web_core`.                                                   |
-| **[BinaryTape/a2ui-kmp](https://github.com/BinaryTape/a2ui-kmp)**<br />(`ai.littlepress.a2ui:material3-a2ui`)<br />[Maven](https://central.sonatype.com/artifact/ai.littlepress.a2ui/material3-a2ui)                                 | Compose Multiplatform (Android, desktop JVM, iOS)         | `v0.9.x`         | Active       | Port of Google's Jetpack Compose renderer; official Android artifacts, upstream sources for desktop and iOS.      |
-| **[uny/a2ui-compose](https://github.com/uny/a2ui-compose)**<br />(`dev.ynagai.a2ui:a2ui-material3`)<br />[Docs](https://uny.github.io/a2ui-compose/) · [Maven](https://central.sonatype.com/namespace/dev.ynagai.a2ui)               | Compose Multiplatform (Android, iOS, desktop, macOS, Web) | `v1.0`           | Active       | Compose Multiplatform renderer for desktop, mobile, and web from a single codebase.                               |
-| **[lbb00/a2ui-miniprogram](https://github.com/lbb00/a2ui-miniprogram)**<br />(`a2ui-miniprogram`) · [npm](https://www.npmjs.com/package/a2ui-miniprogram)                                                                            | WeChat Mini Program                                       | `v0.9.x`, `v1.0` | Active       | WeChat Mini Program renderer covering all 18 Basic Catalog components, client RPC, and component generics.        |
-| **[josechudev/streamlit-a2ui](https://github.com/josechudev/streamlit-a2ui)**<br />(`streamlit-a2ui`) · [PyPI](https://pypi.org/project/streamlit-a2ui/)                                                                             | Streamlit (Python, Web)                                   | `v1.0`           | Active       | Streamlit component wrapping the official `@a2ui/react` renderer; actions return to Python.                       |
-| **[faluciano/a2ui-lvgl](https://github.com/faluciano/a2ui-lvgl)**<br />(`faluciano/a2ui_lvgl`) · [ESP Registry](https://components.espressif.com/components/faluciano/a2ui_lvgl)                                                     | Microcontrollers (C++17, LVGL, ESP-IDF)                   | `v1.0`           | Active       | Portable C++17 core with native LVGL widgets for microcontrollers; runs on ESP32-P4, built for ESP32, S3 and C3.  |
-| **[xpert-ai/a2ui-react](https://www.npmjs.com/package/@xpert-ai/a2ui-react)**<br />(`@xpert-ai/a2ui-react`)                                                                                                                          | React (Web)                                               | —                | Early stage  | React renderer built with ShadCN UI components.                                                                   |
-| **[josh-english-2k18/a2ui-3d-renderer](https://github.com/josh-english-2k18/a2ui-3d-renderer)**                                                                                                                                      | WebGL / Three.js                                          | —                | Experimental | Three.js and WebGL 3D renderer for A2UI surfaces.                                                                 |
-| **[AINative-Studio/ai-kit-a2ui](https://github.com/AINative-Studio/ai-kit-a2ui)**                                                                                                                                                    | React (Web)                                               | —                | Early stage  | React and ShadCN renderer designed for the AIKit framework.                                                       |
-| **[Dhaulagiri/ember-a2ui](https://github.com/Dhaulagiri/ember-a2ui)**<br />[Demo](https://dhaulagiri.github.io/ember-a2ui/)                                                                                                          | Ember (Web)                                               | `v0.9.x`, `v1.0` | Experimental | Ember renderer built on `@a2ui/web_core`; custom catalog components can be Glimmer components.                    |
+| Renderer                                                                                                                                                                                                                             | Platform / Framework                                           | Versions         | Status       | Description                                                                                                                                    |
+| :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------- | :--------------- | :----------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| **[easyops-cn/a2ui-sdk](https://github.com/easyops-cn/a2ui-sdk)**<br />(`@a2ui-sdk/react`) · [Docs](https://a2ui-sdk.js.org/)                                                                                                        | React (Web)                                                    | `v0.8`           | Active       | React renderer with Radix UI primitives and Tailwind CSS styling.                                                                              |
+| **[lmee/A2UI-Android](https://github.com/lmee/A2UI-Android)**                                                                                                                                                                        | Android (Compose)                                              | `v0.8`           | Active       | Jetpack Compose renderer covering Android 5.0+ with 20+ components and accessibility support.                                                  |
+| **[sivamrudram-eng/a2ui-react-native](https://github.com/sivamrudram-eng/a2ui-react-native)**                                                                                                                                        | React Native                                                   | `v0.8`           | Active       | React Native renderer supporting iOS and Android clients from a single TypeScript codebase.                                                    |
+| **[zhama/a2ui](https://www.npmjs.com/package/@zhama/a2ui)**                                                                                                                                                                          | React (Web)                                                    | `v0.8`           | Active       | React web renderer published on npm.                                                                                                           |
+| **[jem-computer/A2UI-react](https://github.com/jem-computer/A2UI-react)**                                                                                                                                                            | React (Web)                                                    | `v0.8`           | Active       | Community React web renderer implementation.                                                                                                   |
+| **[BBC6BAE9/a2ui-swift](https://github.com/BBC6BAE9/a2ui-swift)**                                                                                                                                                                    | Apple native (SwiftUI, UIKit, AppKit)                          | `v0.8`, `v0.9.x` | Active       | Native Apple renderer for iOS, iPadOS, macOS, tvOS, visionOS, and watchOS following Human Interface Guidelines.                                |
+| **[shawnwang15/a2ui-vue](https://github.com/shawnwang15/a2ui-vue)**<br />(`a2ui-vue`) · [Docs](https://shawnwang15.github.io/a2ui-vue/en/)                                                                                           | Vue (Web)                                                      | `v0.8`, `v0.9.x` | Active       | Vue web renderer with interactive documentation and demos.                                                                                     |
+| **[AGenUI/AGenUI](https://github.com/AGenUI/AGenUI)**<br />[Website](https://genui.amap.com/)                                                                                                                                        | iOS, Android, HarmonyOS                                        | `v0.9.x`         | Active       | Cross-platform native renderer powered by a shared C++ core, with custom Table, Carousel, and Web components.                                  |
+| **[lynx-family/lynx-stack](https://github.com/lynx-family/lynx-stack/tree/main/packages/genui/a2ui)**<br />(`@lynx-js/genui`) · [Docs](https://lynxjs.org/react/genui/a2ui.html) · [Playground](https://lynx-stack.dev/genui/#/a2ui) | Lynx (Mobile, Web, Desktop)                                    | `v1.0`           | Active       | ReactLynx renderer for cross-platform apps, processing messages via a MessageStore.                                                            |
+| **[BoteAI/a2ui](https://github.com/BoteAI/a2ui)**<br />(`@boteai/a2ui-render`)                                                                                                                                                       | React (Web)                                                    | `v0.8`, `v0.9.x` | Active       | Community React renderer package.                                                                                                              |
+| **[kokoro-ele/a2ui-ink](https://github.com/kokoro-ele/a2ui-ink)**<br />(`@evanyu/a2ui-ink`)                                                                                                                                          | Terminal / CLI (Ink)                                           | `v0.9.x`         | Active       | Terminal UI renderer built on Ink for rendering A2UI components in command-line environments.                                                  |
+| **[charmbracelet/a2tea](https://github.com/charmbracelet/a2tea)** · [Docs](https://joestump-agent.github.io/a2tea/)                                                                                                                  | Go / Terminal (Bubble Tea)                                     | `v0.9.x`         | Active       | Go terminal renderer bridge mapping A2UI surfaces to interactive Bubble Tea components.                                                        |
+| **[muncus/a2term](https://github.com/muncus/a2term)**                                                                                                                                                                                | Go / Terminal (Bubble Tea + A2A)                               | `v0.9.x`         | Active       | Go terminal client for A2A agents that renders interactive A2UI surfaces in keyboard-navigable tabs.                                           |
+| **[yessGlory17/generative-mui](https://github.com/yessGlory17/generative-mui)**<br />(`@yessglory/generative-mui-react`)                                                                                                             | React + Material UI (Web)                                      | `v0.9.x`         | Active       | Material UI renderer that inherits the host app ThemeProvider, with validation checks and streaming placeholders.                              |
+| **[ChaliceForAuri/a2ui-svelte](https://github.com/ChaliceForAuri/a2ui-svelte)**<br />(`svelte-a2ui`) · [Demo](https://chaliceforauri.github.io/a2ui-svelte/)                                                                         | Svelte 5 (Web)                                                 | `v1.0`           | Active       | Svelte 5 runes renderer targeting the v1.0 spec, supporting HTTP JSONL/SSE and A2A transports.                                                 |
+| **[Language-Lit/material3-expressive-a2ui](https://github.com/Language-Lit/material3-expressive-a2ui)**<br />(`@language-lit/material3-expressive-a2ui`)<br />[Demo & Docs](https://m3e.language-lit.com/a2ui/)                      | React + Material 3 Expressive (Web)                            | `v0.9.x`, `v1.0` | Active       | Material 3 Expressive React renderer built on `@a2ui/web_core`.                                                                                |
+| **[BinaryTape/a2ui-kmp](https://github.com/BinaryTape/a2ui-kmp)**<br />(`ai.littlepress.a2ui:material3-a2ui`)<br />[Maven](https://central.sonatype.com/artifact/ai.littlepress.a2ui/material3-a2ui)                                 | Compose Multiplatform (Android, desktop JVM, iOS)              | `v0.9.x`         | Active       | Port of Google's Jetpack Compose renderer; official Android artifacts, upstream sources for desktop and iOS.                                   |
+| **[uny/a2ui-compose](https://github.com/uny/a2ui-compose)**<br />(`dev.ynagai.a2ui:a2ui-material3`)<br />[Docs](https://uny.github.io/a2ui-compose/) · [Maven](https://central.sonatype.com/namespace/dev.ynagai.a2ui)               | Compose Multiplatform (Android, iOS, desktop, macOS, Web)      | `v1.0`           | Active       | Compose Multiplatform renderer for desktop, mobile, and web from a single codebase.                                                            |
+| **[fediim-dev/anysdui-kmp](https://github.com/fediim-dev/anysdui-kmp)**<br />(`dev.fediim:anysdui-*`)<br />[Studio Demo](https://studio.anysdui.dev) · [Maven](https://central.sonatype.com/namespace/dev.fediim)                    | Kotlin / Compose Multiplatform (Android, iOS, JVM, JS, WasmJs) | `v1.0`           | Early stage  | Turns an existing Compose design system into an A2UI renderer via KSP-generated, type-safe renderers and JSON schemas; supports A2A transport. |
+| **[lbb00/a2ui-miniprogram](https://github.com/lbb00/a2ui-miniprogram)**<br />(`a2ui-miniprogram`) · [npm](https://www.npmjs.com/package/a2ui-miniprogram)                                                                            | WeChat Mini Program                                            | `v0.9.x`, `v1.0` | Active       | WeChat Mini Program renderer covering all 18 Basic Catalog components, client RPC, and component generics.                                     |
+| **[josechudev/streamlit-a2ui](https://github.com/josechudev/streamlit-a2ui)**<br />(`streamlit-a2ui`) · [PyPI](https://pypi.org/project/streamlit-a2ui/)                                                                             | Streamlit (Python, Web)                                        | `v1.0`           | Active       | Streamlit component wrapping the official `@a2ui/react` renderer; actions return to Python.                                                    |
+| **[faluciano/a2ui-lvgl](https://github.com/faluciano/a2ui-lvgl)**<br />(`faluciano/a2ui_lvgl`) · [ESP Registry](https://components.espressif.com/components/faluciano/a2ui_lvgl)                                                     | Microcontrollers (C++17, LVGL, ESP-IDF)                        | `v1.0`           | Active       | Portable C++17 core with native LVGL widgets for microcontrollers; runs on ESP32-P4, built for ESP32, S3 and C3.                               |
+| **[webomage/a2ui-vinext](https://github.com/webomage/a2ui-vinext)**<br />(`@webomage/a2ui-vinext`) · [Demo](https://a2ui.w0m.workers.dev/)                                                                                           | React 19 RSC / Cloudflare Vinext (`workerd`)                   | `v0.9.x`, `v1.0` | Active       | Edge RSC/Workers renderer: 18 Basic Catalog components, Zod validation, secret redaction, SSE/JSONL (v0.8+).                                   |
+| **[xpert-ai/a2ui-react](https://www.npmjs.com/package/@xpert-ai/a2ui-react)**<br />(`@xpert-ai/a2ui-react`)                                                                                                                          | React (Web)                                                    | —                | Early stage  | React renderer built with ShadCN UI components.                                                                                                |
+| **[josh-english-2k18/a2ui-3d-renderer](https://github.com/josh-english-2k18/a2ui-3d-renderer)**                                                                                                                                      | WebGL / Three.js                                               | —                | Experimental | Three.js and WebGL 3D renderer for A2UI surfaces.                                                                                              |
+| **[AINative-Studio/ai-kit-a2ui](https://github.com/AINative-Studio/ai-kit-a2ui)**                                                                                                                                                    | React (Web)                                                    | —                | Early stage  | React and ShadCN renderer designed for the AIKit framework.                                                                                    |
+| **[Dhaulagiri/ember-a2ui](https://github.com/Dhaulagiri/ember-a2ui)**<br />[Demo](https://dhaulagiri.github.io/ember-a2ui/)                                                                                                          | Ember (Web)                                                    | `v0.9.x`, `v1.0` | Experimental | Ember renderer built on `@a2ui/web_core`; custom catalog components can be Glimmer components.                                                 |
+| **[viniciuscoimbra/refy-design](https://github.com/viniciuscoimbra/refy-design/tree/main/packages/a2ui)**<br />(`@refy-design/a2ui`) · [Docs](https://refy.design/en/docs/a2ui) · [Demo](https://refy.design/en/for-ai/a2ui)         | React (Web), React Native                                      | `v1.0`           | Experimental | Refy design system as an A2UI catalog: one set of messages, Refy components and theme on web and React Native.                                 |
 
 ## Agent libraries
 

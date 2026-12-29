@@ -584,3 +584,5 @@ export const statBadgeComponent: WebComponentImplementation<typeof StatBadgeApi.
   element: StatBadgeElement,
 };
 ```
+
+The example leaves out children that have not resolved. To show the surface's fallback for one instead (a spinner while it loads, an error for an unknown type), create an element of your own in the child's place and call `renderFallbackInto(child, this.node, host)` from `@a2ui/web_core/universal/host` on each render. The adapter mounts its fallback view into `host` (Lit renders its template there), and the call returns `false` when there is no fallback, so you can give that child no slot. When the child arrives, put its element where `host` was.
