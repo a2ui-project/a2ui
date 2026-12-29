@@ -37,7 +37,8 @@
         },
         "url": {
           "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "The URL of the image to display."
+          "description": "The URL of the image to display.",
+          "x-a2ui-url-context": "media"
         },
         "description": {
           "$ref": "common_types.json#/$defs/DynamicString",
@@ -163,11 +164,13 @@
         },
         "url": {
           "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "The URL of the video to display."
+          "description": "The URL of the video to display.",
+          "x-a2ui-url-context": "media"
         },
         "posterUrl": {
           "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "The URL of the poster image to display before the video plays."
+          "description": "The URL of the poster image to display before the video plays.",
+          "x-a2ui-url-context": "media"
         },
         "weight": {
           "$ref": "#/$defs/Weight"
@@ -183,7 +186,8 @@
         },
         "url": {
           "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "The URL of the audio to be played."
+          "description": "The URL of the audio to be played.",
+          "x-a2ui-url-context": "media"
         },
         "description": {
           "description": "A description of the audio, such as a title or summary.",
