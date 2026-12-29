@@ -325,6 +325,8 @@ export function extractRefFields(
 
   const analysis = analyzeSchema(schema, new Set(), options);
   const fields = analysis.fields;
+  // Top-level `id` identifies the component itself (`ComponentCommon.id`), not a child reference.
+  fields.delete('id');
 
   if (
     (analysis.isEmptyObject && !analysis.declaredKeys.has('child')) ||

@@ -48,6 +48,14 @@ export function buildRobotsTxt({site = DEFAULT_SITE_ORIGIN, base = ''} = {}) {
   }
   const sitemapHref = new URL('/sitemap-index.xml', site || DEFAULT_SITE_ORIGIN).href;
   return [
+    'User-agent: Googlebot',
+    'Allow: /',
+    'Allow: /specification/extensions/a2a/docs/a2ui_extension_specification.md$',
+    'Disallow: /pr-preview/',
+    'Disallow: /*.md$',
+    'Disallow: /llms-full.txt',
+    'Disallow: /specification/*.json$',
+    '',
     'User-agent: *',
     'Allow: /',
     'Disallow: /pr-preview/',
@@ -55,4 +63,79 @@ export function buildRobotsTxt({site = DEFAULT_SITE_ORIGIN, base = ''} = {}) {
     `Sitemap: ${sitemapHref}`,
     '',
   ].join('\n');
+}
+
+const SECTION_BREADCRUMB_TARGETS = {
+  '/quickstart/': {label: 'Quickstart', path: '/quickstart/'},
+  '/concepts/': {label: 'Concepts', path: '/concepts/overview/'},
+  '/guides/': {label: 'Guides', path: '/guides/client-integration/'},
+  '/ecosystem/': {label: 'Ecosystem', path: '/ecosystem/renderers/'},
+  '/specification/': {label: 'Specifications', path: '/specification/v1.0-a2ui/'},
+  '/specification/v1.0/': {label: 'v1.0', path: '/specification/v1.0-a2ui/'},
+  '/specification/v0.9.1/': {label: 'v0.9.1', path: '/specification/v0.9.1-a2ui/'},
+};
+
+/**
+ * Builds a `BreadcrumbList` JSON-LD payload for a Starlight doc page.
+ * Intermediate section crumbs resolve to their canonical landing pages and are
+ * skipped when they would point to the current page or repeat the previous crumb.
+ *
+ * @param {{
+ *   title: string,
+ *   url: string,
+ *   siteOrigin?: string | URL,
+ * }} options
+ * @returns {Record<string, unknown>}
+ */
+export function buildBreadcrumbJsonLd({title, url, siteOrigin = DEFAULT_SITE_ORIGIN}) {
+  const originUrl = new URL('/', siteOrigin).href;
+  const pageUrl = new URL(url, originUrl);
+  const segments = pageUrl.pathname.split('/').filter(Boolean);
+
+  const breadcrumbItems = [
+    {
+      '@type': 'ListItem',
+      position: 1,
+      name: SITE_NAME,
+      item: originUrl,
+    },
+  ];
+
+  // Add intermediate section segments (all segments except the leaf page itself).
+  for (let i = 0; i < segments.length - 1; i++) {
+    const seg = segments[i];
+    const prefixPath = `/${segments.slice(0, i + 1).join('/')}/`;
+    const mapped = SECTION_BREADCRUMB_TARGETS[prefixPath];
+    const label =
+      mapped?.label ||
+      seg
+        .split('-')
+        .filter(Boolean)
+        .map(part => part[0].toUpperCase() + part.slice(1))
+        .join(' ');
+    const targetHref = new URL(mapped?.path || prefixPath, originUrl).href;
+    const prevHref = breadcrumbItems[breadcrumbItems.length - 1]?.item;
+    if (!label || targetHref === pageUrl.href || targetHref === prevHref) {
+      continue;
+    }
+    breadcrumbItems.push({
+      '@type': 'ListItem',
+      position: breadcrumbItems.length + 1,
+      name: label,
+      item: targetHref,
+    });
+  }
+
+  breadcrumbItems.push({
+    '@type': 'ListItem',
+    position: breadcrumbItems.length + 1,
+    name: title,
+    item: pageUrl.href,
+  });
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: breadcrumbItems,
+  };
 }

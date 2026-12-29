@@ -31,7 +31,9 @@
 # API that belongs to another SDK, a design the SDK deliberately differs in, or
 # one of two cases that state one rule for two designs, where the harness runs
 # the other. Behavior the SDK is meant to have and lacks is a gap to fix, not an
-# entry to add.
+# entry to add — except temporary entries for staged cross-SDK suite rollouts
+# that cite a tracking issue (enforced for removal by UNUSED_ALLOWED_SKIP once
+# implemented).
 #
 # CI passes this file for the Dart harnesses.
 
@@ -63,6 +65,10 @@ dart-core:
     cases:
       - test_agent_routing_cancelled_call_is_sent_again_on_unrelated_change
     why: The suite states the rule for re-sending a cancelled call in two cases, one for each way a core re-evaluates nested calls; a2ui_core runs test_agent_routing_cancelled_call_is_sent_again_when_its_value_is_rewritten, as TypeScript does.
+
+  - suites:
+      - core/url_security_policy.yaml
+    why: URL security policy not implemented yet (#4045; removed by the Dart core PR).
 
 dart-agent:
   - suites:

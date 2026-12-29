@@ -18,8 +18,13 @@ from .base_model import BuilderBaseModel
 from .base_node import (
     ComponentBuilderNode,
     ComponentRef,
+    UnknownComponent,
 )
 from .child import Child
+from .deserializer import (
+    CatalogRegistryInput,
+    deserialize_component_tree,
+)
 from .flattener import flatten_component_tree
 from .id_allocator import IdAllocator
 from .open_enum import OPEN_ENUM, OPEN_ENUM_CONTEXT
@@ -29,10 +34,13 @@ __all__ = [
     "OPEN_ENUM",
     "OPEN_ENUM_CONTEXT",
     "BuilderBaseModel",
+    "CatalogRegistryInput",
     "Child",
     "ComponentBuilderNode",
     "ComponentRef",
     "ComponentTree",
     "IdAllocator",
+    "UnknownComponent",
+    "deserialize_component_tree",
     "flatten_component_tree",
 ]

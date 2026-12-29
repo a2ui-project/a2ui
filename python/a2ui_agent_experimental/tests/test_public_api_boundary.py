@@ -32,6 +32,7 @@ TEST_FILES = [
 
 _REFLECTIVE_ATTR_FUNCS = frozenset({"getattr", "hasattr", "setattr", "delattr"})
 _ALLOWED_PUBLIC_FACADES = frozenset({
+    "a2ui.agent",
     "a2ui.builder.v0_9",
     "a2ui.builder.v1_0",
     "a2ui.catalog_transformers",
@@ -42,11 +43,13 @@ _ALLOWED_PUBLIC_FACADES = frozenset({
     "a2ui.core.schema.v0_8",
     "a2ui.core.schema.v0_9",
     "a2ui.core.schema.v1_0",
+    "a2ui.inference_format",
     "a2ui.inference_formats",
     "a2ui.inference_formats.direct_json",
     "a2ui.inference_formats.express",
     "a2ui.parser",
     "a2ui.processor",
+    "a2ui.prompt",
     "a2ui.rpc",
     "a2ui.transformers",
     "a2ui.transformers.macros",
@@ -57,8 +60,10 @@ _ALLOWED_TEST_FACADES = _ALLOWED_PUBLIC_FACADES | frozenset({
     "a2ui.experimental.decision",
     "a2ui.experimental.decision.binder",
     "a2ui.experimental.decision.cascade",
+    "a2ui.experimental.decision.format",
     "a2ui.experimental.decision.gated",
     "a2ui.experimental.decision.payload",
+    "a2ui.experimental.decision.presets.basic",
     "a2ui.experimental.decision.prose",
     "a2ui.experimental.decision.rpc",
 })

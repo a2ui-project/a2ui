@@ -29,6 +29,7 @@ import {
 } from '../../internal/web-core.js';
 import {A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG} from '../../parser/constants.js';
 import {RawResponsePart} from '../../parser/response-part.js';
+import {CatalogSchemaHelper, commonDefName, getEnvelopeValue} from '../../utils/schema-helper.js';
 import {
   buildSchemaHelpers,
   catalogsDefining,
@@ -39,7 +40,6 @@ import {
 } from './catalogs.js';
 import {ExpressValidationError} from './errors.js';
 import {assignVariableNames, isExpressIdentifier} from './identifier.js';
-import {CatalogSchemaHelper, commonDefName, getEnvelopeValue} from './schema-helper.js';
 
 /**
  * Wrapper for numeric literals that must retain raw formatting (e.g. floats like 1500.0).

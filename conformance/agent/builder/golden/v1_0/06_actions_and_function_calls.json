@@ -7,12 +7,13 @@
         {
           "component": "Text",
           "id": "action_col__txt_checkout",
-          "text": "Checkout",
-          "variant": "body"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": "Checkout"
         },
         {
           "component": "Button",
           "id": "action_col__btn_checkout",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "action_col__txt_checkout",
           "variant": "primary",
           "action": {
@@ -31,14 +32,14 @@
         {
           "component": "Text",
           "id": "action_col__txt_help",
-          "text": "Help Center",
-          "variant": "body"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": "Help Center"
         },
         {
           "component": "Button",
           "id": "action_col__btn_help",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "child": "action_col__txt_help",
-          "variant": "default",
           "action": {
             "functionCall": {
               "@call": "openUrl",
@@ -51,9 +52,8 @@
         {
           "component": "Column",
           "id": "action_col",
-          "children": ["action_col__btn_checkout", "action_col__btn_help"],
-          "justify": "start",
-          "align": "stretch"
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": ["action_col__btn_checkout", "action_col__btn_help"]
         }
       ]
     }

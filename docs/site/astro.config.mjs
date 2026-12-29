@@ -17,6 +17,7 @@
 // @ts-check
 import fs from 'node:fs';
 
+import {unified} from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import {defineConfig} from 'astro/config';
 
@@ -114,14 +115,27 @@ export default defineConfig({
     '/specification/proposals/express/create_surface_design': `${basePrefix}/concepts/inference-formats/`,
     '/specification/proposals/express/express_dsl_examples': `${basePrefix}/concepts/inference-formats/`,
     '/specification/proposals/user_initiated_functions': `${basePrefix}/concepts/actions-and-functions/`,
+    // Legacy doc paths observed in Search Console 404 reports.
+    '/guides/custom-components': `${basePrefix}/guides/defining-a-catalog/`,
+    '/specification/v0_9/docs/a2ui_custom_functions': `${basePrefix}/concepts/actions-and-functions/`,
+    '/specification/extensions/a2a/docs/a2ui_extension_specification.md': `${basePrefix}/specification/v1.0-a2ui-extension-specification/`,
+    // Top-level section roots so directory-trimmed URLs do not return 404.
+    '/concepts': `${basePrefix}/concepts/overview/`,
+    '/guides': `${basePrefix}/guides/client-integration/`,
+    '/specification': `${basePrefix}/specification/v1.0-a2ui/`,
+    '/specification/v1.0': `${basePrefix}/specification/v1.0-a2ui/`,
+    '/specification/v0.9.1': `${basePrefix}/specification/v0.9.1-a2ui/`,
+    '/ecosystem': `${basePrefix}/ecosystem/renderers/`,
   },
   markdown: {
-    remarkPlugins: [remarkA2uiIncludes],
-    rehypePlugins: [
-      rehypeWrapTables,
-      rehypePreserveJsonHeadingIds,
-      [rehypeLocalDocAssets, {manifest: docAssetsManifest, basePrefix}],
-    ],
+    processor: unified({
+      remarkPlugins: [remarkA2uiIncludes],
+      rehypePlugins: [
+        rehypeWrapTables,
+        rehypePreserveJsonHeadingIds,
+        [rehypeLocalDocAssets, {manifest: docAssetsManifest, basePrefix}],
+      ],
+    }),
   },
   integrations: [
     googleAnalytics('G-YX9TPV8DCC'),
@@ -137,9 +151,13 @@ export default defineConfig({
         replacesTitle: false,
       },
       favicon: '/assets/favicon.svg',
-      social: {
-        github: 'https://github.com/a2ui-project/a2ui',
-      },
+      social: [
+        {
+          icon: 'github',
+          label: 'GitHub',
+          href: 'https://github.com/a2ui-project/a2ui',
+        },
+      ],
       head: [
         {
           tag: 'link',
@@ -182,6 +200,11 @@ export default defineConfig({
             {
               label: 'Step-by-Step Walkthrough',
               slug: 'quickstart/step-by-step',
+            },
+            {
+              label: 'Decision Models Quickstart',
+              slug: 'quickstart/decision-models',
+              badge: {text: 'Experimental', variant: 'caution'},
             },
             {
               label: 'When to Use A2UI',
@@ -255,6 +278,11 @@ export default defineConfig({
               slug: 'guides/extending-the-agent-sdk',
             },
             {
+              label: 'How to Use Decision Models',
+              slug: 'guides/decision-models',
+              badge: {text: 'Experimental', variant: 'caution'},
+            },
+            {
               label: 'Model Context Protocol (MCP)',
               collapsed: true,
               items: [
@@ -292,6 +320,10 @@ export default defineConfig({
             {
               label: 'Roadmap',
               slug: 'roadmap',
+            },
+            {
+              label: 'Agent SDK Extensions',
+              slug: 'ecosystem/extensions',
             },
             {
               label: 'Community Projects',

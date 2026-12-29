@@ -33,6 +33,7 @@ from inspect_ai.tool import ToolCall
 
 from a2ui_eval.shared.utils import GIT_ROOT
 from datasets.defaults import (
+    DECISION_WORKFLOW_DESCRIPTION,
     DEFAULT_CATALOG_PATH,
     DEFAULT_ROLE_DESCRIPTION,
     DEFAULT_WORKFLOW_DESCRIPTION,
@@ -42,6 +43,7 @@ from datasets.defaults import (
 
 SCHEMA_PATH = GIT_ROOT / "eval" / "datasets" / "dataset_schema.json"
 DATASETS_DIR = GIT_ROOT / "eval" / "datasets"
+OPT_IN_DATASETS: frozenset[str] = frozenset({"decision_v1_0"})
 
 
 def _version_to_dir_name(version: str) -> str:
@@ -51,7 +53,7 @@ def _version_to_dir_name(version: str) -> str:
 
 # Catalogs that moved from `specification/<version>/catalogs/` to the top-level
 # `catalogs/` directory. Dataset entries (including the encrypted ones) may still
-# use the old location, so both spellings resolve to the same file.
+# use the old location, so both paths resolve to the same file.
 _MOVED_CATALOG_PREFIXES = {
     "specification/v0_9/catalogs/basic/": "catalogs/basic/v0_9/",
     "specification/v0_9/catalogs/minimal/": "catalogs/minimal/v0_9/",
@@ -112,7 +114,7 @@ def _normalize_catalog_specs(
 
 
 def _matches_tags(item: dict[str, Any], tags: list[str] | None) -> bool:
-    """True when no tag filter is set or the item carries one of the tags."""
+    """Returns True when no tag filter is set or the item carries one of `tags`."""
     if not tags:
         return True
     return bool(set(item.get("tags") or ()) & set(tags))
@@ -223,6 +225,22 @@ def _dataset_track(dataset_name: str) -> Literal["cuj", "protocol"]:
     return "cuj"
 
 
+def _should_include_dataset(
+    item_dataset: str,
+    *,
+    filter_names: Sequence[str] | None,
+    default_datasets: frozenset[str] | None,
+    file_path: str | Path | None,
+    allow_opt_in: bool = False,
+) -> bool:
+    """Returns True when `item_dataset` passes explicit, default, and opt-in filters."""
+    if filter_names:
+        return item_dataset in filter_names
+    if default_datasets is not None:
+        return item_dataset in default_datasets
+    return bool(file_path) or allow_opt_in or item_dataset not in OPT_IN_DATASETS
+
+
 def load_a2ui_dataset(
     file_path: str | Path | None = None,
     dataset: str | Sequence[str] | None = None,
@@ -254,6 +272,12 @@ def load_a2ui_dataset(
             'decision' and `track` is 'all', protocol datasets are excluded
             unless explicitly named in `dataset`.
         strategy: Optional strategy name (e.g. 'decision') for track routing.
+
+    Returns:
+        An Inspect AI `MemoryDataset` containing the loaded `Sample` objects.
+
+    Raises:
+        FileNotFoundError: If `file_path` does not exist.
     """
     if split not in VALID_SPLITS:
         raise ValueError(
@@ -283,7 +307,18 @@ def load_a2ui_dataset(
         for yaml_file in sorted(DATASETS_DIR.glob("*.yaml")):
             target_files.append(yaml_file)
 
-    is_json = format_name is None or format_name == "direct_json"
+    is_decision = format_name == "decision" or strategy == "decision"
+    is_json = not is_decision and (format_name is None or format_name == "direct_json")
+    default_datasets = (
+        OPT_IN_DATASETS
+        if (
+            is_decision
+            and not file_path
+            and track in ("all", "cuj")
+            and split in ("all", "dev")
+        )
+        else None
+    )
     samples: list[Sample] = []
 
     for target_file in target_files:
@@ -295,7 +330,13 @@ def load_a2ui_dataset(
 
         for item in data:
             item_dataset = item.get("dataset") or inferred_dataset
-            if filter_names and item_dataset not in filter_names:
+            if not _should_include_dataset(
+                item_dataset,
+                filter_names=filter_names,
+                default_datasets=default_datasets,
+                file_path=file_path,
+                allow_opt_in=is_decision,
+            ):
                 continue
 
             # Skip datasets specifically targeted at another protocol version if version is set
@@ -332,9 +373,13 @@ def load_a2ui_dataset(
                 else FORMAT_AGNOSTIC_ROLE_DESCRIPTION
             )
             default_workflow = (
-                DEFAULT_WORKFLOW_DESCRIPTION
-                if is_json
-                else FORMAT_AGNOSTIC_WORKFLOW_DESCRIPTION
+                DECISION_WORKFLOW_DESCRIPTION
+                if is_decision
+                else (
+                    DEFAULT_WORKFLOW_DESCRIPTION
+                    if is_json
+                    else FORMAT_AGNOSTIC_WORKFLOW_DESCRIPTION
+                )
             )
 
             protocol_role = (

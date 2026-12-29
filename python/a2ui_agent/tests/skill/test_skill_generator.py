@@ -78,6 +78,15 @@ class TestSkillGenerator(unittest.TestCase):
             ("catalogs/video/v0_9/catalog.json", "a2ui-video"),
             ("https://example.com/forms/v1.0", "a2ui-forms"),
             ("https://example.com/forms/v2", "a2ui-forms"),
+            (
+                "https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json",
+                "a2ui-foundation",
+            ),
+            ("https://example.com/forms/v1beta2/catalog.json", "a2ui-forms"),
+            ("https://example.com/forms/v1.0-rc1", "a2ui-forms"),
+            ("https://example.com/forms/v1.0-rc.1", "a2ui-forms"),
+            ("https://example.com/forms/v1-alpha.1/catalog.json", "a2ui-forms"),
+            ("https://example.com/forms/v1.0.0-alpha.9/catalog.json", "a2ui-forms"),
         ]:
             with self.subTest(catalog_id=catalog_id):
                 catalog = Catalog(catalog_id=catalog_id, protocol_version="1.0")

@@ -24,7 +24,13 @@
 #   --region <region>   The Cloud Run region (default: us-west1).
 #   --service <name>    The Cloud Run service (default: a2ui-triage).
 #   --env-file <path>   The secrets (default: ~/.config/a2ui-triage/deploy.env).
+#                       Without the default file, or without SESSION_SECRET in
+#                       the file, the deployed service keeps its secrets.
 #   --skip-build        Deploy the image of the current commit, built before.
+#   --skip-setup        Skip the one-time setup: the APIs, the image repository,
+#                       the Cloud Build bucket, their roles and the service's
+#                       service account. Use it to redeploy a service that was
+#                       deployed before, with fewer roles than the setup needs.
 #   --dry-run           Print the commands that change GCP, without running them.
 #   -h, --help          Show this help.
 
@@ -34,7 +40,9 @@ project="${CORPRUN_PROJECT_ID:-}"
 region="us-west1"
 service="a2ui-triage"
 env_file="${HOME}/.config/a2ui-triage/deploy.env"
+env_file_set=0
 skip_build=0
+skip_setup=0
 dry_run=0
 
 usage() { sed -n '/^# Builds/,/^#   -h, --help/p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -44,8 +52,9 @@ while [[ $# -gt 0 ]]; do
     --project) project="$2"; shift 2 ;;
     --region) region="$2"; shift 2 ;;
     --service) service="$2"; shift 2 ;;
-    --env-file) env_file="$2"; shift 2 ;;
+    --env-file) env_file="$2"; env_file_set=1; shift 2 ;;
     --skip-build) skip_build=1; shift ;;
+    --skip-setup) skip_setup=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -81,18 +90,29 @@ else
   exit 1
 fi
 
-if [[ ! -f "${env_file}" ]]; then
-  echo "Missing ${env_file}. See HOSTING.md, step 3." >&2
+# A missing file passed with --env-file is a mistake, not a request to keep
+# the deployed secrets: deploying the old secrets could undo a rotation.
+if [[ "${env_file_set}" -eq 1 && ! -f "${env_file}" ]]; then
+  echo "Missing ${env_file}." >&2
   exit 1
 fi
-# Read the secrets without printing them.
-set -a
-# shellcheck disable=SC1090
-source "${env_file}"
-set +a
+if [[ -f "${env_file}" ]]; then
+  # Read the secrets without printing them.
+  set -a
+  # shellcheck disable=SC1090
+  source "${env_file}"
+  set +a
+fi
+# Without a SESSION_SECRET, keep the secrets of the deployed service, so that
+# other deployers need no copy of them. This script then never reads them:
+# Cloud Run keeps the environment variables that the deployment doesn't set.
+keep_secrets=0
 if [[ -z "${SESSION_SECRET:-}" ]]; then
-  echo "${env_file} must set SESSION_SECRET." >&2
-  exit 1
+  keep_secrets=1
+  if [[ -n "${GITHUB_OAUTH_CLIENT_ID:-}${GITHUB_OAUTH_CLIENT_SECRET:-}" ]]; then
+    echo "${env_file} sets the OAuth App settings, so it must set SESSION_SECRET too." >&2
+    exit 1
+  fi
 fi
 if [[ -n "${GITHUB_OAUTH_CLIENT_ID:-}" && -z "${GITHUB_OAUTH_CLIENT_SECRET:-}" ]] ||
    [[ -z "${GITHUB_OAUTH_CLIENT_ID:-}" && -n "${GITHUB_OAUTH_CLIENT_SECRET:-}" ]]; then
@@ -136,10 +156,34 @@ echo "Service:      ${service}, running as ${runtime_sa}"
 echo "Image:        ${image}"
 echo "Public URL:   ${public_url}"
 echo "Callback URL: ${public_url}/auth/callback"
-echo "Sign in with GitHub: $([[ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]] && echo on || echo off)"
+if [[ "${keep_secrets}" -eq 1 ]]; then
+  echo "Secrets:      kept from the deployed service"
+else
+  echo "Secrets:      from ${env_file}"
+  echo "Sign in with GitHub: $([[ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]] && echo on || echo off)"
+fi
 echo
 
-if [[ "${skip_build}" -eq 0 ]]; then
+# Before building, so that a missing secret fails fast.
+if [[ "${keep_secrets}" -eq 1 ]]; then
+  # Check the names only, so that the values are not read.
+  # gcloud prints its own error, such as a missing login or service.
+  if ! deployed_env="$("${gcloud_bin}" run services describe "${service}" \
+      --project="${project}" --region="${region}" \
+      --format='value(spec.template.spec.containers[0].env[].name)')"; then
+    echo "Cannot read ${service} to keep its secrets. If it is not deployed" \
+      "yet, set SESSION_SECRET in ${env_file}. See HOSTING.md, step 3." >&2
+    exit 1
+  fi
+  # gcloud separates the names with ";".
+  if [[ ";${deployed_env};" != *";SESSION_SECRET;"* ]]; then
+    echo "${service} has no SESSION_SECRET to keep, so set one in ${env_file}." \
+      "See HOSTING.md, step 3." >&2
+    exit 1
+  fi
+fi
+
+if [[ "${skip_build}" -eq 0 && "${skip_setup}" -eq 0 ]]; then
   echo "--> Enabling the APIs"
   run "${gcloud_bin}" services enable run.googleapis.com \
     cloudbuild.googleapis.com artifactregistry.googleapis.com \
@@ -177,7 +221,9 @@ if [[ "${skip_build}" -eq 0 ]]; then
   run "${gcloud_bin}" projects add-iam-policy-binding "${project}" \
     --member="serviceAccount:${build_sa}" --role=roles/logging.logWriter \
     --condition=None --format=none
+fi
 
+if [[ "${skip_build}" -eq 0 ]]; then
   echo "--> Building the image with Cloud Build"
   # Only the committed files, so the build is the same as the commit. The
   # Dockerfile goes to the root, where Cloud Build looks for it.
@@ -191,27 +237,34 @@ if [[ "${skip_build}" -eq 0 ]]; then
     --gcs-log-dir="${build_bucket}/logs"
 fi
 
-echo "--> Creating the service's service account, if it does not exist"
-if ! "${gcloud_bin}" iam service-accounts describe "${runtime_sa}" \
-    --project="${project}" >/dev/null 2>&1; then
+if [[ "${skip_setup}" -eq 0 ]] && ! "${gcloud_bin}" iam service-accounts \
+    describe "${runtime_sa}" --project="${project}" >/dev/null 2>&1; then
+  echo "--> Creating the service's service account"
   run "${gcloud_bin}" iam service-accounts create "${service}" \
     --project="${project}" \
     --display-name="${service} on Cloud Run, without roles"
 fi
 
+if [[ "${keep_secrets}" -eq 1 ]]; then
+  # PUBLIC_URL is not secret, so it can be on the command line.
+  env_flag="--update-env-vars=PUBLIC_URL=${public_url}"
+else
+  # The secrets go in a file only this user can read, so they are not on the
+  # command line. Corp Run admins cannot grant access to Secret Manager.
+  env_yaml="$(mktemp -t a2ui-triage-env.XXXXXX.yaml)"
+  chmod 600 "${env_yaml}"
+  {
+    echo "PUBLIC_URL: $(yaml_string "${public_url}")"
+    echo "SESSION_SECRET: $(yaml_string "${SESSION_SECRET}")"
+    if [[ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]]; then
+      echo "GITHUB_OAUTH_CLIENT_ID: $(yaml_string "${GITHUB_OAUTH_CLIENT_ID}")"
+      echo "GITHUB_OAUTH_CLIENT_SECRET: $(yaml_string "${GITHUB_OAUTH_CLIENT_SECRET}")"
+    fi
+  } > "${env_yaml}"
+  env_flag="--env-vars-file=${env_yaml}"
+fi
+
 echo "--> Deploying to Cloud Run"
-# The secrets go in a file only this user can read, so they are not on the
-# command line. Corp Run admins cannot grant access to Secret Manager.
-env_yaml="$(mktemp -t a2ui-triage-env.XXXXXX.yaml)"
-chmod 600 "${env_yaml}"
-{
-  echo "PUBLIC_URL: $(yaml_string "${public_url}")"
-  echo "SESSION_SECRET: $(yaml_string "${SESSION_SECRET}")"
-  if [[ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]]; then
-    echo "GITHUB_OAUTH_CLIENT_ID: $(yaml_string "${GITHUB_OAUTH_CLIENT_ID}")"
-    echo "GITHUB_OAUTH_CLIENT_SECRET: $(yaml_string "${GITHUB_OAUTH_CLIENT_SECRET}")"
-  fi
-} > "${env_yaml}"
 
 # Only UberProxy may call the service (--no-allow-unauthenticated and the
 # project's run.invoker binding), so only Googlers reach it.
@@ -230,7 +283,7 @@ run "${gcloud_bin}" run deploy "${service}" \
   --min-instances=0 \
   --max-instances=3 \
   --port=8080 \
-  --env-vars-file="${env_yaml}"
+  "${env_flag}"
 
 echo
 if [[ "${dry_run}" -eq 0 ]]; then

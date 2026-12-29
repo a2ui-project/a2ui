@@ -15,6 +15,14 @@ gcloud auth login
 The release scripts retrieve this authentication token using
 `gcloud auth print-access-token` when needed.
 
+The `--trust-ci` option of `publish_npm.mjs` also needs the
+[GitHub CLI](https://cli.github.com/), authenticated with an account that can
+read the workflow runs of `a2ui-project/a2ui`:
+
+```sh
+gh auth login
+```
+
 ---
 
 ## Release Workflow
@@ -61,7 +69,12 @@ Google's internal Artifact Registry:
 
 This script publishes requested packages in the correct dependency order (e.g.,
 ensuring `web_core` is published before `lit`), runs unit tests, and verifies
-that required core packages exist on the registry.
+that required core packages exist on the registry. Packages whose version the
+public npm registry already serves are skipped, even if the staging registry
+does not list them yet; only versions that are new to npm are built and staged.
+The script stops if a local version is older than the latest version on npm or
+on the staging registry. If it cannot reach the public npm registry, it prints a
+warning and compares with the staging registry alone.
 
 By default, the script runs in dry-run mode to prevent accidental uploads; the
 `--no-dry-run` flag can be passed to actually upload the packages:
@@ -82,7 +95,30 @@ For each package it should be checked:
 
 - `-p, --package=<name>`: Package(s) to publish. Can be specified multiple times. Accepts short names (e.g., `web_core`) or scoped names (e.g., `@a2ui/web_core`).
 - `--no-dry-run`: Actually publish the packages. By default, the script runs in dry-run mode.
-- `--skip-tests`: Skip building and testing packages before publishing. **Not recommended.**
+- `--trust-ci`: Instead of running tests locally, require a successful
+  [Web and Node.js CI](../../../.github/workflows/web_ci.yml) run in
+  `a2ui-project/a2ui` for the exact commit being published (looked up with the
+  GitHub CLI, `gh`). The working tree must be clean. Use this when the local
+  machine cannot run the browser tests, for example when headless Chrome cannot
+  start and `@a2ui/angular`'s Karma tests time out; publishing a merge commit
+  from `main` that CI already tested is the normal flow anyway.
+
+    A run counts only when both of these hold:
+    1. A push to `main`, the nightly schedule or a manual dispatch started it. A
+       run for a pull request tests the merge commit of the pull request, not the
+       commit it reports.
+    2. Its `ci-renderers` job passed. That job builds and tests every workspace
+       under `typescript/`. A push that changes no file the job depends on, such
+       as a documentation change, succeeds with the job skipped.
+
+    When the tip of `main` is such a commit, start a full run, wait for it to
+    pass, and run the script again. Manual runs ignore the path filters:
+
+    ```sh
+    gh workflow run web_ci.yml --repo a2ui-project/a2ui --ref main
+    ```
+
+- `--skip-tests`: Skip testing packages before publishing without any verification. **Not recommended**; prefer `--trust-ci`. The two options cannot be combined.
 
 ### 3. Trigger Public Release (from `main`)
 
@@ -158,6 +194,7 @@ work with all publishable web packages in the `typescript` directory of the mono
 - `web_core`
 - `agent`
 - `sandbox`
+- `catalog-foundation`
 - `catalog-mcp`
 - `catalog-vegachart`
 - `markdown-it`

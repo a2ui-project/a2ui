@@ -2,6 +2,9 @@
   "recommendations": [
     // Markdown Preview Mermaid Support: renders Mermaid diagrams (used across
     // docs/, blueprints/, and specification/ markdown) in VS Code's preview.
-    "bierner.markdown-mermaid"
+    "bierner.markdown-mermaid",
+    // MDX: language support for the docs site's .mdx pages
+    // (docs/site/src/content/docs/).
+    "unifiedjs.vscode-mdx"
   ]
 }

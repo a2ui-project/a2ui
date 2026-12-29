@@ -29,6 +29,10 @@ public struct RendererAction: Equatable, Codable, Sendable, ProtocolVersioned {
   /// The id of the component that triggered the event.
   public let sourceComponentID: String
 
+  /// Optional catalog ID of the component that triggered the event, emitted when
+  /// it differs from the surface's default catalog.
+  public let catalogID: String?
+
   /// An ISO 8601 timestamp of when the event occurred.
   public let timestamp: String
 
@@ -49,6 +53,7 @@ public struct RendererAction: Equatable, Codable, Sendable, ProtocolVersioned {
     case name
     case surfaceID = "surfaceId"
     case sourceComponentID = "sourceComponentId"
+    case catalogID = "catalogId"
     case timestamp
     case context
     case userMessage
@@ -62,6 +67,7 @@ public struct RendererAction: Equatable, Codable, Sendable, ProtocolVersioned {
     sourceComponentID: String,
     timestamp: String,
     context: [String: JSONValue],
+    catalogID: String? = nil,
     userMessage: String? = nil,
     metadata: [String: JSONValue]? = nil,
     version: A2UIProtocolVersion
@@ -69,6 +75,7 @@ public struct RendererAction: Equatable, Codable, Sendable, ProtocolVersioned {
     self.name = name
     self.surfaceID = surfaceID
     self.sourceComponentID = sourceComponentID
+    self.catalogID = catalogID
     self.timestamp = timestamp
     self.context = context
     self.userMessage = userMessage
@@ -81,6 +88,7 @@ public struct RendererAction: Equatable, Codable, Sendable, ProtocolVersioned {
     name = try container.decode(String.self, forKey: .name)
     surfaceID = try container.decode(String.self, forKey: .surfaceID)
     sourceComponentID = try container.decode(String.self, forKey: .sourceComponentID)
+    catalogID = try container.decodeIfPresent(String.self, forKey: .catalogID)
     timestamp = try container.decode(String.self, forKey: .timestamp)
     context = try container.decode([String: JSONValue].self, forKey: .context)
     userMessage = try container.decodeIfPresent(String.self, forKey: .userMessage)

@@ -313,7 +313,7 @@ async def test_message_processor_add_catalog_resolves_call_renderer_function():
     assert resp[0]["rendererFunctionResponse"]["value"] == "Hi Alice"
 
 
-def test_message_processor_add_catalog_call_on_earlier_surface_not_found():
+def test_message_processor_add_catalog_propagates_to_earlier_compatible_surface():
     processor = MessageProcessor(
         catalogs=[Catalog(catalog_id="cat1", protocol_version="1.0", components=[])]
     )
@@ -324,16 +324,37 @@ def test_message_processor_add_catalog_call_on_earlier_surface_not_found():
     processor.add_catalog(
         Catalog(catalog_id="late", protocol_version="1.0", components=[])
     )
+    processor.add_catalog(
+        Catalog(catalog_id="old_v09", protocol_version="0.9", components=[])
+    )
 
-    with pytest.raises(A2uiCatalogError, match="Catalog not found: late"):
+    processor.process_messages([{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s1",
+            "components": [{
+                "id": "root",
+                "component": "Text",
+                "text": {"@call": "fn", "catalogId": "late", "args": {}},
+            }],
+        },
+    }])
+
+    surface = processor.model.get_surface("s1")
+    assert surface is not None
+    assert "late" in surface.available_catalogs
+    assert "old_v09" not in surface.available_catalogs
+    assert surface.components_model.get("root") is not None
+
+    with pytest.raises(A2uiCatalogError, match="does not match"):
         processor.process_messages([{
             "version": "1.0",
             "updateComponents": {
                 "surfaceId": "s1",
                 "components": [{
-                    "id": "root",
+                    "id": "bad",
                     "component": "Text",
-                    "text": {"@call": "fn", "catalogId": "late", "args": {}},
+                    "text": {"@call": "fn", "catalogId": "old_v09", "args": {}},
                 }],
             },
         }])
@@ -1844,3 +1865,64 @@ def test_wrap_and_stabilize_props_fallback_drops_bare_checks_only_below_v10(
         expected["checks"] = ["keep"]
     assert wrapped == expected
     resolver.dispose()
+
+
+def test_message_processor_rejects_depth_12_dag_bomb_before_node_resolver_allocates() -> (
+    None
+):
+    from a2ui.core import (
+        A2uiRecursionError,
+        MessageProcessor,
+        MessageProcessorOptions,
+        NodeResolver,
+        ValidationConfig,
+    )
+    from a2ui.core.basic_catalog import BasicCatalog
+
+    cat = BasicCatalog("1.0")
+    proc = MessageProcessor(
+        [cat],
+        options=MessageProcessorOptions(
+            validation_config=ValidationConfig(max_depth=12)
+        ),
+    )
+    resolver_holder: list[NodeResolver] = []
+    proc.model.on_surface_created.subscribe(
+        lambda surface: resolver_holder.append(NodeResolver(surface, cat))
+    )
+
+    proc.process_messages([{
+        "version": "1.0",
+        "createSurface": {"surfaceId": "s", "catalogId": cat.catalog_id},
+    }])
+    assert len(resolver_holder) == 1
+    resolver = resolver_holder[0]
+
+    components: list[dict[str, Any]] = [
+        {"id": "root", "component": "Column", "children": ["L11", "L11", "L11", "L11"]}
+    ]
+    for i in range(11, 1, -1):
+        nxt = f"L{i - 1:02d}"
+        components.append({
+            "id": f"L{i:02d}",
+            "component": "Column",
+            "children": [nxt, nxt, nxt, nxt],
+        })
+    components.append({
+        "id": "L01",
+        "component": "Column",
+        "children": ["leaf", "leaf", "leaf", "leaf"],
+    })
+    components.append({"id": "leaf", "component": "Text", "text": "x"})
+
+    with pytest.raises(
+        A2uiRecursionError, match="Expanded component tree limit exceeded"
+    ):
+        proc.process_messages([{
+            "version": "1.0",
+            "updateComponents": {"surfaceId": "s", "components": components},
+        }])
+    assert resolver.active_node_count == 0
+
+    resolver.dispose()
+    proc.dispose()

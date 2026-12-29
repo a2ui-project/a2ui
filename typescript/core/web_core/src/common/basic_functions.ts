@@ -21,14 +21,10 @@
  * factory functions consumed by all version-specific basic catalog definitions.
  */
 
-import {z} from 'zod';
 import {ExpressionParser} from '../expressions/expression_parser.js';
 import {computed, isSignal, getValue, Signal} from '../reactivity/signals.js';
-import {
-  createFunctionImplementation,
-  FunctionImplementation,
-  registerRuntimeArgumentSchema,
-} from '../catalog/types.js';
+import {withStringValue} from '../catalog/runtime_schema.js';
+import {createFunctionImplementation, FunctionImplementation} from '../catalog/types.js';
 import {coerceDynamicBoolean} from '../catalog/validation_result_coercion.js';
 import {A2uiExpressionError} from '../errors.js';
 import {DataContext} from '../resolution/data-context.js';
@@ -216,58 +212,7 @@ export function parseNumericValue(val: unknown): number {
   return Number.NaN;
 }
 
-/**
- * Attaches a runtime-only argument schema to `impl` whose `value` property
- * also accepts a `string`, `null`, or `undefined` (for values bound from
- * `TextField(variant: "number")` or unset/null data bindings), leaving
- * `impl.schema` unchanged for static wire validation and `Catalog.toJson()`.
- */
-export function withStringValue(impl: FunctionImplementation): FunctionImplementation {
-  const effects: z.ZodEffectsDef['effect'][] = [];
-  let inner: z.ZodTypeAny = impl.schema;
-  while (inner instanceof z.ZodEffects) {
-    effects.push(inner._def.effect);
-    inner = inner._def.schema;
-  }
-  if (!(inner instanceof z.ZodObject) || !('value' in inner.shape)) {
-    return impl;
-  }
-  const valueSchema = inner.shape['value'] as z.ZodTypeAny;
-  let widenedValue: z.ZodTypeAny = z.union([valueSchema, z.string(), z.null(), z.undefined()]);
-  if (valueSchema.description !== undefined) {
-    widenedValue = widenedValue.describe(valueSchema.description);
-  }
-  const baseObj = z.object({...inner.shape, value: widenedValue});
-  let widened: z.ZodTypeAny =
-    inner._def.unknownKeys === 'strict'
-      ? baseObj.strict()
-      : inner._def.unknownKeys === 'passthrough'
-        ? baseObj.passthrough()
-        : baseObj;
-  if (inner.description !== undefined) {
-    widened = widened.describe(inner.description);
-  }
-  if (!valueSchema.isOptional()) {
-    widened = widened.superRefine((args, ctx) => {
-      if (!Object.hasOwn(args as Record<string, unknown>, 'value')) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['value'],
-          message: 'Required',
-        });
-      }
-    });
-  }
-  for (let i = effects.length - 1; i >= 0; i--) {
-    widened = new z.ZodEffects({
-      schema: widened,
-      typeName: z.ZodFirstPartyTypeKind.ZodEffects,
-      effect: effects[i],
-    });
-  }
-  registerRuntimeArgumentSchema(impl, widened);
-  return impl;
-}
+export {withStringValue};
 
 /** Validates that a numeric value falls within an optional range. */
 export function validateNumeric(val: unknown, min?: number, max?: number): ValidationResult {
@@ -313,6 +258,40 @@ export function validateEmail(val: unknown): ValidationResult {
 // Formatting Caching & Helpers
 // ---------------------------------------------------------------------------
 
+const MAX_FORMAT_CACHE_ENTRIES = 256;
+
+/** Returns the cached formatter for `key` and marks it as the most recently used. */
+function getCachedFormat(
+  cache: Map<string, Intl.NumberFormat>,
+  key: string,
+): Intl.NumberFormat | undefined {
+  const formatter = cache.get(key);
+  if (formatter !== undefined) {
+    cache.delete(key);
+    cache.set(key, formatter);
+  }
+  return formatter;
+}
+
+/**
+ * Caches `formatter`, evicting the least recently used entry once `cache` is
+ * full. The keys include agent-supplied arguments, so the caches must stay
+ * bounded.
+ */
+function cacheFormat(
+  cache: Map<string, Intl.NumberFormat>,
+  key: string,
+  formatter: Intl.NumberFormat,
+): void {
+  if (cache.size >= MAX_FORMAT_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, formatter);
+}
+
 const numberFormatCache = new Map<string, Intl.NumberFormat>();
 
 export function getNumberFormat(
@@ -321,14 +300,14 @@ export function getNumberFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = numberFormatCache.get(key);
+  let formatter = getCachedFormat(numberFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
       useGrouping: grouping,
     });
-    numberFormatCache.set(key, formatter);
+    cacheFormat(numberFormatCache, key, formatter);
   }
   return formatter;
 }
@@ -342,7 +321,7 @@ export function getCurrencyFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${currency}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = currencyFormatCache.get(key);
+  let formatter = getCachedFormat(currencyFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -351,7 +330,7 @@ export function getCurrencyFormat(
       maximumFractionDigits: decimals,
       useGrouping: grouping,
     });
-    currencyFormatCache.set(key, formatter);
+    cacheFormat(currencyFormatCache, key, formatter);
   }
   return formatter;
 }
@@ -375,7 +354,7 @@ export function getCurrencyCodeFormat(
   grouping?: boolean,
 ): Intl.NumberFormat {
   const key = `${locale}:${decimals ?? 'undef'}:${grouping ?? 'true'}`;
-  let formatter = currencyCodeFormatCache.get(key);
+  let formatter = getCachedFormat(currencyCodeFormatCache, key);
   if (!formatter) {
     formatter = new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -385,7 +364,7 @@ export function getCurrencyCodeFormat(
       maximumFractionDigits: decimals,
       useGrouping: grouping,
     });
-    currencyCodeFormatCache.set(key, formatter);
+    cacheFormat(currencyCodeFormatCache, key, formatter);
   }
   return formatter;
 }

@@ -260,7 +260,10 @@ def a2ui_specialist(
 
         try:
             compiled, retries_used = await _ask_specialist(
-                get_model(), messages, parse_args, max_validation_retries
+                get_model(),
+                messages,
+                parse_args,
+                max_validation_retries,
             )
         except ValueError as e:
             sample_meta["subagent_pass_at_1"] = False

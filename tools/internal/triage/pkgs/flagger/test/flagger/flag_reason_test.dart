@@ -141,7 +141,10 @@ void main() {
           },
         ),
       );
-      expect(result.reason, contains('was added more than 14 days ago'));
+      expect(
+        result.reason,
+        contains('assignment started more than 14 days ago'),
+      );
       expect(result.reason, contains('did not act on the staleness ping'));
     });
 

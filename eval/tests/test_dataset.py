@@ -505,6 +505,122 @@ def test_real_eval_datasets_conform_to_schema() -> None:
         assert len(loaded) > 0
 
 
+def test_decision_v1_0_dataset_is_default_for_decision_and_opt_in_for_others(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_dataset(
+        tmp_path,
+        "core_v1_0.yaml",
+        """
+- name: corePrompt
+  description: Core v1.0 prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  messages:
+    - role: user
+      content: "Show core card"
+""",
+    )
+    _write_dataset(
+        tmp_path,
+        "decision_v1_0.yaml",
+        """
+- name: decisionPrompt
+  description: Decision v1.0 prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  messages:
+    - role: user
+      content: "Show host health"
+""",
+    )
+    monkeypatch.setattr("a2ui_eval.dataset.DATASETS_DIR", tmp_path / "sub")
+
+    decision_default = load_a2ui_dataset(version="1.0", format_name="decision")
+    express_default = load_a2ui_dataset(version="1.0", format_name="express")
+    express_explicit = load_a2ui_dataset(
+        dataset="decision_v1_0", version="1.0", format_name="express"
+    )
+
+    assert len(decision_default) == 1
+    assert all(
+        sample.metadata["dataset"] == "decision_v1_0"
+        for sample in decision_default
+        if sample.metadata
+    )
+    assert len(express_default) == 1
+    assert all(
+        sample.metadata["dataset"] != "decision_v1_0"
+        for sample in express_default
+        if sample.metadata
+    )
+    assert len(express_explicit) == 1
+    assert [
+        sample.metadata["name"] for sample in express_explicit if sample.metadata
+    ] == ["decisionPrompt"]
+
+    # M3: track/split filters bypass OPT_IN_DATASETS default restriction.
+    _write_dataset(
+        tmp_path,
+        "protocol_v1_0.yaml",
+        """
+- name: protoPrompt
+  description: Protocol v1.0 prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  messages:
+    - role: user
+      content: "Send deleteSurface"
+""",
+    )
+    _write_dataset(
+        tmp_path,
+        "cuj_v1_0.yaml",
+        """
+- name: heldoutPrompt
+  description: Held-out CUJ prompt.
+  catalog: "catalogs/basic/v1/catalog.json"
+  split: held_out
+  messages:
+    - role: user
+      content: "Show heldout card"
+""",
+    )
+    proto_ds = load_a2ui_dataset(
+        version="1.0", format_name="decision", track="protocol"
+    )
+    assert [s.metadata["name"] for s in proto_ds if s.metadata] == ["protoPrompt"]
+    heldout_ds = load_a2ui_dataset(
+        version="1.0", format_name="decision", split="held_out"
+    )
+    assert [s.metadata["name"] for s in heldout_ds if s.metadata] == ["heldoutPrompt"]
+    # H1: --split dev and --track cuj keep decision_v1_0 for decision runs.
+    dev_ds = load_a2ui_dataset(version="1.0", format_name="decision", split="dev")
+    assert [s.metadata["name"] for s in dev_ds if s.metadata] == ["decisionPrompt"]
+    cuj_ds = load_a2ui_dataset(version="1.0", format_name="decision", track="cuj")
+    assert [s.metadata["name"] for s in cuj_ds if s.metadata] == ["decisionPrompt"]
+    # strategy="decision" without format_name uses DECISION_WORKFLOW_DESCRIPTION
+    # (preserving the plain-text opt-out rule while omitting the conflicting root rule).
+    from datasets.defaults import DECISION_WORKFLOW_DESCRIPTION
+
+    strategy_only_ds = load_a2ui_dataset(version="1.0", strategy="decision")
+    assert [s.metadata["name"] for s in strategy_only_ds if s.metadata] == [
+        "decisionPrompt"
+    ]
+    assert strategy_only_ds[0].metadata is not None
+    rules = strategy_only_ds[0].metadata["generation_rules"]
+    assert rules == DECISION_WORKFLOW_DESCRIPTION
+    assert "reply in plain text without A2UI tags" in rules
+    assert "id: 'root'" not in rules
+
+    real_decision_file = GIT_ROOT / "eval" / "datasets" / "decision_v1_0.yaml"
+    if real_decision_file.is_file() and not real_decision_file.read_bytes().startswith(
+        (b"Salted__", b"U2FsdGVkX1")
+    ):
+        real_ds = load_a2ui_dataset(
+            file_path=real_decision_file, version="1.0", format_name="decision"
+        )
+        assert len(real_ds) > 0
+
+
 def test_resolve_moved_v09_catalog_paths() -> None:
     from a2ui_eval.dataset import _interpolate_version
 

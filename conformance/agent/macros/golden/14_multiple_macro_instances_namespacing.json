@@ -19,9 +19,7 @@
         {
           "component": "Row",
           "id": "badge_1__row_1",
-          "children": ["badge_1__text_1", "badge_1__text_2"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["badge_1__text_1", "badge_1__text_2"]
         },
         {
           "component": "Card",
@@ -43,9 +41,7 @@
         {
           "component": "Row",
           "id": "badge_2__row_1",
-          "children": ["badge_2__text_1", "badge_2__text_2"],
-          "justify": "start",
-          "align": "stretch"
+          "children": ["badge_2__text_1", "badge_2__text_2"]
         },
         {
           "component": "Card",

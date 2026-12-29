@@ -564,6 +564,8 @@ class SurfaceComponentsModel {
           refFields,
           config.maxDepth ?? maxComponentDepth,
           has,
+          maxExpandedNodes:
+              config.maxExpandedNodes ?? maxExpandedComponentNodes,
         )) {
       _bound = bound;
       _boundBatch = components;

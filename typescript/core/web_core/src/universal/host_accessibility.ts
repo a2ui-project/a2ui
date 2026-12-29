@@ -30,6 +30,7 @@
 import type {z} from 'zod';
 
 import {effect, getValue, signal, type Signal} from '../reactivity/signals.js';
+import type {ComponentContext} from '../resolution/component-context.js';
 import type {ComponentNode, NodeProps} from '../resolution/component-node.js';
 import type {ResolveA2uiProp} from '../resolution/generic-binder.js';
 import {ResolvedBinding} from '../resolution/resolved-binding.js';
@@ -110,9 +111,10 @@ export function bindHostAccessibility(
   targets: AccessibilityTargets,
 ): () => void {
   const accessibility = new HostAccessibility(host);
+  const atLeastV10 = isNodeAtLeastV10(node);
   const stop = effect(() => {
     accessibility.apply(
-      hostAccessibilityState(getValue(node.props)),
+      hostAccessibilityState(getValue(node.props), atLeastV10),
       getValue(targets.target),
       getValue(targets.errors),
       `${node.id}-error`,
@@ -145,23 +147,51 @@ function unwrap(value: unknown): unknown {
 }
 
 /**
- * Returns the accessibility attributes in a component's resolved props: the
- * v1.0 `@accessibility`, or else `accessibility` (below v1.0, or a legacy
- * v1.0 payload).
+ * Whether a bound component node or context targets A2UI protocol v1.0 or
+ * later, reusing `DataContext.atLeastV10`.
  *
- * A v1.0 component may declare its own property named `accessibility`, which
- * `@accessibility` leaves free, so a value that is not an attributes object
- * is ignored.
+ * Returns `false` when no context or protocol version is available so
+ * standalone hosts and pre-1.0 surfaces keep the bare `accessibility`
+ * fallback.
+ *
+ * Note: This currently reads the deprecated `ComponentNode.context` field;
+ * when `ComponentNode.context` is removed in the next breaking release, pass
+ * the surface protocol version from the adapter's ambient surface context or
+ * expose it on `ComponentNode`.
+ *
+ * @param node The resolved component node, if any.
+ * @param context Fallback component context when no node is present.
+ * @return `true` when the node or context targets protocol v1.0 or later.
+ */
+export function isNodeAtLeastV10(node?: ComponentNode, context?: ComponentContext): boolean {
+  return (node?.context ?? context)?.dataContext?.atLeastV10 ?? false;
+}
+
+/**
+ * Returns the protocol accessibility attributes in a component's resolved props.
+ *
+ * On v1.0 and later surfaces (`isAtLeastV10 === true`), reads only
+ * `@accessibility` (core envelope normalization already moves any legacy bare
+ * v1.0 `accessibility` mixin to `@accessibility` when the component schema
+ * declares no custom property of that name, leaving `accessibility` free for
+ * component-defined properties). On pre-1.0 surfaces, or when the version is
+ * unknown (`isAtLeastV10 === false`), falls back from `@accessibility` to
+ * `accessibility`.
  *
  * @param props The component's resolved props.
+ * @param isAtLeastV10 Whether the surface targets protocol v1.0 or later.
  * @return The accessibility attributes, or `undefined` if there are none.
  */
 export function resolveAccessibilityProps(
   props: unknown,
+  isAtLeastV10: boolean,
 ): ResolvedAccessibilityAttributes | undefined {
   if (!props || typeof props !== 'object') return undefined;
   const record = props as Record<string, unknown>;
-  for (const key of ['@accessibility', 'accessibility']) {
+  const keys = isAtLeastV10
+    ? (['@accessibility'] as const)
+    : (['@accessibility', 'accessibility'] as const);
+  for (const key of keys) {
     const value = unwrap(record[key]);
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       return value as ResolvedAccessibilityAttributes;
@@ -171,8 +201,8 @@ export function resolveAccessibilityProps(
 }
 
 /** The accessibility and validation props of a node, with their bindings unwrapped. */
-function hostAccessibilityState(props: NodeProps): HostAccessibilityState {
-  const accessibility = resolveAccessibilityProps(props);
+function hostAccessibilityState(props: NodeProps, isAtLeastV10: boolean): HostAccessibilityState {
+  const accessibility = resolveAccessibilityProps(props, isAtLeastV10);
   const validationErrors = unwrap(props['validationErrors']);
   return {
     accessibility:

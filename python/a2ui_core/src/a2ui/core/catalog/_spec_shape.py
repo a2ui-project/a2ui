@@ -190,7 +190,7 @@ def _extract_catalog_defs(
         }
         catalog_defs.setdefault(def_name, cleaned_def)
         ref_node: dict[str, Any] = {"$ref": f"#/$defs/{def_name}"}
-        for key in ("description", "default"):
+        for key in ("description", "default", "x-a2ui-url-context"):
             if key in node and node[key] != cleaned_def.get(key):
                 ref_node[key] = _extract_catalog_defs(
                     node[key], catalog_defs, canonical_defs

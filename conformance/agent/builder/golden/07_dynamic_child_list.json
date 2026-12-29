@@ -9,8 +9,7 @@
           "id": "feed_container__post_title",
           "text": {
             "path": "title"
-          },
-          "variant": "body"
+          }
         },
         {
           "component": "Card",
@@ -23,9 +22,7 @@
           "children": {
             "path": "/feed/posts",
             "componentId": "feed_container__post_card"
-          },
-          "justify": "start",
-          "align": "stretch"
+          }
         }
       ]
     }

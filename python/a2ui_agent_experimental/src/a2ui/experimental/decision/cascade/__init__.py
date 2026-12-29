@@ -24,6 +24,8 @@ from .router import (
     RouteDecision,
     RouteReason,
     SurfaceTemplateSpec,
+    build_cascade_batch,
+    prune_catalogs_from_answers,
 )
 
 __all__ = [
@@ -34,4 +36,6 @@ __all__ = [
     "RouteDecision",
     "RouteReason",
     "SurfaceTemplateSpec",
+    "build_cascade_batch",
+    "prune_catalogs_from_answers",
 ]
