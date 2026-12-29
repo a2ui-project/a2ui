@@ -29,6 +29,7 @@ Each entry under `macros[].parameters` declares a `type` key (plus optional `enu
 | `dynamic_boolean`     | `common_types.json#/$defs/DynamicBoolean`                              | Literal boolean, `DataBinding`, or `FunctionCall`.                                                              |
 | `dynamic_string_list` | `common_types.json#/$defs/DynamicStringList`                           | String array, `DataBinding`, or `FunctionCall`.                                                                 |
 | `dynamic_value`       | `common_types.json#/$defs/DynamicValue`                                | `DataBinding` or `FunctionCall`, preserving plain `path` and `call` maps in v1.0 as `LiteralObject` values.     |
+| `data_binding`        | `common_types.json#/$defs/DataBinding`                                 | `@path` / `path` map coerced to `DataBinding` (literal strings, numbers, booleans and other maps rejected).     |
 | `check_rule_list`     | `{type: "array", items: {$ref: "common_types.json#/$defs/CheckRule"}}` | Array of `CheckRule` objects.                                                                                   |
 | `accessibility`       | `common_types.json#/$defs/AccessibilityAttributes`                     | `AccessibilityAttributes` object passed to the macro instead of merging onto the root.                          |
 

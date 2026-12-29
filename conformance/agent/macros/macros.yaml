@@ -542,6 +542,15 @@ macros:
         component: "Text"
         text: "Count: ${count}"
 
+  - name: "BoundGreeting"
+    protocol_version: "1.0"
+    description: "Text showing the value at a data binding"
+    parameters:
+      name: {type: "data_binding"}
+    template:
+      component: "Text"
+      text: {$param: "name"}
+
   - name: "UnannotatedBrandCard"
     catalog_id: "https://example.com/brand.json"
     protocol_version: "1.0"
@@ -1450,6 +1459,18 @@ tests:
       component: "PositiveCountCard"
       id: "root"
       count: -1
+    expect_error:
+      category: "ValidationError"
+
+  - id: "33c_error_raw_scalar_for_data_binding_parameter"
+    description: "MacroExpander with on_error='raise' raises ValidationError when a literal string is given to a DataBinding-only parameter, as it does for a dict that is not a binding"
+    surface_id: "conformance"
+    envelope_version: "1.0"
+    on_error: "raise"
+    input:
+      component: "BoundGreeting"
+      id: "root"
+      name: "Ada"
     expect_error:
       category: "ValidationError"
 

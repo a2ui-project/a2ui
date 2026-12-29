@@ -654,6 +654,21 @@ def _coerce_value(
                     f" invalid {kind} value {p_val!r}."
                 )
 
+    # 13. Reject a raw scalar for a parameter that only takes a data binding,
+    # such as the value itself or an id written instead of its path: passed
+    # through, it would fail in the macro body with an unrelated AttributeError.
+    if (
+        isinstance(p_val, (str, int, float, bool))
+        and _is_type_from(raw_t, _DATA_BINDING_TYPES)
+        and not _union_permits_raw_value(raw_t, p_val)
+    ):
+        raise TypeError(
+            f"Parameter '{param_name}' of macro '{macro_name}' expects {t},"
+            f" got {type(p_val).__name__}. Pass a data binding to the path of"
+            " the value in the data model, writing the value there first if"
+            " needed."
+        )
+
     return p_val
 
 
