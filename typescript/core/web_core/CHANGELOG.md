@@ -1,3 +1,9 @@
+## 0.19.2
+
+<!-- release-notes: web_core 0.19.2 range npm/web_core/v0.19.1..935b228903a7bf0866abf0e72d038e17fac2ca1f -->
+
+- Fix unbounded growth of the `Intl.NumberFormat` caches used by `formatNumber` and `formatCurrency`: each cache now holds at most 256 entries and evicts the least recently used one, so agent-supplied `decimals` values can no longer grow renderer memory without limit ([#2298](https://github.com/a2ui-project/a2ui/issues/2298), [#4397](https://github.com/a2ui-project/a2ui/pull/4397)).
+
 ## 0.19.1
 
 <!-- release-notes: web_core 0.19.1 range npm/web_core/v0.19.0..8a9b6594f24a6b98f9d99b4f83433f60e51fbd46 -->
