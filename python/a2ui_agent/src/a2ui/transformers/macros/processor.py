@@ -664,7 +664,9 @@ def _coerce_value(
     ):
         raise TypeError(
             f"Parameter '{param_name}' of macro '{macro_name}' expects {t},"
-            f" got {type(p_val).__name__}."
+            f" got {type(p_val).__name__}. Pass a data binding to the path of"
+            " the value in the data model, writing the value there first if"
+            " needed."
         )
 
     return p_val

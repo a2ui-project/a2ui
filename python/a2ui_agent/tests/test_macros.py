@@ -2080,13 +2080,15 @@ def test_raw_scalar_for_data_binding_only_parameter_raises_type_error():
         ("BoundGreeting", {"name": True}, "bool"),
         ("OptionalBoundGreeting", {"label": "ok", "name": "Ada"}, "str"),
     ):
-        with pytest.raises(TypeError, match=f"got {kind}"):
+        with pytest.raises(TypeError, match=f"got {kind}") as raised:
             expander.processor.expand(
                 macro_name,
                 bad_args,
                 instance_id="s1",
                 protocol_version="1.0",
             )
+        # The refusal says what to write instead
+        assert "Pass a data binding to the path of the value" in str(raised.value)
 
     # A binding, or a string given to a DynamicString parameter, still passes
     expanded = expander.processor.expand(
