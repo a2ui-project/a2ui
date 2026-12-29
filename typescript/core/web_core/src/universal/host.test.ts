@@ -92,7 +92,12 @@ describe('@a2ui/web_core/universal/host', () => {
       'dispatchA2uiElementConnected',
       'getMarkdownRenderer',
       'isWebComponentImplementation',
+      'notifyFallbacksChanged',
+      'onFallbacksChanged',
+      'registerFallbackRenderer',
       'registerUniversalElement',
+      'renderFallback',
+      'renderFallbackInto',
       'setMarkdownRenderer',
     ]);
   });

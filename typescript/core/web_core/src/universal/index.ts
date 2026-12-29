@@ -38,4 +38,13 @@ export {
   setMarkdownRenderer,
   type WebComponentImplementation,
 } from './host.js';
-export {renderA2uiNode} from './render-a2ui-node.js';
+export {type A2uiFallbackContext, renderA2uiNode} from './render-a2ui-node.js';
+export {
+  type A2uiFallbackRenderer,
+  notifyFallbacksChanged,
+  onFallbacksChanged,
+  registerFallbackRenderer,
+  renderFallback,
+  renderFallbackInto,
+  type A2uiFallbackMount,
+} from './fallback_renderer.js';
