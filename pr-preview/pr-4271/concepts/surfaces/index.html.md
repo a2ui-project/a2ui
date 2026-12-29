@@ -128,10 +128,10 @@ In v1.0, `createSurface` designates the default catalog (`basic`). The subsequen
         {
           "id": "root",
           "component": "Card",
-          "child": "chart-widget"
+          "child": "chartWidget"
         },
         {
-          "id": "chart-widget",
+          "child": "chartWidget",
           "component": "TimeSeriesChart",
           "@catalogId": "https://example.com/catalogs/charts/v1/catalog.json",
           "title": "Quarterly Revenue",
