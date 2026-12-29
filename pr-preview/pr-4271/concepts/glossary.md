@@ -141,7 +141,7 @@ See [Actions and Functions](/concepts/actions-and-functions/) and [`callRenderer
 
 Metadata payloads exchanged via transport handshakes or per-message transport metadata (rather than as [A2UI messages](#a2ui-message)) that advertise which [catalogs](#catalog) each side supports:
 
-1. Renderer capabilities ([`renderer_capabilities.json`](/specification/v1.0/schemas/#renderer_capabilities.json), sent under the `a2uiRendererCapabilities` metadata key in v1.0; [`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) under `a2uiClientCapabilities` in v0.9.1) declare `supportedCatalogIds` and optional `inlineCatalogs` nested under the protocol version key (`"1.0"` in v1.0, `"v0.9"` in v0.9.1).
+1. Renderer capabilities ([`renderer_capabilities.json`](/specification/v1.0/schemas/#renderer_capabilities.json), sent under the `a2uiRendererCapabilities` metadata key in v1.0; [`client_capabilities.json`](/specification/v0.9.1/schemas/#client_capabilities.json) under `a2uiClientCapabilities` in v0.9.1) declare `supportedCatalogIds` and optional `inlineCatalogs` nested under the protocol version key (`"1.0"` in v1.0, `"v0.9.1"` in v0.9.1, or `"v0.9"` in v0.9).
 2. Agent capabilities ([`agent_capabilities.json`](/specification/v1.0/schemas/#agent_capabilities.json) in v1.0; [`server_capabilities.json`](/specification/v0.9.1/schemas/#server_capabilities.json) in v0.9.1) declare the agent's `supportedCatalogIds` and `acceptsInlineCatalogs` flag.
 
 See [Overview: How A2UI Works](/concepts/overview/) and [Capabilities and metadata](/specification/v1.0-a2ui/#capabilities-and-metadata) in the protocol specification.
@@ -161,7 +161,7 @@ See [Catalogs](/concepts/catalogs/), [How to Define a Catalog](/guides/defining-
 
 An [Agent SDK](#agent-sdk) interface (`CatalogTransformer`) that filters or adapts a [catalog](#catalog) before prompt instructions are generated and validation schemas are compiled.
 
-Pruning unused components and functions lowers prompt token consumption and restricts what UI capabilities a model can emit for a specific task or user role. Built-in implementations in the TypeScript, Python, and Dart Agent SDKs include `ComponentPruningTransformer` (which keeps an allowlist of component names) and `FunctionPruningTransformer` (which keeps an allowlist of function names). For server-side composite component expansion, see [`MacroExpander`](#macroexpander).
+Pruning unused components and functions lowers prompt token consumption and restricts what UI capabilities a model can emit for a specific task or user role. Built-in implementations in the TypeScript, Python, and Dart Agent SDKs include `ComponentPruningTransformer` (which keeps an allowlist of component names) and `FunctionPruningTransformer` (which keeps an allowlist of function names). For composite components that the agent expands before transmission, see [Macro](#macro) and [`MacroExpander`](#macroexpander).
 
 See [Agent SDK](/concepts/sdks/#agent-sdk).
 
@@ -226,6 +226,14 @@ An isolated, reactive JSON state object maintained per [surface](#surface) on th
 The agent populates or mutates the data model inline in `createSurface` (v1.0) or incrementally via [`updateDataModel`](/specification/v1.0/schemas/#agent_to_renderer.json/$defs/UpdateDataModelMessage) using [RFC 6901 JSON Pointers](https://datatracker.ietf.org/doc/html/rfc6901). Local user edits remain on the renderer until sent back to the agent selectively in [`Event`](#event) `context` bindings, as resolved arguments to agent-routed function calls ([`callAgentFunction`](#callagentfunction) in v1.0), or in full via transport metadata (`a2uiRendererDataModel` matching [`renderer_data_model.json`](/specification/v1.0/schemas/#renderer_data_model.json) in v1.0; `a2uiClientDataModel` matching [`client_data_model.json`](/specification/v0.9.1/schemas/#client_data_model.json) in v0.9.1) when `createSurface` sets `"sendDataModel": true`.
 
 See [Data Model and Data Binding](/concepts/data-binding/) and [Data model updates: synchronization and convergence](/specification/v1.0-a2ui/#data-model-updates-synchronization-and-convergence) in the protocol specification.
+
+### Decision model
+
+A model that answers a batch of typed questions (yes or no, pick one option, score a value) in one call and returns a probability with each answer, instead of generating text token by token.
+
+The experimental `a2ui-agent-experimental` package uses decision models to make the layout decisions an LLM otherwise makes while writing a screen.
+
+See [How to Use Decision Models with A2UI](/guides/decision-models/).
 
 ## E
 
@@ -344,11 +352,19 @@ See [Inference Formats](/concepts/inference-formats/).
 
 ## M
 
+### Macro
+
+A composite [component](#component) that exists only in the [agent](#agent): a function in the agent's code (decorated with `@macro` in the Python [Agent SDK](#agent-sdk)) that takes typed parameters and returns a tree of ordinary [catalog](#catalog) components.
+
+The model sees a macro as one more component in its [inference format](#inference-format) and calls it in one line, such as `root = FlightCard("OS 87", "Vienna to New York", $/flight/status)`. Before the messages leave the agent, [`MacroExpander`](#macroexpander) runs the function and replaces the call with the components it returned, so the [renderer](#renderer) receives only components from catalogs it already supports and never learns that the macro existed. Macros cut output tokens, keep layouts consistent across turns, and can fill components with data the agent looks up from an identifier the model passes.
+
+See [Using Macros](/guides/macros/) and [`MacroExpander`](#macroexpander).
+
 ### MacroExpander
 
-An asymmetric catalog and message transformer in the Python [Agent SDK](#agent-sdk) (`a2ui.transformers.macros`) that lets developers define coarse-grained composite components on the server with the `@macro` decorator and lower them into standard [catalog](#catalog) primitives before wire transmission.
+An asymmetric catalog and message transformer in the Python [Agent SDK](#agent-sdk) (`a2ui.transformers.macros`) that adds [macros](#macro) to the catalog the model sees and expands macro calls in the agent's outgoing messages into standard [catalog](#catalog) components before they reach the [renderer](#renderer).
 
-`MacroExpander.transform_to_inference_catalog` augments a base catalog with component schemas synthesized from `@macro` function type annotations and docstrings for model prompting, and `MacroExpander.transform_to_transport` expands macro components emitted by the model into primitive `createSurface` and `updateComponents` subtrees so client [renderers](#renderer) need no custom widget code.
+`MacroExpander.transform_to_inference_catalog` augments a base catalog with component schemas synthesized from `@macro` function type annotations and docstrings for model prompting, and `MacroExpander.transform_to_transport` expands macro components emitted by the model into primitive `createSurface` and `updateComponents` subtrees so renderers need no custom widget code.
 
 See [Using Macros](/guides/macros/) and [Agent SDK](/concepts/sdks/#agent-sdk).
 

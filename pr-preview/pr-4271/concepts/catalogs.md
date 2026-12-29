@@ -8,7 +8,18 @@ An A2UI catalog defines the UI components, the functions that populate data or h
 
 In the diagram below, the renderer advertises the catalogs it supports through `supportedCatalogIds`, and the agent selects a default catalog for a surface by setting `catalogId` in `createSurface`. The shared catalog document has three sections: components such as `FlightStatusCard` and `Column`, functions such as `formatCurrency` and `saveBoardingPass`, and Markdown `instructions` that the agent SDK adds to the LLM system prompt.
 
-<CatalogAnatomy />
+```mermaid
+flowchart TD
+  Renderer["Renderer"] -- "supportedCatalogIds" --> Agent["Agent"]
+  Agent -- "createSurface.catalogId" --> Renderer
+  subgraph Catalog["Catalog (https://example.com/catalogs/travel/v1/catalog.json)"]
+    Components["components: FlightStatusCard, Column, Text, Button, TextField"]
+    Functions["functions: formatCurrency (rendererOnly), saveBoardingPass (agentOnly)"]
+    Instructions["instructions: Markdown guidance added to LLM system prompt"]
+  end
+  Agent --> Catalog
+  Renderer --> Catalog
+```
 
 ## Catalogs
 
