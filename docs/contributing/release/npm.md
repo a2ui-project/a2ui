@@ -5,7 +5,7 @@ This guide outlines the workflow for project maintainers publishing web packages
 
 ## Prerequisites: Authentication
 
-Publishing requires access to Google's internal Artifact Registry. Set up the
+Set up the
 authentication described in go/a2ui-release before starting. The release
 scripts read the access token from that setup when needed.
 
@@ -54,8 +54,7 @@ Merge this branch into `main` through a `release(npm):` PR.
 ### 2. Publish to Staging (from `main`)
 
 Once the new versions land in `main` and it is checked out locally,
-`publish_npm.mjs` can be used to build, test, and upload the packages to
-Google's internal Artifact Registry:
+`publish_npm.mjs` can be used to verify packages internally (see go/a2ui-release):
 
 ```sh
 ./typescript/scripts/publish_npm.mjs --package=lit --package=web_core
