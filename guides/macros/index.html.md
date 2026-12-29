@@ -1,32 +1,38 @@
 # Using Macros
 
-> Define composite UI components on the server with @macro and expand them into reusable catalog components supported by the client.
+> Define composite UI components in the agent with @macro and expand them into catalog components the renderer already supports.
 
 Canonical URL: https://a2ui.org/guides/macros/
 
-Macros let you define composite UI components on the server that can programmatically inject server-side data and expand into the flexible, reusable [catalog](/concepts/catalogs/) components your client supports (from the Basic Catalog, your own custom catalogs, or both) before any messages reach the renderer. Because the renderer only receives components the client already implements, you can add or change macros on the server without shipping new client code.
+Define composite UI components as functions in the agent with `@macro`, let the model call them by name, and expand each call into catalog components the renderer already supports before any message leaves the agent.
 
 > **Note**
-  Macros are currently available in the Python [agent SDK](/concepts/sdks/#agent-sdk)
-  (`a2ui-agent-sdk`), with support for other languages coming next.
+  Macros are available in the Python [Agent SDK](/concepts/sdks/#agent-sdk) (`a2ui-agent-sdk`).
+  Support for other languages is in progress.
+
+## Why macros
+
+A macro is a component that only the agent knows about. It is written once as a function that takes typed parameters and returns a tree of ordinary catalog components, from the Basic catalog, custom catalogs, or both. The model sees the macro as one more component and calls it in one line. Before the response leaves the agent, `MacroExpander` runs the function and replaces the call with the components it returned. The renderer never learns that the macro existed.
+
+Without macros, the model assembles every repeated pattern, such as a flight summary or a product card, from low-level components on every turn. That costs output tokens and time, and the layout can change from turn to turn. Macros address this in four ways:
+
+- Fewer output tokens and lower latency: the model writes one call instead of a nested component tree.
+- Consistent layouts: agent code, not the model, decides how the pattern is built, so it looks the same on every turn.
+- Access to agent-side data: a macro can take an identifier from the model, look the record up in a database or an API, and fill the components itself, so the model does not repeat data it was given.
+- New domain components without a renderer release: a macro expands into components the renderer already implements, so macros can be added or changed with an agent deployment alone.
+
+## Terms from the glossary
+
+[Action](/concepts/glossary/#action), [Agent](/concepts/glossary/#agent), [Agent SDK](/concepts/glossary/#agent-sdk), [Basic catalog](/concepts/glossary/#basic-catalog), [@call](/concepts/glossary/#call), [Catalog](/concepts/glossary/#catalog), [CheckRule](/concepts/glossary/#checkrule), [ChildList](/concepts/glossary/#childlist), [Component](/concepts/glossary/#component), [Data binding](/concepts/glossary/#data-binding), [Data model](/concepts/glossary/#data-model), [Inference format](/concepts/glossary/#inference-format), [Macro](/concepts/glossary/#macro), [MacroExpander](/concepts/glossary/#macroexpander), [@path](/concepts/glossary/#path), [Renderer](/concepts/glossary/#renderer), [Surface](/concepts/glossary/#surface)
 
 ## How macros work
 
-When a language model builds UI from low-level primitives on every turn, repeated patterns like flight summaries or product cards take many lines of nested components. With a macro, you write a function once on the server to assemble that pattern.
-
-Macros are useful when you want to:
-
-1. Reduce output tokens and latency by letting the model write one call instead of a nested component tree.
-2. Keep layouts consistent across turns because your server code constructs the component hierarchy.
-3. Look up data from server-side databases and APIs, accepting an identifier from the model and populating the components on the server.
-4. Ship new domain components with a server deployment alone, using catalog components the client already renders.
-
-In the sequence below, [`MacroExpander`](/concepts/glossary/#macroexpander) works on both sides of the model call. Before inference, it adds each macro's component schema to the catalog in the system prompt. After inference, it intercepts each macro call, runs your macro function, and outputs flat catalog components for the renderer.
+`MacroExpander` works on both sides of the model call. Before inference, it adds the component schema of each macro to the catalog the model sees in the system prompt. After inference, it finds each macro call in the parsed messages, runs the macro function, and writes flat catalog components in its place. The renderer receives an ordinary `createSurface` message and renders it as usual.
 
 ```mermaid
 sequenceDiagram
     participant Model
-    participant Agent as Agent server
+    participant Agent
     participant Expander as MacroExpander
     participant Renderer
     Agent->>Expander: Add macro schemas to catalog
@@ -40,7 +46,7 @@ sequenceDiagram
 
 ### Example: macro, model call, and expanded output
 
-Here is a `FlightCard` macro. The `flight` and `route` parameters take static strings, while `status` uses `DynamicString` so it can bind to the [data model](/concepts/data-binding/):
+Here is a `FlightCard` macro. The `flight` and `route` parameters take static strings. The `status` parameter uses `DynamicString`, so the model can pass a data binding that stays live on the renderer:
 
 ```python title="flight_macros.py"
 from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
@@ -66,7 +72,7 @@ def FlightCard(flight: str, route: str, status: DynamicString) -> Card:
     )
 ```
 
-Using the [Express](/concepts/inference-formats/) inference format, the model calls `FlightCard` in a single line:
+With the [Express](/concepts/inference-formats/) inference format, the model calls `FlightCard` in one line:
 
 ```text title="Model output"
 Your flight is boarding.
@@ -76,7 +82,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
 </a2ui>
 ```
 
-`MacroExpander` runs `FlightCard` on the server and sends the expanded components over the wire, with static arguments baked in and the `/flight/status` data binding preserved:
+`MacroExpander` runs `FlightCard` in the agent and sends the expanded components over the wire. The static arguments are baked in, and the `/flight/status` binding into the data model is preserved:
 
 #### v1.0
 
@@ -183,7 +189,7 @@ root = FlightCard("OS 87", "Vienna to New York", $/flight/status)
 
 ## Configure a macro
 
-The steps below integrate a macro into a Python agent using `BasicCatalog("1.0")`. You do not need to use the Basic Catalog: the same workflow applies to your own custom catalogs, as shown in [Macros with custom catalogs](#macros-with-custom-catalogs).
+The steps below add a macro to a Python agent that uses `BasicCatalog("1.0")`. The Basic Catalog is not required: the same steps work with custom catalogs, as shown in [Macros with custom catalogs](#macros-with-custom-catalogs).
 
 ### Step 1: Install the Python agent SDK
 
@@ -195,7 +201,7 @@ pip install a2ui-agent-sdk
 
 ### Step 2: Define a macro
 
-Decorate a Python function with `@macro` and return a single root builder component. `@macro` inspects the parameter type hints and the `Args:` block in the docstring to generate the component schema that the model sees:
+Decorate a Python function with `@macro` and return a single root builder component. `@macro` reads the parameter type hints and the `Args:` block of the docstring to build the component schema that the model sees:
 
 ```python title="flight_macros.py"
 from a2ui.builder.v1_0 import (
@@ -235,11 +241,11 @@ def FlightCard(
     )
 ```
 
-Because a macro is regular Python running on your server, it can also take an identifier (such as `flight_id: str`), look up the record in a database or service, and populate the returned components directly.
+Because a macro is ordinary Python running in the agent, it can also take an identifier (such as `flight_id: str`), look up the record in a database or service, and fill the returned components directly.
 
 ### Step 3: Set up the expander and request processor
 
-Create a `MacroExpander` with your macro list, create an inference catalog that includes the macro schemas, and pass that catalog to `A2uiRequestProcessor`:
+Create a `MacroExpander` with the macros, build an inference catalog that includes the macro schemas, and pass that catalog to `A2uiRequestProcessor`:
 
 ```python title="agent.py"
 from a2ui.core.basic_catalog import BasicCatalog
@@ -252,14 +258,14 @@ expander = MacroExpander([FlightCard], on_error="raise")
 inference_catalog = expander.transform_to_inference_catalog(BasicCatalog("1.0"))
 
 processor = A2uiRequestProcessor(catalogs=[inference_catalog])
-system_prompt = processor.prompt_snippet  # Append to your model's system instruction.
+system_prompt = processor.prompt_snippet  # Append to the model's system instruction.
 ```
 
-`MacroExpander` runs alongside `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). Because `MacroExpander` tracks active surface catalogs across turns, create one `MacroExpander` per session (or pass `surface_catalogs` to `transform_to_transport`) in multi-session servers. `A2uiRequestProcessor` uses the Express inference format by default, and works with any format factory you pass via `format_factory`.
+`MacroExpander` runs next to `A2uiRequestProcessor` rather than as a `CatalogConfig.transformers` entry, because it acts both before inference (adding macro schemas to the catalog) and after parsing (expanding macro calls in outgoing messages). `MacroExpander` tracks the catalogs of active surfaces across turns, so in an agent that serves several sessions, create one `MacroExpander` per session or pass `surface_catalogs` to `transform_to_transport`. `A2uiRequestProcessor` uses the Express inference format by default and works with any format factory passed via `format_factory`.
 
 ### Step 4: Parse model output and expand macros
 
-After your model responds, parse the response with `processor.parse_response` and pass each `A2uiPart` through `expander.transform_to_transport` before serializing the messages for the client:
+After the model responds, parse the response with `processor.parse_response` and pass each `A2uiPart` through `expander.transform_to_transport` before serializing the messages for the renderer:
 
 ```python title="agent.py (continued)"
 from a2ui.parser import A2uiPart, TextPart
@@ -282,15 +288,15 @@ wire_payload = [
 ]
 ```
 
-Send `wire_payload` over your transport to the renderer alongside any conversational text in `text_reply`.
+Send `wire_payload` over the agent's transport to the renderer, together with any conversational text in `text_reply`.
 
 ## Macros with custom catalogs
 
-Macros build component trees using typed Python builder classes. Builder classes for the Basic Catalog ship in `a2ui.builder.v1_0` and `a2ui.builder.v0_9`. When you define a [custom catalog](/guides/defining-a-catalog/), the A2UI CLI (`a2ui`) generates those Python builder classes directly from your catalog JSON file.
+Macros build component trees from typed Python builder classes. Builder classes for the Basic Catalog ship in `a2ui.builder.v1_0` and `a2ui.builder.v0_9`. For a [custom catalog](/guides/defining-a-catalog/), the A2UI CLI (`a2ui`) generates the Python builder classes from the catalog JSON file.
 
 ### Step 1: Install the A2UI CLI
 
-Install the standalone `a2ui` binary using the release installer script. Both scripts verify the SHA-256 checksum of the downloaded archive and do not require administrator privileges:
+Install the standalone `a2ui` binary with the release installer script. Both scripts verify the SHA-256 checksum of the downloaded archive and do not need administrator privileges:
 
 #### macOS and Linux
 
@@ -298,7 +304,7 @@ Install the standalone `a2ui` binary using the release installer script. Both sc
 curl -fsSL https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.sh | sh
 ```
 
-Installs `a2ui` into `${XDG_BIN_HOME:-$HOME/.local/bin}`. Make sure that directory is on your `PATH`, or pass `A2UI_INSTALL_DIR` (and optionally `A2UI_VERSION`) to `sh`, as in `curl -fsSL ... | A2UI_INSTALL_DIR="$HOME/bin" sh`.
+Installs `a2ui` into `${XDG_BIN_HOME:-$HOME/.local/bin}`. Make sure that directory is on `PATH`, or pass `A2UI_INSTALL_DIR` (and optionally `A2UI_VERSION`) to `sh`, as in `curl -fsSL ... | A2UI_INSTALL_DIR="$HOME/bin" sh`.
 
 #### Windows
 
@@ -306,11 +312,11 @@ Installs `a2ui` into `${XDG_BIN_HOME:-$HOME/.local/bin}`. Make sure that directo
 irm https://raw.githubusercontent.com/a2ui-project/a2ui/main/scripts/public/install_cli.ps1 | iex
 ```
 
-Installs `a2ui.exe` into `%LOCALAPPDATA%\Programs\a2ui\bin` and adds it to your user `PATH`. Set `$env:A2UI_INSTALL_DIR` or `$env:A2UI_VERSION` to customize the directory or version.
+Installs `a2ui.exe` into `%LOCALAPPDATA%\Programs\a2ui\bin` and adds it to the user `PATH`. Set `$env:A2UI_INSTALL_DIR` or `$env:A2UI_VERSION` to change the directory or version.
 
-### Step 2: Generate builder classes for your catalog
+### Step 2: Generate builder classes for the catalog
 
-Suppose you have a `travel_catalog.json` file that defines a `BoardingPass` component (and your client renderer registers the matching `BoardingPass` widget).
+Suppose a `travel_catalog.json` file defines a `BoardingPass` component, and the renderer registers the matching `BoardingPass` widget.
 
 <details>
 <summary>Example <code>travel_catalog.json</code></summary>
@@ -345,13 +351,13 @@ Suppose you have a `travel_catalog.json` file that defines a `BoardingPass` comp
 
 </details>
 
-Run `a2ui codegen` with `--lang python` to generate a Python builder module from your catalog schema:
+Run `a2ui codegen` with `--lang python` to generate a Python builder module from the catalog schema:
 
 ```bash
 a2ui codegen --lang python --catalog travel_catalog.json --out travel_builders.py --catalog-name travel
 ```
 
-The generated `travel_builders.py` file contains a typed `ComponentBuilderNode` subclass for every component in your catalog:
+The generated `travel_builders.py` file contains a typed `ComponentBuilderNode` subclass for every component in the catalog:
 
 ```python title="travel_builders.py (excerpt)"
 class BoardingPass(ComponentBuilderNode):
@@ -363,11 +369,11 @@ class BoardingPass(ComponentBuilderNode):
     gate: str | DataBinding | FunctionCall
 ```
 
-Re-run `a2ui codegen` whenever `travel_catalog.json` changes rather than editing the generated file by hand.
+Re-run `a2ui codegen` whenever `travel_catalog.json` changes instead of editing the generated file by hand.
 
 ### Step 3: Write a macro with the generated builders
 
-Import your generated builder classes into a macro. In A2UI v1.0, a single surface can combine components from multiple catalogs, so a macro can mix your custom `BoardingPass` with layout components from `BasicCatalog("1.0")`:
+Import the generated builder classes into a macro. In A2UI v1.0, a single surface can combine components from several catalogs, so a macro can mix the custom `BoardingPass` with layout components from `BasicCatalog("1.0")`:
 
 ```python title="trip_macros.py"
 from a2ui.builder.v1_0 import Card, Column, DynamicString, Text
@@ -394,7 +400,7 @@ def TripSummary(passenger: str, seat: str, gate: DynamicString) -> Card:
     )
 ```
 
-Load your custom catalog with `Catalog.from_json` and pass all transport catalogs to `expander.transform_catalogs`. If your agent uses only your custom catalog without the Basic Catalog, pass `[travel_catalog]` instead:
+Load the custom catalog with `Catalog.from_json` and pass all transport catalogs to `expander.transform_catalogs`. If the agent uses only the custom catalog, pass `[travel_catalog]` instead:
 
 ```python title="agent.py"
 import json
@@ -427,7 +433,7 @@ inference_messages = [
 transport_messages = expander.transform_to_transport(inference_messages)
 ```
 
-In v1.0, `transform_catalogs` registers your base catalogs on the expander and appends an inference-only sidecar catalog for the macros. When `transform_to_transport` expands `TripSummary`, it removes the sidecar catalog and stamps the owning `catalogId` onto each expanded `Card`, `Column`, `Text`, and `BoardingPass` component automatically.
+In v1.0, `transform_catalogs` registers the base catalogs on the expander and appends an inference-only sidecar catalog for the macros. When `transform_to_transport` expands `TripSummary`, it removes the sidecar catalog and stamps the owning `catalogId` onto each expanded `Card`, `Column`, `Text`, and `BoardingPass` component.
 
 ## Reference
 
@@ -436,13 +442,13 @@ In v1.0, `transform_catalogs` registers your base catalogs on the expander and a
 Parameter annotations control both the JSON Schema shown to the model and whether a value is static or reactive:
 
 - Plain Python types (`str`, `int`, `float`, `bool`) accept only static literal values, which are baked into the expanded components when the macro runs. Passing a data binding to a plain `str` parameter fails validation.
-- Reactive A2UI types (`DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList`) accept either a literal value or a `@path` / `@call` binding. When you pass that parameter to a child component property, the binding remains live on the renderer.
+- Reactive A2UI types (`DynamicString`, `DynamicNumber`, `DynamicBoolean`, `DynamicStringList`) accept either a literal value or a `@path` or `@call` binding. When such a parameter is passed to a child component property, the binding stays live on the renderer.
 
-Always treat macro arguments as untrusted model output, and validate identifiers against your backend data rather than trusting arbitrary strings.
+Treat macro arguments as untrusted model output. Validate identifiers against backend data instead of trusting arbitrary strings.
 
 The table below lists the most common parameter annotations (showing v1.0 schema definitions):
 
-| Python annotation                                                       | Schema exposed to the model                                                                               | Value passed to your macro                                                                                  |
+| Python annotation                                                       | Schema exposed to the model                                                                               | Value passed to the macro                                                                                   |
 | :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
 | `str`, `int`, `float`, `bool`                                           | `string`, `integer`, `number`, `boolean`                                                                  | Static literal value (data bindings rejected).                                                              |
 | `Literal[...]` or `Enum` (with `str` values)                            | `enum`                                                                                                    | Static literal value (`Enum` parameters arrive as raw `str`, not `Enum` members).                           |
@@ -454,7 +460,7 @@ The table below lists the most common parameter annotations (showing v1.0 schema
 | `CheckRule` or `Sequence[CheckRule]`                                    | [`CheckRule`](/specification/v1.0/schemas/#common_types.json/$defs/CheckRule) (or `array` of `CheckRule`) | `CheckRule` instance(s) for input validation.                                                               |
 | `AccessibilityAttributes`                                               | [`AccessibilityAttributes`](/specification/v1.0/schemas/#common_types.json/$defs/AccessibilityAttributes) | `AccessibilityAttributes` model.                                                                            |
 
-`@macro` reads parameter descriptions from Google-style (`Args:`) docstrings, Sphinx-style (`:param name:`) docstrings, or `typing.Annotated[T, Field(description="...")]`. For additional annotations, including `DynamicValue`, `Extensions`, catalog sub-models (`TabItem`, `ChoicePickerOption`), and union types, see the [parameter type mapping table in the macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md#parameter-type-mapping).
+`@macro` reads parameter descriptions from Google-style (`Args:`) docstrings, Sphinx-style (`:param name:`) docstrings, or `typing.Annotated[T, Field(description="...")]`. For more annotations, including `DynamicValue`, `Extensions`, catalog sub-models (`TabItem`, `ChoicePickerOption`), and union types, see the [parameter type mapping table in the macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md#parameter-type-mapping).
 
 ### Protocol versions
 
@@ -464,26 +470,26 @@ To target A2UI v0.9.1 instead of v1.0, import builders from `a2ui.builder.v0_9` 
 
 #### Custom macro names and descriptions
 
-Override the inferred PascalCase component name or docstring description by passing arguments to `@macro`, such as `@macro("CustomCard")` or `@macro(name="CustomCard", description="...")`.
+Override the inferred PascalCase component name or the docstring description by passing arguments to `@macro`, such as `@macro("CustomCard")` or `@macro(name="CustomCard", description="...")`.
 
 #### Error handling (`on_error`)
 
-With the default `on_error="passthrough"`, a macro that raises an argument or runtime exception during expansion is logged and left unexpanded so sibling components still expand (note that client renderers do not implement unexpanded macro components). Pass `on_error="raise"` to `MacroExpander` to raise `A2uiValidationError` on the server so an agent retry loop can send the error back to the model; structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-version mismatches) always raise.
+With the default `on_error="passthrough"`, a macro that raises an argument or runtime exception during expansion is logged and left unexpanded, so sibling components still expand. Renderers do not implement unexpanded macro components, so such a surface renders incompletely. Pass `on_error="raise"` to `MacroExpander` to raise `A2uiValidationError` in the agent instead, so a retry loop can send the error back to the model. Structural errors (`A2uiRecursionError`, `A2uiCatalogError`, and protocol-version mismatches) always raise.
 
 #### Filtering base components (`passthrough_components`)
 
-By default, all components from your base catalogs remain visible to the model alongside your macros. Pass `passthrough_components=["Button"]` to `MacroExpander` to expose only specific base components plus your macros, or `passthrough_components=[]` to expose only your macros.
+By default, all components from the base catalogs stay visible to the model alongside the macros. Pass `passthrough_components=["Button"]` to `MacroExpander` to expose only specific base components plus the macros, or `passthrough_components=[]` to expose only the macros.
 
 #### Explicit `protocol_version`
 
-`MacroExpander` normally infers the protocol version from your macro parameter and return annotations or registered catalogs. If a v1.0 macro uses only version-neutral annotations (such as `str`, `int`, or `Child`, with no v1.0 return type) and you export a standalone macro catalog with `expander.to_catalog()` before registering any v1.0 catalogs, pass `protocol_version="1.0"` to `MacroExpander(...)`.
+`MacroExpander` normally infers the protocol version from the macro parameter and return annotations or from the registered catalogs. If a v1.0 macro uses only version-neutral annotations (such as `str`, `int`, or `Child`, with no v1.0 return type) and a standalone macro catalog is exported with `expander.to_catalog()` before any v1.0 catalogs are registered, pass `protocol_version="1.0"` to `MacroExpander(...)`.
 
 #### Disambiguating duplicate component names (`catalog_id`)
 
-When multiple registered v1.0 catalogs define a component with the same name, specify the owning catalog when instantiating that builder class, such as `BoardingPass(..., catalog_id=TRAVEL_CATALOG_ID)`.
+When several registered v1.0 catalogs define a component with the same name, name the owning catalog when instantiating that builder class, such as `BoardingPass(..., catalog_id=TRAVEL_CATALOG_ID)`.
 
 ### Related resources
 
 - [Macros README](https://github.com/a2ui-project/a2ui/blob/main/python/a2ui_agent/src/a2ui/transformers/macros/README.md) for full `@macro` and `MacroExpander` API details.
-- [Macros sample](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/macros), removed from the repository (the link shows its last version), for a FastAPI agent and React client using server-side macros.
+- [Macros sample](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/macros), removed from the repository (the link shows its last version), for a FastAPI agent and React renderer that use macros.
 - [Inference Formats](/concepts/inference-formats/) for details on Express and Direct JSON.
