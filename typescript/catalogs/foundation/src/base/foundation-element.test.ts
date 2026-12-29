@@ -740,7 +740,7 @@ describe('A2uiFoundationElement & injectFoundationStyles', () => {
             errorText: {'@path': '/err'},
             '@checks': [
               {
-                condition: {call: 'required', args: {value: {'@path': '/val'}}},
+                condition: {'@call': 'required', args: {value: {'@path': '/val'}}},
                 message: 'Value is required',
               },
             ],

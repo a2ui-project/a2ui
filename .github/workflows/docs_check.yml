@@ -1,0 +1,180 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Checks the Astro documentation site (`docs/site`) without publishing it.
+#
+# On a pull request that touches docs sources, every night on `main`, and on a
+# manual run, the `check` job tests, validates and builds `docs/site` and checks
+# the links in the Markdown files. The job token stays read-only, so the
+# third-party link checker never holds push rights.
+# `docs_build_and_deploy.yml` publishes the site on pushes to `main`. Runs only
+# on the upstream `a2ui-project/a2ui` repository.
+name: Docs Check
+
+# The workflow runs on each of three events:
+# - pull_request: a pull request into `main`. The `branches` filter applies to
+#   this event only. The `changes` job skips the check when the pull request
+#   touches no docs source.
+# - schedule: every night at 03:30 UTC on `main`, whatever changed, to catch
+#   breakage from outside the repository, such as a new dependency release or
+#   runner image.
+# - workflow_dispatch: a manual run, which also checks the whole site.
+on:
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "30 3 * * *" # daily at 03:30 UTC
+  workflow_dispatch:
+
+# Each event has a group of its own, so that a manual run does not cancel the
+# scheduled run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    if: github.repository == 'a2ui-project/a2ui'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Outside push and pull_request events the filter would only diff the last
+    # commit, so a scheduled or manual run skips it, and the output falls back
+    # to 'true'.
+    outputs:
+      docs: ${{ steps.filter.outputs.docs || 'true' }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check for docs changes
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        id: filter
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        with:
+          # An empty token makes the action diff `pull_request.base.sha..HEAD`
+          # with git instead of reading the pull request's files from the
+          # GitHub API, which fails the job when the API has a transient
+          # error. It fetches the base commit itself, so the shallow checkout
+          # above is enough.
+          token: ""
+          filters: |
+            docs:
+              - ".github/workflows/docs_check.yml"
+              - ".github/actions/setup-python/**"
+              - "requirements-docs.txt"
+              - "pyproject.toml"
+              - "lychee.toml"
+              - "specification/**"
+              - "catalogs/**"
+              - "docs/**"
+              - "**.md"
+
+  check:
+    needs: changes
+    if: github.repository == 'a2ui-project/a2ui' && needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # Root package.json declares yarn as packageManager; allow standalone npm in docs/site.
+      COREPACK_ENABLE_STRICT: "0"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: "3.13"
+
+      - name: Install documentation dependencies
+        run: |
+          uv venv
+          uv pip install -r requirements-docs.txt
+
+      - name: Setup Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "docs/site/package-lock.json"
+
+      - name: Install preview site dependencies
+        run: npm --prefix docs/site ci || npm --prefix docs/site install --no-package-lock
+
+      - name: Run preview site tests
+        run: npm --prefix docs/site test
+
+      - name: Validate documentation example validator
+        run: uv run pytest docs/scripts/test_validate_doc_examples.py
+
+      - name: Validate JSON examples in documentation
+        run: uv run python docs/scripts/validate_doc_examples.py --paths docs/site/src/content/docs
+
+      - name: Build Site
+        run: npm --prefix docs/site run build
+
+      # Verify that links in every Markdown file resolve, catching broken
+      # internal paths and dead external URLs. Placeholder URLs and tuning live
+      # in lychee.toml at the repository root.
+      - name: Restore lychee link-check cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .lycheecache
+          key: lychee-${{ github.sha }}
+          restore-keys: lychee-
+
+      - name: Verify Markdown links
+        uses: lycheeverse/lychee-action@8646ba30535128ac92d33dfc9133794bfdd9b411 # v2.8.0
+        with:
+          args: >-
+            --config lychee.toml
+            --cache
+            --max-cache-age 1d
+            --no-progress
+            "**/*.md"
+          fail: true
+        env:
+          # Authenticated GitHub API requests avoid rate limits on github.com
+          # links. The job token is read-only.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Files an issue when the nightly run fails, or adds the run to the open
+  # issue. A manual run does not file one, and neither does a run in a fork.
+  report-failure:
+    needs: [changes, check]
+    if: (failure() || contains(needs.*.result, 'cancelled')) && !cancelled() && github.event_name == 'schedule' && github.repository == 'a2ui-project/a2ui'
+    runs-on: ubuntu-latest
+    permissions:
+      # Lets create_issue.sh find the last passing run.
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create Issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/create_issue.sh "Docs Check" "ci_failure"
