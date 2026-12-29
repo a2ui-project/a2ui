@@ -81,6 +81,20 @@ describe('ExpressResponseStream unit tests', () => {
     expect(tail).toBe('a = Text("Hi');
   });
 
+  it('splitCompleteStatements requires an identifier boundary for raw strings', () => {
+    const unclosed = 'x = bar"escaped \\";';
+    expect(splitCompleteStatements(unclosed, false)).toEqual(['', unclosed]);
+
+    const unicodeUnclosed = 'x = \u{1D400}R"escaped \\";';
+    expect(splitCompleteStatements(unicodeUnclosed, false)).toEqual(['', unicodeUnclosed]);
+
+    const closed = 'x = bar"escaped \\";"\ny = Text("ok")\n';
+    expect(splitCompleteStatements(closed, false)).toEqual([closed, '']);
+
+    const rawClosed = 'x = r"C:\\"\ny = Text("ok")\n';
+    expect(splitCompleteStatements(rawClosed, false)).toEqual([rawClosed, '']);
+  });
+
   it('healProgressiveFragment heals positional, keyword, and data path strings', () => {
     const compiler = new ExpressCompiler([v10Catalog]);
     expect(

@@ -65,6 +65,15 @@ struct CatalogConformanceTests {
     "message",
   ]
 
+  /// The v1.0 wire keys of the component envelope mixins, which a component may declare as
+  /// properties.
+  private static let v10ComponentMixinKeys: Set<String> = [
+    "@accessibility",
+    "@catalogId",
+    "@checks",
+    "@metadata",
+  ]
+
   @Test(arguments: ConformanceTestHelper.cases("core/catalog.yaml", actions: Self.supportedActions))
   func catalogConformance(_ conformanceCase: ConformanceCase) throws {
     let testCase = conformanceCase.rawDictionary
@@ -261,6 +270,13 @@ struct CatalogConformanceTests {
   }
 
   private func validateV10CatalogIdentifiers(_ schema: JSONValue) throws {
+    if let rawMeta = schema["metadata"] {
+      do {
+        _ = try MetadataValidator.validate(rawMeta, pathPrefix: "metadata")
+      } catch let error as A2UIValidationError {
+        throw A2UICatalogError(error.message)
+      }
+    }
     if let components = schema["components"]?.objectValue {
       for (compName, compDef) in components {
         try validateV10ComponentIdentifiers(name: compName, definition: compDef)
@@ -278,13 +294,22 @@ struct CatalogConformanceTests {
       throw A2UICatalogError("Invalid UAX #31 component identifier: '\(name)'")
     }
     if let rawMeta = definition["metadata"] {
-      _ = try MetadataValidator.validate(rawMeta, pathPrefix: "components.\(name).metadata")
+      do {
+        _ = try MetadataValidator.validate(rawMeta, pathPrefix: "components.\(name).metadata")
+      } catch let error as A2UIValidationError {
+        throw A2UICatalogError(error.message)
+      }
     }
     guard let props = definition["properties"]?.objectValue else { return }
-    for propName in props.keys where !UnicodeIdentifierValidator.isValidIdentifier(propName) {
-      throw A2UICatalogError(
-        "Invalid UAX #31 property identifier '\(propName)' in component '\(name)'"
-      )
+    for propName in props.keys {
+      // A flattened validation schema declares the envelope mixins as properties under their wire
+      // names, which are not UAX #31 identifiers.
+      if Self.v10ComponentMixinKeys.contains(propName) { continue }
+      guard UnicodeIdentifierValidator.isValidIdentifier(propName) else {
+        throw A2UICatalogError(
+          "Invalid UAX #31 property identifier '\(propName)' in component '\(name)'"
+        )
+      }
     }
   }
 
@@ -389,11 +414,13 @@ struct CatalogConformanceTests {
         try function.api.validateCallerConstraints()
       }
     }
+    let catalogMeta = try? MetadataValidator.validate(rawSchema["metadata"], pathPrefix: "metadata")
     return Catalog(
       id: catalogID,
       protocolVersion: protocolVersion,
       components: components,
-      functions: functions
+      functions: functions,
+      metadata: catalogMeta
     )
   }
 

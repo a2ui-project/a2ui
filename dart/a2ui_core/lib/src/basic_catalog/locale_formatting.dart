@@ -73,7 +73,7 @@ String formatNumber(
   required String locale,
 }) {
   final num number = toNumber(value);
-  if (number.isNaN) return '';
+  if (!number.isFinite) return '';
   final format = NumberFormat.decimalPattern(locale);
   final int? digits = _digits(decimals);
   if (digits != null) {
@@ -99,7 +99,7 @@ String formatCurrency(
   required String locale,
 }) {
   final num number = toNumber(value);
-  if (number.isNaN) return '';
+  if (!number.isFinite) return '';
   final format = NumberFormat.simpleCurrency(
     locale: locale,
     name: coerceToString(currency).toUpperCase(),

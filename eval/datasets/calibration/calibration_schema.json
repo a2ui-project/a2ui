@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A2UI Stage 3 Judge Calibration Golden Dataset Schema",
+  "description": "Schema for human-labeled golden calibration records used to evaluate Stage 3 LLM and Decision judges.",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "type": "object",
+    "required": [
+      "sample_id",
+      "strategy",
+      "prompt",
+      "completion",
+      "compiled_messages",
+      "rubric_criteria",
+      "human_verdicts",
+      "human_overall_pass"
+    ],
+    "properties": {
+      "sample_id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Unique identifier linking this calibration record to a CUJ scenario."
+      },
+      "strategy": {
+        "type": "string",
+        "enum": ["direct", "express", "decision", "subagent_tool", "skill_mode"],
+        "description": "Inference strategy that produced the completion."
+      },
+      "prompt": {
+        "type": "string",
+        "minLength": 1,
+        "description": "User prompt given to the model."
+      },
+      "completion": {
+        "type": "string",
+        "description": "Raw model completion text."
+      },
+      "compiled_messages": {
+        "type": "array",
+        "items": {"type": "object"},
+        "description": "Compiled v1.0 A2UI messages (empty list for expect_no_ui samples)."
+      },
+      "rubric_criteria": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "required": ["id", "check"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "check": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        }
+      },
+      "human_verdicts": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {"type": "boolean"},
+        "description": "Mapping from rubric criterion id to human ground-truth Pass (true) / Fail (false)."
+      },
+      "human_overall_pass": {
+        "type": "boolean",
+        "description": "True if and only if all human_verdicts are true."
+      },
+      "notes": {
+        "type": "string",
+        "description": "Optional rationale from the human annotator."
+      }
+    },
+    "additionalProperties": false
+  }
+}

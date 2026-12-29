@@ -17,7 +17,7 @@
 import {Injectable, OnDestroy} from '@angular/core';
 import {NodeResolver, type SurfaceModel} from '@a2ui/web_core';
 
-import type {AngularComponentImplementation} from '../catalog/types';
+import type {AngularCatalogComponent} from '../catalog/types';
 
 /**
  * Owns the `NodeResolver` for one rendered surface.
@@ -29,8 +29,8 @@ import type {AngularComponentImplementation} from '../catalog/types';
  */
 @Injectable()
 export class SurfaceNodeResolver implements OnDestroy {
-  private resolver?: NodeResolver<AngularComponentImplementation>;
-  private surface?: SurfaceModel<AngularComponentImplementation>;
+  private resolver?: NodeResolver<AngularCatalogComponent>;
+  private surface?: SurfaceModel<AngularCatalogComponent>;
 
   /**
    * Returns the resolver for `surface`, creating it on first use and replacing
@@ -39,8 +39,8 @@ export class SurfaceNodeResolver implements OnDestroy {
    * @param surface The surface model to resolve.
    */
   resolverFor(
-    surface: SurfaceModel<AngularComponentImplementation>,
-  ): NodeResolver<AngularComponentImplementation> {
+    surface: SurfaceModel<AngularCatalogComponent>,
+  ): NodeResolver<AngularCatalogComponent> {
     if (!this.resolver || this.surface !== surface) {
       this.resolver?.dispose();
       this.resolver = new NodeResolver(surface);

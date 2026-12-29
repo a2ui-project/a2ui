@@ -791,3 +791,73 @@ def test_v09_function_catalog_validation_spec_cases(
         with pytest.raises(A2uiValidationError):
             for comp in components:
                 validator.validate_component(comp)
+
+
+@pytest.mark.parametrize("version", ["v0_9", "v1_0"])
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        "",
+        "   ",
+        "abc",
+        "0x10",
+        "0b10",
+        "1_000",
+        "Infinity",
+        "-Infinity",
+        "NaN",
+        float("inf"),
+        float("-inf"),
+        float("nan"),
+        None,
+    ],
+)
+def test_numeric_functions_reject_non_decimal_non_finite_and_null(
+    version: str, bad_value: Any
+) -> None:
+    from a2ui.core.basic_catalog import v0_9, v1_0
+
+    module = v0_9 if version == "v0_9" else v1_0
+    impls = {impl.name: impl for impl in module.BASIC_FUNCTION_IMPLEMENTATIONS}
+
+    numeric_result = impls["numeric"].execute(
+        {"value": bad_value, "min": 0, "max": 2000}
+    )
+    if version == "v0_9":
+        assert numeric_result is False
+    else:
+        assert numeric_result == {"valid": False}
+
+    assert impls["formatNumber"].execute({"value": bad_value, "decimals": 2}) == ""
+    assert (
+        impls["formatCurrency"].execute(
+            {"value": bad_value, "currency": "USD", "decimals": 2}
+        )
+        == ""
+    )
+    assert (
+        impls["pluralize"].execute(
+            {"value": bad_value, "zero": "none", "one": "item", "other": "items"}
+        )
+        == "items"
+    )
+
+
+def test_v10_length_schema_accepts_list_and_rejects_int() -> None:
+    from pydantic import ValidationError
+    from a2ui.core.basic_catalog import v1_0
+
+    impls = {impl.name: impl for impl in v1_0.BASIC_FUNCTION_IMPLEMENTATIONS}
+    length_impl = impls["length"]
+
+    parsed_list = v1_0.LengthApi.schema.model_validate(
+        {"value": ["A", "B"], "min": 2, "max": 3}
+    )
+    assert parsed_list.value == ["A", "B"]
+    assert length_impl.execute({"value": ["A", "B"], "min": 2, "max": 3}) == {
+        "valid": True
+    }
+    assert length_impl.execute({"value": [], "min": 2, "max": 3}) == {"valid": False}
+
+    with pytest.raises(ValidationError):
+        v1_0.LengthApi.schema.model_validate({"value": 42, "min": 1})

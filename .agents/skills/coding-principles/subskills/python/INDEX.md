@@ -1,6 +1,6 @@
 # Python Progressive Discovery Router
 
-Use this router whenever a pull request or local change modifies Python files across `python/`, `eval/`, `samples/agent/`, `tools/`, or `scripts/`.
+Use this router whenever a pull request or local change modifies Python files across `python/`, `eval/`, `samples/`, `tools/`, or `scripts/`.
 
 ---
 

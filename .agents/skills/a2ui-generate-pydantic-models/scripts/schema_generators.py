@@ -407,11 +407,16 @@ def generate_common_types(
     defs = common_data.get("$defs", {})
 
     base_symbols = get_base_common_symbols()
+    has_patterned_component_id = (
+        defs.get("ComponentId", {}).get("pattern") == _IDENTIFIER_KEY_PATTERN
+    )
     # Dynamic value unions are regenerated per version so their FunctionCall
     # branch binds to the versioned FunctionCall model.
     versioned_symbols = {"ComponentCommon", "DataBinding", "FunctionCall"} | {
         name for name, spec in defs.items() if is_dynamic_def(spec)
     }
+    if has_patterned_component_id:
+        versioned_symbols |= {"ComponentId", "Child", "ChildList", "TemplateChildList"}
     # Any class/type defined in base common_types.py is imported and not repeated in versioned folders
     imports_from_common = [
         s
@@ -434,7 +439,17 @@ def generate_common_types(
         )
     ]
     imports_from_common.sort()
-    import_list_str = "\n".join(f"    {name}," for name in imports_from_common)
+    import_lines = [
+        (
+            "    TemplateChildList as _BaseTemplateChildList,"
+            if has_patterned_component_id and name == "TemplateChildList"
+            else f"    {name},"
+        )
+        for name in imports_from_common
+    ]
+    if has_patterned_component_id:
+        import_lines.append("    _IdentifierReference,")
+    import_list_str = "\n".join(import_lines)
 
     codegen.schema_defaults = True
     # `Surface` declares its `component` const as an ordinary property.
@@ -1001,6 +1016,43 @@ def generate_common_types(
 
         if name == "FunctionCall":
             _compile_function_call(spec)
+            processed.add(name)
+            return
+
+        if name == "ComponentId" and has_patterned_component_id:
+            _check_def_keywords(name, spec, {"type", "pattern", "description"})
+            common_blocks.append("ComponentId = _IdentifierReference")
+            processed.add(name)
+            return
+
+        if name == "Child" and has_patterned_component_id:
+            _check_def_keywords(name, spec, {"$ref", "description"})
+            imports.type_alias_type = True
+            common_blocks.append('Child = TypeAliasType("Child", ComponentId)')
+            processed.add(name)
+            return
+
+        if name == "ChildList" and has_patterned_component_id:
+            _check_def_keywords(name, spec, {"oneOf", "description"})
+            imports.type_alias_type = True
+            template_branch = next(
+                (b for b in spec.get("oneOf", []) if b.get("type") == "object"),
+                {},
+            )
+            template_doc = template_branch.get("description", "")
+            path_desc = (
+                template_branch.get("properties", {})
+                .get("path", {})
+                .get("description", "")
+            )
+            common_blocks.append(
+                "class TemplateChildList(_BaseTemplateChildList):\n   "
+                f" {python_literal(template_doc)}\n\n    component_id: ComponentId ="
+                ' Field(..., alias="componentId")\n    path: str = Field(...,'
+                f" description={python_literal(path_desc)})\n\n\nChildList ="
+                ' TypeAliasType("ChildList", Union[list[ComponentId],'
+                " TemplateChildList])"
+            )
             processed.add(name)
             return
 
@@ -1580,6 +1632,7 @@ def generate_renderer_to_agent(
 ) -> str:
     """Generates renderer_to_agent.py / client_to_server.py content."""
     codegen = PydanticCodegen(version)
+    codegen.preserve_allof = True
     is_modern = is_modern_terminology(version, a2r_name)
     props = r2a_data.get("properties", {})
     common_def_names = (
@@ -1740,7 +1793,9 @@ def generate_renderer_to_agent(
                 payload_type = codegen.map_json_type_to_python(prop_name, prop_spec)
             else:
                 payload_type = to_pascal_case(prop_name)
-                r2a_blocks.append(codegen.compile_object_def(payload_type, prop_spec))
+                payload_block = codegen.compile_object_def(payload_type, prop_spec)
+                _flush_inline_objects()
+                r2a_blocks.append(payload_block)
                 r2a_names.append(payload_type)
 
             msg_cls = f"{to_pascal_case(prop_name)}Message"
@@ -1803,6 +1858,19 @@ def generate_renderer_to_agent(
             "A2uiClientMessageList",
             "A2uiClientMessageListWrapper",
         ])
+
+    if codegen.used_helpers:
+        helper_import = (
+            f"from .._json_schema import {', '.join(sorted(codegen.used_helpers))}\n"
+        )
+        r2a_blocks[0] = (
+            f"{FILE_HEADER}\n"
+            "from typing import Annotated, Any, Literal\n"
+            "from pydantic import BaseModel, Field, ConfigDict\n"
+            + helper_import
+            + r2a_imports
+            + "from .constants import PROTOCOL_VERSION, PROTOCOL_VERSION_TYPE"
+        )
 
     return "\n\n\n".join(b.strip() for b in r2a_blocks if b.strip()) + "\n"
 

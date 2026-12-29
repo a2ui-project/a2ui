@@ -41,6 +41,7 @@ ACTIVE_SUITES: frozenset[str] = frozenset({
     "agent/direct_json/response_streaming.yaml",
     "agent/direct_json/scaling.yaml",
     "agent/elemental/compiler.yaml",
+    "agent/experimental/catalog_inspector.yaml",
     "agent/express/compiler.yaml",
     "agent/express/decompiler.yaml",
     "agent/express/prompt_generator.yaml",

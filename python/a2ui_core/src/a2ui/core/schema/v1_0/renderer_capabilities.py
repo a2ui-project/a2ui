@@ -32,8 +32,8 @@ class V10Capabilities(StrictBaseModel):
         alias="supportedCatalogIds",
         description=(
             "An array of string identifiers for each of the component and function"
-            " catalogs supported by the renderer. Multiple catalogs can be mixed in a"
-            " single surface."
+            " catalogs supported by the renderer, ordered by renderer preference"
+            " (preferred first). Multiple catalogs can be mixed in a single surface."
         ),
     )
     inline_catalogs: list[CatalogDefinition] | None = Field(

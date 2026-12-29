@@ -193,7 +193,7 @@ function primitivePrediction(propSchema) {
  * @param {GenContext} ctx Generation context.
  * @param {boolean} [isRequired] Whether the node is a required property, which
  *     a schema that accepts anything must refine to reject `undefined`.
- * @returns {{code: string, prediction: object}}
+ * @return {{code: string, prediction: object}}
  */
 function generateNode(schema, ctx, isRequired = true) {
   const {commonDefs, usedImports} = ctx;
@@ -336,7 +336,10 @@ function generateArrayNode(schema, ctx) {
     }
   }
   let code = `z.array(${item.code})`;
-  const prediction = {type: 'array', items: item.prediction};
+  const prediction =
+    Object.keys(item.prediction).length > 0
+      ? {type: 'array', items: item.prediction}
+      : {type: 'array'};
   if (schema.minItems !== undefined) {
     code += `.min(${schema.minItems})`;
     prediction.minItems = schema.minItems;

@@ -14,7 +14,13 @@
 
 """Execution context tracking user activation and message processing state."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..validation import ValidationConfig
 
 
 @dataclass
@@ -23,6 +29,11 @@ class ExecutionContext:
 
     Attributes:
         is_user_activated: Whether user activation is present in the context.
+        validation_config: The validation rules for this call, in place of the
+            processor's own. The rules it leaves out are strict, as for
+            `MessageProcessorOptions.validation_config`. The processor's own
+            rules apply again to the next call that passes none.
     """
 
     is_user_activated: bool = False
+    validation_config: ValidationConfig | None = None

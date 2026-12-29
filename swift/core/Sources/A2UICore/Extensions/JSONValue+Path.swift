@@ -132,6 +132,21 @@ extension JSONValue {
   private static let forbiddenPathKeys: Set<String> = [
     "__proto__", "constructor", "prototype",
   ]
+  private static let forbiddenPathKeyLengthBounds: ClosedRange<Int>? = {
+    let counts = forbiddenPathKeys.map(\.utf8.count)
+    guard let minCount = counts.min(), let maxCount = counts.max() else { return nil }
+    return minCount...maxCount
+  }()
+
+  /// Returns whether a raw path segment matches a forbidden prototype-pollution key.
+  static func isForbiddenPathSegment(_ segment: Substring) -> Bool {
+    guard let bounds = forbiddenPathKeyLengthBounds,
+      bounds.contains(segment.utf8.count)
+    else {
+      return false
+    }
+    return forbiddenPathKeys.contains { $0.utf8.elementsEqual(segment.utf8) }
+  }
 
   /// Validates and parses an RFC 6901 array index (rejecting leading zeros and negative values).
   static func isValidArrayIndex(_ key: String) -> Int? {

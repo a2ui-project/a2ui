@@ -14,51 +14,49 @@
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_core/src/validation/component_graph.dart';
+import 'package:a2ui_core/src/validation/component_refs.dart';
 import 'package:test/test.dart';
 
 void main() {
   group('checkPathsAndRecursion', () {
-    test(
-      'skips binding path and call-depth checks inside updateDataModel.value',
-      () {
-        Map<String, Object?> deepCallValue = {'leaf': true};
-        for (var i = 0; i < maxFunctionCallDepth + 3; i++) {
-          deepCallValue = {
-            'call': 'fn_$i',
-            '@call': 'fn_$i',
-            'path': 'invalid~tilde~path',
-            '@path': 'invalid~tilde~path',
-            'args': deepCallValue,
-          };
-        }
-
-        final messageJson = <String, Object?>{
-          'version': 'v0.9',
-          'updateDataModel': {
-            'surfaceId': 's1',
-            'path': '/valid/path',
-            'value': deepCallValue,
-          },
+    test('skips binding path checks inside updateDataModel.value', () {
+      Map<String, Object?> deepCallValue = {'leaf': true};
+      for (var i = 0; i < 8; i++) {
+        deepCallValue = {
+          'call': 'fn_$i',
+          '@call': 'fn_$i',
+          'path': 'invalid~tilde~path',
+          '@path': 'invalid~tilde~path',
+          'args': deepCallValue,
         };
+      }
 
-        expect(() => checkPathsAndRecursion(messageJson), returnsNormally);
-        expect(
-          () => checkPathsAndRecursion(
-            messageJson,
-            version: A2uiProtocolVersion.v1_0,
-          ),
-          returnsNormally,
-        );
+      final messageJson = <String, Object?>{
+        'version': 'v0.9',
+        'updateDataModel': {
+          'surfaceId': 's1',
+          'path': '/valid/path',
+          'value': deepCallValue,
+        },
+      };
 
-        final typedMessage = UpdateDataModelMessage(
-          version: 'v0.9',
-          surfaceId: 's1',
-          path: '/valid/path',
-          value: deepCallValue,
-        );
-        expect(() => checkPathsAndRecursion(typedMessage), returnsNormally);
-      },
-    );
+      expect(() => checkPathsAndRecursion(messageJson), returnsNormally);
+      expect(
+        () => checkPathsAndRecursion(
+          messageJson,
+          version: A2uiProtocolVersion.v1_0,
+        ),
+        returnsNormally,
+      );
+
+      final typedMessage = UpdateDataModelMessage(
+        version: 'v0.9',
+        surfaceId: 's1',
+        path: '/valid/path',
+        value: deepCallValue,
+      );
+      expect(() => checkPathsAndRecursion(typedMessage), returnsNormally);
+    });
 
     test('validates updateDataModel.path syntax', () {
       final invalidJson = <String, Object?>{
@@ -177,7 +175,21 @@ void main() {
         'call': 'leaf',
         'args': <String, Object?>{},
       };
-      for (var i = 0; i < maxFunctionCallDepth; i++) {
+      for (var i = 0; i < 10; i++) {
+        nestedCall = {
+          'call': 'fn_$i',
+          'args': {'inner': nestedCall},
+        };
+      }
+      // Nested function calls are bounded only by the global depth limit.
+      expect(
+        () => checkPathsAndRecursion(
+          nestedCall,
+          version: A2uiProtocolVersion.v0_9,
+        ),
+        returnsNormally,
+      );
+      for (var i = 0; i < maxComponentDepth; i++) {
         nestedCall = {
           'call': 'fn_$i',
           'args': {'inner': nestedCall},
@@ -189,14 +201,6 @@ void main() {
           version: A2uiProtocolVersion.v0_9,
         ),
         throwsA(isA<A2uiRecursionError>()),
-      );
-      // In v1.0 mode, plain 'call' is not a function call object.
-      expect(
-        () => checkPathsAndRecursion(
-          nestedCall,
-          version: A2uiProtocolVersion.v1_0,
-        ),
-        returnsNormally,
       );
     });
 
@@ -263,7 +267,21 @@ void main() {
         '@call': 'leaf',
         'args': <String, Object?>{},
       };
-      for (var i = 0; i < maxFunctionCallDepth; i++) {
+      for (var i = 0; i < 10; i++) {
+        nestedAtCall = {
+          '@call': 'fn_$i',
+          'args': {'inner': nestedAtCall},
+        };
+      }
+      // Nested function calls are bounded only by the global depth limit.
+      expect(
+        () => checkPathsAndRecursion(
+          nestedAtCall,
+          version: A2uiProtocolVersion.v1_0,
+        ),
+        returnsNormally,
+      );
+      for (var i = 0; i < maxComponentDepth; i++) {
         nestedAtCall = {
           '@call': 'fn_$i',
           'args': {'inner': nestedAtCall},
@@ -275,13 +293,6 @@ void main() {
           version: A2uiProtocolVersion.v1_0,
         ),
         throwsA(isA<A2uiRecursionError>()),
-      );
-      expect(
-        () => checkPathsAndRecursion(
-          nestedAtCall,
-          version: A2uiProtocolVersion.v0_9,
-        ),
-        returnsNormally,
       );
     });
 
@@ -358,6 +369,70 @@ void main() {
           throwsA(isA<A2uiRecursionError>()),
         );
       });
+    });
+  });
+
+  group('checkComponentGraph', () {
+    test('rejects invalid maxExpandedNodes even on an empty surface', () {
+      for (final bad in [0, -1]) {
+        expect(
+          () => checkComponentGraph(
+            const <String>{},
+            (_) => const [],
+            ValidationConfig(maxExpandedNodes: bad),
+          ),
+          throwsRangeError,
+        );
+      }
+    });
+
+    test('counts a deep 5,000-node leaf-first chain iteratively without '
+        'StackOverflowError', () {
+      const length = 5000;
+      // Leaf is n0000, n0001 -> n0000, ..., n4999 -> n4998. Sorted order
+      // visits n0000 first so detectComponentCycles finishes at depth 0 under
+      // allowMissingRoot: true, exercising the iterative expanded-node walk.
+      final ids = <String>{
+        for (var i = length - 1; i >= 0; i--)
+          'n${i.toString().padLeft(4, '0')}',
+      };
+      final refs = <String, List<ComponentReference>>{
+        'n0000': const [],
+        for (var i = 1; i < length; i++)
+          'n${i.toString().padLeft(4, '0')}': [
+            ComponentReference(
+              'n${(i - 1).toString().padLeft(4, '0')}',
+              'child',
+            ),
+          ],
+      };
+
+      expect(
+        () => checkComponentGraph(
+          ids,
+          (id) => refs[id] ?? const [],
+          const ValidationConfig(allowMissingRoot: true, maxExpandedNodes: 100),
+        ),
+        throwsA(
+          isA<A2uiRecursionError>().having(
+            (e) => e.message,
+            'message',
+            contains('Expanded component tree limit exceeded'),
+          ),
+        ),
+      );
+
+      expect(
+        () => checkComponentGraph(
+          ids,
+          (id) => refs[id] ?? const [],
+          const ValidationConfig(
+            allowMissingRoot: true,
+            maxExpandedNodes: 6000,
+          ),
+        ),
+        returnsNormally,
+      );
     });
   });
 }

@@ -26,7 +26,7 @@
 
 import React, {useCallback, useContext, useLayoutEffect, useMemo} from 'react';
 import {NodeResolver, effect, getValue, peekValue, type SurfaceModel} from '@a2ui/web_core';
-import {setMarkdownRenderer} from '@a2ui/web_core/universal';
+import {setMarkdownRenderer} from '@a2ui/web_core/universal/host';
 import {prepareCatalogs} from './catalog/prepare_catalogs';
 import {MarkdownComponentContext, useMarkdownRenderer} from './markdown-context';
 import {registerMarkdownHostRenderer} from './markdown_hosts';

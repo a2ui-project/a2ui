@@ -144,6 +144,19 @@ struct ExpressionParserTests {
     #expect(try parser.parseExpression("'it\\'s'") == .string("it's"))
   }
 
+  @Test func parsesNullKeywordLiteralAndFunctionArgument() throws {
+    #expect(try parser.parseExpression("null") == .null)
+    #expect(
+      try parser.parseExpression("fn(x: null)")
+        == .object([
+          "call": .string("fn"),
+          "args": .object(["x": .null]),
+          "returnType": .string("any"),
+        ])
+    )
+    #expect(try parser.parseExpression("nullable") == .object(["path": .string("nullable")]))
+  }
+
   private func executionFailedMessage(_ body: () throws -> Void) -> String? {
     do {
       try body()

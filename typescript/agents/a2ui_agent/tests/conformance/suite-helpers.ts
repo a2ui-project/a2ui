@@ -51,6 +51,7 @@ import {
   lowerCatalogDocument,
   SUITE_VERSIONS,
   SuiteVersion,
+  targetsPreV1,
   v09SkipReason,
 } from './lowering.js';
 import {
@@ -119,6 +120,7 @@ export function assertKnownKeys(
 /** Error categories the suites name, mapped to the SDK's error classes. */
 const ERROR_BY_CATEGORY: Record<string, new (...args: never[]) => Error> = {
   CatalogError: A2uiCatalogError,
+  LookupError: RangeError,
   ParseError: ParseError,
   ValidationError: A2uiValidationError,
 };
@@ -139,6 +141,7 @@ export function categoryOf(error: unknown): string {
     return 'ValidationError';
   }
   if (error instanceof A2uiCatalogError) return 'CatalogError';
+  if (error instanceof RangeError) return 'LookupError';
   return (error as Error).constructor.name;
 }
 
@@ -417,7 +420,8 @@ export function describeSuite(
 
 /**
  * Runs a conformance suite across both `v1.0` and `v0.9-lowered` protocol versions,
- * merging manifest records per `(suite, case)`.
+ * merging manifest records per `(suite, case)`. Cases that already target a pre-1.0
+ * protocol version run in `v1.0` only, since lowering does not apply to them.
  */
 export function forEachSuiteVersion(
   suiteTitle: string,
@@ -430,6 +434,9 @@ export function forEachSuiteVersion(
     describe(`${suiteTitle} (${version})`, () => {
       registerAfterEachManifestRecorder();
       for (const testCase of cases) {
+        if (version === 'v0.9-lowered' && targetsPreV1(testCase)) {
+          continue;
+        }
         const reason =
           options.skipReason?.(testCase, version) ??
           (version === 'v0.9-lowered' ? v09SkipReason(testCase) : undefined);

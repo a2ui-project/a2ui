@@ -63,6 +63,21 @@ def test_split_complete_statements_handles_multiline_and_semicolons():
     assert remainder == 't3 = Text("unclosed'
 
 
+def test_split_complete_statements_requires_identifier_boundary_for_raw_strings():
+    # An identifier ending in `r`/`R` followed by `"` is not a raw string prefix.
+    unclosed = 'x = bar"escaped \\";'
+    assert split_complete_statements(unclosed) == ("", unclosed)
+
+    unicode_unclosed = 'x = \U0001d400R"escaped \\";'
+    assert split_complete_statements(unicode_unclosed) == ("", unicode_unclosed)
+
+    closed = 'x = bar"escaped \\";"\ny = Text("ok")\n'
+    assert split_complete_statements(closed) == (closed, "")
+
+    raw_closed = 'x = r"C:\\"\ny = Text("ok")\n'
+    assert split_complete_statements(raw_closed) == (raw_closed, "")
+
+
 def test_heal_progressive_fragment_heals_positional_keyword_and_path():
     from a2ui.inference_formats.express.compiler import ExpressCompiler
 

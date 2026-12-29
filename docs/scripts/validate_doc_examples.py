@@ -45,8 +45,97 @@ import sys
 from typing import Any, Iterator, cast
 
 import jsonschema
+import jsonschema.exceptions
+import jsonschema.validators
 import referencing
 import referencing.jsonschema
+
+_UAX31_IDENTIFIER_PATTERN = r"^[\p{XID_Start}_][\p{XID_Continue}]*$"
+
+
+def _matches_pattern(pattern: str, value: str) -> bool:
+    if pattern == _UAX31_IDENTIFIER_PATTERN:
+        return value.isidentifier()
+    return re.search(pattern, value) is not None
+
+
+def _validate_pattern(
+    validator: Any, patrn: str, instance: Any, schema: Any
+) -> Iterator[jsonschema.exceptions.ValidationError]:
+    if validator.is_type(instance, "string") and not _matches_pattern(patrn, instance):
+        yield jsonschema.exceptions.ValidationError(
+            f"{instance!r} does not match {patrn!r}"
+        )
+
+
+def _validate_pattern_properties(
+    validator: Any,
+    pattern_properties: dict[str, Any],
+    instance: Any,
+    schema: Any,
+) -> Iterator[jsonschema.exceptions.ValidationError]:
+    if not validator.is_type(instance, "object"):
+        return
+    for patrn, subschema in pattern_properties.items():
+        for k, v in instance.items():
+            if _matches_pattern(patrn, k):
+                yield from validator.descend(v, subschema, path=k, schema_path=patrn)
+
+
+def _validate_additional_properties(
+    validator: Any,
+    additional_properties: Any,
+    instance: Any,
+    schema: Any,
+) -> Iterator[jsonschema.exceptions.ValidationError]:
+    if not validator.is_type(instance, "object"):
+        return
+    properties = schema.get("properties", {})
+    patterns = tuple(schema.get("patternProperties", ()))
+    extras = [
+        prop
+        for prop in instance
+        if prop not in properties
+        and not any(_matches_pattern(patrn, prop) for patrn in patterns)
+    ]
+    if validator.is_type(additional_properties, "object"):
+        for extra in extras:
+            yield from validator.descend(
+                instance[extra], additional_properties, path=extra
+            )
+    elif not additional_properties and extras:
+        yield jsonschema.exceptions.ValidationError(
+            "Additional properties are not allowed"
+            f" ({', '.join(repr(e) for e in extras)} unexpected)"
+        )
+
+
+_DOC_VALIDATOR = jsonschema.validators.extend(
+    jsonschema.Draft202012Validator,
+    validators={
+        "pattern": _validate_pattern,
+        "patternProperties": _validate_pattern_properties,
+        "additionalProperties": _validate_additional_properties,
+    },
+)
+
+_orig_doc_evolve = _DOC_VALIDATOR.evolve
+
+
+def _evolve_doc_validator(self: Any, **changes: Any) -> Any:
+    evolved: Any = _orig_doc_evolve(self, **changes)
+    if type(evolved) is jsonschema.Draft202012Validator:
+        return self.__class__(
+            schema=getattr(evolved, "schema"),
+            resolver=getattr(evolved, "_ref_resolver"),
+            format_checker=getattr(evolved, "format_checker"),
+            registry=getattr(evolved, "_registry"),
+            _resolver=getattr(evolved, "_resolver"),
+        )
+    return evolved
+
+
+_DOC_VALIDATOR.evolve = _evolve_doc_validator
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -75,12 +164,12 @@ _VERSION_FILES: dict[str, _VersionFiles] = {
         to_renderer="agent_to_renderer.json",
         from_renderer="renderer_to_agent.json",
     ),
-    # The v0.9.1 schemas keep `v0_9` in their `$id`s, so the v0.9 schemas must
-    # never be loaded into the same registry.
+    # common_types.json keeps v0.9's `$id`, since v0.9.1 publishes it
+    # unchanged; the other v0.9.1 schemas declare their own.
     V0_9_1: _VersionFiles(
         json_dir=REPO_ROOT / "specification/v0_9_1/json",
         catalog=REPO_ROOT / "catalogs/basic/v0_9_1/catalog.json",
-        base=f"{_SPEC_BASE}/v0_9",
+        base=f"{_SPEC_BASE}/v0_9_1",
         to_renderer="server_to_client.json",
         from_renderer="client_to_server.json",
     ),
@@ -281,21 +370,51 @@ class SchemaSet:
         resources: list[tuple[str, referencing.Resource[Any]]] = []
         for schema_path in sorted(files.json_dir.glob("*.json")):
             schema = _load(schema_path)
+            if version == V1_0:
+                if schema_path.name == "agent_to_renderer.json":
+                    defs = schema.get("$defs", {})
+                    if "Component" in defs:
+                        defs["Component"] = {
+                            "allOf": [
+                                defs["Component"],
+                                {"$ref": "catalog.json#/$defs/anyComponent"},
+                            ],
+                            "unevaluatedProperties": False,
+                        }
+                elif schema_path.name == "common_types.json":
+                    defs = schema.get("$defs", {})
+                    if "FunctionCall" in defs:
+                        defs["FunctionCall"] = {
+                            "allOf": [
+                                defs["FunctionCall"],
+                                {
+                                    "oneOf": [
+                                        {"$ref": "#/$defs/IndexSystemFunction"},
+                                        {"$ref": "catalog.json#/$defs/anyFunction"},
+                                    ]
+                                },
+                            ]
+                        }
             uri = schema.get("$id") or f"{base}/{schema_path.name}"
             resources.append(
                 (uri, referencing.jsonschema.DRAFT202012.create_resource(schema))
             )
-        # The message schemas reference the catalog as "catalog.json" relative
-        # to their own `$id`, which differs from the catalog's `$id`. Register
-        # the catalog under the referenced URI, without its `$id`, so its own
-        # relative references (such as "common_types.json") resolve against it.
+        # The schemas reference the catalog as "catalog.json" relative to their
+        # own `$id`, which differs from the catalog's `$id`. Register the
+        # catalog under each URI that resolves to, without its `$id`, so its
+        # own relative references (such as "common_types.json") resolve
+        # against it. In v0.9.1, common_types.json keeps v0.9's `$id`, so it
+        # reaches the catalog under v0.9 while the message schemas reach it
+        # under v0.9.1.
         catalog = copy.deepcopy(_load(files.catalog))
         catalog.pop("$id", None)
         _allow_other_catalogs(catalog, call_key="@call" if version == V1_0 else "call")
         catalog_uri = f"{base}/catalog.json"
-        resources.append(
-            (catalog_uri, referencing.jsonschema.DRAFT202012.create_resource(catalog))
-        )
+        catalog_uris = {uri.rsplit("/", 1)[0] + "/catalog.json" for uri, _ in resources}
+        for uri in sorted(catalog_uris | {catalog_uri}):
+            resources.append(
+                (uri, referencing.jsonschema.DRAFT202012.create_resource(catalog))
+            )
         self.registry: referencing.Registry[Any] = (
             referencing.Registry().with_resources(resources)
         )
@@ -309,7 +428,7 @@ class SchemaSet:
         self._component = self._validator({"$ref": component_ref})
 
     def _validator(self, schema: dict[str, Any]) -> jsonschema.Draft202012Validator:
-        return jsonschema.Draft202012Validator(schema, registry=self.registry)
+        return _DOC_VALIDATOR(schema, registry=self.registry)
 
     def validator_for(self, payload: Any) -> jsonschema.Draft202012Validator | None:
         """Picks the schema that matches the payload's shape, if any."""

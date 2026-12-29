@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 import copy
 import json
 from typing import Any
@@ -38,7 +38,17 @@ from a2ui.adk import (
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.inference_formats.direct_json import DirectJsonFormatFactory
 from a2ui.processor import A2uiRequestProcessor
-from .conformance_helpers import load_conformance_yaml
+
+# Loaded by path and registered under this name by ../conftest.py.
+from a2ui_core_tests_conformance_case_runner import (
+    CASE_METADATA_KEYS,
+    CaseRunner,
+    Handler,
+    assert_known_keys,
+    current_case_key,
+    load_named_cases,
+)
+from ..a2a_test_helpers import part_text, state_name
 
 SUITE = "extensions/adk/adk_extensions.yaml"
 
@@ -49,11 +59,11 @@ UNSUPPORTED: dict[str, str] = {}
 # `<suite>#<case>` entries that exercise a known gap, executed strictly as xfail.
 EXPECTED_FAILURES: dict[str, str] = {}
 
-_CASE_METADATA_KEYS: frozenset[str] = frozenset({
-    "name",
-    "description",
-    "features",
-})
+RUNNER = CaseRunner(
+    unsupported=UNSUPPORTED,
+    expected_failures=EXPECTED_FAILURES,
+    harness="Python ADK",
+)
 
 _SUBAGENT_EVENT_ARG_KEYS: frozenset[str] = frozenset({
     "subagent",
@@ -70,7 +80,7 @@ _CONVERTER_EVENT_ARG_KEYS: frozenset[str] = frozenset({
 })
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
-    "execute_tool.case": _CASE_METADATA_KEYS | frozenset({"action", "args", "expect"}),
+    "execute_tool.case": CASE_METADATA_KEYS | frozenset({"action", "args", "expect"}),
     "execute_tool.args": frozenset({"a2uiJson", "wrongArg"}),
     "execute_tool.expect": frozenset({
         "success",
@@ -78,77 +88,28 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         "errorContains",
     }),
     "convert_event.subagent_case": (
-        _CASE_METADATA_KEYS | frozenset({"action", "args", "expect", "expectError"})
+        CASE_METADATA_KEYS | frozenset({"action", "args", "expect", "expectError"})
     ),
     "convert_event.subagent_args": _SUBAGENT_EVENT_ARG_KEYS,
     "convert_event.subagent_expect": frozenset({"stateDelta"}),
     "convert_event.expect_error": frozenset({"category", "message"}),
     "convert_event.converter_case": (
-        _CASE_METADATA_KEYS | frozenset({"action", "args", "expect", "expectEmpty"})
+        CASE_METADATA_KEYS | frozenset({"action", "args", "expect", "expectEmpty"})
     ),
     "convert_event.converter_args": _CONVERTER_EVENT_ARG_KEYS,
     "convert_event.converter_expect": frozenset({"type", "state", "message"}),
-    "data_model.case": _CASE_METADATA_KEYS | frozenset({"action", "args", "expect"}),
+    "data_model.case": CASE_METADATA_KEYS | frozenset({"action", "args", "expect"}),
     "data_model.args": frozenset({"subagent", "state", "clientDataModel"}),
     "data_model.expect": frozenset({"clientDataModel"}),
 }
 
-_CURRENT_CASE_KEY: str = ""
-
-
-class UnknownConformanceKeyError(Exception):
-    """Raised when a conformance YAML case contains an unrecognized key."""
-
-
-def _assert_known_keys(
-    obj: Mapping[str, Any],
-    allowed: frozenset[str],
-    where: str,
-    case_key: str | None = None,
-) -> None:
-    target = case_key or _CURRENT_CASE_KEY or str(obj.get("name", "<unknown>"))
-    for key in obj:
-        if key not in allowed:
-            raise UnknownConformanceKeyError(f"Unknown {where} '{key}' in {target}")
-
-
-def _has_nested_key_path(obj: Mapping[str, Any], dotted_path: str) -> bool:
-    cur: Any = obj
-    for segment in dotted_path.split("."):
-        if not isinstance(cur, Mapping) or segment not in cur:
-            return False
-        cur = cur[segment]
-    return cur is not None
-
-
-def _find_unsupported_reason(test_case: Mapping[str, Any]) -> str | None:
-    case_key = f"{SUITE}#{test_case.get('name', '')}"
-    if case_key in UNSUPPORTED:
-        return UNSUPPORTED[case_key]
-    action = str(test_case.get("action", ""))
-    if action in UNSUPPORTED:
-        return UNSUPPORTED[action]
-    prefix = f"{action}."
-    for key, reason in UNSUPPORTED.items():
-        if key.startswith(prefix) and _has_nested_key_path(
-            test_case, key[len(prefix) :]
-        ):
-            return reason
-    return None
-
-
-def get_conformance_cases(filename: str) -> list[tuple[str, dict[str, Any]]]:
-    cases = load_conformance_yaml(filename)
-    assert isinstance(cases, list) and cases, f"No cases loaded from {filename}"
-    return [(case["name"], case) for case in cases]
-
 
 def _run_execute_tool(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(test_case, _KNOWN_KEYS["execute_tool.case"], "case key")
+    assert_known_keys(test_case, _KNOWN_KEYS["execute_tool.case"], "case key")
     args = test_case.get("args", {})
     expect = test_case["expect"]
-    _assert_known_keys(args, _KNOWN_KEYS["execute_tool.args"], "args key")
-    _assert_known_keys(expect, _KNOWN_KEYS["execute_tool.expect"], "expect key")
+    assert_known_keys(args, _KNOWN_KEYS["execute_tool.args"], "args key")
+    assert_known_keys(expect, _KNOWN_KEYS["execute_tool.expect"], "expect key")
 
     tool_cls = SendA2uiToClientToolset._SendA2uiJsonToClientTool
     a2ui_json_str = args.get("a2uiJson")
@@ -190,11 +151,9 @@ def _run_execute_tool(test_case: dict[str, Any]) -> None:
 
 
 def _run_subagent_event(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(
-        test_case, _KNOWN_KEYS["convert_event.subagent_case"], "case key"
-    )
+    assert_known_keys(test_case, _KNOWN_KEYS["convert_event.subagent_case"], "case key")
     args = test_case.get("args", {})
-    _assert_known_keys(args, _KNOWN_KEYS["convert_event.subagent_args"], "args key")
+    assert_known_keys(args, _KNOWN_KEYS["convert_event.subagent_args"], "args key")
 
     subagent = args["subagent"]
     state = args.get("state", {})
@@ -208,7 +167,7 @@ def _run_subagent_event(test_case: dict[str, Any]) -> None:
     expect_error = test_case.get("expectError")
     if expect_error is not None:
         if isinstance(expect_error, Mapping):
-            _assert_known_keys(
+            assert_known_keys(
                 expect_error,
                 _KNOWN_KEYS["convert_event.expect_error"],
                 "expectError key",
@@ -236,7 +195,7 @@ def _run_subagent_event(test_case: dict[str, Any]) -> None:
         )
     )
     expect = test_case["expect"]
-    _assert_known_keys(
+    assert_known_keys(
         expect, _KNOWN_KEYS["convert_event.subagent_expect"], "expect key"
     )
     assert "stateDelta" in expect
@@ -247,11 +206,11 @@ def _run_subagent_event(test_case: dict[str, Any]) -> None:
 
 
 def _run_converter_event(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(
+    assert_known_keys(
         test_case, _KNOWN_KEYS["convert_event.converter_case"], "case key"
     )
     args = test_case.get("args", {})
-    _assert_known_keys(args, _KNOWN_KEYS["convert_event.converter_args"], "args key")
+    assert_known_keys(args, _KNOWN_KEYS["convert_event.converter_args"], "args key")
 
     content = (
         genai_types.Content(
@@ -280,6 +239,8 @@ def _run_converter_event(test_case: dict[str, Any]) -> None:
 
     invocation_context = MagicMock()
     invocation_context.invocation_id = "inv-1"
+    invocation_context.app_name = "app"
+    invocation_context.user_id = "user"
     invocation_context.session.id = "session-1"
     invocation_context.session.state = {}
 
@@ -292,15 +253,15 @@ def _run_converter_event(test_case: dict[str, Any]) -> None:
         return
 
     expect = test_case["expect"]
-    _assert_known_keys(
+    assert_known_keys(
         expect, _KNOWN_KEYS["convert_event.converter_expect"], "expect key"
     )
     assert len(events) == 1
     actual: Any = events[0]
     assert type(actual).__name__ == expect["type"]
-    assert actual.status.state.value.upper() == expect["state"]
+    assert state_name(actual.status.state).upper() == expect["state"]
     assert actual.status.message is not None
-    assert actual.status.message.parts[0].root.text == expect["message"]
+    assert part_text(actual.status.message.parts[0]) == expect["message"]
 
 
 def _run_convert_event(test_case: dict[str, Any]) -> None:
@@ -314,16 +275,16 @@ def _run_convert_event(test_case: dict[str, Any]) -> None:
     else:
         pytest.fail(
             f"convert_event args {sorted(args)} do not match subagent or converter"
-            f" key set in {_CURRENT_CASE_KEY}"
+            f" key set in {current_case_key()}"
         )
 
 
 def _run_data_model(test_case: dict[str, Any]) -> None:
-    _assert_known_keys(test_case, _KNOWN_KEYS["data_model.case"], "case key")
+    assert_known_keys(test_case, _KNOWN_KEYS["data_model.case"], "case key")
     args = test_case.get("args", {})
     expect = test_case["expect"]
-    _assert_known_keys(args, _KNOWN_KEYS["data_model.args"], "args key")
-    _assert_known_keys(expect, _KNOWN_KEYS["data_model.expect"], "expect key")
+    assert_known_keys(args, _KNOWN_KEYS["data_model.args"], "args key")
+    assert_known_keys(expect, _KNOWN_KEYS["data_model.expect"], "expect key")
     assert "clientDataModel" in expect
 
     subagent = args["subagent"]
@@ -338,37 +299,19 @@ def _run_data_model(test_case: dict[str, Any]) -> None:
     assert client_data_model == expect["clientDataModel"]
 
 
-RUNNERS: dict[str, Callable[[dict[str, Any]], None]] = {
+HANDLERS: dict[str, Handler] = {
     "convert_event": _run_convert_event,
     "data_model": _run_data_model,
     "execute_tool": _run_execute_tool,
 }
 
-cases_adk_extensions = get_conformance_cases(SUITE)
+cases_adk_extensions = load_named_cases(SUITE)
 
 
 def test_unsupported_and_expected_failures_are_used() -> None:
     """Every UNSUPPORTED and EXPECTED_FAILURES entry must match at least one case."""
-    matched_unsupported: set[str] = set()
-    for name, case in cases_adk_extensions:
-        case_key = f"{SUITE}#{name}"
-        action = str(case.get("action", ""))
-        if case_key in UNSUPPORTED:
-            matched_unsupported.add(case_key)
-        if action in UNSUPPORTED:
-            matched_unsupported.add(action)
-        prefix = f"{action}."
-        for key in UNSUPPORTED:
-            if key.startswith(prefix) and _has_nested_key_path(
-                case, key[len(prefix) :]
-            ):
-                matched_unsupported.add(key)
-    unused_unsupported = sorted(set(UNSUPPORTED) - matched_unsupported)
-    assert not unused_unsupported, f"Unused UNSUPPORTED entries: {unused_unsupported}"
-
-    loaded_keys = {f"{SUITE}#{name}" for name, _ in cases_adk_extensions}
-    unused_xfails = sorted(set(EXPECTED_FAILURES) - loaded_keys)
-    assert not unused_xfails, f"Unused EXPECTED_FAILURES entries: {unused_xfails}"
+    problems = RUNNER.unused_entries((SUITE, case) for _, case in cases_adk_extensions)
+    assert not problems, "\n".join(problems)
 
 
 @pytest.mark.parametrize(
@@ -377,26 +320,4 @@ def test_unsupported_and_expected_failures_are_used() -> None:
     ids=[c[0] for c in cases_adk_extensions],
 )
 def test_adk_extensions_conformance(name: str, test_case: dict[str, Any]) -> None:
-    global _CURRENT_CASE_KEY
-    case_key = f"{SUITE}#{name}"
-    _CURRENT_CASE_KEY = case_key
-
-    unsupported_reason = _find_unsupported_reason(test_case)
-    if unsupported_reason is not None:
-        pytest.skip(unsupported_reason)
-
-    action = test_case.get("action")
-    if not isinstance(action, str) or action not in RUNNERS:
-        pytest.fail(f"unknown action {action!r}")
-
-    runner = RUNNERS[action]
-    if case_key in EXPECTED_FAILURES:
-        try:
-            runner(test_case)
-        except UnknownConformanceKeyError:
-            raise
-        except (Exception, pytest.fail.Exception):
-            pytest.xfail(EXPECTED_FAILURES[case_key])
-        pytest.fail(f"Expected failure '{case_key}' passed unexpectedly.")
-    else:
-        runner(test_case)
+    RUNNER.run(f"{SUITE}::{name}", SUITE, test_case, HANDLERS)

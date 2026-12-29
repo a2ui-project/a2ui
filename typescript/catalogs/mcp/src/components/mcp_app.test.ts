@@ -21,12 +21,18 @@
  */
 
 import {ErrorCode} from '@modelcontextprotocol/sdk/types.js';
-import {PROXY_READY_NOTIFICATION, RESOURCE_READY_NOTIFICATION} from '../shared/sandbox/sandbox.js';
+
 import {
+  ERROR_NOTIFICATION,
+  PROXY_READY_NOTIFICATION,
+  RESOURCE_READY_NOTIFICATION,
+  SandboxErrorCode,
   configureSandbox,
   resetSandboxConfig,
   resolveSandboxUrl,
-} from '../shared/sandbox/sandbox_config.js';
+} from '@a2ui/sandbox';
+import {SANDBOX_ERROR_EVENT} from '@a2ui/sandbox/lit';
+
 import {
   catalogPropertyNames,
   FrameTestHarness,
@@ -405,7 +411,8 @@ describe('McpApp', () => {
     notify(frame, 'ui/notifications/size-changed', {height: 140});
 
     await waitFor(() => frame.style.height === '140px', 'frame resized');
-    expect(element.style.height).toBe('140px');
+    expect(element.style.height).toBe('142px');
+    expect(frame.getBoundingClientRect().height).toBe(140);
   });
 
   it('ignores protocol messages that do not come from the frame', async () => {
@@ -486,5 +493,62 @@ describe('McpApp', () => {
       clipboardWrite: {},
       camera: {},
     });
+  });
+
+  it('disconnects the bridge, shows an alert, dispatches a2ui-sandbox-error, and recovers on new htmlContent', async () => {
+    const errorSpy = spyOn(console, 'error');
+    const {element, frame, inbox: messages} = await renderExample();
+    await initializeApp(frame, messages);
+
+    const errors: unknown[] = [];
+    element.addEventListener(SANDBOX_ERROR_EVENT, event => {
+      errors.push((event as CustomEvent).detail);
+    });
+
+    postFromFrame(frame, {
+      jsonrpc: '2.0',
+      method: ERROR_NOTIFICATION,
+      params: {
+        code: SandboxErrorCode.InnerFrameNavigated,
+        message: 'Inner frame navigated away.',
+      },
+    });
+    await element.updateComplete;
+
+    expect(errors).toEqual([
+      {code: SandboxErrorCode.InnerFrameNavigated, message: 'Inner frame navigated away.'},
+    ]);
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe(
+      'Inner frame navigated away.',
+    );
+    expect(frame.hidden).toBeTrue();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+
+    // Bridge is disconnected: subsequent tool calls are ignored.
+    postFromFrame(frame, {
+      jsonrpc: '2.0',
+      id: 77,
+      method: 'tools/call',
+      params: {name: 'save_score', arguments: {}},
+    });
+    await settle();
+    expect(harness.actions.length).toBe(0);
+
+    // Providing new htmlContent clears the alert, reloads onto a fresh proxy document, and sends
+    // the recovered resource once the reloaded proxy announces ready.
+    const failedProxyDoc = frame.contentDocument;
+    harness.updateComponent({...exampleComponent(), htmlContent: '<p>recovered</p>'});
+    await element.updateComplete;
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    expect(frame.hidden).toBeFalse();
+    await waitFor(() => frame.contentDocument !== failedProxyDoc, 'proxy iframe reloaded');
+    const recoveredInbox = await openFrameInbox(frame, resolveSandboxUrl('html').href);
+    try {
+      notify(frame, PROXY_READY_NOTIFICATION, {});
+      const ready = await recoveredInbox.next(RESOURCE_READY_NOTIFICATION);
+      expect(ready.params!['htmlContent']).toBe('<p>recovered</p>');
+    } finally {
+      recoveredInbox.dispose();
+    }
   });
 });

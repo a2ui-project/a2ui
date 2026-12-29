@@ -189,10 +189,11 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
   /// The `common_types.json` document this package publishes for [version].
   ///
   /// A copy of `specification/<version>/json/common_types.json`, embedded at
-  /// build time by `tool/generate_common_types.dart` so that a package
+  /// build time by `tool/generate_protocol_schemas.dart` so that a package
   /// installed from pub.dev can resolve the shared types without reading the
   /// specification repository. Each call returns a fresh document, so a caller
-  /// may edit the result. v0.9.1 shares the v0.9 document.
+  /// may edit the result. v0.9.1 publishes the same document as v0.9, so it
+  /// shares that copy.
   ///
   /// The same selection backs [Catalog.commonTypesSchema], which the catalog's
   /// reference map and the renderer's binders read, so the validator and the
@@ -343,6 +344,20 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
 
     _checkUnknownProperties(target, declared, schema, id, type);
     if (_v1) {
+      for (final ComponentReference ref in componentReferences(
+        component,
+        extractComponentRefFields(catalog)[type],
+      )) {
+        if (!isValidUax31Identifier(ref.id)) {
+          _throwDetail(
+            '/${_escape(ref.field)}',
+            'invalid_value',
+            "Component '$id' references invalid component id '${ref.id}' at "
+                "'${ref.field}': component ids must be valid UAX #31 "
+                'identifiers',
+          );
+        }
+      }
       _validateV1EnvelopeFields(
         component,
         customProps,
@@ -1203,8 +1218,28 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
 
   Map<String, Schema> get _resolvedFunctionSchemas => _resolvedFunctions ??= {
     for (final MapEntry<String, F> entry in catalog.functions.entries)
-      entry.key: _resolve(entry.value.argumentSchema.value),
+      entry.key: _resolve(
+        _v1
+            ? entry.value.argumentSchema.value
+            : _closePreV1ArgumentSchema(entry.value.argumentSchema.value),
+      ),
   };
+
+  /// Mirrors `Catalog._serializeFunction`'s `unevaluatedProperties` closure on
+  /// pre-v1.0 object argument schemas so v0.9 functions, whether defined in
+  /// code or read by `Catalog.fromJson`, reject undeclared arguments unless
+  /// `additionalProperties` or `unevaluatedProperties` explicitly permits
+  /// them.
+  static Map<String, Object?> _closePreV1ArgumentSchema(
+    Map<String, Object?> schema,
+  ) {
+    if (schema['type'] != 'object') return schema;
+    final copy = <String, Object?>{...schema};
+    final Object? additional = copy.remove('additionalProperties');
+    copy['unevaluatedProperties'] =
+        copy['unevaluatedProperties'] ?? additional ?? false;
+    return copy;
+  }
 
   Map<String, Schema> get _resolvedEnvelopeSchemas => _resolvedEnvelope ??= {
     for (final MapEntry<String, Map<String, Object?>> entry
@@ -1213,22 +1248,91 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
   };
 
   /// The document local references resolve against: the catalog's
-  /// [Catalog.validationSchema], except that from v1.0 its function union
-  /// matches any call but `@index`, which `IndexSystemFunction` matches. A
-  /// call may name another catalog, or be forwarded to the agent, so the
-  /// schema can't tell which function definition applies; [_validateNested]
-  /// checks the arguments of each call that runs in this catalog instead.
+  /// [Catalog.validationSchema], except for its function union.
+  ///
+  /// From v1.0 the union matches any call but `@index`, which
+  /// `IndexSystemFunction` matches. A call may name another catalog, or be
+  /// forwarded to the agent, so the schema can't tell which function
+  /// definition applies; [_validateNested] checks the arguments of each call
+  /// that runs in this catalog instead.
+  ///
+  /// Before v1.0 the union still lists the catalog's functions, so a call
+  /// must name one of them and match its fields, but each function takes any
+  /// object for `args`; see [_withoutArgumentSchemas]. [_validateNested]
+  /// checks the arguments of every call, so the union need not check them
+  /// again.
   late final Map<String, Object?> _resolutionDocument = () {
     final Map<String, Object?> document = catalog.validationSchema;
-    if (!_v1) return document;
+    final Map<String, Object?>? defs = (document[r'$defs'] as Map?)
+        ?.cast<String, Object?>();
+    final Object? union = _v1
+        ? _anyV1FunctionCall
+        : _withoutArgumentSchemas(defs?['anyFunction'], document);
+    if (union == null) return document;
     return {
       ...document,
-      r'$defs': {
-        ...?(document[r'$defs'] as Map?)?.cast<String, Object?>(),
-        'anyFunction': _anyV1FunctionCall,
-      },
+      r'$defs': {...?defs, 'anyFunction': union},
     };
   }();
+
+  /// The function [union] of a catalog [document], with the argument schema
+  /// of each function it lists replaced by one that matches any object, or
+  /// null if [union] is not a `oneOf`.
+  ///
+  /// A function's arguments may hold calls, which the argument schema checks
+  /// against the union again. The union has a branch for each function, and
+  /// a schema validator tries every branch of a `oneOf`, so checking a call
+  /// against the union as the catalog writes it takes time that multiplies
+  /// with each level of nesting. Without the argument schemas a branch
+  /// checks the fields of one call and nothing below it.
+  ///
+  /// A branch that is not a reference to an object schema in [document] is
+  /// kept as written.
+  static Map<String, Object?>? _withoutArgumentSchemas(
+    Object? union,
+    Map<String, Object?> document,
+  ) {
+    if (union is! Map) return null;
+    final Object? branches = union['oneOf'];
+    if (branches is! List) return null;
+    return {
+      ...union.cast<String, Object?>(),
+      'oneOf': [
+        for (final Object? branch in branches)
+          _withoutArgumentSchema(
+                _localReferenceTarget(branch, document) ?? branch,
+              ) ??
+              branch,
+      ],
+    };
+  }
+
+  /// The function [definition] with any object allowed for `args`, or null if
+  /// it is not an object schema that gives `args` a schema object.
+  static Map<String, Object?>? _withoutArgumentSchema(Object? definition) {
+    if (definition is! Map) return null;
+    final Object? properties = definition['properties'];
+    if (properties is! Map || properties['args'] is! Map) return null;
+    return {
+      ...definition.cast<String, Object?>(),
+      'properties': {
+        ...properties.cast<String, Object?>(),
+        'args': {'type': 'object'},
+      },
+    };
+  }
+
+  /// What [schema] refers to in [document], if it is only a `$ref` to a JSON
+  /// Pointer into [document] that names something; null otherwise.
+  static Object? _localReferenceTarget(
+    Object? schema,
+    Map<String, Object?> document,
+  ) {
+    if (schema is! Map || schema.length != 1) return null;
+    final Object? ref = schema[r'$ref'];
+    if (ref is! String || !ref.startsWith('#/')) return null;
+    return followJsonPointer(document, ref.substring(1));
+  }
 
   Schema _resolve(Map<String, Object?> schema) => Schema.fromMap(
     _enforceStrictUriFormat(
@@ -1242,6 +1346,8 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
   );
 
   static const String _uriFormatPattern = r'^[A-Za-z][A-Za-z0-9+.-]*:\S*$';
+  static const String _uax31IdentifierPattern =
+      r'^[\p{XID_Start}_][\p{XID_Continue}]*$';
 
   static Map<String, Object?> _enforceStrictUriFormat(
     Map<String, Object?> schema,
@@ -1250,7 +1356,10 @@ class PayloadValidator<C extends ComponentApi, F extends FunctionApi> {
   static Object? _enforceStrictUriValue(Object? value) => switch (value) {
     final Map<Object?, Object?> map => <String, Object?>{
       for (final MapEntry<Object?, Object?> entry in map.entries)
-        '${entry.key}': _enforceStrictUriValue(entry.value),
+        // `json_schema_builder` does not compile `\p{...}` in Unicode mode;
+        // UAX #31 identifier checks run directly in Dart instead.
+        if (!(entry.key == 'pattern' && entry.value == _uax31IdentifierPattern))
+          '${entry.key}': _enforceStrictUriValue(entry.value),
       if (map['format'] == 'uri' && !map.containsKey('pattern'))
         'pattern': _uriFormatPattern,
     },

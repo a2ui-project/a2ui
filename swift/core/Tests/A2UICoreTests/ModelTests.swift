@@ -229,6 +229,27 @@ struct NodeTests {
     #expect(missingNode.string(for: "text") == nil)
   }
 
+  @Test func stringAccessorWritesNumbersLikeJavaScript() {
+    let node = Node(
+      id: "n1",
+      type: "text",
+      properties: [
+        "double": 3.0,
+        "small": 0.00001,
+        "json": JSONValue.number(1e20),
+        "jsonInteger": JSONValue.integer(42),
+        "binding": DataBinding<JSONValue>(identity: .path("/n"), value: .number(1e-7)),
+        "array": JSONValue.array([.number(1)]),
+      ]
+    )
+    #expect(node.string(for: "double") == "3")
+    #expect(node.string(for: "small") == "0.00001")
+    #expect(node.string(for: "json") == "100000000000000000000")
+    #expect(node.string(for: "jsonInteger") == "42")
+    #expect(node.string(for: "binding") == "1e-7")
+    #expect(node.string(for: "array") == nil)
+  }
+
   @Test func doubleAccessorUnwrapsLiteralAndBinding() {
     let doubleNode = Node(id: "n1", type: "slider", properties: ["max": 100.5])
     #expect(doubleNode.double(for: "max") == 100.5)
@@ -297,6 +318,14 @@ struct NodeTests {
     #expect(node.accessibilityAttributes?.label == "Hello")
   }
 
+  @Test func accessibilityAttributesInferLabelFromChildNode() {
+    let labelNode = Node(id: "btn_label", type: "Text", properties: ["text": "Submit Form"])
+    let buttonNode = Node(id: "btn", type: "Button", properties: ["child": labelNode])
+
+    #expect(buttonNode.explicitAccessibilityAttributes == nil)
+    #expect(buttonNode.accessibilityAttributes?.label == "Submit Form")
+  }
+
   @Test func explicitAccessibilityAttributesReadResolvedDictionary() {
     let node = Node(
       id: "b",
@@ -338,6 +367,33 @@ struct NodeTests {
     #expect(node.explicitAccessibilityAttributes?.label == "Critical Alert")
     #expect(node.explicitAccessibilityAttributes?.live == "assertive")
     #expect(node.accessibilityAttributes?.label == "Critical Alert")
+  }
+
+  @Test func accessibilityAttributesSkipsHiddenChildAndRespectsExplicitLabel() {
+    let visibleText = Node(id: "t1", type: "Text", properties: ["text": "Visible Label"])
+    let buttonFromChild = Node(id: "b1", type: "Button", properties: ["child": visibleText])
+    #expect(buttonFromChild.accessibilityAttributes?.label == "Visible Label")
+
+    let hiddenText = Node(
+      id: "t2",
+      type: "Text",
+      properties: [
+        "text": "Hidden Label",
+        "accessibility": ResolvedDictionary(["hidden": true]),
+      ]
+    )
+    let buttonWithHiddenChild = Node(id: "b2", type: "Button", properties: ["child": hiddenText])
+    #expect(buttonWithHiddenChild.accessibilityAttributes == nil)
+
+    let buttonWithExplicitAndHiddenChild = Node(
+      id: "b3",
+      type: "Button",
+      properties: [
+        "child": hiddenText,
+        "accessibility": ResolvedDictionary(["label": "Explicit Override"]),
+      ]
+    )
+    #expect(buttonWithExplicitAndHiddenChild.accessibilityAttributes?.label == "Explicit Override")
   }
 }
 

@@ -15,6 +15,7 @@
 import 'dart:math' as math;
 
 import '../primitives/errors.dart';
+import '../primitives/uax31.dart';
 
 /// An optional sign, a mantissa, and an optional exponent (`e` or `E`, an
 /// optional sign, digits).
@@ -193,19 +194,13 @@ class ExpressionParser {
     }
     if (scanner.matchesKeyword('true')) return true;
     if (scanner.matchesKeyword('false')) return false;
-    if (scanner.matchesKeyword('null')) return '';
+    if (scanner.matchesKeyword('null')) return null;
 
     // Identifiers (Function calls or Path starts)
     final String token = _scanPathOrIdentifier(scanner);
     scanner.skipWhitespace();
 
     if (scanner.peek() == '(') {
-      if (token.contains('~')) {
-        throw A2uiExpressionError(
-          "Invalid function name '$token': '~' is not allowed in function "
-          'names',
-        );
-      }
       return _parseFunctionCall(token, scanner, depth);
     } else {
       if (token.startsWith('@')) {
@@ -258,6 +253,11 @@ class ExpressionParser {
   }
 
   Object? _parseFunctionCall(String funcName, _Scanner scanner, int depth) {
+    if (funcName.isNotEmpty &&
+        !funcName.startsWith('@') &&
+        !isValidUax31Identifier(funcName)) {
+      throw A2uiExpressionError("Invalid function name '$funcName'");
+    }
     scanner.match('(');
     scanner.skipWhitespace();
 
@@ -269,6 +269,11 @@ class ExpressionParser {
       if (!scanner.match(':')) {
         throw A2uiExpressionError(
           "Expected ':' after argument name '$argName' in function '$funcName'",
+        );
+      }
+      if (argName.isEmpty) {
+        throw A2uiExpressionError(
+          "Expected argument name before ':' in function '$funcName'",
         );
       }
       scanner.skipWhitespace();
@@ -292,7 +297,11 @@ class ExpressionParser {
   }
 
   String _scanIdentifier(_Scanner scanner) {
+    if (scanner.isAtEnd || !isValidUax31Identifier(scanner.peek())) {
+      return '';
+    }
     final int start = scanner.pos;
+    scanner.advance();
     while (!scanner.isAtEnd && _isIdContinue(scanner.peek())) {
       scanner.advance();
     }

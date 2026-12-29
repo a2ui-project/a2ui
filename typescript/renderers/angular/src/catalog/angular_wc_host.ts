@@ -34,7 +34,8 @@ import {
   bindHostAccessibility,
   createAccessibilityTargets,
 } from '@a2ui/web_core/universal';
-import type {AngularCatalog, AngularComponentImplementation} from './types';
+import {isAngularComponentImplementation} from './is_angular_component_implementation';
+import type {AngularCatalog, AngularCatalogComponent} from './types';
 
 import {A2UI_ACCESSIBILITY_TARGETS} from '../core/accessibility';
 import {ComponentBinder} from '../core/component-binder.service';
@@ -42,10 +43,7 @@ import type {BoundProperty} from '../core/types';
 
 const activeInjectors: Injector[] = [];
 const hostInjectors = new WeakMap<Node, Injector>();
-const surfaceGroupInjectors = new Map<
-  SurfaceGroupModel<AngularComponentImplementation>,
-  Injector
->();
+const surfaceGroupInjectors = new Map<SurfaceGroupModel<AngularCatalogComponent>, Injector>();
 
 /**
  * Sets the Angular `Injector` used by wrapped Angular components whose host element was not
@@ -86,6 +84,7 @@ export function clearDefaultUniversalInjector(injector: Injector): void {
  * Associates a DOM host node (such as `ComponentHostComponent`'s host element) with its Angular
  * `Injector` so descendant universal elements can discover their enclosing component-tree injector.
  *
+ * @param host The DOM host node.
  * @param injector The host's injector, or `undefined` to drop the association.
  */
 export function registerUniversalHostInjector(host: Node, injector: Injector | undefined): void {
@@ -100,10 +99,11 @@ export function registerUniversalHostInjector(host: Node, injector: Injector | u
  * Associates an `A2uiRendererService`'s `SurfaceGroupModel` with its Angular `Injector` so
  * universal elements can resolve the owning renderer's injector even when detached from a host.
  *
+ * @param group The surface group model.
  * @param injector The renderer's injector, or `undefined` to drop the association.
  */
 export function registerSurfaceGroupInjector(
-  group: SurfaceGroupModel<AngularComponentImplementation>,
+  group: SurfaceGroupModel<AngularCatalogComponent>,
   injector: Injector | undefined,
 ): void {
   if (injector) {
@@ -206,12 +206,12 @@ export class AngularWcHost extends HTMLElement {
       }
       // The catalog entry that owns this element pairs it with the Angular component to mount.
       const entry = node
-        ? (node.impl as AngularComponentImplementation | undefined)
-        : ((context!.componentModel.catalog as AngularCatalog).components.get(
+        ? (node.impl as AngularCatalogComponent | undefined)
+        : (context!.componentModel.catalog as AngularCatalog).components.get(
             context!.componentModel.type,
-          ) as AngularComponentImplementation | undefined);
+          );
       const type = node?.type ?? context!.componentModel.type;
-      if (typeof entry?.component !== 'function') {
+      if (!isAngularComponentImplementation(entry)) {
         throw new Error(
           `Cannot instantiate Web Component '${this.tagName.toLowerCase()}': catalog entry ` +
             `'${type}' has no Angular component.`,
@@ -229,8 +229,8 @@ export class AngularWcHost extends HTMLElement {
           providers: [{provide: A2UI_ACCESSIBILITY_TARGETS, useValue: this.accessibilityTargets}],
           parent: injector,
         }),
-        hostElement: this,
       });
+      this.appendChild(this.componentRef.location.nativeElement);
       this.appRef.attachView(this.componentRef.hostView);
     }
 
@@ -384,13 +384,20 @@ export class AngularWcHost extends HTMLElement {
     this.contextSubscription = undefined;
     this.binder?.unbind(this.boundProps);
     this.boundProps = undefined;
-    if (this.componentRef) {
-      this.appRef?.detachView(this.componentRef.hostView);
-      this.componentRef.destroy();
-      this.componentRef = undefined;
-      this.appRef = undefined;
-      this.binder = undefined;
-      this.ngZone = undefined;
+    const ref = this.componentRef;
+    const appRef = this.appRef;
+    this.componentRef = undefined;
+    this.appRef = undefined;
+    this.binder = undefined;
+    this.ngZone = undefined;
+    if (ref) {
+      const nativeElement = ref.location.nativeElement;
+      try {
+        appRef?.detachView(ref.hostView);
+        ref.destroy();
+      } finally {
+        nativeElement.remove();
+      }
     }
   }
 }

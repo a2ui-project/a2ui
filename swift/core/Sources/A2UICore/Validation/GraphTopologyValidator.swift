@@ -19,6 +19,10 @@ import OrderedJSON
 public enum GraphTopologyValidator {
   static let maxGlobalDepth = 50
 
+  /// Maximum permitted expanded component tree node count during topology validation and node
+  /// resolution.
+  public static let maxExpandedNodes = 10_000
+
   public typealias Reference = (referenceID: String, field: String)
   public typealias AdjacencyMap = [String: [Reference]]
 
@@ -54,6 +58,12 @@ public enum GraphTopologyValidator {
       config: config
     )
     try validateCyclesAndReachability(
+      allIDs: allComponentIDs,
+      adjacencyList: adjacencyList,
+      rootID: rootID,
+      config: config
+    )
+    try validateExpandedNodeLimit(
       allIDs: allComponentIDs,
       adjacencyList: adjacencyList,
       rootID: rootID,
@@ -409,6 +419,117 @@ public enum GraphTopologyValidator {
       }
     }
     recursionStack.remove(nodeID)
+  }
+
+  private struct ExpandedCountFrame {
+    let nodeID: String
+    let depth: Int
+    let references: [Reference]
+    var nextIndex: Int = 0
+    var total: Int = 1
+    var minBackEdgeDepth: Int = .max
+  }
+
+  private static func validateExpandedNodeLimit(
+    allIDs: Set<String>,
+    adjacencyList: AdjacencyMap,
+    rootID: String,
+    config: ValidationConfig
+  ) throws {
+    let limit = config.maxExpandedNodes ?? maxExpandedNodes
+    guard limit >= 1 else {
+      throw A2UIValidationError(
+        "maxExpandedNodes must be a positive integer, got \(limit)"
+      )
+    }
+
+    var memo: [String: Int] = [:]
+    var visitingDepth: [String: Int] = [:]
+
+    func countFrom(_ startID: String) throws {
+      guard memo[startID] == nil else { return }
+
+      var stack: [ExpandedCountFrame] = [
+        ExpandedCountFrame(
+          nodeID: startID,
+          depth: 0,
+          references: adjacencyList[startID] ?? []
+        )
+      ]
+      visitingDepth[startID] = 0
+
+      while !stack.isEmpty {
+        let frameIndex = stack.count - 1
+        if stack[frameIndex].nextIndex < stack[frameIndex].references.count {
+          let childID = stack[frameIndex].references[stack[frameIndex].nextIndex].referenceID
+          stack[frameIndex].nextIndex += 1
+
+          let childCount: Int
+          if !allIDs.contains(childID) {
+            childCount = 1
+          } else if let cached = memo[childID] {
+            childCount = cached
+          } else if let ancestorDepth = visitingDepth[childID] {
+            childCount = 1
+            stack[frameIndex].minBackEdgeDepth = min(
+              stack[frameIndex].minBackEdgeDepth,
+              ancestorDepth
+            )
+          } else {
+            guard stack.count < limit else {
+              throw A2UIRecursionError(
+                "Expanded component tree limit exceeded: node count > \(limit)"
+              )
+            }
+            let childDepth = stack[frameIndex].depth + 1
+            visitingDepth[childID] = childDepth
+            stack.append(
+              ExpandedCountFrame(
+                nodeID: childID,
+                depth: childDepth,
+                references: adjacencyList[childID] ?? []
+              )
+            )
+            continue
+          }
+
+          guard childCount <= limit - stack[frameIndex].total else {
+            throw A2UIRecursionError(
+              "Expanded component tree limit exceeded: node count > \(limit)"
+            )
+          }
+          stack[frameIndex].total += childCount
+        } else {
+          let finished = stack.removeLast()
+          visitingDepth.removeValue(forKey: finished.nodeID)
+          if finished.minBackEdgeDepth > finished.depth {
+            memo[finished.nodeID] = finished.total
+          }
+          if !stack.isEmpty {
+            let parentIndex = stack.count - 1
+            guard finished.total <= limit - stack[parentIndex].total else {
+              throw A2UIRecursionError(
+                "Expanded component tree limit exceeded: node count > \(limit)"
+              )
+            }
+            stack[parentIndex].total += finished.total
+            if finished.minBackEdgeDepth <= stack[parentIndex].depth,
+              finished.minBackEdgeDepth < stack[parentIndex].minBackEdgeDepth
+            {
+              stack[parentIndex].minBackEdgeDepth = finished.minBackEdgeDepth
+            }
+          }
+        }
+      }
+    }
+
+    if config.allowMissingRoot {
+      for nodeID in allIDs.sorted() {
+        try countFrom(nodeID)
+      }
+    } else if allIDs.contains(rootID) {
+      try countFrom(rootID)
+    }
   }
 
   /// Extracts component reference pointers from a component property dictionary.

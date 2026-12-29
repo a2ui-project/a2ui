@@ -31,14 +31,14 @@ import type {A2uiWebComponentElement} from '@a2ui/web_core/universal';
 import {A2uiClientMessageSchema, CommonSchemas} from '@a2ui/web_core/v0_9';
 import {RendererToAgentMessageSchema} from '@a2ui/web_core/v1_0';
 import {z} from 'zod';
-import {BasicCatalogBase, provideA2UI} from './basic-catalog';
+import {BasicCatalogBase} from './basic-catalog';
 import {
   AngularCatalog,
-  type AngularComponentImplementation,
+  type AngularCatalogComponent,
   type AnyDuringSchemaAlignment,
   createComponentImplementation,
 } from './catalog/types';
-import {A2uiRendererService} from './core/a2ui-renderer.service';
+import {A2uiRendererService, provideA2UI} from './core/a2ui-renderer.service';
 import {CatalogComponent} from './core/catalog_component';
 import {SurfaceComponent} from './core/surface.component';
 import {BasicCatalogBase as V09BasicCatalogBase} from './v0_9';
@@ -163,7 +163,7 @@ export interface KarmaConformanceConfig {
 
 export interface HarnessState {
   rendererService: A2uiRendererService;
-  surface?: SurfaceModel<AngularComponentImplementation>;
+  surface?: SurfaceModel<AngularCatalogComponent>;
   fixture?: ComponentFixture<SurfaceComponent>;
   unmounted: boolean;
   actions: Array<Record<string, unknown>>;
@@ -746,7 +746,7 @@ function unwrapBindingValue(value: unknown): unknown {
 
 function resolveNodeType(
   node: ComponentNode,
-  surface?: SurfaceModel<AngularComponentImplementation>,
+  surface?: SurfaceModel<AngularCatalogComponent>,
 ): string {
   if (node.state === 'cyclic' && node.type === 'Placeholder' && surface) {
     return surface.componentsModel.get(node.componentId)?.type ?? node.type;
@@ -803,7 +803,7 @@ export function extractViewTree(state: HarnessState): ComponentNode | undefined 
 export function assertViewTree(
   node: ComponentNode | undefined,
   expected: ExpectedViewNode,
-  surface?: SurfaceModel<AngularComponentImplementation>,
+  surface?: SurfaceModel<AngularCatalogComponent>,
   container?: HTMLElement,
   nodePath = 'root',
 ): void {
@@ -986,7 +986,7 @@ export function assertAxeRules(container: HTMLElement, rules: string[]): void {
   }
 }
 
-function countActiveSubscriptions(surface: SurfaceModel<AngularComponentImplementation>): number {
+function countActiveSubscriptions(surface: SurfaceModel<AngularCatalogComponent>): number {
   const createdListeners =
     (surface.componentsModel.onCreated as unknown as {listeners?: Set<unknown>}).listeners?.size ??
     0;

@@ -1180,3 +1180,146 @@
               computed: {value: 11, writable: false}
         emissions: {root/children/0: 1, root/children/1: 1}
         same_nodes: [root, root/children/0, root/children/1]
+
+- name: dynamic_string_coercion_objects_and_arrays
+  description: >-
+    Given plain objects and arrays bound to DynamicString properties (Text.text),
+    all SDKs coerce them to compact JSON strings.
+  action: resolve_nodes
+  fixture: test_data/node/empty.yaml
+  expect: {nodes: {}}
+  steps:
+    - op: set_data
+      path: /obj
+      value: {a: 1}
+      expect: {nodes: {}}
+    - op: set_data
+      path: /arr
+      value: [1, 2]
+      expect: {nodes: {}}
+    - op: update_components
+      components:
+        - id: root
+          component: Column
+          children: [objText, arrText]
+        - id: objText
+          component: Text
+          text: {path: /obj}
+        - id: arrText
+          component: Text
+          text: {path: /arr}
+      expect:
+        nodes:
+          root:
+            component_id: root
+            type: Column
+            state: resolved
+            props:
+              children: [{node: root/children/0}, {node: root/children/1}]
+          root/children/0:
+            component_id: objText
+            type: Text
+            state: resolved
+            props:
+              text: {value: '{"a":1}', writable: true}
+          root/children/1:
+            component_id: arrText
+            type: Text
+            state: resolved
+            props:
+              text: {value: "[1,2]", writable: true}
+        emissions: {}
+
+- name: dynamic_string_coercion_numeric_edge_cases
+  description: >-
+    Given representative numeric edge values bound to DynamicString properties
+    (Text.text), all SDKs format them identically to ECMAScript
+    Number.prototype.toString.
+  action: resolve_nodes
+  fixture: test_data/node/empty.yaml
+  expect: {nodes: {}}
+  steps:
+    - op: set_data
+      path: /nums
+      value:
+        whole: 100.0
+        negZero: -0.0
+        largeExp: 1.0e+21
+        smallExp: 1.0e-7
+        smallDec: 2.5e-6
+        floatImprecise: 0.30000000000000004
+      expect: {nodes: {}}
+    - op: update_components
+      components:
+        - id: root
+          component: Column
+          children: [t0, t1, t2, t3, t4, t5]
+        - id: t0
+          component: Text
+          text: {path: /nums/whole}
+        - id: t1
+          component: Text
+          text: {path: /nums/negZero}
+        - id: t2
+          component: Text
+          text: {path: /nums/largeExp}
+        - id: t3
+          component: Text
+          text: {path: /nums/smallExp}
+        - id: t4
+          component: Text
+          text: {path: /nums/smallDec}
+        - id: t5
+          component: Text
+          text: {path: /nums/floatImprecise}
+      expect:
+        nodes:
+          root:
+            component_id: root
+            type: Column
+            state: resolved
+            props:
+              children:
+                - {node: root/children/0}
+                - {node: root/children/1}
+                - {node: root/children/2}
+                - {node: root/children/3}
+                - {node: root/children/4}
+                - {node: root/children/5}
+          root/children/0:
+            component_id: t0
+            type: Text
+            state: resolved
+            props:
+              text: {value: "100", writable: true}
+          root/children/1:
+            component_id: t1
+            type: Text
+            state: resolved
+            props:
+              text: {value: "0", writable: true}
+          root/children/2:
+            component_id: t2
+            type: Text
+            state: resolved
+            props:
+              text: {value: "1e+21", writable: true}
+          root/children/3:
+            component_id: t3
+            type: Text
+            state: resolved
+            props:
+              text: {value: "1e-7", writable: true}
+          root/children/4:
+            component_id: t4
+            type: Text
+            state: resolved
+            props:
+              text: {value: "0.0000025", writable: true}
+          root/children/5:
+            component_id: t5
+            type: Text
+            state: resolved
+            props:
+              text: {value: "0.30000000000000004", writable: true}
+        emissions: {}

@@ -470,6 +470,60 @@ struct MessageProcessorTests {
     }
   }
 
+  @Test func addCatalogPropagatesToEarlierCompatibleSurfacesAndSkipsIncompatibleVersions() throws {
+    let textSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let cat1 = AnyCatalog(
+      id: "cat1",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: textSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [cat1])
+
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat1"
+          }
+        }
+        """))
+
+    let late = AnyCatalog(
+      id: "late",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Gauge", schema: textSchema)]
+    )
+    let oldV09 = AnyCatalog(
+      id: "old_v09",
+      protocolVersion: .v09,
+      components: [AnyComponentAPI(name: "Legacy", schema: textSchema)]
+    )
+    try processor.addCatalog(late)
+    try processor.addCatalog(oldV09)
+
+    let surface = try #require(processor.surfaceGroupModel.surfacesMap["s1"])
+    #expect(surface.catalogs["late"] != nil)
+    #expect(surface.catalogs["old_v09"] == nil)
+
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "updateComponents": {
+            "surfaceId": "s1",
+            "components": [
+              { "id": "root", "component": "Gauge", "@catalogId": "late" }
+            ]
+          }
+        }
+        """))
+    #expect(surface.componentsModel.get("root") != nil)
+  }
+
   // MARK: - getRendererCapabilities
 
   @Test func getRendererCapabilitiesReturnsSupportedCatalogIDs() throws {
@@ -561,6 +615,34 @@ struct MessageProcessorTests {
     _ = try processor.getRendererCapabilities(
       options: MessageProcessor.CapabilitiesOptions(protocolVersion: .v10)
     )
+  }
+
+  @Test func getRendererCapabilitiesRejectsInvalidV10CatalogMetadata() throws {
+    let schema = try Schema(instance: "{\"type\": \"object\"}")
+    for invalidMetadata: [String: JSONValue] in [
+      ["displayName": .string("Legacy")],
+      ["extensions": .object(["com.acme.dotted": .boolean(true)])],
+    ] {
+      let catalog = Catalog(
+        id: "cat-bad-metadata",
+        protocolVersion: .v10,
+        components: [AnyComponentAPI(name: "Text", schema: schema)],
+        metadata: invalidMetadata
+      )
+      let processor = MessageProcessor(catalogs: [catalog])
+      #expect(throws: A2UICatalogError.self) {
+        _ = try processor.getRendererCapabilities(
+          options: MessageProcessor.CapabilitiesOptions(
+            protocolVersion: .v10,
+            includeInlineCatalogs: true
+          )
+        )
+      }
+      // Without inline catalogs nothing is advertised, so nothing is checked.
+      _ = try processor.getRendererCapabilities(
+        options: MessageProcessor.CapabilitiesOptions(protocolVersion: .v10)
+      )
+    }
   }
 
   @Test func getRendererCapabilitiesGeneratesFunctionsAndThemeSchema() throws {
@@ -984,6 +1066,41 @@ struct MessageProcessorTests {
       "metadata": .object(["category": .string("layout"), "icon": .string("card")]),
     ])
     #expect(card == expectedCard)
+  }
+
+  @Test func v10InlineCatalogEmitsRootMetadata() throws {
+    let catalog = Catalog(
+      id: "urn:a2ui:test:root-metadata",
+      protocolVersion: .v10,
+      components: [
+        AnyComponentAPI(
+          name: "Box",
+          schema: try Schema(instance: #"{"type": "object"}"#)
+        )
+      ],
+      metadata: [
+        "extensions": .object([
+          "com_acme_vendor": .string("acme")
+        ])
+      ]
+    )
+    let processor = MessageProcessor(catalogs: [catalog])
+    let capabilities = try processor.getRendererCapabilities(
+      options: MessageProcessor.CapabilitiesOptions(
+        protocolVersion: .v10,
+        includeInlineCatalogs: true
+      )
+    )
+
+    let inlineCatalog = try #require(
+      capabilities["1.0"]?["inlineCatalogs"]?.arrayValue?.first
+    )
+    let expectedMetadata: JSONValue = .object([
+      "extensions": .object([
+        "com_acme_vendor": .string("acme")
+      ])
+    ])
+    #expect(inlineCatalog["metadata"] == expectedMetadata)
   }
 
   // MARK: - RPC DataContext, Outbound Transport & Lifecycle
@@ -1509,6 +1626,458 @@ struct MessageProcessorTests {
     processor.process(payload: payload)
     let capturedError = try #require(handler.capturedErrors.first)
     #expect(capturedError.version == .v10)
+  }
+
+  @Test func incompatibleCatalogReferencedInComponentOrCallReportsIncompatibleVersion() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let v10Catalog = Catalog(
+      id: "cat-v10",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: openSchema)]
+    )
+    let v09Catalog = Catalog(
+      id: "cat-v09",
+      protocolVersion: .v09,
+      components: [AnyComponentAPI(name: "LegacyWidget", schema: openSchema)],
+      functions: [TestNamedFunction(name: "legacyFn", schema: openSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [v10Catalog, v09Catalog])
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat-v10"
+          }
+        }
+        """
+      )
+    )
+
+    let expectedMessage =
+      "Catalog 'cat-v09' (version v0.9) is incompatible with surface version 1.0."
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                { "id": "root", "component": "LegacyWidget", "catalogId": "cat-v09" }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for incompatible component catalog")
+    } catch let error as A2UICatalogError {
+      #expect(error.message == expectedMessage)
+      #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+      #expect(error.details.first?.path == "catalogId")
+    }
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                { "id": "root", "component": "LegacyWidget", "@catalogId": "cat-v09" }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for incompatible @catalogId component catalog")
+    } catch let error as A2UICatalogError {
+      #expect(error.message == expectedMessage)
+      #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+      #expect(error.details.first?.path == "@catalogId")
+    }
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Text",
+                  "text": { "@call": "legacyFn", "catalogId": "cat-v09", "args": {} }
+                }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for incompatible function catalog")
+    } catch let error as A2UICatalogError {
+      #expect(error.message == expectedMessage)
+      #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+      #expect(error.details.first?.path == "functions.legacyFn.catalogId")
+    }
+  }
+
+  @Test func unknownPrefixedCatalogIDReportsCatalogNotFound() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let v10Catalog = Catalog(
+      id: "cat-v10",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: openSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [v10Catalog])
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat-v10"
+          }
+        }
+        """
+      )
+    )
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                { "id": "root", "component": "Text", "@catalogId": "missing-cat" }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for unknown @catalogId component catalog")
+    } catch let error as A2UICatalogError {
+      #expect(error.message == "Catalog not found: missing-cat")
+      #expect(error.details.first?.code == "CATALOG_NOT_FOUND")
+      #expect(error.details.first?.path == "@catalogId")
+    }
+  }
+
+  @Test func duplicateCatalogIDLastWinsReportsIncompatibleCatalogVersion() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let v10DefaultCatalog = Catalog(
+      id: "default-v10",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Text", schema: openSchema)]
+    )
+    let v10SharedCatalog = Catalog(
+      id: "shared-cat",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "SharedWidget", schema: openSchema)]
+    )
+    let v09SharedCatalog = Catalog(
+      id: "shared-cat",
+      protocolVersion: .v09,
+      components: [AnyComponentAPI(name: "SharedWidget", schema: openSchema)]
+    )
+    let processor = MessageProcessor(
+      catalogs: [v10DefaultCatalog, v10SharedCatalog, v09SharedCatalog]
+    )
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "default-v10"
+          }
+        }
+        """
+      )
+    )
+
+    do {
+      try processor.processMessages(
+        try JSONValue.parse(
+          """
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                { "id": "root", "component": "SharedWidget", "@catalogId": "shared-cat" }
+              ]
+            }
+          }
+          """
+        )
+      )
+      Issue.record("Expected A2UICatalogError for overridden incompatible catalog")
+    } catch let error as A2UICatalogError {
+      #expect(
+        error.message
+          == "Catalog 'shared-cat' (version v0.9) is incompatible with surface version 1.0."
+      )
+      #expect(error.details.first?.code == "INCOMPATIBLE_CATALOG_VERSION")
+      #expect(error.details.first?.path == "@catalogId")
+    }
+  }
+
+  @Test func outboundActionEmitsCatalogIDOnlyForNonDefaultComponents() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let containerSchema = try Schema(
+      instance: """
+        {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "component": { "type": "string" },
+            "children": {
+              "$ref": "\(A2UICommonSchema.v10URI(for: "ChildList"))"
+            }
+          }
+        }
+        """,
+      remoteSchemas: A2UICommonSchema.allSchemas
+    )
+    let catA = Catalog(
+      id: "cat-a",
+      protocolVersion: .v10,
+      components: [
+        AnyComponentAPI(name: "Container", schema: containerSchema),
+        AnyComponentAPI(name: "Button", schema: openSchema),
+      ]
+    )
+    let catB = Catalog(
+      id: "cat-b",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Button", schema: openSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [catA, catB])
+    var capturedActions: [RendererAction] = []
+    processor.outboundListener = { message in
+      MainActor.assumeIsolated {
+        if case .action(let action) = message {
+          capturedActions.append(action)
+        }
+      }
+    }
+
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        [
+          {
+            "version": "1.0",
+            "createSurface": { "surfaceId": "s1", "catalogId": "cat-a" }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Container",
+                  "children": ["explicit_default", "custom_btn"]
+                },
+                { "id": "explicit_default", "component": "Button", "@catalogId": "cat-a" },
+                { "id": "custom_btn", "component": "Button", "@catalogId": "cat-b" }
+              ]
+            }
+          }
+        ]
+        """
+      )
+    )
+
+    let surface = try #require(processor.surfaceGroupModel["s1"])
+    surface.componentsModel.addComponent(
+      ComponentModel(id: "empty_cat_btn", type: "Button", catalogID: "", properties: [:])
+    )
+
+    let eventPayload: JSONValue = .object(["event": .object(["name": .string("tap")])])
+    try surface.dispatchAction(eventPayload, sourceComponentID: "root")
+    try surface.dispatchAction(eventPayload, sourceComponentID: "explicit_default")
+    try surface.dispatchAction(eventPayload, sourceComponentID: "custom_btn")
+    try surface.dispatchAction(eventPayload, sourceComponentID: "empty_cat_btn")
+
+    #expect(capturedActions.map(\.catalogID) == [nil, nil, "cat-b", nil])
+  }
+
+  @Test func outboundActionEmitsCatalogIDOnDefaultlessSurface() throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let catB = Catalog(
+      id: "cat-b",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Button", schema: openSchema)]
+    )
+    let processor = MessageProcessor(catalogs: [catB])
+    var capturedActions: [RendererAction] = []
+    processor.outboundListener = { message in
+      MainActor.assumeIsolated {
+        if case .action(let action) = message {
+          capturedActions.append(action)
+        }
+      }
+    }
+
+    try processor.processMessages(
+      try JSONValue.parse(
+        """
+        [
+          {
+            "version": "1.0",
+            "createSurface": { "surfaceId": "s2" }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s2",
+              "components": [
+                { "id": "root", "component": "Button", "@catalogId": "cat-b" }
+              ]
+            }
+          }
+        ]
+        """
+      )
+    )
+
+    let surface = try #require(processor.surfaceGroupModel["s2"])
+    try surface.dispatchAction(
+      .object(["event": .object(["name": .string("tap")])]),
+      sourceComponentID: "root"
+    )
+
+    #expect(capturedActions.count == 1)
+    #expect(capturedActions.first?.catalogID == "cat-b")
+  }
+
+  @Test func outboundActionPreservesSourceCatalogWhenReplacedDuringPendingAgentCall() async throws {
+    let openSchema = try Schema(instance: "{\"type\": \"object\"}")
+    let catA = Catalog(
+      id: "cat-a",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Button", schema: openSchema)]
+    )
+    let catB = Catalog(
+      id: "cat-b",
+      protocolVersion: .v10,
+      components: [AnyComponentAPI(name: "Button", schema: openSchema)],
+      functions: [
+        SchemaOnlyFunction(
+          api: FunctionAPI(
+            name: "mintToken",
+            returnType: .string,
+            schema: openSchema
+          )
+        )
+      ]
+    )
+    let processor = MessageProcessor(catalogs: [catA, catB])
+    var capturedActions: [RendererAction] = []
+    var capturedCallID: String?
+    processor.outboundListener = { message in
+      MainActor.assumeIsolated {
+        switch message {
+        case .action(let action):
+          capturedActions.append(action)
+        case .callAgentFunction(let call):
+          capturedCallID = call.functionCallID
+        default:
+          break
+        }
+      }
+    }
+
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s1",
+            "catalogId": "cat-a",
+            "components": [
+              { "id": "root", "component": "Button", "@catalogId": "cat-b" }
+            ]
+          }
+        }
+        """))
+
+    let surface = try #require(processor.surfaceGroupModel.surfacesMap["s1"])
+    try surface.dispatchAction(
+      .object([
+        "event": .object([
+          "name": .string("checkout"),
+          "context": .object([
+            "token": .object([
+              "@call": .string("mintToken"),
+              "catalogId": .string("cat-b"),
+              "args": .object([:]),
+            ])
+          ]),
+        ])
+      ]),
+      sourceComponentID: "root"
+    )
+
+    for _ in 0..<40 where capturedCallID == nil {
+      try await Task.sleep(nanoseconds: 5_000_000)
+    }
+    let callID = try #require(capturedCallID)
+
+    // Replace `root` with a default-catalog (`cat-a`) component while `mintToken` is pending.
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "updateComponents": {
+            "surfaceId": "s1",
+            "components": [
+              { "id": "root", "component": "Button" }
+            ]
+          }
+        }
+        """))
+
+    // Answer the pending agent call.
+    processor.process(
+      message: try parse(
+        """
+        {
+          "version": "1.0",
+          "agentFunctionResponse": {
+            "functionCallId": "\(callID)",
+            "value": "t-99"
+          }
+        }
+        """))
+
+    for _ in 0..<40 where capturedActions.isEmpty {
+      try await Task.sleep(nanoseconds: 5_000_000)
+    }
+    #expect(capturedActions.count == 1)
+    #expect(capturedActions.first?.catalogID == "cat-b")
   }
 }
 

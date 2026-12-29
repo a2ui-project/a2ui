@@ -55,14 +55,14 @@ To include every specification version on `a2ui.org` **without duplicating Markd
 ## 4. Preserving Canonical Schema URLs & Deployment to `a2ui.org`
 
 1. **Canonical JSON Schema `$id` Hosting (`scripts/prepare-spec-assets.mjs`)**:
-    - Copies `specification/*` and `catalogs/{basic,mcp}/v1/{catalog.json,examples}` (plus `catalogs/mcp/catalog.json` for v0.9) into `docs/site/public/specification/` and flattens `<version>/json/*.json` to `<version>/*.json` before `astro build` runs, so `https://a2ui.org/specification/...` schema `$id` URLs resolve as static JSON.
+    - Copies `specification/*`, `catalogs/{basic,mcp}/v1/{catalog.json,examples}` (plus `catalogs/mcp/catalog.json` for v0.9), and `catalogs/{vegachart,foundation}/v1/catalog.json` into `docs/site/public/specification/` (staging Foundation at its declared `$id` path) and flattens `<version>/json/*.json` to `<version>/*.json` before `astro build` runs, so `https://a2ui.org/specification/...` schema `$id` URLs resolve as static JSON.
 2. **Release Asset Pipeline for Screenshots and Videos (`scripts/upload-doc-asset.mjs`)**:
     - Prevents binary bloat in Git commit history: raster screenshots (`.png`, `.jpg`, `.webp`) and videos must **never** be committed to `docs/site/src/assets/`.
     - Converts images to optimized `.webp` and assigns immutable, content-addressed filenames (`<namespace--name>.<sha256_8>.webp`).
     - Uploads assets to the `docs-assets` GitHub Release tag without `--clobber`, and records entries (dimensions, SHA-256, URL) in `docs/site/assets-manifest.json`.
     - Run `node scripts/upload-doc-asset.mjs --verify` (enforced during `npm run build` prebuild) to guarantee that all assets are tracked and no binary raster files are committed in `src/assets/`.
     - The build serves its own copies: `node scripts/fetch-doc-assets.mjs` (run in `prebuild` and `predev`) downloads every manifest asset into `public/docs-assets/` and checks it against its SHA-256, retrying failed downloads. Pages still write the release URL from the manifest; `src/plugins/rehype-local-doc-assets.mjs` points Markdown and MDX images at `/docs-assets/<filename>`, and Astro pages build the same path from the manifest `filename`.
-3. **GitHub Pages Deployment & Legacy Redirects (`.github/workflows/docs.yml` & `astro.config.mjs`)**:
+3. **GitHub Pages Deployment & Legacy Redirects (`.github/workflows/docs_build_and_deploy.yml` & `astro.config.mjs`)**:
     - Builds `docs/site/dist/` (including `CNAME` for `a2ui.org`, `.nojekyll`, and Astro `redirects` for renamed legacy MkDocs paths) and deploys to the `gh-pages` branch on `a2ui-project/a2ui`.
 4. **Pull Request Previews (`.github/workflows/docs_site_preview.yml` & `.github/workflows/docs_site_preview_deploy.yml`)**:
     - Pull requests touching `docs/site/`, `specification/`, `catalogs/`, or `docs/public/assets/` build with `ASTRO_BASE=/pr-preview/pr-<PR_NUMBER>/` and publish a `noindex` preview to `https://a2ui.org/pr-preview/pr-<PR_NUMBER>/` on `gh-pages`, posting a sticky comment on the pull request and removing the preview directory after the pull request closes.

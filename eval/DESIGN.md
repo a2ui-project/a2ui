@@ -12,12 +12,12 @@ The core architecture of the A2UI evaluation framework is built upon the princip
 
 The framework adopts the three-pillar architecture of Inspect AI (Tasks, Solvers, and Scorers) to create a unified evaluation pipeline. In this context, a Task defines the high-level evaluation objective, such as "Validating Form Generation" or "Testing Adaptive Layouts".
 
-| Inspect Component | A2UI Implementation Detail                                                                              | Primary Responsibility                                            |
-| :---------------- | :------------------------------------------------------------------------------------------------------ | :---------------------------------------------------------------- |
-| Dataset           | Encrypted YAML files conforming to `datasets/dataset_schema.json`.                                      | Providing structured `messages` turns, catalogs, and UI targets.  |
-| Solver            | Uses an `InferenceFormat` to inject system prompt and protocol rules.                                   | Orchestrating the model's attempt to generate a valid UI payload. |
-| Scorer            | `a2ui_scorer` (Stage 1 validation, Stage 2 assertions) then `measured_model_graded_qa` (Stage 3 judge). | Determining technical validity and semantic intent quality.       |
-| Model Provider    | Gemini, OpenAI, Anthropic, OpenRouter, and local Ollama, vLLM or OpenAI-compatible servers.             | Standardizing API interactions across diverse model families.     |
+| Inspect Component | A2UI Implementation Detail                                                                               | Primary Responsibility                                            |
+| :---------------- | :------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| Dataset           | Encrypted YAML files conforming to `datasets/dataset_schema.json`.                                       | Providing structured `messages` turns, catalogs, and UI targets.  |
+| Solver            | Uses an `InferenceFormat` to inject system prompt and protocol rules.                                    | Orchestrating the model's attempt to generate a valid UI payload. |
+| Scorer            | `stage1_schema_scorer` (Stage 1), `stage2_assertions_scorer` (Stage 2), `stage3_rubric_judge` (Stage 3). | Determining technical validity and semantic intent quality.       |
+| Model Provider    | Gemini, OpenAI, Anthropic, OpenRouter, and local Ollama, vLLM or OpenAI-compatible servers.              | Standardizing API interactions across diverse model families.     |
 
 The interaction flow begins with loading a dataset sample. Each sample names one `catalog` or a list of `catalogs`, an optional domain `system_prompt`, and a list of `messages`. The messages hold the conversation history: user requests, assistant responses, and tool calls. The solver merges the domain system prompt with A2UI protocol instructions and passes the conversational context to the model. The generated UI payload then goes through the three-stage scoring funnel described below.
 
@@ -143,36 +143,38 @@ Instead of complex identity federation, we utilize the standard `secrets` vault 
 
 ## **Multi-Stage Scoring and Validation Logic**
 
-Evaluating an A2UI response requires more than checking that the output is valid JSON. The framework scores each sample through a gated funnel of three stages. A sample that fails a stage does not reach the next one, so the expensive judge only sees payloads that are already structurally correct. The stages are implemented in `a2ui_eval/scorers.py` as two Inspect scorers that run in order: `a2ui_scorer` (Stages 1 and 2) and `measured_model_graded_qa` (Stage 3).
+Evaluating an A2UI response requires more than checking that the output is valid JSON. The framework scores each sample through a gated funnel of three stages implemented in `a2ui_eval/scorers.py` as separate Inspect scorers (`stage1_schema_scorer`, `stage2_assertions_scorer`, and `stage3_rubric_judge`). By default, a sample that fails an earlier stage skips the LLM judge so expensive judge tokens are spent only on structurally compliant outputs (`--score-all-stage3` overrides that gate for diagnostics).
 
 ### **Stage 1: Structural & Schema Validation (Programmatic)**
 
-The Python evaluation runner parses the completion and runs strict validation against the active catalogs, with the sample's `RunnerOptions` applied. When a format solver has already compiled the payload, the scorer reuses `state.metadata["compiled_messages"]` instead of parsing the completion again. A solver failure (a timeout or a parse error recorded by the solver) is scored as a Stage 1 failure. The result is binary: the payload is either a valid set of A2UI messages or it is not.
+The Python evaluation runner parses the completion and runs strict validation against the active catalogs, with the sample's `RunnerOptions` applied (or enforces plain-text replies on `expect_no_ui` samples). When a format solver has already compiled the payload, the scorer reuses `state.metadata["compiled_messages"]` instead of parsing the completion again. A solver failure (a timeout or a parse error recorded by the solver) is scored as a Stage 1 failure and classified into `syntax`, `schema`, `graph`, or `lifecycle`. `stage1_schema_scorer` records `state.metadata["a2ui_stage1_passed"]` and `one_shot_pass`.
 
 ### **Stage 2: Deterministic Assertions**
 
-`evaluate_stage2_assertions` checks the compiled messages against the sample's `assertions` block, parsed into `Stage2Assertions`. The checks are name lookups over the compiled payload and involve no model:
+`stage2_assertions_scorer` (via `evaluate_stage2_assertions`) checks the compiled messages against the sample's `assertions` block, parsed into `Stage2Assertions`. The checks are deterministic inspections over the compiled payload and involve no model:
 
-| Assertion              | Passes when                                                                 |
-| :--------------------- | :-------------------------------------------------------------------------- |
-| `required_components`  | Every listed component type appears at least once.                          |
-| `forbidden_components` | No listed component type appears.                                           |
-| `required_bindings`    | Every listed data model path (such as `/booking/date`) is bound or written. |
-| `required_actions`     | Every listed action event name is dispatched by some component.             |
-| `message_types`        | The payload contains only the listed message types.                         |
-| `catalog_ids`          | Every listed catalog id is named by some surface or component.              |
+| Assertion                | Passes when                                                                 |
+| :----------------------- | :-------------------------------------------------------------------------- |
+| `required_components`    | Every listed component type appears at least once.                          |
+| `requires_any_component` | Each listed component group has at least one member present.                |
+| `forbidden_components`   | No listed component type appears.                                           |
+| `required_bindings`      | Every listed data model path (such as `/booking/date`) is bound or written. |
+| `required_actions`       | Every listed action event name is dispatched by some component.             |
+| `required_data_values`   | Every listed literal or numeric value appears in data model or text props.  |
+| `message_types`          | The payload contains only the listed message types.                         |
+| `catalog_ids`            | Every listed catalog id is named by some surface or component.              |
 
-An empty or missing `assertions` block asserts nothing, so Stage 2 passes. `a2ui_scorer` records the combined Stage 1 and 2 verdict in `state.metadata["a2ui_stage12_passed"]` and lists every failed assertion in its explanation.
+An empty or missing `assertions` block asserts nothing, so Stage 2 passes. `stage2_assertions_scorer` records the combined Stage 1 and 2 verdict in `state.metadata["a2ui_stage12_passed"]` and lists every failed assertion in its explanation.
 
 ### **Stage 3: Intent Alignment & Quality (LLM-as-a-judge)**
 
-`measured_model_graded_qa` wraps Inspect's `model_graded_qa`. The grading model receives the compiled payload and the sample's `target` rubric. It returns one of three grades: `C` (correct), `P` (partially correct) or `I` (incorrect). The scorer also records the judge's token usage and duration in the sample metadata.
+`stage3_rubric_judge` asks the grading model for structured JSON verdicts (`true`/`false`) over every atomic binary criterion in `rubric_criteria` (falling back to `target` when `rubric_criteria` is absent). It returns `1.0` when all criteria pass, `0.0` when any criterion fails, or `NOANSWER` if malformed JSON persists after one retry. The scorer also records the judge's token usage and duration in sample metadata.
 
-The judge is gated on the earlier stages. When `a2ui_stage12_passed` is `False`, the scorer returns `I` without calling the model. When the run was started with `--no-judge`, the scorer never calls the model and returns `C` for a sample that passed Stages 1 and 2. This makes an offline run against a local model possible with no judge credentials, at the cost of measuring structure only.
+The judge is gated on the earlier stages. When `a2ui_stage12_passed` is `False` (and `--score-all-stage3` is not set), the scorer returns `0.0` without calling the model. When the run was started with `--no-judge`, the scorer never calls the model and returns `1.0` for a sample that passed Stages 1 and 2 (or `0.0` if Stages 1 or 2 failed).
 
 ### **What Counts as a Pass**
 
-`bin/report_evals.py` defines the pass rate that the CI threshold is applied to. A sample passes only when `a2ui_scorer` passed and the judge graded it `C`. A `P` is not a pass. For logs that predate Stage 2 and lack per-sample scores for both scorers, `extract_accuracy` falls back to the accuracy metric of the first scorer.
+`bin/report_evals.py` defines the pass rate that the CI threshold is applied to. In 3-stage logs, a sample passes only when Stage 1, Stage 2, and Stage 3 all pass (`1.0`; `NOANSWER` counts as failed). Dual-schema support handles archived 2-stage logs (`a2ui_scorer` + `measured_model_graded_qa` with `C`/`P`/`I` grades), falling back to `scores[0]` accuracy only for logs written before Stage 2 existed.
 
 ## **Framework Testing and Quality Assurance Plan**
 

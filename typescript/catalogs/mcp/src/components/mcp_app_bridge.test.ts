@@ -31,7 +31,9 @@ import {
   type Result,
 } from '@modelcontextprotocol/sdk/types.js';
 import {z} from 'zod';
-import {FakeFrameHost} from '../shared/sandbox/testing/fake_frame_host.js';
+
+import {FakeFrameHost} from '@a2ui/sandbox/testing';
+
 import {
   DATA_MODEL_CHANGE_METHOD,
   DATA_MODEL_UPDATE_METHOD,

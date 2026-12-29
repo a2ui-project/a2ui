@@ -14,9 +14,5 @@
  * limitations under the License.
  */
 
-export {
-  setMarkdownRenderer,
-  getMarkdownRenderer,
-  resetMarkdownWarningLoggedForTesting,
-  markdown,
-} from './markdown.js';
+export {getMarkdownRenderer, setMarkdownRenderer} from '../../markdown_renderer.js';
+export {markdown, resetMarkdownWarningLoggedForTesting} from './markdown.js';

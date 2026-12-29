@@ -43,7 +43,7 @@ from a2ui.inference_format import InferenceFormat
 from a2ui.utils import RendererState
 
 from .conformance_helpers import case_params, load_conformance_yaml
-from .test_conformance import _catalogs_for, _format_for
+from .format_harness import catalogs_for, format_for
 
 SCALING_SKIP_REASON = "timing suite, run by pytest -m performance"
 
@@ -58,9 +58,9 @@ _CASES = [
 def _format(case: dict[str, Any]) -> InferenceFormat:
     """Builds the format a case names, before any timing starts."""
     args = case["args"]
-    return _format_for(
+    return format_for(
         args["format"],
-        _catalogs_for(args),
+        catalogs_for(args),
         progressive_keys=args.get("progressive_keys"),
     )
 

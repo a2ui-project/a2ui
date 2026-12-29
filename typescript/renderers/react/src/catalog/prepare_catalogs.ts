@@ -15,7 +15,7 @@
  */
 
 import type {Catalog, SurfaceModel} from '@a2ui/web_core';
-import {isWebComponentImplementation} from '@a2ui/web_core/universal';
+import {isWebComponentImplementation} from '@a2ui/web_core/universal/host';
 import type {ReactCatalogComponent} from '../react_component_implementation';
 import {toWebComponent} from './to_web_component';
 

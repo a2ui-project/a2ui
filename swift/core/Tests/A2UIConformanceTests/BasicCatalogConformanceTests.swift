@@ -277,6 +277,12 @@ struct BasicCatalogConformanceTests {
       actionHandler: errorHandler,
       protocolVersion: protocolVersion
     )
+    if let rawDataModel = testCase["dataModel"] ?? testCase["data_model"] {
+      try surface.dataModel.setThrowing(
+        "/",
+        value: ConformanceTestHelper.toJSONValue(rawDataModel)
+      )
+    }
     let context = DataContext(
       dataModel: surface.dataModel,
       path: "/",

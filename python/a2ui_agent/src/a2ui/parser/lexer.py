@@ -70,6 +70,7 @@ class BlockLexer:
         single_line_comments: set[str] | None = None,
         payload_start_pattern: re.Pattern[str] = EXPRESS_PAYLOAD_START_RE,
         block_comments: Iterable[tuple[str, str]] | None = None,
+        raw_string_prefixes: Iterable[str] | None = None,
     ):
         """Initializes the block lexer with tag patterns, string delimiters, and comments.
 
@@ -86,6 +87,9 @@ class BlockLexer:
               unfenced payload when recovering from a missing open tag.
             block_comments: Pairs of open and close markers for block comments,
               such as `("/*", "*/")`.
+            raw_string_prefixes: Single-character prefixes (such as `"r"`, `"R"`)
+              that open raw strings in which backslashes do not escape the
+              following character.
         """
         if isinstance(open_tag, str):
             open_tag_name = open_tag.strip("<>")
@@ -118,6 +122,9 @@ class BlockLexer:
         if any(not open_ or not close for open_, close in self.block_comments):
             # An empty marker matches everywhere and would stop the scan advancing.
             raise ValueError("Block comment markers must be non-empty strings.")
+        self.raw_string_prefixes = set(raw_string_prefixes or ())
+        if any(len(prefix) != 1 for prefix in self.raw_string_prefixes):
+            raise ValueError("Raw string prefixes must be single-character strings.")
 
     def _clean_markdown(self, text: str) -> str:
         """Cleans Markdown code block wrappers from conversational text or inner raw content.
@@ -152,6 +159,7 @@ class BlockLexer:
         state = LexerState.IN_A2UI
         string_delim: str | None = None
         triple_quote = False
+        raw_string = False
         block_close = ""
 
         while i < end:
@@ -161,6 +169,16 @@ class BlockLexer:
                     return i, match.end()
 
                 ch = content[i]
+                raw_string = (
+                    ch in self.raw_string_prefixes
+                    and i + 1 < end
+                    and content[i + 1] in self.string_delimiters
+                    and (i == start or not f"_{content[i - 1]}".isidentifier())
+                )
+                if raw_string:
+                    i += 1
+                    ch = content[i]
+
                 if ch in self.string_delimiters:
                     if i + 2 < end and content[i : i + 3] == ch * 3:
                         string_delim = ch * 3
@@ -198,7 +216,7 @@ class BlockLexer:
 
             if state == LexerState.IN_STRING:
                 assert string_delim is not None
-                if content[i] == "\\":
+                if not raw_string and content[i] == "\\":
                     i += 2
                     continue
                 if triple_quote:

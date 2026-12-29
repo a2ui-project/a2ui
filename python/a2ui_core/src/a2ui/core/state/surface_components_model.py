@@ -16,6 +16,7 @@ from collections.abc import ItemsView, KeysView, Mapping, ValuesView
 from ..catalog import CatalogApi
 from ..common.events import EventSource
 from ..common.semver import is_at_least_version
+from ..common.uax31 import is_valid_uax31_identifier
 from ..exceptions import (
     A2uiError,
     A2uiErrorDetail,
@@ -27,7 +28,9 @@ from ..schema import ProtocolVersion
 from .component_graph_bound import ComponentGraphBound
 from .component_model import ComponentModel
 from .validation_helpers import (
+    MAX_EXPANDED_NODES,
     MAX_GLOBAL_DEPTH,
+    ROOT_ID,
     analyze_topology,
     declares_composition_rules,
     validate_component_integrity,
@@ -247,6 +250,30 @@ class SurfaceComponentsModel:
         surface_id: str | None,
     ) -> None:
         """Validates each component in the batch and raises if any fail."""
+        for idx, comp_model in enumerate(new_components):
+            ver = comp_model.catalog.protocol_version
+            if (
+                ver
+                and is_at_least_version(ver, ProtocolVersion.V1_0)
+                and not is_valid_uax31_identifier(comp_model.id)
+            ):
+                msg = (
+                    f"Component id '{comp_model.id}' must be a valid UAX #31 identifier"
+                )
+                raise A2uiValidationError(
+                    msg,
+                    details=[
+                        A2uiErrorDetail(
+                            path=f"components.{comp_model.id}.id",
+                            code="invalid_identifier",
+                            message=msg,
+                            surface_id=surface_id,
+                        )
+                    ],
+                    path=f"/components/{idx}/id",
+                    surface_id=surface_id,
+                )
+
         all_errors: list[A2uiErrorDetail] = []
         comp_summaries: list[str] = []
         first_err_path: str | None = None
@@ -290,9 +317,10 @@ class SurfaceComponentsModel:
         cfg = (config or ValidationConfig()).model_copy(
             update={"allow_orphan_components": True}
         )
+        root_id = cfg.root_id if cfg.root_id is not None else ROOT_ID
         return analyze_topology(
             self._components,
-            root_id=cfg.root_id,
+            root_id=root_id,
             config=cfg,
         )
 
@@ -304,8 +332,9 @@ class SurfaceComponentsModel:
         if not self._components:
             return
         cfg = config or ValidationConfig()
-        validate_component_integrity(self._components, root_id=cfg.root_id, config=cfg)
-        analyze_topology(self._components, root_id=cfg.root_id, config=cfg)
+        root_id = cfg.root_id if cfg.root_id is not None else ROOT_ID
+        validate_component_integrity(self._components, root_id=root_id, config=cfg)
+        analyze_topology(self._components, root_id=root_id, config=cfg)
 
     def validate_references(
         self,
@@ -339,11 +368,11 @@ class SurfaceComponentsModel:
         Args:
             new_components: The inbound component models.
             root_id: The surface root component id. A config whose `root_id`
-                is not the default `"root"` overrides it.
+                is not None overrides it.
             config: Validation settings; validation is skipped when None.
             surface_id: Optional ID of the target surface for error metadata.
         """
-        if config is not None and config.root_id != "root":
+        if config is not None and config.root_id is not None:
             root_id = config.root_id
         batch_index_map = self._build_batch_index_map(new_components, surface_id)
         if config is None:
@@ -400,10 +429,16 @@ class SurfaceComponentsModel:
                     if config.max_depth is not None
                     else MAX_GLOBAL_DEPTH
                 )
+                max_expanded = (
+                    config.max_expanded_nodes
+                    if config.max_expanded_nodes is not None
+                    else MAX_EXPANDED_NODES
+                )
                 if bound.admits(
                     batch,
                     limit,
                     lambda comp_id: comp_id in batch or comp_id in self._components,
+                    max_expanded_nodes=max_expanded,
                 ):
                     bound.record_batch(batch)
                     self._keep_bound(bound, new_components)

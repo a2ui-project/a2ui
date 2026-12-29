@@ -38,7 +38,7 @@ from ..common.uax31 import (
     assert_uax31_identifier as assert_uax31_identifier,
     is_valid_uax31_identifier as is_valid_uax31_identifier,
 )
-from ..exceptions import A2uiCatalogError
+from ..exceptions import A2uiCatalogError, A2uiValidationError
 from ..schema import ProtocolVersion
 from ..schema._dynamic_types import clean_schema_node
 from ..schema._json_schema import (
@@ -402,6 +402,21 @@ _MODELED_DOCUMENT_KEYS: Final[frozenset[str]] = frozenset({
 # `$defs.theme`.
 ThemeLocation: TypeAlias = Literal["theme", "styles", "$defs"]
 _THEME_LOCATIONS: Final[frozenset[str]] = frozenset({"theme", "styles", "$defs"})
+# Legacy top-level theme keys omitted from v1.0+ catalogs.
+_LEGACY_THEME_DOCUMENT_KEYS: Final[frozenset[str]] = frozenset(
+    {"theme", "themeSchema", "styles"}
+)
+
+
+def _validate_catalog_metadata(metadata: Any, *, context: str) -> None:
+    """Validates catalog or component metadata, raising A2uiCatalogError on failure."""
+    if metadata is None:
+        raise A2uiCatalogError(f"Expected {context} to be a dictionary, got NoneType.")
+    try:
+        validate_metadata(metadata, context=context)
+    except A2uiValidationError as exc:
+        raise A2uiCatalogError(str(exc)) from exc
+
 
 # The forms of a catalog document's `functions` (`Catalog.functions_form`): a
 # map of name to definition, or the list of `{name, ...}` definitions of v0.9
@@ -1243,7 +1258,7 @@ def get_custom_envelope_properties(
         else None
     )
     if raw_schema is None:
-        val_schema = getattr(catalog, "validation_schema", None)
+        val_schema = _get_readonly_validation_schema(catalog)
         if isinstance(val_schema, Mapping):
             comps = val_schema.get("components")
             if isinstance(comps, Mapping) and isinstance(comps.get(comp_type), Mapping):
@@ -1359,7 +1374,7 @@ def is_component_checkable(catalog: Any, comp_type: str | None) -> bool:
         else None
     )
     if raw_schema is None:
-        val_schema = getattr(catalog, "validation_schema", None)
+        val_schema = _get_readonly_validation_schema(catalog)
         if isinstance(val_schema, Mapping):
             comps = val_schema.get("components")
             if isinstance(comps, Mapping) and isinstance(comps.get(comp_type), Mapping):
@@ -1403,7 +1418,7 @@ def get_declared_component_properties(
         return frozenset(declared)
 
     declared_props: set[str] = set()
-    val_schema = getattr(catalog, "validation_schema", None)
+    val_schema = _get_readonly_validation_schema(catalog)
     if isinstance(val_schema, Mapping):
         comps = val_schema.get("components")
         if isinstance(comps, Mapping) and isinstance(comps.get(comp_type), Mapping):
@@ -1761,6 +1776,16 @@ class Catalog(Generic[TComponent, TFunction]):
             protocol_version, ProtocolVersion.V1_0
         )
 
+        if validate_identifiers:
+            for key in _LEGACY_THEME_DOCUMENT_KEYS:
+                self.extras.pop(key, None)
+
+        if validate_identifiers and "metadata" in self.extras:
+            _validate_catalog_metadata(
+                self.extras["metadata"],
+                context=f"catalog '{catalog_id}' metadata",
+            )
+
         self.components: dict[str, TComponent] = {}
         for c in components or []:
             if validate_identifiers and not is_valid_uax31_identifier(c.name):
@@ -1768,7 +1793,7 @@ class Catalog(Generic[TComponent, TFunction]):
                     f"Invalid UAX #31 component identifier: '{c.name}'"
                 )
             if validate_identifiers and getattr(c, "metadata", None) is not None:
-                validate_metadata(
+                _validate_catalog_metadata(
                     c.metadata,
                     context=f"component '{c.name}' metadata",
                 )
@@ -2268,6 +2293,12 @@ class Catalog(Generic[TComponent, TFunction]):
     # ==========================================================================
 
     @property
+    def metadata(self) -> dict[str, Any] | None:
+        """Optional catalog-root metadata envelope (`{ 'extensions': ... }`, v1.0+)."""
+        meta = self.extras.get("metadata")
+        return copy.deepcopy(meta) if isinstance(meta, dict) else None
+
+    @property
     def catalog_schema(self) -> dict[str, Any]:
         """Deprecated alias of `validation_schema`."""
         warnings.warn(
@@ -2306,9 +2337,13 @@ class Catalog(Generic[TComponent, TFunction]):
         Raises:
             A2uiCatalogError: If the catalog's protocol version is unknown.
         """
+        return copy.deepcopy(self._validation_schema_readonly())
+
+    def _validation_schema_readonly(self) -> dict[str, Any]:
+        """Returns the cached bundled validation schema without copying; do not mutate."""
         cached = getattr(self, "_cached_catalog_schema", None)
-        if cached is not None:
-            return copy.deepcopy(cached)
+        if isinstance(cached, dict):
+            return cached
         cleaned_schema, referenced_dynamics, _, protocol_version = (
             self._assemble_schema()
         )
@@ -2516,7 +2551,7 @@ class Catalog(Generic[TComponent, TFunction]):
                 if fn is not None:
                     _close_function_call(entry, fn.return_type)
             _normalize_function_args_closure(entry)
-        self._cached_catalog_schema = copy.deepcopy(schema)
+        self._cached_catalog_schema = schema
         return schema
 
     def _common_types_defs_for(
@@ -2567,12 +2602,15 @@ class Catalog(Generic[TComponent, TFunction]):
         if self.instructions:
             schema["instructions"] = self.instructions
 
+        is_at_least_v10 = is_at_least_version(protocol_version, ProtocolVersion.V1_0)
         defs: dict[str, Any] = (
             _mark_authored_titles(copy.deepcopy(resolved.defs))
             if self._layout.defs_from_document
             else copy.deepcopy(resolved.defs)
         )
-        if resolved.theme:
+        if is_at_least_v10:
+            defs.pop("theme", None)
+        if resolved.theme and not is_at_least_v10:
             theme = (
                 _mark_authored_titles(copy.deepcopy(resolved.theme))
                 if self._layout.theme_from_document
@@ -2900,7 +2938,13 @@ class Catalog(Generic[TComponent, TFunction]):
             doc["catalogId"] = self.catalog_id
         if self.instructions is not None:
             doc["instructions"] = self.instructions
-        doc.update(copy.deepcopy(self.extras))
+        is_at_least_v10 = is_at_least_version(
+            self.protocol_version, ProtocolVersion.V1_0
+        )
+        for key, value in self.extras.items():
+            if is_at_least_v10 and key in _LEGACY_THEME_DOCUMENT_KEYS:
+                continue
+            doc[key] = copy.deepcopy(value)
 
         components: dict[str, Any] = {}
         for name, comp in self.components.items():
@@ -2930,7 +2974,11 @@ class Catalog(Generic[TComponent, TFunction]):
             else:
                 doc["functions"] = function_docs
 
-        theme = self._theme_document(derived.theme, common_names)
+        theme = (
+            None
+            if is_at_least_v10
+            else self._theme_document(derived.theme, common_names)
+        )
         if theme is not None and self.theme_location == "theme":
             doc["theme"] = theme
         elif theme is not None and self.theme_location == "styles":
@@ -2944,7 +2992,7 @@ class Catalog(Generic[TComponent, TFunction]):
                 else _externalize_refs(schema, common_names, self.common_types_uri)
             )
             for name, schema in self.defs.items()
-            if name not in _UNION_DEFS
+            if name not in _UNION_DEFS and not (is_at_least_v10 and name == "theme")
         }
         reachable = _reachable_defs(
             [doc.get("components"), doc.get("functions")], derived.defs
@@ -3286,8 +3334,8 @@ class Catalog(Generic[TComponent, TFunction]):
                         )
 
             comp_metadata = schema.get("metadata")
-            if validate_identifiers and comp_metadata is not None:
-                validate_metadata(
+            if validate_identifiers and "metadata" in schema:
+                _validate_catalog_metadata(
                     comp_metadata,
                     context=f"component '{name}' metadata",
                 )
@@ -3379,17 +3427,29 @@ class Catalog(Generic[TComponent, TFunction]):
                     )
                 )
 
-        # The theme, in the first place a document may write it.
+        # Validate catalog-root metadata on v1.0+ documents.
+        if validate_identifiers and "metadata" in document:
+            _validate_catalog_metadata(
+                document["metadata"],
+                context=f"catalog '{catalog_id}' metadata",
+            )
+
+        # The theme, in the first place a document may write it (pre-v1.0 only).
         theme_location: ThemeLocation | None = None
         theme_schema: dict[str, Any] = {}
         styles = document.get("styles")
-        if isinstance(document.get("theme"), Mapping):
-            theme_location, theme_schema = "theme", dict(document["theme"])
-        elif isinstance(styles, Mapping) and styles and not _is_object_schema(styles):
-            theme_location = "styles"
-            theme_schema = {"type": "object", "properties": dict(styles)}
-        elif isinstance(defs_map.get("theme"), Mapping):
-            theme_location, theme_schema = "$defs", dict(defs_map.pop("theme"))
+        if not validate_identifiers:
+            if isinstance(document.get("theme"), Mapping):
+                theme_location, theme_schema = "theme", dict(document["theme"])
+            elif (
+                isinstance(styles, Mapping) and styles and not _is_object_schema(styles)
+            ):
+                theme_location = "styles"
+                theme_schema = {"type": "object", "properties": dict(styles)}
+            elif isinstance(defs_map.get("theme"), Mapping):
+                theme_location, theme_schema = "$defs", dict(defs_map.pop("theme"))
+        else:
+            defs_map.pop("theme", None)
 
         # A union that lists the loaded entries is derived from them; any
         # other union is kept as written.
@@ -3414,10 +3474,17 @@ class Catalog(Generic[TComponent, TFunction]):
             or (key in _METADATA_KEYS and not isinstance(value, str))
             or (key == "instructions" and not isinstance(value, str))
             or (key == "protocolVersion" and declared_version is None)
-            or (key == "theme" and theme_location != "theme")
+            or (
+                key == "theme"
+                and not validate_identifiers
+                and theme_location != "theme"
+            )
             or (key == "$defs" and not isinstance(raw_defs, Mapping))
         }
-        if theme_location == "styles":
+        if validate_identifiers:
+            for key in _LEGACY_THEME_DOCUMENT_KEYS:
+                extras.pop(key, None)
+        elif theme_location == "styles":
             extras.pop("styles", None)
 
         def _metadata(key: str) -> str | None:
@@ -3620,3 +3687,24 @@ validate against signatures but never evaluate a function. A renderer that
 evaluates functions needs a catalog of ``FunctionImplementation`` instances
 instead.
 """
+
+
+def _get_readonly_validation_schema(catalog: Any, default: Any = None) -> Any:
+    """Returns a read-only view of a catalog's bundled validation schema without copying."""
+    if catalog is None:
+        return default
+    if (
+        issubclass(type(catalog), Catalog)
+        and "validation_schema" not in getattr(catalog, "__dict__", ())
+        and not any(
+            "validation_schema" in base.__dict__
+            for base in type(catalog).__mro__
+            if base is not Catalog
+        )
+    ):
+        try:
+            return catalog._validation_schema_readonly()
+        except AttributeError:
+            return default
+    val_schema = getattr(catalog, "validation_schema", None)
+    return default if val_schema is None else val_schema

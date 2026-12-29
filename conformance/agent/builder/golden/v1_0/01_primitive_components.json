@@ -7,17 +7,20 @@
         {
           "component": "Text",
           "id": "header_text",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "Welcome to A2UI",
           "variant": "caption"
         },
         {
           "component": "Divider",
           "id": "divider_0",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "axis": "horizontal"
         },
         {
           "component": "Text",
           "id": "body_text",
+          "@catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
           "text": "This is a simple text component.",
           "variant": "body"
         }

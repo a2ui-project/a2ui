@@ -18,7 +18,7 @@
  * JSON Schema validation of the payloads an MCP App sends against the schemas of the
  * component's `allowedFunctions` map: a function call passes when its name is a key of the map
  * and its arguments match the JSON Schema stored under that key. The structural limits of a
- * message (size, depth, forbidden keys) live in `../shared/sandbox/payload_validation.ts`.
+ * message (size, depth, forbidden keys) live in `@a2ui/sandbox`.
  */
 
 import Ajv, {type ValidateFunction} from 'ajv';

@@ -20,6 +20,7 @@
  */
 
 import type {Catalog} from '../catalog/types.js';
+import {A2uiExpressionError} from '../errors.js';
 import type {Signal} from '../reactivity/signals.js';
 import type {DataContext} from './data-context.js';
 
@@ -29,6 +30,7 @@ export interface DataContextFlags {
   passive?: boolean;
   action?: boolean;
   noAgentRouting?: boolean;
+  agentCaller?: boolean;
   activeCatalogId?: string;
   activeCatalog?: Catalog<any>;
 }
@@ -44,6 +46,7 @@ interface DataContextInternals {
     keepPending: boolean,
   ): unknown;
   allowsAgentRouting(ctx: DataContext): boolean;
+  isAgentCaller(ctx: DataContext): boolean;
   resolveSignalValue(
     ctx: DataContext,
     value: unknown,
@@ -80,7 +83,7 @@ export function registerDataContextInternals(impl: DataContextInternals): void {
  * @param userActivated Whether the evaluation was initiated by an active user action.
  * @param options `allowAgentRouting: false` makes a call the renderer does not
  *   implement fail instead of going to the agent.
- * @returns The resolved value.
+ * @return The resolved value.
  */
 export function resolveArgumentValue(
   ctx: DataContext,
@@ -101,7 +104,7 @@ export function resolveArgumentValue(
  * such as the arguments of an agent's `callRendererFunction`.
  *
  * @param ctx The context the call is evaluated in.
- * @returns Whether the call may be routed.
+ * @return Whether the call may be routed.
  */
 export function allowsAgentRouting(ctx: DataContext): boolean {
   return getInternals().allowsAgentRouting(ctx);
@@ -116,7 +119,7 @@ export function allowsAgentRouting(ctx: DataContext): boolean {
  *
  * @param ctx The context to resolve in.
  * @param value The DynamicValue to resolve.
- * @returns The Signal, whose `unsubscribe` ends its subscriptions.
+ * @return The Signal, whose `unsubscribe` ends its subscriptions.
  */
 export function resolveSignalKeepingPending(ctx: DataContext, value: unknown): Signal<unknown> {
   return getInternals().resolveSignalValue(ctx, value, 0, true);
@@ -127,7 +130,7 @@ export function resolveSignalKeepingPending(ctx: DataContext, value: unknown): S
  * fails instead of being sent to the agent.
  *
  * @param ctx The context to evaluate in.
- * @returns The view.
+ * @return The view.
  */
 export function withoutAgentRouting(ctx: DataContext): DataContext {
   return getInternals().withFlags(ctx, {noAgentRouting: true});
@@ -138,7 +141,7 @@ export function withoutAgentRouting(ctx: DataContext): DataContext {
  * if any.
  *
  * @param ctx The context to inspect.
- * @returns The active catalog ID, or `undefined`.
+ * @return The active catalog ID, or `undefined`.
  */
 export function activeCallCatalogId(ctx: DataContext): string | undefined {
   return getInternals().activeCatalogId(ctx);
@@ -151,7 +154,7 @@ export function activeCallCatalogId(ctx: DataContext): string | undefined {
  * @param catalogId The catalog ID of the executing function.
  * @param catalog Optional catalog instance so standalone RPC or direct invoker
  *   catalogs not registered in `surface.availableCatalogs` still resolve nested calls.
- * @returns The view.
+ * @return The view.
  */
 export function withActiveCallCatalogId(
   ctx: DataContext,
@@ -166,4 +169,33 @@ export function withActiveCallCatalogId(
     return ctx;
   }
   return impl.withFlags(ctx, {activeCatalogId: catalogId, activeCatalog: catalog});
+}
+
+/**
+ * Returns a view of `ctx` marked as an agent-initiated `callRendererFunction`
+ * evaluation so nested `@call` and `${...}` expressions enforce the agent
+ * caller boundary.
+ */
+export function withAgentCaller(ctx: DataContext, userActivated = false): DataContext {
+  return getInternals().withFlags(ctx, {agentCaller: true, userActivated});
+}
+
+/** Whether `ctx` is evaluating an agent-initiated `callRendererFunction`. */
+export function isAgentCaller(ctx: DataContext): boolean {
+  return getInternals().isAgentCaller(ctx);
+}
+
+/**
+ * Whether `err` is an `A2uiExpressionError` raised because a function violated
+ * its caller boundary (`allowedCallers`) or `requiresUserActivation` gate.
+ */
+export function isInvalidFunctionCallError(err: unknown): boolean {
+  return (
+    err instanceof A2uiExpressionError &&
+    Boolean(
+      err.details &&
+      typeof err.details === 'object' &&
+      (err.details as {invalidFunctionCall?: boolean}).invalidFunctionCall,
+    )
+  );
 }

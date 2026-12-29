@@ -397,5 +397,132 @@ void main() {
       );
       expect(model.get('a')!.type, 'Text');
     });
+
+    test('rejects a high-fanout acyclic DAG bomb within maxDepth', () {
+      // Depth 12, fan-out 4 per level -> (4^13 - 1) / 3 = 22,369,621 expanded nodes
+      final bombModel = SurfaceComponentsModel(catalog: TestCatalog());
+      bombModel.addComponent(
+        ComponentModel('root', 'Column', {
+          'children': ['L11', 'L11', 'L11', 'L11'],
+        }),
+      );
+      for (var i = 11; i >= 2; i--) {
+        final next = 'L${(i - 1).toString().padLeft(2, '0')}';
+        bombModel.addComponent(
+          ComponentModel('L${i.toString().padLeft(2, '0')}', 'Column', {
+            'children': [next, next, next, next],
+          }),
+        );
+      }
+      bombModel.addComponent(
+        ComponentModel('L01', 'Column', {
+          'children': ['leaf', 'leaf', 'leaf', 'leaf'],
+        }),
+      );
+      bombModel.addComponent(ComponentModel('leaf', 'Text', {'text': 'x'}));
+
+      expect(
+        () => bombModel.validateTopology(const ValidationConfig(maxDepth: 12)),
+        throwsA(
+          isA<A2uiRecursionError>().having(
+            (e) => e.message,
+            'message',
+            contains('Expanded component tree limit exceeded'),
+          ),
+        ),
+      );
+    });
+
+    test('enforces exact maxExpandedNodes boundary', () {
+      // root -> [c1, c1], c1 -> [leaf, leaf] => 1 + 2 * (1 + 2 * 1) = 7 nodes
+      final dagModel = SurfaceComponentsModel(catalog: TestCatalog());
+      dagModel.addComponent(
+        ComponentModel('root', 'Column', {
+          'children': ['c1', 'c1'],
+        }),
+      );
+      dagModel.addComponent(
+        ComponentModel('c1', 'Column', {
+          'children': ['leaf', 'leaf'],
+        }),
+      );
+      dagModel.addComponent(ComponentModel('leaf', 'Text', {'text': 'x'}));
+
+      expect(
+        () => dagModel.validateTopology(
+          const ValidationConfig(maxExpandedNodes: 7),
+        ),
+        returnsNormally,
+      );
+      expect(
+        () => dagModel.validateTopology(
+          const ValidationConfig(maxExpandedNodes: 6),
+        ),
+        throwsA(
+          isA<A2uiRecursionError>().having(
+            (e) => e.message,
+            'message',
+            contains('Expanded component tree limit exceeded'),
+          ),
+        ),
+      );
+    });
+
+    test('counts dangling placeholders and checks all subtrees when '
+        'allowMissingRoot is true', () {
+      // L2 -> [L1, L1], L1 -> [missing, missing] => 1 + 2 * (1 + 2 * 1) = 7
+      final dagModel = SurfaceComponentsModel(catalog: TestCatalog());
+      dagModel.addComponent(
+        ComponentModel('L2', 'Column', {
+          'children': ['L1', 'L1'],
+        }),
+      );
+      dagModel.addComponent(
+        ComponentModel('L1', 'Column', {
+          'children': ['missing', 'missing'],
+        }),
+      );
+
+      expect(
+        () => dagModel.validateTopology(
+          const ValidationConfig(
+            allowMissingRoot: true,
+            allowDanglingReferences: true,
+            maxExpandedNodes: 7,
+          ),
+        ),
+        returnsNormally,
+      );
+      expect(
+        () => dagModel.validateTopology(
+          const ValidationConfig(
+            allowMissingRoot: true,
+            allowDanglingReferences: true,
+            maxExpandedNodes: 6,
+          ),
+        ),
+        throwsA(
+          isA<A2uiRecursionError>().having(
+            (e) => e.message,
+            'message',
+            contains('Expanded component tree limit exceeded'),
+          ),
+        ),
+      );
+    });
+
+    test('throws RangeError for invalid maxExpandedNodes values', () {
+      final singleModel = SurfaceComponentsModel(catalog: TestCatalog());
+      singleModel.addComponent(ComponentModel('root', 'Text', {'text': 'x'}));
+
+      for (final bad in [0, -1]) {
+        expect(
+          () => singleModel.validateTopology(
+            ValidationConfig(maxExpandedNodes: bad),
+          ),
+          throwsRangeError,
+        );
+      }
+    });
   });
 }

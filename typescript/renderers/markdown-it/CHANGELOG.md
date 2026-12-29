@@ -1,4 +1,21 @@
-## Unreleased
+## 0.2.7
+
+<!-- release-notes: markdown-it 0.2.7 range npm/markdown-it/v0.2.6..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
+
+- Bump `dompurify` dependency to `^3.5.0` ([#4847](https://github.com/a2ui-project/a2ui/pull/4847)).
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.19.0`.
+
+## 0.2.6
+
+<!-- release-notes: markdown-it 0.2.6 range npm/markdown-it/v0.2.5..07ea4e39174f50bab880c41b097f6627da9735f2 -->
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.18.0`.
+
+## 0.2.5
+
+- Bump dependencies for compatibility with `@a2ui/web_core: ^0.17.0`.
+
+## 0.2.4
 
 - Bump `dompurify` to `^3.4.17` to resolve security advisories GHSA-cg2g-xh64-v4q7 and GHSA-mrv2-3pqr-j5jr ([#4278](https://github.com/a2ui-project/a2ui/issues/4278), [#4284](https://github.com/a2ui-project/a2ui/pull/4284)).
 

@@ -80,18 +80,27 @@ bool isTruthy(Object? value) => switch (value) {
 /// Coerces [value] to a `bool` according to the `DynamicBoolean` rules.
 bool isTruthyOrValid(Object? value) => coerceDynamicBoolean(value);
 
+final RegExp _decimalNumber = RegExp(
+  r'^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$',
+);
+
 /// Reads [value] as a number, or `NaN` when it is not one.
 ///
-/// Numbers pass through, booleans read as 1 and 0, and strings are parsed
-/// after trimming, with a blank string reading as 0. `null`, lists and maps
-/// are not numbers.
+/// Numbers pass through, booleans read as 1 and 0, and non-empty decimal
+/// strings are parsed after trimming. Blank strings, non-decimal literals
+/// (such as `0x10` or `1_000`), `null`, lists and maps read as `NaN`.
 num toNumber(Object? value) => switch (value) {
   final num n => n,
   final bool b => b ? 1 : 0,
-  final String s when s.trim().isEmpty => 0,
-  final String s => double.tryParse(s.trim()) ?? double.nan,
+  final String s => _parseDecimalString(s),
   _ => double.nan,
 };
+
+num _parseDecimalString(String value) {
+  final String trimmed = value.trim();
+  if (!_decimalNumber.hasMatch(trimmed)) return double.nan;
+  return double.tryParse(trimmed) ?? double.nan;
+}
 
 /// Renders [value] as text: `null` as an empty string, integral doubles
 /// without a trailing `.0`, and maps and lists as compact JSON.
@@ -113,16 +122,24 @@ String _numberToString(num value) {
   if (value is double &&
       value.isFinite &&
       value == value.truncateToDouble() &&
-      value.abs() < 1e21) {
+      value >= -9223372036854775808.0 &&
+      value < 9223372036854775808.0) {
     return value.toInt().toString();
   }
-  return value.toString();
+  final text = value.toString();
+  return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
 }
 
-/// Rewrites integral doubles nested in [value] as integers, so JSON output
-/// prints `3` rather than `3.0`.
+/// Rewrites integral doubles in the signed 64-bit range nested in [value] as
+/// integers, so JSON output prints `3` rather than `3.0`. Larger values stay
+/// doubles to avoid clamping them to an integer limit.
 Object? _normalizeNumbers(Object? value) => switch (value) {
-  final double d when d.isFinite && d == d.truncateToDouble() => d.toInt(),
+  final double d
+      when d.isFinite &&
+          d == d.truncateToDouble() &&
+          d >= -9223372036854775808.0 &&
+          d < 9223372036854775808.0 =>
+    d.toInt(),
   final Map<Object?, Object?> m => {
     for (final MapEntry<Object?, Object?> e in m.entries)
       e.key.toString(): _normalizeNumbers(e.value),
@@ -184,10 +201,10 @@ ValidationResult validateLength(Object? value, Object? min, Object? max) {
   return _valid;
 }
 
-/// Checks that [value] reads as a number within [min] and [max].
+/// Checks that [value] reads as a finite number within [min] and [max].
 ValidationResult validateNumeric(Object? value, Object? min, Object? max) {
   final num number = toNumber(value);
-  if (number.isNaN) return _invalid('Value must be a valid number.');
+  if (!number.isFinite) return _invalid('Value must be a valid number.');
   final num lower = toNumber(min);
   final num upper = toNumber(max);
   if (min != null && !lower.isNaN && number < lower) {
@@ -204,10 +221,17 @@ final RegExp _email = RegExp(
 );
 
 /// Checks that [value] is a string with basic email address syntax.
+///
+/// A failure carries the code `INVALID_EMAIL` and `error` severity.
 ValidationResult validateEmail(Object? value) =>
     value is String && _email.hasMatch(value)
     ? _valid
-    : _invalid('Must be a valid email address.');
+    : const ValidationResult(
+        valid: false,
+        code: 'INVALID_EMAIL',
+        message: 'Please enter a valid email address (e.g. user@example.com).',
+        severity: 'error',
+      );
 
 // ---------------------------------------------------------------------------
 // Logic

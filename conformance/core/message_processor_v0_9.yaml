@@ -443,6 +443,7 @@
             child: "root"
   expectError:
     category: "ValidationError"
+    code: "RECURSION_LIMIT_EXCEEDED"
     message: "Circular reference detected"
 
 - name: test_topology_dangling_child_reference_error
@@ -524,6 +525,7 @@
   expectError:
     category: "ValidationError"
     surfaceId: "s1"
+    code: "INTEGRITY_ERROR"
     message: "Orphaned component"
     rendererError:
       version: "v0.9"

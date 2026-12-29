@@ -888,6 +888,35 @@ public enum ConformanceTestHelper {
     return false
   }
 
+  /// The codes an error matches for a top-level `expectError.code`, as the
+  /// TypeScript and Dart harnesses read it: the code of the renderer error the
+  /// processor emitted for it, else the code `MessageErrorMapper` gives it for
+  /// `version`, and the codes of its structured details (deduplicated).
+  public static func errorCodes(
+    of error: any Error,
+    emitted: RendererError?,
+    version: A2UIProtocolVersion
+  ) -> [String] {
+    var codes: [String] = []
+    func appendUnique(_ code: String) {
+      if !codes.contains(code) {
+        codes.append(code)
+      }
+    }
+    if let emitted {
+      appendUnique(extractRendererErrorFields(emitted).code)
+    } else {
+      let mapped = MessageErrorMapper.map(error, version: version)
+      appendUnique(extractRendererErrorFields(mapped).code)
+    }
+    if let a2uiError = error as? (any A2UIError) {
+      for detail in a2uiError.details {
+        appendUnique(detail.code)
+      }
+    }
+    return codes
+  }
+
   private static func extractRendererErrorFields(
     _ error: RendererError
   ) -> (
@@ -1239,6 +1268,8 @@ extension ConformanceTestHelper {
       "agent_to_renderer_schema is not implemented in the Swift core harness",
     "core/message_processor_v0_8.yaml":
       "protocol version v0.8 is not supported by A2UICore",
+    "core/url_security_policy.yaml":
+      "URL security policy not implemented yet (#4045)",
     "core/validator_v0_8.yaml":
       "protocol version v0.8 is not supported by A2UICore",
   ]

@@ -34,6 +34,7 @@ FORBIDDEN_PREFIXES = (
     "google.genai",
     "a2ui.a2a",
     "a2ui.adk",
+    "a2ui.experimental",
 )
 
 
@@ -61,6 +62,7 @@ def test_source_files_are_found() -> None:
 def test_framework_packages_are_not_in_the_agent_sdk_tree() -> None:
     assert not (SRC_ROOT / "a2a").exists()
     assert not (SRC_ROOT / "adk").exists()
+    assert not (SRC_ROOT / "experimental").exists()
 
 
 @pytest.mark.parametrize(

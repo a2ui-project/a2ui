@@ -35,9 +35,13 @@ export function normalizeBasePrefix(rawBase) {
 export function findRepoRoot(startDir = __dirname) {
   let curr = startDir;
   for (let i = 0; i < 6; i++) {
+    // The built site in `dist/` also has `specification/` and `catalogs/` route
+    // folders, and Astro 7 bundles this module under `dist/`, so also require
+    // `docs/site/`, which only the repository root has.
     if (
       fs.existsSync(path.join(curr, 'specification')) &&
-      fs.existsSync(path.join(curr, 'catalogs'))
+      fs.existsSync(path.join(curr, 'catalogs')) &&
+      fs.existsSync(path.join(curr, 'docs', 'site'))
     ) {
       return curr;
     }
@@ -53,6 +57,8 @@ export const SPEC_DOC_ROUTES = {
   'specification/v1_0/docs/a2ui_protocol.md': 'specification/v1.0-a2ui',
   'specification/v1_0/extensions/a2a/docs/a2ui_extension_specification.md':
     'specification/v1.0-a2ui-extension-specification',
+  'specification/v1_0/extensions/mcp/docs/a2ui_extension_specification.md':
+    'specification/v1.0-mcp-extension-specification',
   'specification/v1_0/docs/evolution_guide.md': 'specification/v1.0-evolution-guide',
   'catalogs/basic/v1/basic_catalog_implementation_guide.md':
     'specification/v1.0-basic-catalog-implementation-guide',

@@ -23,6 +23,7 @@
 # Arguments:
 #   $1 - WORKFLOW_NAME: The name of the workflow that failed (e.g., "Evals", "E2E tests").
 #   $2 - LABEL_NAME: The label to apply to the newly created issue (e.g., "eval_failure", "e2e_failure").
+#        The script creates the label when the repository does not have it.
 #   $3 - SUMMARY_FILE: (Optional) Path to a file containing a detailed summary to include in the issue body.
 #
 # Expected Environment Variables (provided by GitHub Actions):
@@ -136,6 +137,15 @@ if [ -n "$EXISTING_ISSUE" ]; then
   gh issue comment "$EXISTING_ISSUE" --body "$BODY"
   exit 0
 fi
+
+# `gh issue create` fails when the label does not exist, so create it first.
+# This needs the `issues: write` permission, as filing the issue does. Without
+# `--force`, the command fails and changes nothing when the label exists, which
+# also covers two runs that create it at the same time. If the label is missing
+# and cannot be created, `gh issue create` below fails and says why.
+gh label create "$LABEL_NAME" --repo "$GITHUB_REPOSITORY" \
+  --description "Added to automated issues created by scripts/create_issue.sh." \
+  || echo "The label '$LABEL_NAME' exists already, or could not be created."
 
 echo "Creating issue..."
 gh issue create \

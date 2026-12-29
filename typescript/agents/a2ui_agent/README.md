@@ -2,7 +2,7 @@
 
 A2UI Agent SDK for TypeScript and Node.js.
 
-This package targets A2UI protocol **v0.9** and **v1.0**, and supports the **Direct JSON** and **Express** inference formats.
+This package targets A2UI protocol **v0.9**, **v0.9.1** (a patch release that shares the v0.9 schemas) and **v1.0**, and supports the **Direct JSON** and **Express** inference formats.
 
 ## Getting started
 
@@ -59,6 +59,8 @@ canvas.parseResponse(thirdReply);
 
 A response parsed whole is applied to the state all or nothing. To check one payload with no record of earlier ones, such as the argument of a tool call, use `validatePayload(catalogs, messages)`.
 
+A sub-agent that updates a surface another agent created can make its state with `new RendererState(catalogs, {assumeUnknownSurfaces: true})`. That state accepts updates to surfaces it never saw created, and still checks their components. If several catalogs are active, pass the catalog of each of those surfaces in `surfaceCatalogIds`. Otherwise the state picks the first catalog that fits and keeps it.
+
 ## Streaming
 
 Both Express and Direct JSON responses can be read as they arrive. `openStream` returns a `ResponseStream` for one response: pass each chunk to `feed` and call `close` after the last one. Each message the stream emits has been checked and applied to the state, so a canvas state matches what the client received even when a response fails part way.
@@ -92,6 +94,7 @@ In `wrapped: true` mode, `openStream` strips Markdown code fences and inline bac
 An app that calls the model and renders its answer itself, such as a chat in the browser, checks and renders each message once by giving the stream a state on the processor it renders from:
 
 ```ts
+import {RendererState} from '@a2ui/agent';
 import {MessageProcessor} from '@a2ui/web_core';
 
 const renderer = new MessageProcessor([catalog], undefined, {
@@ -206,6 +209,76 @@ Each instance keeps its pending calls in memory, so a response must reach the sa
 `call` throws before anything is sent or becomes pending when the call can't be made: a `RangeError` for a bad `timeoutMs`, and otherwise an `A2uiRpcError` with `INVALID_FUNCTION_CALL` (or `DISPOSED`, `DUPLICATE`, `TOO_MANY_PENDING`). The `name` must be a UAX #31 identifier that doesn't start with `@`, and `args` a plain object whose keys are UAX #31 identifiers and whose values are JSON values (no `NaN`, `Infinity`, `undefined`, functions or class instances). Nested `@call` and `@path` objects are sent as they are, for the renderer to check. The arguments are checked before the catalogs.
 
 A call fails with `CANCELLED` when it is cancelled or the instance disposed, and with the renderer's error code when the renderer reports one.
+
+## Macros
+
+A macro is a component the model can use that the agent lowers to catalog components before the messages reach the renderer, so the renderer needs only the catalogs it already has. Macros target v1.0. The macro API is exported as the `Macros` namespace, because some of its types, such as `Action`, have the names of `@a2ui/web_core` types.
+
+Define a macro with `defineMacro`. Its parameters come from `param`, which has the parameter types of the shared macro conformance suite, and `render` returns a tree of `ComponentBuilderNode`s:
+
+```ts
+import {ComponentBuilderNode, Macros} from '@a2ui/agent';
+
+const {defineMacro, param} = Macros;
+
+const FlightCard = defineMacro({
+  name: 'FlightCard',
+  description: 'A card with one flight.',
+  parameters: {
+    from: param.string({description: 'Departure city'}),
+    to: param.string({description: 'Destination city'}),
+    status: param.string({enum: ['onTime', 'delayed'], default: 'onTime'}),
+    onBook: param.action({required: false}),
+  },
+  render: ({from, to, status, onBook}) => {
+    const text = (text: string, variant?: string) =>
+      new ComponentBuilderNode({component: 'Text', text, variant});
+    const children = [
+      text(`${from} to ${to}`),
+      text(status === 'delayed' ? 'Delayed' : 'On time', 'caption'),
+    ];
+    if (onBook) {
+      children.push(
+        new ComponentBuilderNode({component: 'Button', child: text('Book'), action: onBook}),
+      );
+    }
+    return new ComponentBuilderNode({
+      component: 'Card',
+      child: new ComponentBuilderNode({component: 'Column', children}),
+    });
+  },
+});
+```
+
+The arguments of `render` are typed from the parameters: `from` and `to` are strings, `status` is `'onTime' | 'delayed'`, and `onBook` is an `Action` or `undefined`. Before `render` runs, the expander checks each argument against its parameter and turns the shorthands a model writes into full values, such as an event name into `{event: {name}}`. The ID that a model passes to a `param.component()` arrives as a `ComponentRef`, which a slot takes like any other node.
+
+The nested components need no IDs. When an invocation is lowered, the root of its tree takes the invocation's ID and the other components get IDs under it, such as `flight_1__text_1`, so a macro can be used more than once on a surface. Only `ComponentBuilderNode`s count as components: a plain object with a `component` property, such as a value in an action's `context`, stays as it is. For trees built without macros, `flattenComponentTree` does this flattening on its own.
+
+Add the macros to the catalog the model sees, and lower each response before you send it:
+
+```ts
+import {A2uiGenerator, CatalogConfig, Macros} from '@a2ui/agent';
+
+const expander = new Macros.MacroExpander([FlightCard], {onError: 'raise'});
+const generator = new A2uiGenerator([
+  new CatalogConfig(expander.transformToInferenceCatalog(basicCatalog)),
+]);
+
+const processor = generator.createProcessor(capabilities);
+for (const part of processor.parseResponse(llmResponse)) {
+  if (part.type === 'a2ui') send(expander.transformToTransport(part.a2ui));
+}
+```
+
+`transformToInferenceCatalog` adds the macros to a copy of one catalog that keeps its ID, so it still matches the catalog the client supports. For a surface that mixes catalogs, use `transformCatalogs`, which returns the base catalogs followed by a standalone catalog of the macros. The expander then decides by `@catalogId` which components are macros, and stamps the owning `@catalogId` on lowered components where the surface needs it. `passthroughComponents` limits the catalog components the model sees next to the macros.
+
+A few things to keep in mind:
+
+1. With `onError: 'raise'`, an invocation that doesn't match its macro throws an `A2uiValidationError` that an agent can hand back to the model. By default the expander logs it and leaves the invocation unexpanded.
+2. The response is checked against the catalog with the macros, so a `RendererState` holds the macro invocations, not their lowered components.
+3. The expander remembers the default catalog of the surfaces it sees created, and the catalogs that `transformCatalogs` registers. Use one expander per session, or pass `surfaceCatalogs` to `transformToTransport`.
+4. A macro's `render` can call another macro's `render` to inline its tree, or use another macro by name in its tree, which the expander lowers too.
+5. `ComponentBuilderNode` writes only the properties you set. Unlike Python's typed builder classes, it checks no property names and doesn't stamp `@catalogId` on its components.
 
 ## Development
 

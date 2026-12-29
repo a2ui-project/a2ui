@@ -24,8 +24,8 @@ from __future__ import annotations
 
 import pytest
 
-from .test_conformance import get_marked_conformance_cases
-from .test_conformance import run_format_case
+from .format_harness import get_marked_conformance_cases
+from .format_harness import run_format_case
 
 EXPERIMENTAL_FORMAT_SUITES: tuple[str, ...] = (
     "agent/elemental/compiler.yaml",

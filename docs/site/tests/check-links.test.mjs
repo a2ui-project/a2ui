@@ -21,7 +21,11 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {checkDistLinks, parseHtmlDocument, verifyDistCname} from '../scripts/check-links.mjs';
-import {cleanMdxOutsideFences, renderLlmsHeader} from '../scripts/emit-markdown-bundle.mjs';
+import {
+  buildMarkdownPages,
+  cleanMdxOutsideFences,
+  renderLlmsHeader,
+} from '../scripts/emit-markdown-bundle.mjs';
 import {formatAssetFilename, verifyManifestAndRepoAssets} from '../scripts/upload-doc-asset.mjs';
 import {findRepoRoot, normalizeBasePrefix} from '../src/lib/spec-schemas.mjs';
 import {resolveAstUrl} from '../src/plugins/remark-a2ui-includes.mjs';
@@ -372,6 +376,52 @@ export const keepInsideFence = {
   const header = renderLlmsHeader();
   assert.match(header, /^# A2UI\b/);
   assert.doesNotMatch(header, /\{\{[A-Z0-9_]+\}\}/);
+});
+
+test('emit-markdown-bundle replaces diagram components with their Mermaid graph or drops them', () => {
+  const mdx = `import {Aside} from '@astrojs/starlight/components';
+import DecisionDelegation from '@components/docs/DecisionDelegation.astro';
+import CatalogAnatomy from '@components/docs/CatalogAnatomy.astro';
+import SchemaExplorer from '../../../components/docs/SchemaExplorer.astro';
+
+Before the diagram.
+
+<DecisionDelegation />
+
+<CatalogAnatomy
+  compact
+/>
+
+<SchemaExplorer version="v1.0" alias="common_types.json" />
+
+\`\`\`mdx
+<DecisionDelegation />
+\`\`\`
+`;
+
+  const cleaned = cleanMdxOutsideFences(mdx);
+  assert.match(cleaned, /Before the diagram\./);
+  assert.match(cleaned, /```mermaid\nflowchart LR\n[\s\S]*DecisionCascadeRouter[\s\S]*?\n```/);
+  assert.equal(cleaned.match(/<DecisionDelegation/g)?.length, 1, 'Only the fenced tag remains');
+  assert.doesNotMatch(cleaned, /<CatalogAnatomy/);
+  assert.match(cleaned, /```mdx\n<DecisionDelegation \/>\n```/);
+  assert.match(cleaned, /Raw JSON Schema: \[common_types\.json\]/);
+});
+
+test('emit-markdown-bundle leaves no imported .astro component tags outside code fences', () => {
+  const tag = /^\s*<([A-Z]\w*)\b/;
+  for (const page of buildMarkdownPages()) {
+    let inFence = false;
+    for (const line of page.markdown.split(/\r?\n/)) {
+      if (/^\s*(```|~~~)/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (!inFence) {
+        assert.doesNotMatch(line, tag, `${page.slug} leaks a component tag: ${line.trim()}`);
+      }
+    }
+  }
 });
 
 test('upload-doc-asset formats content-addressed filenames, verifies live manifest, and rejects binary raster images in src/assets/', t => {

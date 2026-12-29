@@ -48,3 +48,8 @@ The generated response MUST follow these rules:
     - Parent components MUST appear before their child components.
     This specific ordering allows the streaming parser to yield and render the UI incrementally as it arrives.
 `;
+
+// Workflow rule added to the Direct JSON rules for protocol v1.0 and later, whose validators
+// require component IDs to be UAX #31 identifiers. Matches the Python and Dart SDKs.
+export const V1_0_COMPONENT_ID_RULE =
+  '- Component IDs MUST be identifiers made of letters, digits and underscores, not starting with a digit (UAX #31): `price_label` or `priceLabel` are valid, `price-label` and `1st_item` are NOT.';

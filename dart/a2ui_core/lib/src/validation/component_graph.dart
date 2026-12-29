@@ -29,9 +29,9 @@ const String _rootComponentId = 'root';
 @internal
 const int maxComponentDepth = 50;
 
-/// The deepest chain of nested function calls a component property may hold.
-@visibleForTesting
-const int maxFunctionCallDepth = 5;
+/// The maximum expanded component tree node count permitted during topology
+/// validation and node resolution.
+const int maxExpandedComponentNodes = 10000;
 
 /// The most arguments a single function call may pass.
 ///
@@ -440,20 +440,32 @@ Set<String> detectComponentCycles(
 ///
 /// In order: the root, unless [ValidationConfig.allowMissingRoot]; references
 /// that resolve, unless [ValidationConfig.allowDanglingReferences];
-/// self-references, cycles and depth, always; and components reachable from
-/// the root, unless [ValidationConfig.allowOrphanComponents] or
-/// [ValidationConfig.allowMissingRoot]. The root is [ValidationConfig.rootId],
-/// or [defaultRootId] when that is null. An empty surface passes.
+/// self-references, cycles and depth, always; components reachable from the
+/// root, unless [ValidationConfig.allowOrphanComponents] or
+/// [ValidationConfig.allowMissingRoot]; and the expanded component tree node
+/// count, always. The root is [ValidationConfig.rootId], or [defaultRootId]
+/// when that is null. An empty surface passes.
 ///
 /// Throws [A2uiIntegrityError] for a missing root, a dangling reference, a
-/// self-reference, a cycle, or an unreachable component, and
-/// [A2uiRecursionError] for an over-deep chain.
+/// self-reference, a cycle, or an unreachable component; [A2uiRecursionError]
+/// for an over-deep chain or an expanded node count above
+/// [ValidationConfig.maxExpandedNodes]; and [RangeError] if
+/// [ValidationConfig.maxExpandedNodes] is less than 1.
 void checkComponentGraph(
   Set<String> ids,
   Iterable<ComponentReference> Function(String id) referencesOf,
   ValidationConfig config, {
   String defaultRootId = 'root',
 }) {
+  final int expandedLimit =
+      config.maxExpandedNodes ?? maxExpandedComponentNodes;
+  if (expandedLimit < 1) {
+    throw RangeError.value(
+      expandedLimit,
+      'maxExpandedNodes',
+      'must be a positive integer',
+    );
+  }
   if (ids.isEmpty) return;
   final String rootId = config.rootId ?? defaultRootId;
 
@@ -494,6 +506,99 @@ void checkComponentGraph(
       );
     }
   }
+
+  _checkExpandedNodeLimit(
+    ids,
+    referencesOf,
+    rootId: rootId,
+    allowMissingRoot: config.allowMissingRoot,
+    maxExpandedNodes: expandedLimit,
+  );
+}
+
+/// Computes memoized bottom-up expanded subtree node counts iteratively in
+/// O(V + E) and throws [A2uiRecursionError] as soon as the expanded count
+/// exceeds [maxExpandedNodes].
+void _checkExpandedNodeLimit(
+  Set<String> ids,
+  Iterable<ComponentReference> Function(String id) referencesOf, {
+  required String rootId,
+  required bool allowMissingRoot,
+  required int maxExpandedNodes,
+}) {
+  final limit = maxExpandedNodes;
+  final memo = <String, int>{};
+
+  void countSubtree(String startId) {
+    if (memo.containsKey(startId)) return;
+    final stack =
+        <({String id, List<ComponentReference> refs, int index, int total})>[
+          (
+            id: startId,
+            refs: referencesOf(startId).toList(),
+            index: 0,
+            total: 1,
+          ),
+        ];
+    while (stack.isNotEmpty) {
+      final ({String id, List<ComponentReference> refs, int index, int total})
+      frame = stack.last;
+      final List<ComponentReference> refs = frame.refs;
+      int index = frame.index;
+      int total = frame.total;
+      var pushed = false;
+      while (index < refs.length) {
+        final String childId = refs[index].id;
+        index++;
+        final int childCount;
+        if (ids.contains(childId)) {
+          final int? cached = memo[childId];
+          if (cached == null) {
+            if (stack.length >= limit) {
+              throw A2uiRecursionError(
+                'Expanded component tree limit exceeded: node count > $limit',
+              );
+            }
+            stack[stack.length - 1] = (
+              id: frame.id,
+              refs: refs,
+              index: index - 1,
+              total: total,
+            );
+            stack.add((
+              id: childId,
+              refs: referencesOf(childId).toList(),
+              index: 0,
+              total: 1,
+            ));
+            pushed = true;
+            break;
+          }
+          childCount = cached;
+        } else {
+          childCount = 1;
+        }
+        if (childCount > limit - total) {
+          throw A2uiRecursionError(
+            'Expanded component tree limit exceeded: node count > $limit',
+          );
+        }
+        total += childCount;
+      }
+      if (!pushed) {
+        memo[frame.id] = total;
+        stack.removeLast();
+      }
+    }
+  }
+
+  if (allowMissingRoot) {
+    for (final id in ids) {
+      countSubtree(id);
+    }
+  } else if (ids.contains(rootId)) {
+    countSubtree(rootId);
+  }
 }
 
 /// Whether [value] is a data-binding object in the v1.0 (`@path`) or
@@ -508,13 +613,6 @@ bool _isDataBinding(
     ? value['@path'] is String
     : value['path'] is String && !value.containsKey('componentId');
 
-/// Whether [value] is a function-call object in the v1.0 (`@call`) or
-/// unprefixed (`call`) shape. See [_isDataBinding].
-bool _isFunctionCall(
-  Map<Object?, Object?> value, {
-  required bool usesDirectives,
-}) => usesDirectives ? value['@call'] is String : value['call'] is String;
-
 /// Checks data-model paths and nesting depth anywhere inside a message body.
 ///
 /// [grownFrom], if given, is an earlier form of [data] that passed this
@@ -524,7 +622,7 @@ bool _isFunctionCall(
 /// gained. Neither may have been changed since [grownFrom] was checked.
 ///
 /// Throws [A2uiValidationError] for a malformed path and [A2uiRecursionError]
-/// when nesting or chained function calls run past their caps.
+/// when nesting runs past its cap.
 void checkPathsAndRecursion(
   Object? data, {
   A2uiProtocolVersion? version,
@@ -538,8 +636,7 @@ void checkPathsAndRecursion(
   void traverse(
     Object? node,
     Object? before,
-    int depth,
-    int callDepth, {
+    int depth, {
     required bool inDataValue,
   }) {
     if (depth > maxComponentDepth) {
@@ -556,7 +653,6 @@ void checkPathsAndRecursion(
           node[i],
           items != null && i < items.length ? items[i] : null,
           depth + 1,
-          callDepth,
           inDataValue: inDataValue,
         );
       }
@@ -572,7 +668,6 @@ void checkPathsAndRecursion(
           entry.value,
           entries?[entry.key],
           depth + 1,
-          callDepth,
           inDataValue: true,
         );
       }
@@ -600,7 +695,6 @@ void checkPathsAndRecursion(
           entry.value,
           udmBefore is Map ? udmBefore[entry.key] : null,
           depth + 2,
-          callDepth,
           inDataValue: entry.key == 'value',
         );
       }
@@ -616,37 +710,8 @@ void checkPathsAndRecursion(
       throw A2uiValidationError("Invalid path syntax: '$path'");
     }
 
-    if (_isFunctionCall(object, usesDirectives: usesDirectives)) {
-      if (callDepth >= maxFunctionCallDepth) {
-        throw A2uiRecursionError(
-          'Recursion limit exceeded: functionCall depth > '
-          '$maxFunctionCallDepth',
-        );
-      }
-      for (final MapEntry<Object?, Object?> entry in object.entries) {
-        traverse(
-          entry.value,
-          entries != null &&
-                  (entry.key != 'args' ||
-                      _isFunctionCall(entries, usesDirectives: usesDirectives))
-              ? entries[entry.key]
-              : null,
-          depth + 1,
-          entry.key == 'args' ? callDepth + 1 : callDepth,
-          inDataValue: false,
-        );
-      }
-      return;
-    }
-
     for (final MapEntry<Object?, Object?> entry in object.entries) {
-      traverse(
-        entry.value,
-        entries?[entry.key],
-        depth + 1,
-        callDepth,
-        inDataValue: false,
-      );
+      traverse(entry.value, entries?[entry.key], depth + 1, inDataValue: false);
     }
   }
 
@@ -666,7 +731,6 @@ void checkPathsAndRecursion(
       data.value,
       grownFrom is UpdateDataModelMessage ? grownFrom.value : null,
       2,
-      0,
       inDataValue: true,
     );
     return;
@@ -677,13 +741,12 @@ void checkPathsAndRecursion(
       data.toJson(),
       grownFrom is AgentToRendererMessage ? grownFrom.toJson() : grownFrom,
       0,
-      0,
       inDataValue: false,
     );
     return;
   }
 
-  traverse(data, grownFrom, 0, 0, inDataValue: false);
+  traverse(data, grownFrom, 0, inDataValue: false);
 }
 
 bool _inferUsesDirectives(Object? data) {

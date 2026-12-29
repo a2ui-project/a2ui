@@ -23,11 +23,11 @@
 
 import {A2uiSurface, type ReactCatalogComponent} from '@a2ui/react';
 import type {SurfaceModel} from '@a2ui/web_core';
-import {type FormEvent, useCallback, useEffect, useRef, useState} from 'react';
+import {type FormEvent, useCallback, useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 
 import {A2aSession, type Capabilities, type Progress, readQuery} from './a2a-session.js';
-import {errorMessage, markComponentIds, rendererCatalogs, type Shell} from './shell-common.js';
+import {errorMessage, rendererCatalogs, type Shell} from './shell-common.js';
 
 interface TranscriptEntry {
   readonly turn: number;
@@ -48,7 +48,6 @@ function ShellPage() {
   const [progress, setProgress] = useState<Progress>({inFlight: 0, turns: 0});
   const [failure, setFailure] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities>(() => readQuery().capabilities);
-  const surfacesRef = useRef<HTMLDivElement>(null);
 
   const [session] = useState(() => {
     const {agentUrl, capabilities, version} = readQuery();
@@ -82,8 +81,6 @@ function ShellPage() {
     const shell: Shell = {session, send};
     window.a2uiShell = shell;
   }, [session, send]);
-
-  useEffect(() => markComponentIds(surfacesRef.current!), []);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -135,7 +132,7 @@ function ShellPage() {
           </p>
         ))}
       </div>
-      <div id="surfaces" ref={surfacesRef}>
+      <div id="surfaces">
         {surfaces.map(surface => (
           <div key={surface.id} data-a2ui-surface={surface.id}>
             <A2uiSurface surface={surface} />

@@ -39,6 +39,7 @@ class ValidationConfig {
     this.allowedMessages,
     this.rootId,
     this.maxDepth,
+    this.maxExpandedNodes,
   });
 
   /// Whether a surface may hold a component unreachable from its root.
@@ -71,7 +72,10 @@ class ValidationConfig {
   /// whichever version it defaults to.
   ///
   /// `MessageProcessor` throws `A2uiValidationError` on construction when this
-  /// and its `defaultVersion` are both set and differ.
+  /// and its `defaultVersion` are both set and differ. A config passed to one
+  /// call is not checked that way: there it only sets the `version` of the
+  /// error messages reported for a payload that states no known version, and
+  /// only when the processor has no `defaultVersion`.
   final A2uiProtocolVersion? targetVersion;
 
   /// The message names a payload may contain, such as `createSurface` or
@@ -85,6 +89,10 @@ class ValidationConfig {
   /// The deepest component chain a surface may declare, or null for the
   /// default of 50.
   final int? maxDepth;
+
+  /// The maximum expanded component tree node count a surface may declare, or
+  /// null for the default of 10000.
+  final int? maxExpandedNodes;
 
   /// Every check on: what a payload that renders a whole surface must pass.
   ///
@@ -113,5 +121,6 @@ class ValidationConfig {
       'targetVersion: ${targetVersion?.jsonValue}, '
       'allowedMessages: $allowedMessages, '
       'rootId: $rootId, '
-      'maxDepth: $maxDepth)';
+      'maxDepth: $maxDepth, '
+      'maxExpandedNodes: $maxExpandedNodes)';
 }
