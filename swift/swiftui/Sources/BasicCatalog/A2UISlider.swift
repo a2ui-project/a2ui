@@ -104,7 +104,11 @@ public struct A2UISlider: View {
   public var sliderRange: ClosedRange<Double> {
     let lower = minValue
     let upper = maxValue
-    return lower...(upper > lower ? upper : lower + 0.001)
+    if upper > lower { return lower...upper }
+
+    // The largest finite Double has no finite successor.
+    if lower == Double.greatestFiniteMagnitude { return lower.nextDown...lower }
+    return lower...max(lower + 0.001, lower.nextUp)
   }
 
   @ViewBuilder

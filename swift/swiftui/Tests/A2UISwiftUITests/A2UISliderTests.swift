@@ -45,6 +45,20 @@ struct A2UISliderTests {
     #expect(slider.stepValue == nil)
   }
 
+  @Test(arguments: [1e16, -1e16, Double.greatestFiniteMagnitude])
+  func largeInvalidBoundsKeepFiniteDistinctEndpoints(lower: Double) {
+    for upper in [lower, lower.nextDown] {
+      let slider = A2UISlider(
+        node: Node(id: "s", type: "Slider", properties: ["min": lower, "max": upper, "steps": 5])
+      )
+      let range = slider.sliderRange
+      #expect(range.contains(lower))
+      #expect(range.lowerBound < range.upperBound)
+      #expect(range.upperBound.isFinite)
+      #expect(slider.stepValue == nil)
+    }
+  }
+
   @Test func stepValueDividesRangeIntoSteps() throws {
     let node = Node(
       id: "s1",
