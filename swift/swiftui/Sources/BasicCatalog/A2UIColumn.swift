@@ -72,6 +72,9 @@ public struct A2UIColumn: View {
 
         if isDistributed, index < renderedChildren.count - 1 {
           Spacer(minLength: 0)
+          if justify == "spaceAround" {
+            Spacer(minLength: 0)
+          }
         }
       }
 
