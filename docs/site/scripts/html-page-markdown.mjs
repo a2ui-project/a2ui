@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +24,8 @@
  */
 
 import {fromHtml} from 'hast-util-from-html';
+
+import {normalizeBasePrefix} from '../src/lib/spec-schemas.mjs';
 
 const SKIP_TAGS = new Set([
   'script',
@@ -58,12 +60,19 @@ function isHidden(node) {
   return p.hidden === true || p.ariaHidden === 'true' || p.ariaHidden === true;
 }
 
-function absolutize(href, pageUrl) {
+// Resolves an href to an absolute canonical URL. Root-relative links built under an
+// `ASTRO_BASE` prefix (e.g. PR previews at `/pr-preview/pr-123/`) drop the prefix so the
+// Markdown always points at the canonical site.
+function absolutize(href, ctx) {
   if (!href) return '';
+  let target = String(href);
+  if (ctx.basePrefix && (target === ctx.basePrefix || target.startsWith(`${ctx.basePrefix}/`))) {
+    target = target.slice(ctx.basePrefix.length) || '/';
+  }
   try {
-    return new URL(href, pageUrl).href;
+    return new URL(target, ctx.pageUrl).href;
   } catch {
-    return href;
+    return target;
   }
 }
 
@@ -104,7 +113,7 @@ function inline(node, ctx) {
   switch (node.tagName) {
     case 'a': {
       const text = inlineChildren(node, {...ctx, inLink: true}).trim();
-      const href = absolutize(node.properties?.href, ctx.pageUrl);
+      const href = absolutize(node.properties?.href, ctx);
       if (!text) return '';
       return href && !href.startsWith('javascript:') ? `[${text}](${href})` : text;
     }
@@ -172,7 +181,7 @@ function blocks(node, ctx, out) {
   }
   if (tag === 'table') {
     const rows = [];
-    for (const row of selectAll(node, 'tr')) {
+    for (const row of tableRows(node)) {
       rows.push(
         (row.children || [])
           .filter(c => c.type === 'element' && (c.tagName === 'td' || c.tagName === 'th'))
@@ -213,13 +222,17 @@ function textContent(node) {
   return (node.children || []).map(textContent).join('');
 }
 
-function selectAll(node, tagName, acc = []) {
-  for (const child of node.children || []) {
+// Rows of this table only (direct, or inside thead/tbody/tfoot), not rows of nested tables.
+function tableRows(table) {
+  const rows = [];
+  for (const child of table.children || []) {
     if (child.type !== 'element') continue;
-    if (child.tagName === tagName) acc.push(child);
-    selectAll(child, tagName, acc);
+    if (child.tagName === 'tr') rows.push(child);
+    if (['thead', 'tbody', 'tfoot'].includes(child.tagName)) {
+      rows.push(...(child.children || []).filter(c => c.type === 'element' && c.tagName === 'tr'));
+    }
   }
-  return acc;
+  return rows;
 }
 
 function findFirst(node, predicate) {
@@ -245,9 +258,10 @@ function metaContent(tree, name) {
 /**
  * @param {string} html  Built HTML of the page.
  * @param {string} slug  Site path without slashes, e.g. `built-with-a2ui`.
+ * @param {{siteOrigin?: string, base?: string}} [options]  `base` is the build's ASTRO_BASE.
  * @returns {string} Markdown with the same header shape as the docs `.md` mirrors.
  */
-export function htmlPageToMarkdown(html, slug, siteOrigin = 'https://a2ui.org') {
+export function htmlPageToMarkdown(html, slug, {siteOrigin = 'https://a2ui.org', base = ''} = {}) {
   const tree = fromHtml(html);
   const pageUrl = `${siteOrigin}/${slug}/`;
   const main = findFirst(tree, n => n.type === 'element' && n.tagName === 'main');
@@ -261,7 +275,8 @@ export function htmlPageToMarkdown(html, slug, siteOrigin = 'https://a2ui.org') 
   const description = metaContent(tree, 'description');
 
   const body = [];
-  blocks(main, {pageUrl}, body);
+  const basePrefix = normalizeBasePrefix(base);
+  blocks(main, {pageUrl, basePrefix}, body);
   // The page's own <h1> repeats the title; keep the header's title only.
   if (body[0] && /^# /.test(body[0])) body.shift();
 

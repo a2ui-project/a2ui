@@ -549,7 +549,8 @@ export function checkDistLinks({
   };
 }
 
-const MARKDOWN_SITE_LINK_RE = /\]\(\s*<?((?:https?:\/\/a2ui\.org)?\/[^)\s>]*)>?(?:\s+"[^"]*")?\)/g;
+const MARKDOWN_SITE_LINK_RE =
+  /\]\(\s*<?(https?:\/\/a2ui\.org(?=[/?#)\s>])[^)\s>]*|\/[^)\s>]*)>?(?:\s+"[^"]*")?\)/g;
 const SKIPPED_MARKDOWN_DIRS = new Set(['_astro', 'pr-preview', 'preview']);
 
 function walkMarkdownFiles(dir, out = []) {
@@ -573,7 +574,8 @@ function stripFencedCode(markdown) {
  * `llms.txt`, `llms-full.txt`, and the `.md` mirrors resolves to a built file, and every built
  * HTML page (other than redirect stubs) has a `<page>.md` mirror.
  */
-export function checkMarkdownBundle({distDir}) {
+export function checkMarkdownBundle({distDir, base = ''}) {
+  const basePrefix = normalizeBasePrefix(base);
   const errors = [];
   let checkedLinks = 0;
   const files = [
@@ -586,7 +588,15 @@ export function checkMarkdownBundle({distDir}) {
     const rel = path.relative(distDir, file).replace(/\\/g, '/');
     const text = stripFencedCode(fs.readFileSync(file, 'utf8'));
     for (const match of text.matchAll(MARKDOWN_SITE_LINK_RE)) {
-      const sitePath = match[1].replace(/^https?:\/\/a2ui\.org/, '') || '/';
+      let sitePath = match[1].replace(/^https?:\/\/a2ui\.org/, '') || '/';
+      // Root-relative links in an ASTRO_BASE build (PR previews) carry the base prefix.
+      if (
+        basePrefix &&
+        !/^https?:/.test(match[1]) &&
+        (sitePath === basePrefix || sitePath.startsWith(`${basePrefix}/`))
+      ) {
+        sitePath = sitePath.slice(basePrefix.length) || '/';
+      }
       const pathOnly = sitePath.split('#')[0].split('?')[0] || '/';
       checkedLinks++;
       const target =
@@ -661,7 +671,7 @@ function runCli() {
     process.exit(1);
   }
 
-  const mdResult = checkMarkdownBundle({distDir});
+  const mdResult = checkMarkdownBundle({distDir, base});
   if (!mdResult.ok) {
     console.error(`\n[check-links] Found ${mdResult.errors.length} Markdown bundle error(s):`);
     for (const err of mdResult.errors) {

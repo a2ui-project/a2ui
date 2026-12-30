@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Google LLC
+ * Copyright 2024 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -117,4 +117,37 @@ test('checkMarkdownBundle reports broken links and pages without a .md mirror', 
     '/page/ has no Markdown mirror at /page.md',
     'llms-full.txt: link to https://a2ui.org/json/x.json does not resolve to a built file',
   ]);
+});
+
+test('htmlPageToMarkdown strips the ASTRO_BASE prefix, skips aria-hidden, and keeps nested tables apart', () => {
+  const html = `<html><head><title>Built with A2UI</title></head><body><main>
+    <a href="/pr-preview/pr-7/built-with-a2ui/#alation">Alation</a>
+    <a href="/pr-preview/pr-7/quickstart/">Quickstart</a>
+    <span aria-hidden="true">decorative</span>
+    <table><tr><td>outer</td><td><table><tr><td>inner</td></tr></table></td></tr></table>
+  </main></body></html>`;
+  const md = htmlPageToMarkdown(html, 'built-with-a2ui', {base: '/pr-preview/pr-7/'});
+  assert.match(md, /\[Alation\]\(https:\/\/a2ui\.org\/built-with-a2ui\/#alation\)/);
+  assert.match(md, /\[Quickstart\]\(https:\/\/a2ui\.org\/quickstart\/\)/);
+  assert.doesNotMatch(md, /pr-preview|decorative/);
+  // One row for the outer table; the nested table's row is not merged into it.
+  assert.equal((md.match(/^\| /gm) || []).length, 2);
+});
+
+test('checkMarkdownBundle handles ASTRO_BASE root-relative links and the bare site origin', t => {
+  const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui-md-bundle-base-'));
+  t.after(() => fs.rmSync(dist, {recursive: true, force: true}));
+  fs.writeFileSync(path.join(dist, 'index.html'), '<html></html>');
+  fs.mkdirSync(path.join(dist, 'guide'));
+  fs.writeFileSync(path.join(dist, 'guide/index.html'), '<html></html>');
+  fs.writeFileSync(
+    path.join(dist, 'guide.md'),
+    '[a](/pr-preview/pr-7/guide/#x) [home](https://a2ui.org) [bad](https://a2ui.org/pr-preview/pr-7/guide/)',
+  );
+  const result = checkMarkdownBundle({distDir: dist, base: '/pr-preview/pr-7/'});
+  // Base-prefixed root-relative links resolve; absolute links must stay canonical.
+  assert.deepEqual(result.errors, [
+    'guide.md: link to https://a2ui.org/pr-preview/pr-7/guide/ does not resolve to a built file',
+  ]);
+  assert.equal(result.checkedLinks, 3);
 });

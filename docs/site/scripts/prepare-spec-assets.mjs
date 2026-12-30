@@ -95,7 +95,7 @@ export function publishDefaultVersionCatalogs(specDest, versions) {
       .readdirSync(versionDir, {withFileTypes: true})
       .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
       .some(entry =>
-        /"\$ref"\s*:\s*"catalog\.json#/.test(
+        /"\$ref"\s*:\s*"catalog\.json(?:#|")/.test(
           fs.readFileSync(path.join(versionDir, entry.name), 'utf8'),
         ),
       );

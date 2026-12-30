@@ -446,7 +446,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (!fs.existsSync(htmlPath)) {
         throw new Error(`[emit-markdown-bundle] Missing built page ${htmlPath}`);
       }
-      const markdown = htmlPageToMarkdown(fs.readFileSync(htmlPath, 'utf8'), slug);
+      const markdown = htmlPageToMarkdown(fs.readFileSync(htmlPath, 'utf8'), slug, {
+        base: process.env.ASTRO_BASE || '',
+      });
       fs.writeFileSync(path.join(distDir, `${slug}.md`), markdown);
       fs.writeFileSync(path.join(distDir, slug, 'index.html.md'), markdown);
     }
