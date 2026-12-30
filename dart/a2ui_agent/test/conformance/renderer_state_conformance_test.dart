@@ -48,6 +48,11 @@ const String _noSystemFunctions =
     'v0.9 defines no system functions, so a call to @index runs as written '
     'in v1.0 only.';
 
+const String _v1TemplateCalls =
+    'The parser gives the calls in a template the returnType any, which a '
+    'v0.9 argument schema such as DynamicString refuses, so the calls a '
+    'template makes are checked as function calls in v1.0 only.';
+
 const Map<String, String> _v1OnlyCases = {
   'test_renderer_state_express_index_at_root_rejected': _noSystemFunctions,
   'test_renderer_state_direct_json_index_on_static_child_rejected':
@@ -63,6 +68,12 @@ const Map<String, String> _v1OnlyCases = {
   'test_renderer_state_template_resolves_in_the_surface_default_catalog':
       'v0.9 names one catalog per surface, so the case runs as written in '
       'v1.0 only.',
+  'test_renderer_state_template_call_arguments_checked': _v1TemplateCalls,
+  'test_renderer_state_template_calling_agent_only_function_rejected':
+      'Protocol v0.9 function schema does not support allowedCallers.',
+  'test_renderer_state_template_calling_index_outside_list_template_rejected':
+      _noSystemFunctions,
+  'test_renderer_state_template_calls_checked_and_accepted': _noSystemFunctions,
 };
 
 void main() {

@@ -414,9 +414,12 @@ export class RendererState {
    * within the depth limit. In such a component, the literal value of a function argument that
    * the function's catalog marks with `x-a2ui-template: "interpolation"`, such as the value of
    * the basic catalog's `formatString`, must parse, and each function it calls must be one the
-   * call's catalog defines. On a v1.0 surface, no component reachable from the root without
-   * crossing a list template may contain a `{"@call": "@index"}` function call. A component that an update left unreachable,
-   * by rewriting its parent's children, is accepted: the protocol has no message that removes
+   * call's catalog defines. On a v1.0 surface, each call such a template makes is also checked
+   * as a call written in the component is: its arguments must match the function's schema, and
+   * the function may not be `agentOnly`. No component reachable from the root without crossing
+   * a list template may contain a `{"@call": "@index"}` function call, nor a template that
+   * calls `@index`. A component that an update left unreachable, by rewriting its parent's
+   * children, is accepted: the protocol has no message that removes
    * one component, so replacing part of a canvas always leaves such components behind. A surface
    * with no components yet passes, since its components may arrive later. Surfaces that are
    * deleted or assumed are skipped.
@@ -447,10 +450,11 @@ export class RendererState {
         );
       }
       const atLeastV10 = isAtLeastVersion(surface.protocolVersion ?? this.releaseLine, '1.0');
+      const checker = new TemplateChecker();
       if (atLeastV10) {
-        checkIndexTemplateScope(surface, rootId);
+        checkIndexTemplateScope(surface, rootId, checker);
       }
-      checkTemplates(surface, atLeastV10, this.changed.get(surfaceId) ?? []);
+      checkTemplates(surface, atLeastV10, this.changed.get(surfaceId) ?? [], checker);
     }
     // An assumed surface was not checked, so what changed on it stays recorded for the check
     // after it is created.
@@ -1795,6 +1799,29 @@ function* functionCalls(value: unknown, callKey: string): Generator<Record<strin
 }
 
 /**
+ * Returns a parsed template part as the v1.0 dynamic value it resolves as.
+ *
+ * `ExpressionParser` writes a call as `{call, args, returnType}` and a binding as `{path}`; the
+ * v1.0 renderer resolves them as `{"@call", args}` and `{"@path"}`, as `formatString` does.
+ */
+function asV10Value(part: unknown): unknown {
+  if (Array.isArray(part)) return part.map(asV10Value);
+  if (isPlainObject(part)) {
+    if (typeof part.call === 'string') {
+      const args = part.args;
+      return {
+        '@call': part.call,
+        args: isPlainObject(args)
+          ? Object.fromEntries(Object.entries(args).map(([k, v]) => [k, asV10Value(v)]))
+          : {},
+      };
+    }
+    if (typeof part.path === 'string') return {'@path': part.path};
+  }
+  return part;
+}
+
+/**
  * Checks the literal templates of function calls against their catalogs.
  *
  * The renderer parses the literal value of an argument that the function's catalog marks with
@@ -1803,6 +1830,11 @@ function* functionCalls(value: unknown, callKey: string): Generator<Record<strin
  * function that catalog does not define, fails there. A template bound to the data model is only
  * known at render time, and a syntax other than `interpolation` is not parsed: neither is
  * checked.
+ *
+ * From v1.0 each call a template makes is a v1.0 function call that the renderer makes, so it
+ * gets the checks a call written in the component gets: its arguments must match the function's
+ * schema, its function may not be `agentOnly`, and a system function's arguments must match its
+ * definition. `checkIndexTemplateScope` checks where it calls `@index`.
  */
 class TemplateChecker {
   private readonly parser = new ExpressionParser();
@@ -1818,10 +1850,21 @@ class TemplateChecker {
   }
 
   /**
-   * Throws if a literal template among the call's arguments fails. Calls that a template makes
-   * run in `catalog` too, and their own literal templates are checked in turn.
+   * Yields each call that the call's literal templates make.
+   *
+   * Each call comes as a v1.0 function call, outermost first, with the start of a message that
+   * names its template. A call that a template makes runs in `catalog` too, and the calls its
+   * own literal templates make follow it.
+   *
+   * @throws {A2uiValidationError} If a template does not parse, or calls a function that
+   *     `catalog` does not define.
    */
-  checkCall(catalog: CatalogApi, name: string, args: unknown, subject: string): void {
+  *templateCalls(
+    catalog: CatalogApi,
+    name: string,
+    args: unknown,
+    subject: string,
+  ): Generator<[string, Record<string, unknown>]> {
     if (!isPlainObject(args)) return;
     for (const [arg, syntax] of this.marked(catalog, name)) {
       const template = args[arg];
@@ -1834,17 +1877,78 @@ class TemplateChecker {
         if (!(e instanceof A2uiExpressionError)) throw e;
         throw new A2uiValidationError(`${where} that does not parse: ${e.message}`);
       }
-      for (const call of functionCalls(parts, 'call')) {
-        const nested = call.call as string;
+      for (const call of functionCalls(asV10Value(parts), '@call')) {
+        yield [where, call];
+        const nested = call['@call'] as string;
         if (nested.startsWith('@')) continue;
         if (!catalog.functions.has(nested)) {
           throw new A2uiValidationError(
             `${where} that calls '${nested}', which catalog '${catalog.id}' does not define.`,
           );
         }
-        this.checkCall(catalog, nested, call.args, subject);
+        yield* this.templateCalls(catalog, nested, call.args, subject);
       }
     }
+  }
+
+  /**
+   * Throws if a literal template among the call's arguments fails. Before v1.0 the calls a
+   * template makes are only looked up in `catalog`.
+   */
+  checkCall(
+    catalog: CatalogApi,
+    name: string,
+    args: unknown,
+    subject: string,
+    atLeastV10: boolean,
+  ): void {
+    for (const [where, call] of this.templateCalls(catalog, name, args, subject)) {
+      if (!atLeastV10) continue;
+      const nested = call['@call'] as string;
+      try {
+        // The renderer makes the call: it may not call an `agentOnly` function, as
+        // `assertRendererMayCall` in the core says, which the core does not export.
+        if (catalog.functions.get(nested)?.allowedCallers === 'agentOnly') {
+          throw new A2uiValidationError(
+            `Function '${nested}' cannot be called by renderer (allowedCallers is agentOnly).`,
+          );
+        }
+        // A system function is checked against its definition, a catalog one against its schema.
+        new PayloadValidator(catalog as never, STRICT_VALIDATION).validateFunction(
+          nested,
+          call.args as Record<string, unknown> | undefined,
+        );
+      } catch (e) {
+        if (!(e instanceof A2uiValidationError)) throw e;
+        throw new A2uiValidationError(
+          `${where} that calls '${nested}' in a way the renderer refuses: ${e.message}`,
+          e.details,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Yields each catalog function call in a component, with its catalog.
+ *
+ * A call runs in the catalog it names, or else in the surface's default catalog. A call whose
+ * catalog the surface lacks is skipped: the call's own catalog check reports it.
+ */
+function* componentCalls(
+  surface: SurfaceModel,
+  comp: ComponentModel,
+  callKey: string,
+): Generator<[CatalogApi, Record<string, unknown>]> {
+  for (const call of functionCalls(comp.properties, callKey)) {
+    if ((call[callKey] as string).startsWith('@')) continue;
+    const catalogId = call.catalogId;
+    const catalog =
+      typeof catalogId === 'string'
+        ? surface.availableCatalogs.get(catalogId)
+        : surface.defaultCatalog;
+    if (!catalog) continue;
+    yield [catalog, call];
   }
 }
 
@@ -1858,29 +1962,56 @@ function checkTemplates(
   surface: SurfaceModel,
   atLeastV10: boolean,
   changed: Iterable<string>,
+  checker: TemplateChecker,
 ): void {
   const callKey = atLeastV10 ? '@call' : 'call';
-  const checker = new TemplateChecker();
   for (const compId of [...changed].sort()) {
     const comp = surface.componentsModel.get(compId);
     if (!comp) continue;
-    for (const call of functionCalls(comp.properties, callKey)) {
-      const name = call[callKey] as string;
-      if (name.startsWith('@')) continue;
-      const catalogId = call.catalogId;
-      const catalog =
-        typeof catalogId === 'string'
-          ? surface.availableCatalogs.get(catalogId)
-          : surface.defaultCatalog;
-      // The call's own catalog check reports a catalog the surface lacks.
-      if (!catalog) continue;
-      checker.checkCall(catalog, name, call.args, `Component '${compId}'`);
+    for (const [catalog, call] of componentCalls(surface, comp, callKey)) {
+      checker.checkCall(
+        catalog,
+        call[callKey] as string,
+        call.args,
+        `Component '${compId}'`,
+        atLeastV10,
+      );
     }
   }
 }
 
-/** Throws if a component reachable from `rootId` without a list template calls `@index`. */
-function checkIndexTemplateScope(surface: SurfaceModel, rootId: string): void {
+/** Whether a component calls `@index` in a literal template; see `TemplateChecker`. */
+function templatesCallIndex(
+  surface: SurfaceModel,
+  comp: ComponentModel,
+  checker: TemplateChecker,
+  subject: string,
+): boolean {
+  for (const [catalog, outer] of componentCalls(surface, comp, '@call')) {
+    for (const [, call] of checker.templateCalls(
+      catalog,
+      outer['@call'] as string,
+      outer.args,
+      subject,
+    )) {
+      if (call['@call'] === '@index') return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Throws if a component reachable from `rootId` without a list template calls `@index`.
+ *
+ * A literal template counts too: the renderer resolves the calls it makes where the component
+ * is, so a template that calls `@index` fails outside a list template as a `{"@call": "@index"}`
+ * call does. See `TemplateChecker`.
+ */
+function checkIndexTemplateScope(
+  surface: SurfaceModel,
+  rootId: string,
+  checker: TemplateChecker,
+): void {
   const components = surface.componentsModel;
   const visited = new Set<string>();
   const stack = [rootId];
@@ -1890,10 +2021,9 @@ function checkIndexTemplateScope(surface: SurfaceModel, rootId: string): void {
     visited.add(compId);
     const comp = components.get(compId);
     if (!comp) continue;
-    if (containsIndexCall(comp.properties)) {
-      throw new A2uiValidationError(
-        `Component '${compId}' calls '@index' outside a list template.`,
-      );
+    const subject = `Component '${compId}'`;
+    if (containsIndexCall(comp.properties) || templatesCallIndex(surface, comp, checker, subject)) {
+      throw new A2uiValidationError(`${subject} calls '@index' outside a list template.`);
     }
     const children = [...iterStaticChildIds(comp)];
     for (let i = children.length - 1; i >= 0; i--) {

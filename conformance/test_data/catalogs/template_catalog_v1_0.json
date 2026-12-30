@@ -149,6 +149,25 @@
         "@call",
         "args"
       ]
+    },
+    "secret": {
+      "type": "object",
+      "description": "Returns a value that only the agent may ask the renderer for.",
+      "returnType": "string",
+      "allowedCallers": "agentOnly",
+      "properties": {
+        "@call": {
+          "const": "secret"
+        },
+        "args": {
+          "type": "object",
+          "properties": {},
+          "unevaluatedProperties": false
+        }
+      },
+      "required": [
+        "@call"
+      ]
     }
   },
   "$defs": {
@@ -175,6 +194,9 @@
         },
         {
           "$ref": "#/functions/upper"
+        },
+        {
+          "$ref": "#/functions/secret"
         }
       ]
     }

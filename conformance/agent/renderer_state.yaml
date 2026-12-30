@@ -953,6 +953,146 @@
         category: "ValidationError"
         message: "does not parse"
 
+- name: test_renderer_state_template_call_arguments_checked
+  description: A call that a literal template makes is a v1.0 function call the renderer makes, so its arguments are checked against the function's schema as a call written in the component is, and a call to upper with an argument it does not declare is rejected with a ValidationError naming the function.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Hi ${upper(text: ${/name})}"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "upper"
+
+- name: test_renderer_state_template_calling_agent_only_function_rejected
+  description: The renderer makes the calls of a literal template, so a template that calls a function whose allowedCallers is agentOnly is rejected with a ValidationError, as a call written in the component is.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Token: ${upper(value: ${secret()})}"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "agentOnly"
+
+- name: test_renderer_state_template_calling_index_outside_list_template_rejected
+  description: A literal template that calls @index, in a component reachable from the root without crossing a list template, is rejected with a ValidationError, as an @index call written there is.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Group", "children": ["row"]},
+                {"id": "row", "component": "Label", "text": {"@call": "formatString", "args": {"value": "Row ${@index()}"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_error:
+        category: "ValidationError"
+        message: "@index"
+
+- name: test_renderer_state_template_calls_checked_and_accepted
+  description: A literal template whose calls pass the checks of a call written in the component is accepted, including one that calls @index in a component rendered inside a list template, and one that passes a call or a binding to an argument of another call.
+  action: renderer_state_turns
+  catalogs:
+    - "test_data/catalogs/template_catalog_v1_0.json"
+  turns:
+    - format: direct_json
+      response: |-
+        <a2ui-json>
+        [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s1",
+              "catalogId": "conformance/templates"
+            }
+          },
+          {
+            "version": "1.0",
+            "updateComponents": {
+              "surfaceId": "s1",
+              "components": [
+                {"id": "root", "component": "Group", "children": {"componentId": "row", "path": "/items"}},
+                {"id": "row", "component": "Label", "text": {"@call": "formatString", "args": {"value": "${@index()}: ${upper(value: ${translate(message: 'Hi ${/name}')})}"}}}
+              ]
+            }
+          }
+        ]
+        </a2ui-json>
+      expect_surfaces:
+        s1:
+          components:
+            root:
+              component: "Group"
+              children: {"componentId": "row", "path": "/items"}
+            row:
+              component: "Label"
+              text:
+                {
+                  "@call": "formatString",
+                  "args": {"value": "${@index()}: ${upper(value: ${translate(message: 'Hi ${/name}')})}"},
+                }
+
 # --- Surfaces another agent created ---
 
 - name: test_renderer_state_assumes_unknown_surface_when_asked

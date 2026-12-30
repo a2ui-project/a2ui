@@ -53,6 +53,8 @@ const NO_USER_MESSAGE =
   'The v0.9 Action has no userMessage field, so an event carrying one runs as written in v1.0 only.';
 const NO_SYSTEM_FUNCTIONS =
   'v0.9 defines no system functions, so a call to @index runs as written in v1.0 only.';
+const V1_TEMPLATE_CALLS =
+  'The parser gives the calls in a template the returnType any, which a v0.9 argument schema such as DynamicString refuses, so the calls a template makes are checked as function calls in v1.0 only.';
 
 export const V1_ONLY_CASES: Readonly<Record<string, string>> = {
   // Express cases
@@ -81,6 +83,11 @@ export const V1_ONLY_CASES: Readonly<Record<string, string>> = {
     NO_SYSTEM_FUNCTIONS,
   test_renderer_state_surface_catalogs_tracks_defaultless_v1_surface: ONE_CATALOG_PER_SURFACE,
   test_renderer_state_template_resolves_in_the_surface_default_catalog: ONE_CATALOG_PER_SURFACE,
+  test_renderer_state_template_call_arguments_checked: V1_TEMPLATE_CALLS,
+  test_renderer_state_template_calling_agent_only_function_rejected:
+    'Protocol v0.9 function schema does not support allowedCallers.',
+  test_renderer_state_template_calling_index_outside_list_template_rejected: NO_SYSTEM_FUNCTIONS,
+  test_renderer_state_template_calls_checked_and_accepted: NO_SYSTEM_FUNCTIONS,
   test_compile_express_event_user_message: NO_USER_MESSAGE,
   test_compile_express_event_user_message_binding_with_context: NO_USER_MESSAGE,
   test_decompile_express_event_action_with_user_message: NO_USER_MESSAGE,

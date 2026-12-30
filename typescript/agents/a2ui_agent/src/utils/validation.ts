@@ -33,8 +33,10 @@ import {RendererState} from './renderer-state.js';
  * On a surface that the payload creates, the literal value of a function argument that the
  * function's catalog marks with `x-a2ui-template: "interpolation"`, such as the value of the
  * basic catalog's `formatString`, must parse, and each function it calls must be one the call's
- * catalog defines. A surface that
- * the payload only updates may already hold components, so references to components outside
+ * catalog defines. On a v1.0 surface, each call such a template makes must also have arguments
+ * that match the function's schema, and may not call an `agentOnly` function, and a template
+ * that calls `@index` counts as a `{"@call": "@index"}` call. A surface that the payload only
+ * updates may already hold components, so references to components outside
  * the payload and a missing root are accepted there. Each of its components is still checked
  * against a catalog that defines all of them, and the surface passes if one such catalog
  * accepts it.

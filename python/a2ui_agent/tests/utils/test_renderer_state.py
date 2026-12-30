@@ -1159,3 +1159,67 @@ def test_format_string_template_is_checked_in_the_catalog_the_call_names() -> No
                 },
             ),
         )
+
+
+def _list_row_payload(template: str) -> list[dict[str, Any]]:
+    """A v1.0 basic-catalog surface whose list rows show a `formatString` call."""
+    return [{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "s",
+            "catalogId": _BASIC_V10.catalog_id,
+            "components": [
+                {
+                    "id": "root",
+                    "component": "List",
+                    "children": {"componentId": "row", "path": "/items"},
+                },
+                {
+                    "id": "row",
+                    "component": "Text",
+                    "text": {"@call": "formatString", "args": {"value": template}},
+                },
+            ],
+        },
+    }]
+
+
+def test_format_string_template_call_arguments_match_the_schema() -> None:
+    with pytest.raises(
+        A2uiValidationError,
+        match=r"with a template in 'value' that calls 'formatNumber' in a way the"
+        r" renderer refuses",
+    ):
+        validate_payload(
+            [_BASIC_V10],
+            _format_string_payload(
+                {"component": "Text"},
+                {"args": {"value": "${formatNumber(value: ${/n}, decimals: true)}"}},
+            ),
+        )
+
+
+def test_format_string_template_system_call_arguments_match_the_definition() -> None:
+    with pytest.raises(
+        A2uiValidationError,
+        match=r"that calls '@index' in a way the renderer refuses",
+    ):
+        validate_payload([_BASIC_V10], _list_row_payload("Row ${@index(start: 1)}"))
+
+
+def test_format_string_template_index_in_a_list_row_passes() -> None:
+    validate_payload([_BASIC_V10], _list_row_payload("Row ${@index(offset: 1)}"))
+
+
+def test_format_string_template_index_in_a_nested_template_is_scoped() -> None:
+    with pytest.raises(
+        A2uiValidationError,
+        match=r"Component 'root' calls '@index' outside a list template",
+    ):
+        validate_payload(
+            [_BASIC_V10],
+            _format_string_payload(
+                {"component": "Text"},
+                {"args": {"value": "${formatString(value: 'Row ${@index()}')}"}},
+            ),
+        )

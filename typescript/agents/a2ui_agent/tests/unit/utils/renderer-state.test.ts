@@ -1096,3 +1096,70 @@ describe('v1.0 @index template-scope validation', () => {
     ).toThrow(/Component 'leaf' calls '@index'/);
   });
 });
+
+describe('v1.0 template call checks', () => {
+  const BASIC_V10 = loadBasicCatalog('1.0');
+
+  /** A v1.0 basic-catalog surface whose root shows a `formatString` call. */
+  function rootPayload(template: string): Message[] {
+    return [
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's',
+          catalogId: BASIC_CATALOG_IDS['1.0'],
+          components: [
+            {
+              id: 'root',
+              component: 'Text',
+              text: {'@call': 'formatString', args: {value: template}},
+            },
+          ],
+        },
+      },
+    ];
+  }
+
+  /** A v1.0 basic-catalog surface whose list rows show a `formatString` call. */
+  function listRowPayload(template: string): Message[] {
+    return [
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's',
+          catalogId: BASIC_CATALOG_IDS['1.0'],
+          components: [
+            {id: 'root', component: 'List', children: {componentId: 'row', path: '/items'}},
+            {
+              id: 'row',
+              component: 'Text',
+              text: {'@call': 'formatString', args: {value: template}},
+            },
+          ],
+        },
+      },
+    ];
+  }
+
+  it('checks the arguments of a call in a template against the schema', () => {
+    expect(() =>
+      validatePayload([BASIC_V10], rootPayload('${formatNumber(value: ${/n}, decimals: true)}')),
+    ).toThrow(/with a template in 'value' that calls 'formatNumber' in a way the renderer refuses/);
+  });
+
+  it('checks the arguments of a system call in a template against its definition', () => {
+    expect(() =>
+      validatePayload([BASIC_V10], listRowPayload("Row ${@index(offset: 'one')}")),
+    ).toThrow(/that calls '@index' in a way the renderer refuses/);
+  });
+
+  it('accepts @index in a template of a list row', () => {
+    validatePayload([BASIC_V10], listRowPayload('Row ${@index(offset: 1)}'));
+  });
+
+  it('scopes @index in a template nested in a template', () => {
+    expect(() =>
+      validatePayload([BASIC_V10], rootPayload("${formatString(value: 'Row ${@index()}')}")),
+    ).toThrow(/Component 'root' calls '@index' outside a list template/);
+  });
+});
