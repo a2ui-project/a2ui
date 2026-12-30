@@ -18,8 +18,9 @@
 # manual run, the `check` job tests, validates and builds `docs/site` and checks
 # the links in the Markdown files. The job token stays read-only, so the
 # third-party link checker never holds push rights.
-# `docs_build_and_deploy.yml` publishes the site on pushes to `main`. Runs only
-# on the upstream `a2ui-project/a2ui` repository.
+# a2ui.org is deployed to Firebase Hosting by Cloud Build on pushes to `main`
+# (`docs/site/cloudbuild.yaml`). Runs only on the upstream `a2ui-project/a2ui`
+# repository.
 name: Docs Check
 
 # The workflow runs on each of three events:

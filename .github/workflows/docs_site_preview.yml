@@ -15,7 +15,7 @@
 # Unprivileged stage of the `docs/site` PR preview pipeline.
 #
 # Runs with read-only permissions (safe for fork pull requests), builds the
-# Astro site with `ASTRO_BASE=/pr-preview/pr-<PR_NUMBER>/`, marks all HTML pages
+# Astro site with `ASTRO_BASE=/a2ui/pr-preview/pr-<PR_NUMBER>/`, marks all HTML pages
 # `noindex, nofollow`, and uploads the static bundle as a workflow artifact.
 # `.github/workflows/docs_site_preview_deploy.yml` picks up the completed run to
 # publish the static files to `gh-pages` and comment the preview URL on the PR.
@@ -71,7 +71,8 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          ASTRO_BASE="/pr-preview/pr-${PR_NUMBER}/" npm --prefix docs/site run build
+          # Served from the GitHub Pages project site, under /a2ui/.
+          ASTRO_BASE="/a2ui/pr-preview/pr-${PR_NUMBER}/" npm --prefix docs/site run build
 
       - name: Stage sanitized preview bundle
         env:

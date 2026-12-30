@@ -52,10 +52,6 @@ EXEMPT = {
     "api_surface_comment.yml": (
         "posts the API surface report on a pull request and is not a test"
     ),
-    "docs_build_and_deploy.yml": (
-        "publishes the docs site on pushes to main and is not a test;"
-        " docs_check.yml checks the site nightly"
-    ),
     "docs_site_preview.yml": (
         "builds the docs preview of a pull request; docs_check.yml builds the site"
         " nightly"

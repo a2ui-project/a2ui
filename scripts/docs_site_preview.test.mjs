@@ -360,30 +360,31 @@ describe('docs_site_preview', () => {
       });
 
       assert.deepEqual(links, [
-        {route: '/', url: 'https://a2ui.org/pr-preview/pr-4055/'},
+        {route: '/', url: 'https://a2ui-project.github.io/a2ui/pr-preview/pr-4055/'},
         {
           route: '/concepts/messages/',
-          url: 'https://a2ui.org/pr-preview/pr-4055/concepts/messages/',
+          url: 'https://a2ui-project.github.io/a2ui/pr-preview/pr-4055/concepts/messages/',
         },
         {
           route: '/specification/v1.0-a2ui/',
-          url: 'https://a2ui.org/pr-preview/pr-4055/specification/v1.0-a2ui/',
+          url: 'https://a2ui-project.github.io/a2ui/pr-preview/pr-4055/specification/v1.0-a2ui/',
         },
         {
           route: '/specification/v1.0/schemas/',
-          url: 'https://a2ui.org/pr-preview/pr-4055/specification/v1.0/schemas/',
+          url: 'https://a2ui-project.github.io/a2ui/pr-preview/pr-4055/specification/v1.0/schemas/',
         },
       ]);
     });
   });
 
   describe('syncGhPagesPreviewTree & commitAndPushGhPages', () => {
-    it('deploys active PR preview, preserves root files and open PRs, and prunes closed PRs', () => {
+    it('deploys active PR preview, keeps open PRs, prunes closed PRs, and makes the root preview-only', () => {
       const ghPagesDir = path.join(tmpDir, 'gh-pages');
       const newSiteDir = path.join(tmpDir, 'new-site');
 
       writeFile(ghPagesDir, 'CNAME', 'a2ui.org\n');
       writeFile(ghPagesDir, 'index.html', '<html>Production Root</html>');
+      writeFile(ghPagesDir, 'quickstart/index.html', '<html>Old main site page</html>');
       writeFile(ghPagesDir, 'pr-preview/pr-100/index.html', '<html>Closed PR 100</html>');
       writeFile(ghPagesDir, 'pr-preview/pr-200/index.html', '<html>Open PR 200</html>');
       writeFile(newSiteDir, 'index.html', '<html><head></head><body>PR 300</body></html>');
@@ -396,7 +397,14 @@ describe('docs_site_preview', () => {
 
       assert.equal(result.deployedPrNumber, 300);
       assert.deepEqual(result.removedPrNumbers, [100]);
-      assert.equal(fs.readFileSync(path.join(ghPagesDir, 'CNAME'), 'utf8'), 'a2ui.org\n');
+      // a2ui.org is served elsewhere: no CNAME, no old main-site copy, root redirects there.
+      assert.equal(fs.existsSync(path.join(ghPagesDir, 'CNAME')), false);
+      assert.equal(fs.existsSync(path.join(ghPagesDir, 'quickstart')), false);
+      assert.match(
+        fs.readFileSync(path.join(ghPagesDir, 'index.html'), 'utf8'),
+        /http-equiv="refresh" content="0;url=https:\/\/a2ui\.org\/"/,
+      );
+      assert.equal(fs.existsSync(path.join(ghPagesDir, '.nojekyll')), true);
       assert.equal(fs.existsSync(path.join(ghPagesDir, 'pr-preview/pr-100')), false);
       assert.equal(fs.existsSync(path.join(ghPagesDir, 'pr-preview/pr-200/index.html')), true);
       assert.equal(fs.existsSync(path.join(ghPagesDir, 'pr-preview/pr-300/index.html')), true);
@@ -456,7 +464,11 @@ describe('docs_site_preview', () => {
       execFileSync('git', ['-C', ghPagesDir, 'commit', '-m', 'Initial gh-pages']);
       execFileSync('git', ['-C', ghPagesDir, 'push', '-u', 'origin', 'gh-pages']);
 
-      // 1. No-op cleanup when no pr-preview directory exists yet
+      // 1. The first run removes the old main site and CNAME and writes the root redirect
+      const rootRes = commitAndPushGhPages({ghPagesDir, openPrNumbers: []});
+      assert.equal(rootRes.pushed, true);
+
+      // 1b. Running again with nothing to change is a clean no-op
       const noopRes = commitAndPushGhPages({ghPagesDir, openPrNumbers: []});
       assert.equal(noopRes.pushed, false);
 
@@ -478,7 +490,7 @@ describe('docs_site_preview', () => {
       });
       assert.equal(idempotentRes.pushed, false);
 
-      // 4. Close PR #42 -> pr-preview/ removed from remote while CNAME and index.html remain
+      // 4. Close PR #42 -> pr-preview/ removed from remote; the root redirect remains
       const cleanupRes = commitAndPushGhPages({ghPagesDir, openPrNumbers: []});
       assert.equal(cleanupRes.pushed, true);
       assert.deepEqual(cleanupRes.removedPrNumbers, [42]);
@@ -490,8 +502,9 @@ describe('docs_site_preview', () => {
           encoding: 'utf8',
         },
       );
-      assert.match(remoteTree, /\bCNAME\b/);
+      assert.doesNotMatch(remoteTree, /\bCNAME\b/);
       assert.match(remoteTree, /\bindex\.html\b/);
+      assert.match(remoteTree, /\.nojekyll/);
       assert.doesNotMatch(remoteTree, /pr-preview/);
     });
   });
@@ -605,10 +618,13 @@ describe('docs_site_preview', () => {
       assert.equal(createdComments.length, 1);
       assert.equal(createdComments[0].issue_number, 4055);
       assert.match(createdComments[0].body, new RegExp(PREVIEW_COMMENT_MARKER));
-      assert.match(createdComments[0].body, /https:\/\/a2ui\.org\/pr-preview\/pr-4055\//);
       assert.match(
         createdComments[0].body,
-        /https:\/\/a2ui\.org\/pr-preview\/pr-4055\/quickstart\//,
+        /https:\/\/a2ui-project\.github\.io\/a2ui\/pr-preview\/pr-4055\//,
+      );
+      assert.match(
+        createdComments[0].body,
+        /https:\/\/a2ui-project\.github\.io\/a2ui\/pr-preview\/pr-4055\/quickstart\//,
       );
 
       assert.equal(updatedComments.length, 1);
