@@ -201,6 +201,19 @@ export function prepareSpecAssets({
     });
   }
 
+  const chartsCatalogV1Src = path.join(repoRoot, 'catalogs/charts/v1/catalog.json');
+  if (fs.existsSync(chartsCatalogV1Src)) {
+    const chartsCatalogV1Dest = path.join(specDest, 'v1_0/catalogs/charts');
+    fs.mkdirSync(chartsCatalogV1Dest, {recursive: true});
+    copyRecursive(chartsCatalogV1Src, path.join(chartsCatalogV1Dest, 'catalog.json'), {
+      required: false,
+    });
+    copyJsonTree(
+      path.join(repoRoot, 'catalogs/charts/v1/examples'),
+      path.join(chartsCatalogV1Dest, 'examples'),
+    );
+  }
+
   const foundationCatalogV1Src = path.join(repoRoot, 'catalogs/foundation/v1/catalog.json');
   if (fs.existsSync(foundationCatalogV1Src)) {
     const foundationRelativePath = resolveCatalogPublishRelativePath(foundationCatalogV1Src);
@@ -255,6 +268,19 @@ export function prepareSpecAssets({
       copyRecursive(vegaCatalogV09Src, path.join(vegaCatalogV09Dest, 'catalog.json'), {
         required: false,
       });
+    }
+
+    const chartsCatalogV09Src = path.join(repoRoot, 'catalogs/charts/v0_9/catalog.json');
+    if (fs.existsSync(chartsCatalogV09Src)) {
+      const chartsCatalogV09Dest = path.join(specDest, `${verDir}/catalogs/charts`);
+      fs.mkdirSync(chartsCatalogV09Dest, {recursive: true});
+      copyRecursive(chartsCatalogV09Src, path.join(chartsCatalogV09Dest, 'catalog.json'), {
+        required: false,
+      });
+      copyJsonTree(
+        path.join(repoRoot, 'catalogs/charts/v0_9/examples'),
+        path.join(chartsCatalogV09Dest, 'examples'),
+      );
     }
   }
 

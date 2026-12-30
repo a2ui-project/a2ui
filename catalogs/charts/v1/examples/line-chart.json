@@ -1,0 +1,77 @@
+{
+  "name": "Line chart",
+  "description": "Typed LineChart with two bound series over a temporal axis.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "charts-gallery",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/charts/catalog.json",
+        "sendDataModel": true
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "charts-gallery",
+        "components": [
+          {
+            "id": "root",
+            "component": "LineChart",
+            "title": "Monthly revenue",
+            "xLabel": "Month",
+            "yLabel": "MYR",
+            "xType": "temporal",
+            "series": {
+              "@path": "/revenue"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "charts-gallery",
+        "value": {
+          "revenue": [
+            {
+              "name": "2026",
+              "points": [
+                {
+                  "x": "2026-01",
+                  "y": 120
+                },
+                {
+                  "x": "2026-02",
+                  "y": 150
+                },
+                {
+                  "x": "2026-03",
+                  "y": 140
+                }
+              ]
+            },
+            {
+              "name": "2025",
+              "points": [
+                {
+                  "x": "2025-01",
+                  "y": 90
+                },
+                {
+                  "x": "2025-02",
+                  "y": 110
+                },
+                {
+                  "x": "2025-03",
+                  "y": 105
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

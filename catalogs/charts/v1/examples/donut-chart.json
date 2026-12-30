@@ -1,0 +1,47 @@
+{
+  "name": "Donut chart",
+  "description": "PieChart with donut true and inline slices.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "charts-gallery",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/charts/catalog.json",
+        "sendDataModel": true
+      }
+    },
+    {
+      "version": "1.0",
+      "updateComponents": {
+        "surfaceId": "charts-gallery",
+        "components": [
+          {
+            "id": "root",
+            "component": "PieChart",
+            "title": "Share",
+            "donut": true,
+            "slices": [
+              {
+                "name": "A",
+                "value": 3,
+                "color": "#4285F4"
+              },
+              {
+                "name": "B",
+                "value": 1,
+                "color": "#EA4335"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "charts-gallery",
+        "value": {}
+      }
+    }
+  ]
+}

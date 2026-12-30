@@ -183,6 +183,26 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@a2ui/catalog-charts@workspace:typescript/catalogs/charts":
+  version: 0.0.0-use.local
+  resolution: "@a2ui/catalog-charts@workspace:typescript/catalogs/charts"
+  dependencies:
+    "@a2ui/web_core": "workspace:*"
+    "@types/jsdom": "npm:^28.0.3"
+    "@types/node": "npm:^25.9.3"
+    eslint: "npm:^10.4.1"
+    jsdom: "npm:^29.1.1"
+    lit: "npm:^3.3.3"
+    prettier: "npm:^3.8.4"
+    typescript: "npm:6.0.3"
+    vega: "npm:^5.30.0"
+    vega-embed: "npm:^6.26.0"
+    vega-lite: "npm:^5.21.0"
+    wireit: "npm:^0.15.0-pre.2"
+    zod: "npm:^3.25.76"
+  languageName: unknown
+  linkType: soft
+
 "@a2ui/catalog-foundation-demo@workspace:typescript/catalogs/foundation/demo":
   version: 0.0.0-use.local
   resolution: "@a2ui/catalog-foundation-demo@workspace:typescript/catalogs/foundation/demo"

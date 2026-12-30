@@ -138,6 +138,7 @@ yet" can be used from source.
 | [@a2ui/catalog-mcp](typescript/catalogs/mcp/)             | MCP catalog: calls MCP tools and renders A2UI messages returned in tool results and UI resources.          | [![npm](https://img.shields.io/npm/v/@a2ui/catalog-mcp.svg)](https://www.npmjs.com/package/@a2ui/catalog-mcp) |
 | [@a2ui/sandbox](typescript/utilities/sandbox/)            | Double-iframe sandbox proxy and host-side helpers for embedded web apps and frame catalogs.                | Not published yet                                                                                             |
 | [@a2ui/catalog-vegachart](typescript/catalogs/vegachart/) | VegaChart catalog: renders Vega and Vega-Lite chart specifications on A2UI surfaces.                       | Not published yet                                                                                             |
+| [@a2ui/catalog-charts](typescript/catalogs/charts/)       | Charts catalog: typed `LineChart` and `PieChart` components for A2UI surfaces.                             | Not published yet                                                                                             |
 
 ### Dart and Flutter
 
