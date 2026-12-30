@@ -21,6 +21,30 @@ import Testing
 @MainActor
 struct A2UISliderTests {
 
+  @Test func narrowRangePreservesBothEndpoints() throws {
+    let stepped = A2UISlider(
+      node: Node(id: "s", type: "Slider", properties: ["min": 0, "max": 0.0005, "steps": 5])
+    )
+    #expect(stepped.sliderRange == 0...0.0005)
+    let step = try #require(stepped.stepValue)
+    #expect(step * 5 == stepped.sliderRange.upperBound)
+
+    let continuous = A2UISlider(
+      node: Node(id: "c", type: "Slider", properties: ["min": -1, "max": -0.9995])
+    )
+    #expect(continuous.sliderRange == -1 ... -0.9995)
+    #expect(continuous.stepValue == nil)
+  }
+
+  @Test(arguments: [2, 1])
+  func invalidBoundsKeepContinuousFallback(upper: Int) {
+    let slider = A2UISlider(
+      node: Node(id: "s", type: "Slider", properties: ["min": 2, "max": upper, "steps": 5])
+    )
+    #expect(slider.sliderRange == 2...2.001)
+    #expect(slider.stepValue == nil)
+  }
+
   @Test func stepValueDividesRangeIntoSteps() throws {
     let node = Node(
       id: "s1",

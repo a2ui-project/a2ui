@@ -100,13 +100,19 @@ public struct A2UISlider: View {
     }
   }
 
+  /// The bounds used by both continuous and stepped controls.
+  public var sliderRange: ClosedRange<Double> {
+    let lower = minValue
+    let upper = maxValue
+    return lower...(upper > lower ? upper : lower + 0.001)
+  }
+
   @ViewBuilder
   private var sliderControl: some View {
-    let range = minValue...max(minValue + 0.001, maxValue)
     if let stepValue {
-      Slider(value: sliderBinding, in: range, step: stepValue)
+      Slider(value: sliderBinding, in: sliderRange, step: stepValue)
     } else {
-      Slider(value: sliderBinding, in: range)
+      Slider(value: sliderBinding, in: sliderRange)
     }
   }
 }
