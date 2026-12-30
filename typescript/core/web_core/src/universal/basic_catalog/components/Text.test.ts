@@ -71,6 +71,12 @@ describe('Text Component', () => {
               text: 'Caption text',
               variant: 'caption',
             },
+            {
+              id: 't_weighted',
+              component: 'Text',
+              text: 'Weighted text',
+              weight: 3,
+            },
           ],
         },
       },
@@ -99,6 +105,33 @@ describe('Text Component', () => {
     const span = el.querySelector('.no-markdown-renderer');
     assert.notStrictEqual(span, null);
     assert.strictEqual(span?.textContent?.trim(), 'Hello static text');
+  });
+
+  it('should set its weight as flex through the CSSOM, not a style attribute', async () => {
+    const el = document.createElement('a2ui-basic-text') as A2uiWebComponentElement;
+    element = el;
+    document.body.appendChild(el);
+
+    // a strict Content Security Policy blocks a style attribute, not the CSSOM
+    let styleAttributeWrites = 0;
+    const originalSetAttribute = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function (name: string, value: string) {
+      if (name === 'style') styleAttributeWrites++;
+      originalSetAttribute.call(this, name, value);
+    };
+    try {
+      const context = new ComponentContext(surface, 't_weighted');
+      await asyncUpdate(el, e => {
+        e.context = context;
+      });
+    } finally {
+      Element.prototype.setAttribute = originalSetAttribute;
+    }
+
+    const span = el.querySelector<HTMLElement>('.a2ui-text');
+    assert.notStrictEqual(span, null);
+    assert.strictEqual(span?.style.getPropertyValue('flex-grow'), '3');
+    assert.strictEqual(styleAttributeWrites, 0);
   });
 
   it('should render reactive dynamic text content', async () => {

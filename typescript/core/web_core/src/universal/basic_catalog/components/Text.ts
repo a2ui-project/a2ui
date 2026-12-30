@@ -18,6 +18,7 @@ import {html, nothing, css} from 'lit';
 import {consume} from '@lit/context';
 import {getAccessibilityDescription, getAccessibilityLabel} from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
+import {cssomStyle} from '../directives/cssom_style.js';
 import type {TextSupportedApis} from './supported_apis.js';
 import {Context} from '../context/context.js';
 import type {MarkdownRenderer} from '../context/markdown.js';
@@ -121,7 +122,7 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
     const variant = props.variant || 'body';
     const text = typeof props.text === 'string' ? props.text : String(props.text ?? '');
 
-    const flexStyle = typeof props.weight === 'number' ? `flex: ${props.weight};` : nothing;
+    const flex = cssomStyle({flex: typeof props.weight === 'number' ? props.weight : undefined});
 
     const a11yLabel = getAccessibilityLabel(props.accessibility);
     const a11yDescription = getAccessibilityDescription(props.accessibility);
@@ -157,22 +158,20 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
         case 'caption':
           return html`<span
             class="a2ui-text a2ui-text-caption"
-            style=${flexStyle}
+            ${flex}
             role=${a11yLabel !== nothing ? 'note' : nothing}
             aria-label=${a11yLabel}
             aria-description=${a11yDescription}
             ><em>${text}</em></span
           >`;
       }
-      return html`<span class="a2ui-text a2ui-text-${variant}" style=${flexStyle}
-        >${content}</span
-      >`;
+      return html`<span class="a2ui-text a2ui-text-${variant}" ${flex}>${content}</span>`;
     }
 
     const renderedMarkdown = markdown(text, this.markdownRenderer);
     return html`<span
       class="a2ui-text a2ui-text-${variant}"
-      style=${flexStyle}
+      ${flex}
       role=${a11yLabel !== nothing ? 'note' : nothing}
       aria-label=${a11yLabel}
       aria-description=${a11yDescription}
