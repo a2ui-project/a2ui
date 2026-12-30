@@ -287,3 +287,42 @@ test('prepareSpecAssets derives Foundation catalog publish path from $id and rej
     );
   }
 });
+
+test('prepareSpecAssets publishes catalogs at the URIs schemas reference and declare', t => {
+  const tempPublicDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2ui-prepare-spec-ids-'));
+  t.after(() => {
+    fs.rmSync(tempPublicDir, {recursive: true, force: true});
+  });
+  prepareSpecAssets({
+    repoRoot: realRepoRoot,
+    siteRoot: realSiteRoot,
+    publicDir: tempPublicDir,
+    clearAstroCache: false,
+    log: () => {},
+  });
+  const specDir = path.join(tempPublicDir, 'specification');
+
+  // v0.9 / v0.9.1 root schemas `$ref` a relative `catalog.json`; it resolves to the basic catalog.
+  for (const version of ['v0_9', 'v0_9_1']) {
+    assert.equal(
+      fs.readFileSync(path.join(specDir, version, 'catalog.json'), 'utf8'),
+      fs.readFileSync(path.join(specDir, version, 'catalogs/basic/catalog.json'), 'utf8'),
+      `${version}/catalog.json should be the ${version} basic catalog`,
+    );
+  }
+
+  // Every staged document's top-level $id / catalogId under /specification/ resolves.
+  const prefix = 'https://a2ui.org/specification/';
+  for (const rel of walkRelativeFiles(specDir).filter(f => f.endsWith('.json'))) {
+    const doc = JSON.parse(fs.readFileSync(path.join(specDir, rel), 'utf8'));
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) continue;
+    const id = typeof doc.$id === 'string' ? doc.$id : doc.catalogId;
+    if (typeof id !== 'string' || !id.startsWith(prefix)) continue;
+    assert.ok(
+      fs.existsSync(path.join(specDir, id.slice(prefix.length))),
+      `${rel} declares ${id}, which is not published`,
+    );
+  }
+  // Regression: the v0.8 minimal catalog used to 404 at its catalogId.
+  assert.ok(fs.existsSync(path.join(specDir, 'v0_8/catalogs/minimal/minimal_catalog.json')));
+});

@@ -19,12 +19,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import {SPEC_CATALOG_SCHEMAS} from '../src/lib/spec-schemas.mjs';
+import {htmlPageToMarkdown} from './html-page-markdown.mjs';
+import {resolveAstUrl} from '../src/plugins/remark-a2ui-includes.mjs';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const siteRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(siteRoot, '../..');
 const docsRoot = path.join(siteRoot, 'src/content/docs');
 const publicDir = path.join(siteRoot, 'public');
 const distDir = path.join(siteRoot, 'dist');
+
+// Astro pages without a Markdown source; their `.md` mirror is rendered from the built HTML.
+export const HTML_ONLY_PAGES = ['built-with-a2ui', 'get-help'];
 
 const NO_BLANK_LINE = String.raw`(?:[^\n]|\n(?![ \t]*(?:\n|$)))`;
 const MULTILINE_IMPORT_RE = new RegExp(
@@ -70,6 +77,48 @@ function parseFrontmatter(raw) {
   };
 }
 
+const SITE_ORIGIN = 'https://a2ui.org';
+const MARKDOWN_LINK_RE = /(!?\[[^\]]*\]\()(<[^>\n]*>|[^)\s]+)((?:\s+"[^"\n]*")?\))/g;
+const LINK_REFERENCE_DEF_RE = /^([ \t]{0,3}\[[^\]\n]+\]:[ \t]*)(<[^>\n]*>|\S+)/gm;
+
+/**
+ * Resolves one Markdown link target to an absolute URL, the same way the HTML site does
+ * (`resolveAstUrl`): repo-relative links in included specification files become their published
+ * site route, JSON Schema page, or GitHub source URL instead of a path relative to the page.
+ * Root-relative results become absolute a2ui.org URLs so the bundle works outside the site.
+ */
+export function resolveBundleLinkTarget(target, originFilePath) {
+  const bracketed = target.startsWith('<') && target.endsWith('>');
+  const raw = bracketed ? target.slice(1, -1) : target;
+  let resolved = resolveAstUrl(raw, originFilePath, {base: ''});
+  if (resolved.startsWith('/') && !resolved.startsWith('//')) {
+    resolved = `${SITE_ORIGIN}${resolved}`;
+  }
+  return bracketed ? `<${resolved}>` : resolved;
+}
+
+/**
+ * Rewrites inline links, images, and link reference definitions outside fenced code blocks.
+ */
+export function rewriteMarkdownLinks(markdown, originFilePath) {
+  return splitByCodeFences(markdown)
+    .map(segment =>
+      segment.inFence
+        ? segment.text
+        : segment.text
+            .replace(
+              MARKDOWN_LINK_RE,
+              (_m, open, target, close) =>
+                `${open}${resolveBundleLinkTarget(target, originFilePath)}${close}`,
+            )
+            .replace(
+              LINK_REFERENCE_DEF_RE,
+              (_m, open, target) => `${open}${resolveBundleLinkTarget(target, originFilePath)}`,
+            ),
+    )
+    .join('\n');
+}
+
 function expandIncludes(markdown) {
   return markdown.replace(/^[ \t]*--8<--\s+"([^"]+)"[ \t]*$/gm, (_full, spec) => {
     const parts = spec.split(':');
@@ -96,7 +145,7 @@ function expandIncludes(markdown) {
     if (startLine === null) {
       content = content.replace(/^\s*#\s+[^\r\n]+\r?\n+/, '');
     }
-    return content.trim();
+    return rewriteMarkdownLinks(content.trim(), absPath);
   });
 }
 
@@ -225,7 +274,7 @@ export function cleanMdxOutsideFences(markdown, sourceDir = null) {
           '- **Web only (Python + React):** `Follow the steps at https://a2ui.org/quickstart/agent/web.md to set up the A2UI quickstart web app and explain it to me.`',
           '- **Mobile only (Python + Flutter):** `Follow the steps at https://a2ui.org/quickstart/agent/mobile.md to set up the A2UI quickstart mobile app and explain it to me.`',
           '',
-          'Or follow the [step-by-step walkthrough](/quickstart/step-by-step/).',
+          'Or follow the [step-by-step walkthrough](https://a2ui.org/quickstart/step-by-step/).',
         ].join('\n'),
       )
       .replace(
@@ -250,10 +299,15 @@ export function cleanMdxOutsideFences(markdown, sourceDir = null) {
           line,
         );
       if (schemaMatch) {
-        const verDir = schemaMatch[1].replace(/^v?/, 'v').replace(/\./g, '_');
-        segmentOut.push(
-          `- Raw JSON Schema: [${schemaMatch[2]}](https://a2ui.org/specification/${verDir}/json/${schemaMatch[2]})`,
+        const version = schemaMatch[1].replace(/^v?/, 'v');
+        const verDir = version.replace(/\./g, '_');
+        const catalog = (SPEC_CATALOG_SCHEMAS[version] || []).find(
+          entry => entry.alias === schemaMatch[2],
         );
+        const rawPath = catalog
+          ? catalog.rawPublicPath
+          : `/specification/${verDir}/json/${schemaMatch[2]}`;
+        segmentOut.push(`- Raw JSON Schema: [${schemaMatch[2]}](${SITE_ORIGIN}${rawPath})`);
         continue;
       }
 
@@ -332,18 +386,10 @@ export function buildMarkdownPages() {
       '',
     );
 
-    const expanded = expandIncludes(body);
-    const cleaned = cleanMdxOutsideFences(expanded, path.dirname(absFile)).replace(
-      /(\[[^\]]+\]\()(\.\.?\/[^)\s]+)(\))/g,
-      (_m, open, relUrl, close) => {
-        try {
-          const resolved = new URL(relUrl, `https://a2ui.org/${slug}/`);
-          return `${open}${resolved.pathname}${resolved.search}${resolved.hash}${close}`;
-        } catch {
-          return `${open}${relUrl}${close}`;
-        }
-      },
-    );
+    // Rewrite the page's own links before expanding includes (included files are rewritten
+    // against their own repo paths inside expandIncludes).
+    const expanded = expandIncludes(rewriteMarkdownLinks(body, absFile));
+    const cleaned = cleanMdxOutsideFences(expanded, path.dirname(absFile));
     const headerLines = [`# ${meta.title || slug}`];
     if (meta.description) {
       headerLines.push('', `> ${meta.description}`);
@@ -395,8 +441,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       fs.mkdirSync(path.dirname(indexDest), {recursive: true});
       fs.writeFileSync(indexDest, page.markdown);
     }
+    for (const slug of HTML_ONLY_PAGES) {
+      const htmlPath = path.join(distDir, slug, 'index.html');
+      if (!fs.existsSync(htmlPath)) {
+        throw new Error(`[emit-markdown-bundle] Missing built page ${htmlPath}`);
+      }
+      const markdown = htmlPageToMarkdown(fs.readFileSync(htmlPath, 'utf8'), slug);
+      fs.writeFileSync(path.join(distDir, `${slug}.md`), markdown);
+      fs.writeFileSync(path.join(distDir, slug, 'index.html.md'), markdown);
+    }
     console.log(
-      `[emit-markdown-bundle] Wrote llms-full.txt and ${pages.length} parallel .md routes into dist/.`,
+      `[emit-markdown-bundle] Wrote llms-full.txt and ${pages.length + HTML_ONLY_PAGES.length} parallel .md routes into dist/.`,
     );
   } else {
     console.log(
