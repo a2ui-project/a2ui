@@ -78,6 +78,12 @@ jobs:
       - name: Check for wildcard barrel exports
         run: node --test scripts/no_wildcard_exports.test.mjs
 
+      - name: Run stale docs lint tests
+        run: node --test scripts/check_stale_docs.test.mjs
+
+      - name: Check docs for stale A2UI references
+        run: node scripts/check_stale_docs.mjs
+
       - name: Run CLI installer tests
         run: ./scripts/test_install_cli.sh
 
