@@ -116,6 +116,13 @@ struct RenderedChildrenTests {
     }
   }
 
+  @Test func spaceAroundDistributesBothGapsAcrossThreeVisibleChildren() throws {
+    let origins = try measureOrigins("Row", ["a", "x", "b", "c"], justify: "spaceAround")
+    #expect(origins["a"]?.x == 20)
+    #expect(origins["b"]?.x == 120)
+    #expect(origins["c"]?.x == 220)
+  }
+
   /// Returns the origins of the Text children. "x" is a child of an unknown type.
   private func measureOrigins(
     _ container: String, _ ids: [String], justify: String = "spaceBetween"
