@@ -16,8 +16,8 @@
 
 /**
  * Lit-free entry point for framework renderers and host applications that
- * register universal Web Components, bind host accessibility attributes, or
- * configure the shared Markdown renderer without importing Lit.
+ * register universal Web Components, bind host accessibility attributes, register a surface's
+ * fallback renderer, or configure the shared Markdown renderer without importing Lit.
  */
 
 export type {A2uiWebComponentElement} from './a2ui_web_component_element.js';
@@ -32,6 +32,15 @@ export {
   createAccessibilityTargets,
   type ResolvedAccessibilityAttributes,
 } from './host_accessibility.js';
+export {
+  type A2uiFallbackMount,
+  type A2uiFallbackRenderer,
+  notifyFallbacksChanged,
+  onFallbacksChanged,
+  registerFallbackRenderer,
+  renderFallback,
+  renderFallbackInto,
+} from './fallback_renderer.js';
 export {isWebComponentImplementation} from './is_web_component_implementation.js';
 export {getMarkdownRenderer, setMarkdownRenderer} from './markdown_renderer.js';
 export {registerUniversalElement} from './register_universal_element.js';
