@@ -17,6 +17,7 @@
 import {ChangeDetectionStrategy, Component, computed} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {
+  type ComponentApi,
   type ComponentNode,
   createFunctionImplementation,
   FunctionImplementation,
@@ -35,7 +36,6 @@ import {BasicCatalogBase} from './basic-catalog';
 import {
   AngularCatalog,
   type AngularCatalogComponent,
-  type AnyDuringSchemaAlignment,
   createComponentImplementation,
 } from './catalog/types';
 import {A2uiRendererService, provideA2UI} from './core/a2ui-renderer.service';
@@ -529,7 +529,9 @@ const INTERNAL_PROP_KEYS = new Set(['isValid', 'validationErrors', 'validationRe
   template: `<span class="a2ui-conformance-custom-widget">{{ renderedText() }}</span>`,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-class ConformanceCustomWidgetComponent extends CatalogComponent<AnyDuringSchemaAlignment> {
+class ConformanceCustomWidgetComponent extends CatalogComponent<
+  ComponentApi<z.ZodRecord<z.ZodString, z.ZodUnknown>>
+> {
   readonly renderedText = computed(() => {
     const entries = Object.entries(this.props());
     const parts: string[] = [];
