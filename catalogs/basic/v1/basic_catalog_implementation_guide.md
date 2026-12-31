@@ -235,6 +235,7 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
     - **Function Calls:** Identifiers followed by parentheses, e.g., `funcName(argName: value)`.
 3.  **Context Resolution:** For every parsed `DataPath` or `FunctionCall` token, use the `DataContext` (e.g., `context.resolveSignal(token)`) to turn it into a reactive stream/signal.
 4.  **Reactive Return:** The function MUST return a computed reactive stream (e.g., a `computed(() => ...)` signal). Inside this computed stream, unwrap all the resolved signals, convert them to strings, and concatenate them with the literal string parts.
+5.  **Error Handling & Recursion Bounds:** Enforce a maximum nesting depth of 100 across both interpolated expressions and nested function-call arguments. Template syntax errors (such as an unclosed `${...}` interpolation) and depth-limit rejections occur at evaluation time when `formatString` parses `args.value` (not during payload validation), failing with `EXPRESSION_ERROR` for property bindings and checks (or `EXECUTION_ERROR` when invoked by an action).
 
 ### `required`
 
