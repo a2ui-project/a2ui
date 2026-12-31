@@ -69,7 +69,7 @@ export function createComponentImplementation<Api extends ComponentApi>(
   RenderComponent: React.FC<
     ReactA2uiComponentProps<ResolveA2uiProps<InferredComponentApiSchemaType<Api>>>
   >,
-): ReactComponentImplementation {
+): ReactComponentImplementation & Required<Pick<ReactComponentImplementation, 'render'>> {
   type Props = ResolveA2uiProps<InferredComponentApiSchemaType<Api>>;
 
   const MemoizedRender = memo(
@@ -206,7 +206,7 @@ export function createComponentImplementation<Api extends ComponentApi>(
 export function createBinderlessComponentImplementation(
   api: ComponentApi,
   RenderComponent: React.FC<ReactRenderProps>,
-): ReactComponentImplementation {
+): ReactComponentImplementation & Required<Pick<ReactComponentImplementation, 'render'>> {
   const NodeView: React.FC<NodeViewProps> = ({node, buildChild}) => {
     // The conversion's only role here is filling the child index; the
     // component binds its own values from the context, so its child ids are

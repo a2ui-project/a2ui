@@ -366,13 +366,12 @@ export function useNodeView(
 /** Renders an implementation that has no `view`: its wrapper binds itself. */
 const RenderFallback: React.FC<{
   node: ComponentNode<ReactCatalogComponent>;
-  impl: ReactComponentImplementation;
+  render: React.FC<ReactRenderProps>;
   buildChild: NodeBuildChild;
-}> = ({node, impl, buildChild}) => {
+}> = ({node, render: Render, buildChild}) => {
   // `render` reads raw component ids from the model, not the tokens the
   // conversion puts in view props, so it resolves through the raw-id map.
   const viewState = useNodeView(node, buildChild);
-  const Render = impl.render;
   const renderProps = {
     context: viewState.context,
     buildChild: viewState.rawBuildChild,
@@ -383,6 +382,11 @@ const RenderFallback: React.FC<{
   });
   return Render(renderProps);
 };
+
+/** Whether `impl` is implemented in React: it has a `view`, a `render` or both. */
+function isReactImplementation(impl: ReactCatalogComponent): impl is ReactComponentImplementation {
+  return 'view' in impl || 'render' in impl;
+}
 
 /**
  * Renders a node as its implementation's custom element. A pending,
@@ -399,7 +403,7 @@ export const ChildElement = memo(({node}: {node: ComponentNode<ReactCatalogCompo
   const surface =
     ambientSurface ?? (contextOf(node).dataContext.surface as SurfaceModel<ReactCatalogComponent>);
   owner.surface = surface;
-  if ('render' in node.impl) {
+  if (isReactImplementation(node.impl)) {
     // A React implementation: its host is React's own element, so its content
     // is simply the element's children.
     return (
@@ -486,13 +490,15 @@ export const NodeContent = memo(({node}: {node: ComponentNode<ReactCatalogCompon
   // Only React implementations have hosts; a universal Web Component renders
   // itself.
   const impl = node.impl;
-  if (node.disposed || !impl || !('render' in impl)) {
+  if (node.disposed || !impl || !isReactImplementation(impl)) {
     return null;
   }
   const View = impl.view;
 
   if (!View) {
-    return <RenderFallback node={node} impl={impl} buildChild={buildChild} />;
+    return impl.render ? (
+      <RenderFallback node={node} render={impl.render} buildChild={buildChild} />
+    ) : null;
   }
   return <View node={node} buildChild={buildChild} />;
 });
