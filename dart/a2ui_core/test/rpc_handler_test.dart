@@ -87,6 +87,17 @@ void main() {
       _Fn('boom', (_, _) => throw StateError('kaboom')),
       _Fn('boomA2ui', (_, _) => throw A2uiDataError('data gone')),
       _Fn('boomEmpty', (_, _) => throw A2uiError('')),
+      _Fn(
+        'boomRpcCustom',
+        (_, _) => throw A2uiRpcError.custom(
+          'The user denied the permission.',
+          'PERMISSION_DENIED',
+        ),
+      ),
+      _Fn('boomRpcAsync', (_, _) async {
+        await Future<void>.delayed(Duration.zero);
+        throw A2uiRpcError.custom('Not on this device.', 'UNSUPPORTED');
+      }),
       _Fn('later', (_, _) => Future<Object?>.delayed(Duration.zero, () => 42)),
       _Fn('sig', (_, _) => signal<Object?>('from-signal')),
       _Fn('nothing', (_, _) => null),
@@ -772,6 +783,26 @@ void main() {
         'An error occurred during function execution.',
       );
     });
+
+    test(
+      'answers an A2uiRpcError from the implementation with its own code',
+      () async {
+        final A2uiFunctionResponse r = await run(
+          handler(),
+          _inbound('boomRpcCustom'),
+        );
+        expect(r.error, isNotNull);
+        expect(r.error!.code, 'PERMISSION_DENIED');
+        expect(r.error!.message, 'The user denied the permission.');
+        final A2uiFunctionResponse r2 = await run(
+          handler(),
+          _inbound('boomRpcAsync'),
+        );
+        expect(r2.error, isNotNull);
+        expect(r2.error!.code, 'UNSUPPORTED');
+        expect(r2.error!.message, 'Not on this device.');
+      },
+    );
 
     test(
       'a nested argument failing without a message has a fallback text',

@@ -793,7 +793,8 @@ export class RpcHandler {
   /**
    * Executes a catalog function implementation, catching unhandled exceptions and formatting the response.
    *
-   * Unwraps reactive signals and maps any thrown errors to an `EXECUTION_ERROR` response.
+   * Unwraps reactive signals. A thrown `A2uiRpcError` keeps its own code and unprefixed message;
+   * any other thrown error maps to an `EXECUTION_ERROR` response.
    *
    * @param funcImpl Function implementation to execute.
    * @param args Validated function arguments.
@@ -822,10 +823,13 @@ export class RpcHandler {
         },
       };
     } catch (err: unknown) {
-      const errMsg = this.extractErrorMessage(err);
-      const code = isInvalidFunctionCallError(err)
-        ? RpcErrorCode.INVALID_FUNCTION_CALL
-        : RpcErrorCode.EXECUTION_ERROR;
+      const isRpcError = err instanceof A2uiRpcError;
+      const errMsg = isRpcError ? err.rawMessage : this.extractErrorMessage(err);
+      const code = isRpcError
+        ? err.code
+        : isInvalidFunctionCallError(err)
+          ? RpcErrorCode.INVALID_FUNCTION_CALL
+          : RpcErrorCode.EXECUTION_ERROR;
       return {
         version: respVersion,
         rendererFunctionResponse: {
