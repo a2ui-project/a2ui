@@ -77,8 +77,8 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 ## Grammar Rules
 
 1. Component constructors can be assigned to variables or nested inline inside parent component arguments:
-   header = ComponentA(prop1="val1")
    root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
+   header = ComponentA(prop1="val1")
 
    Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported. Use `_` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass `null` as a placeholder.
 
@@ -108,7 +108,22 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 
 7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use `_` to skip optional positional arguments before the message (never pass `null`).'''
 
-_EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly using catalog signatures, for example myFunction("value").
+_STATEMENT_ORDER_RULE = (
+    "Statement order: define `root` before the components it contains, and each"
+    " component after the one that contains it. Data assignments can come"
+    " before `root`. A component can be referenced before it is defined. This"
+    " order lets the interface render while you write it."
+)
+
+_STATEMENT_ORDER_RULE_NO_DATA = (
+    "Statement order: define `root` before the components it contains, and each"
+    " component after the one that contains it. A component can be referenced"
+    " before it is defined. This order lets the interface render while you"
+    " write it."
+)
+
+_EXPRESS_RULES_SUFFIX = (
+    r"""9. Nested functions: call client functions directly using catalog signatures, for example myFunction("value").
 
 10. Data model population: Assign a value directly to an absolute data path (e.g. $/path/to/key = "value") to populate or initialize values inside the shared dataModel. The value can be a primitive, array, or map.
 
@@ -130,6 +145,8 @@ _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly 
     # Update an existing surface:
     surface("dashboard-surface-1", update=true)
     root = ..."""
+    + f"\n\n16. {_STATEMENT_ORDER_RULE}"
+)
 
 _CREATE_SURFACE_RULE = (
     "Surface targeting: Output `surface(surfaceId)` to target a surface."
@@ -214,14 +231,14 @@ def _multi_catalog_rules(helpers: Mapping[str, CatalogSchemaHelper]) -> str:
         listing,
         "",
         (
-            "16. A surface has no catalog of its own: do not name a catalog on a"
+            "17. A surface has no catalog of its own: do not name a catalog on a"
             " `surface` line. Each component and function call, including checks,"
             " actions, nested function calls and inline child components, is"
             " found by its name in whichever catalog defines it."
         ),
         "",
         (
-            "17. When several catalogs define the same component or function"
+            "18. When several catalogs define the same component or function"
             " name, you MUST say which one you mean: add a `catalogId` keyword"
             " argument to the component or function call, or a `{catalogId: ...}`"
             " argument to a check. Do not add `catalogId` to any other name:"
@@ -666,9 +683,10 @@ def _filter_express_rules(
     contract, _, rules_block = rules_source.partition("## Grammar Rules\n\n")
     raw_rules = re.split(r"\n\n(?=\d+\. )", rules_block.strip())
     rule_bodies = [_strip_rule_prefix(r) for r in raw_rules]
-    # rule_bodies indices (0-based, matching rules 1..15):
+    # rule_bodies indices (0-based, matching rules 1..16):
     # 0: components, 1: root, 2..5: values, 6..8: calls, 9: dataModel,
-    # 10: template, 11: deleteSurface, 12..13: arguments, 14: surface
+    # 10: template, 11: deleteSurface, 12..13: arguments, 14: surface,
+    # 15: statement order
     selected: list[str] = []
     if components:
         selected.append(rule_bodies[0])
@@ -695,6 +713,10 @@ def _filter_express_rules(
         selected.append(_UPDATE_SURFACE_RULE)
     elif data:
         selected.append(_DATA_SURFACE_RULE)
+    if creates:
+        selected.append(
+            _STATEMENT_ORDER_RULE if data else _STATEMENT_ORDER_RULE_NO_DATA
+        )
 
     out = [f"{contract}## Grammar Rules"]
     for idx, body in enumerate(selected, start=1):

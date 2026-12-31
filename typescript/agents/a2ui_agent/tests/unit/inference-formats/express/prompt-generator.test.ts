@@ -507,7 +507,7 @@ describe('ExpressPromptGenerator', () => {
       expect(rules).toContain(`- \`${c1.id}\``);
       expect(rules).toContain(`- \`${c2.id}\``);
       expect(rules).toContain(
-        '16. A surface has no catalog of its own: do not name a catalog on a `surface` line.',
+        '17. A surface has no catalog of its own: do not name a catalog on a `surface` line.',
       );
       expect(rules).toContain(`    widget = ComponentName(..., catalogId="${c2.id}")`);
       expect(rules).toContain(`    action = functionName(..., catalogId="${c2.id}")`);
@@ -1542,6 +1542,46 @@ describe('ExpressPromptGenerator', () => {
       ]).generateCatalogInstructions(basicCatalogV10);
       expect(customInstructions).toContain('• CustomOverride()');
       expect(customInstructions).not.toContain('## Common Component Properties');
+    });
+  });
+
+  describe('Statement order rule', () => {
+    it('teaches top-down statement order and filters it by allowedMessages', () => {
+      const fullRule =
+        'Statement order: define `root` before the components it contains, and each component after the one that contains it. Data assignments can come before `root`. A component can be referenced before it is defined. This order lets the interface render while you write it.';
+      const noDataRule =
+        'Statement order: define `root` before the components it contains, and each component after the one that contains it. A component can be referenced before it is defined. This order lets the interface render while you write it.';
+      const topDownExample =
+        '   root = ComponentB([header, ComponentC("Click", action=Event("submit"))])\n' +
+        '   header = ComponentA(prop1="val1")';
+
+      for (const catalog of [basicCatalogV10, basicCatalogV09, basicCatalogV091]) {
+        const rules = new ExpressPromptGenerator([catalog]).generateBaseRules();
+        expect(rules).toContain(topDownExample);
+        expect(rules).toContain(`16. ${fullRule}`);
+      }
+
+      const createOnly = new ExpressPromptGenerator([basicCatalogV10], undefined, [
+        'createSurface',
+      ]).generateBaseRules();
+      expect(createOnly).toContain(noDataRule);
+      expect(createOnly).not.toContain('Data assignments can come before');
+
+      for (const allowed of [
+        ['updateComponents'],
+        ['updateComponents', 'updateDataModel'],
+        ['updateDataModel'],
+        ['deleteSurface'],
+      ]) {
+        const filtered = new ExpressPromptGenerator(
+          [basicCatalogV10],
+          undefined,
+          allowed,
+        ).generateBaseRules();
+        expect(filtered).not.toContain('Statement order:');
+        const numbers = [...filtered.matchAll(/^(\d+)\. /gm)].map(m => Number(m[1]));
+        expect(numbers).toEqual(numbers.map((_, i) => i + 1));
+      }
     });
   });
 });

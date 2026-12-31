@@ -16,10 +16,12 @@
 
 import json
 import os
+import re
 import tempfile
 import unittest
 
 from a2ui.core import Catalog
+from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.express import ExpressFormat
 
@@ -1221,6 +1223,54 @@ class TestExpressPromptGenerator(unittest.TestCase):
         ).prompt_generator.generate_catalog_instructions(catalog=undoc_cat)
         self.assertNotIn("## Common Component Properties", undoc_instructions)
         self.assertEqual(undoc_instructions.count("  - size: Font size in px."), 2)
+
+    def test_express_statement_order_rule_and_filtering(self):
+        """Teaches top-down statement order and filters it with allowed_messages."""
+        full_rule = (
+            "Statement order: define `root` before the components it contains,"
+            " and each component after the one that contains it. Data"
+            " assignments can come before `root`. A component can be referenced"
+            " before it is defined. This order lets the interface render while"
+            " you write it."
+        )
+        no_data_rule = (
+            "Statement order: define `root` before the components it contains,"
+            " and each component after the one that contains it. A component"
+            " can be referenced before it is defined. This order lets the"
+            " interface render while you write it."
+        )
+        top_down_example = (
+            '   root = ComponentB([header, ComponentC("Click",'
+            ' action=Event("submit"))])\n'
+            '   header = ComponentA(prop1="val1")'
+        )
+
+        for version in (ProtocolVersion.V1_0, ProtocolVersion.V0_9_1):
+            generator = ExpressFormat([BasicCatalog(version)]).prompt_generator
+            rules = generator.generate_base_rules()
+            self.assertIn(top_down_example, rules)
+            self.assertIn(f"16. {full_rule}", rules)
+
+        generator = ExpressFormat([BasicCatalog(ProtocolVersion.V1_0)]).prompt_generator
+        create_only = generator.generate_base_rules(allowed_messages=["createSurface"])
+        self.assertIn(no_data_rule, create_only)
+        self.assertNotIn("Data assignments can come before", create_only)
+        create_only_nums = [int(m) for m in re.findall(r"(?m)^(\d+)\. ", create_only)]
+        self.assertEqual(create_only_nums, list(range(1, len(create_only_nums) + 1)))
+
+        for allowed in (
+            ["updateComponents"],
+            ["updateComponents", "updateDataModel"],
+            ["updateDataModel"],
+            ["deleteSurface"],
+        ):
+            filtered = generator.generate_base_rules(allowed_messages=allowed)
+            self.assertNotIn("Statement order:", filtered)
+            nums = [int(m) for m in re.findall(r"(?m)^(\d+)\. ", filtered)]
+            self.assertEqual(nums, list(range(1, len(nums) + 1)))
+
+        data_only = generator.generate_base_rules(allowed_messages=["updateDataModel"])
+        self.assertIn("\n6. Surface targeting:", data_only)
 
 
 if __name__ == "__main__":

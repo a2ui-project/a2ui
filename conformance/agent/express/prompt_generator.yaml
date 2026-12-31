@@ -320,6 +320,56 @@
     - "update=true"
     - "deleteSurface("
 
+- name: test_express_snippet_teaches_top_down_statement_order
+  features: [F-AGT-04, F-AGT-21]
+  description: The Express grammar rules show a top-down Rule 1 example and teach defining `root` before its child components so streamed responses render incrementally.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - "   root = ComponentB([header, ComponentC(\"Click\", action=Event(\"submit\"))])\n   header = ComponentA(prop1=\"val1\")"
+    - "Statement order: define `root` before the components it contains, and each component after the one that contains it. Data assignments can come before `root`. A component can be referenced before it is defined. This order lets the interface render while you write it."
+
+- name: test_express_snippet_statement_order_omits_data_note_when_data_disallowed
+  features: [F-AGT-04, F-AGT-21]
+  description: When `allowed_messages` allows `createSurface` without `updateDataModel`, the statement-order rule is still emitted without mentioning data assignments.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    allowed_messages: ["createSurface"]
+  expect_contains:
+    - "Statement order: define `root` before the components it contains, and each component after the one that contains it. A component can be referenced before it is defined. This order lets the interface render while you write it."
+  expect_absent:
+    - "Data assignments can come before"
+
+- name: test_express_snippet_statement_order_keeps_data_note_when_data_allowed
+  features: [F-AGT-04, F-AGT-21]
+  description: When `allowed_messages` explicitly allows both `createSurface` and `updateDataModel`, the statement-order rule keeps the data-assignments note.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    allowed_messages: ["createSurface", "updateDataModel"]
+  expect_contains:
+    - "Statement order: define `root` before the components it contains, and each component after the one that contains it. Data assignments can come before `root`. A component can be referenced before it is defined. This order lets the interface render while you write it."
+
+- name: test_express_snippet_omits_statement_order_when_create_surface_disallowed
+  features: [F-AGT-04, F-AGT-21]
+  description: When `allowed_messages` disallows `createSurface`, the statement-order rule (which tells models to define `root`) is omitted.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    allowed_messages: ["updateComponents", "updateDataModel"]
+  expect_absent:
+    - "Statement order:"
+
 - name: test_express_snippet_teaches_event_user_message_from_v1_0
   features: [F-AGT-04, F-AGT-21]
   description: From v1.0, Action.event carries an optional userMessage field, and the Express snippet teaches the userMessage= keyword argument on Event(...).
