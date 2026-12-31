@@ -85,27 +85,24 @@ abstract class Parser {
   /// Nothing has been sent when a whole response is parsed, so it is checked
   /// as a whole: a component may name a child that a later block adds, and
   /// the trees of the surfaces the response touches are checked once every
-  /// block is applied, unless a block was cut off by the end of the response.
-  /// The messages are applied to [state] all or nothing: if any check fails,
-  /// the state is left as it was. Without a [state], the response is checked
-  /// against a new, empty one holding [catalogs], so an update to a surface
-  /// the response does not create is rejected.
+  /// block is applied. The messages are applied to [state] all or nothing: if
+  /// any check fails, the state is left as it was. Without a [state], the
+  /// response is checked against a new, empty one holding [catalogs], so an
+  /// update to a surface the response does not create is rejected.
   ///
-  /// A block cut off at the end of the response, which formats other than
-  /// direct JSON compile as far as it goes, is applied too, but the trees of
-  /// the surfaces it touches are not checked, and the components it added
-  /// are marked checked ([RendererState.markChecked]), so a later turn is not
-  /// required to make them reachable.
+  /// A block cut off before its closing tag throws [A2uiParseError], matching
+  /// `openStream().close()`, and leaves [state] unchanged.
   ///
   /// When [wrapped] is false, [content] is a single payload without sentinel
   /// tags.
   ///
-  /// Throws what [unwrap] and [compile] throw, [A2uiValidationError] if a
-  /// renderer in the state would reject a message, and [A2uiCatalogError] if
-  /// a new state cannot be created for [catalogs]. A thrown [A2uiError]'s
+  /// Throws what [unwrap] and [compile] throw, [A2uiParseError] if a block is
+  /// unclosed, [A2uiValidationError] if a renderer in the state would reject a
+  /// message, and [A2uiCatalogError] if a new state cannot be created for
+  /// [catalogs]. A thrown [A2uiError]'s
   /// [A2uiErrorPartialResults.partialResults] holds the parts before the
-  /// failing block, or only the text when a tree check fails, since that
-  /// check spans every block. None of them is applied to the state.
+  /// failing block, or only the text when a tree check fails, since that check
+  /// spans every block. None of them is applied to the state.
   List<ResponsePart> parseResponse(
     String content, {
     bool wrapped = true,
@@ -116,7 +113,6 @@ abstract class Parser {
     List<ResponsePart> parse() {
       final parts = <ResponsePart>[];
       final touched = <String>{};
-      final incomplete = <String>{};
       final List<RawResponsePart> rawParts = wrapped
           ? unwrap(content)
           : [RawA2uiPart(content)];
@@ -126,10 +122,15 @@ abstract class Parser {
             case TextPart():
               parts.add(part);
             case RawA2uiPart(:final String a2uiRaw, :final bool isFinal):
+              if (!isFinal) {
+                throw A2uiParseError(
+                  'The response ended inside an unclosed A2UI block, before '
+                  'its closing tag.',
+                );
+              }
               final List<AgentToRendererMessage> messages = compile(a2uiRaw);
               final List<String> blockTouched = target().apply(messages);
               touched.addAll(blockTouched);
-              if (!isFinal) incomplete.addAll(blockTouched);
               parts.add(A2uiPart(messages));
           }
         }
@@ -137,22 +138,14 @@ abstract class Parser {
         attachPartialResults(error, parts);
         rethrow;
       }
-      final Set<String> complete = touched.difference(incomplete);
       try {
-        if (complete.isNotEmpty) target().checkTopology(complete);
+        if (touched.isNotEmpty) target().checkTopology(touched);
       } catch (error) {
         // The tree check spans every block, so no block is known to be good:
         // only the text is kept.
         attachPartialResults(error, parts.whereType<TextPart>().toList());
         rethrow;
       }
-      // A truncated block's messages are kept, as the renderer the caller
-      // sends them to will hold them, but its trees are not checked: a
-      // cut-off block is missing what it would have added. Its components are
-      // marked checked, so a later turn is not required to make them
-      // reachable; its dangling references and a missing root are still
-      // reported when a later turn checks the surface.
-      if (incomplete.isNotEmpty) target().markChecked(incomplete);
       return parts;
     }
 

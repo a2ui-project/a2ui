@@ -35,7 +35,7 @@ from a2ui.agent import (
     to_message_dicts,
 )
 from a2ui.builder.v1_0 import Action, Button, Column, DynamicString, Image, Row, Text
-from a2ui.core import A2uiValidationError, CatalogApi
+from a2ui.core import A2uiParseError, A2uiValidationError, CatalogApi
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.experimental.decision import (
@@ -597,6 +597,26 @@ async def test_parse_response_async_commits_blocks_and_keeps_text() -> None:
     assert isinstance(parts[0], TextPart)
     assert isinstance(parts[1], A2uiPart) and parts[1].a2ui
     assert state.get_surface("profile") is not None
+
+
+@pytest.mark.asyncio
+async def test_parse_response_async_rejects_unclosed_block_and_rolls_back() -> None:
+    basic = _basic()
+    state = RendererState([basic])
+    parser = DecisionFormat(
+        [basic], _template_model(), presets=[_preset(basic)]
+    ).create_parser()
+    block = {"surfaceId": "profile", "intent": "Show it", "payload": {"name": "Ada"}}
+
+    with pytest.raises(A2uiParseError, match="ended inside") as excinfo:
+        await parser.parse_response_async(
+            f'First.\n<a2ui>\n{json.dumps(block)}\n</a2ui>\nSecond.\n<a2ui>\n{{"surfaceId": "p"',
+            state=state,
+        )
+
+    partial = getattr(excinfo.value, "partial_results")
+    assert [type(p) for p in partial] == [TextPart, A2uiPart, TextPart]
+    assert state.surface_ids == []
 
 
 def test_sync_compile_bridges_with_asyncio_run_without_a_loop() -> None:

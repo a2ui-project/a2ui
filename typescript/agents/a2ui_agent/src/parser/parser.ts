@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {A2uiCompilationError, withPartialResults} from '../errors.js';
+import {A2uiCompilationError, ParseError, withPartialResults} from '../errors.js';
 import {A2uiError, AgentToRendererMessage, CatalogApi} from '../internal/web-core.js';
 import {RendererState} from '../utils/renderer-state.js';
 import {RawResponsePart, ResponsePart, StreamPart} from './response-part.js';
@@ -124,24 +124,22 @@ export abstract class Parser {
    * response touches are checked once every block is applied. The messages are applied to
    * the state all or nothing: if any check fails, the state is left as it was.
    *
-   * A block cut off at the end of the response, which formats other than Direct JSON compile
-   * as far as it goes, is applied too, but the trees of the surfaces it touches are not
-   * checked.
+   * A block cut off before its closing tag raises `ParseError`, matching `openStream().close()`,
+   * and leaves the state unchanged.
    *
    * @param content The raw model response.
    * @param options Whether the response is wrapped in tags, and the state to check it
    *     against.
-   * @throws {A2uiError} If a block cannot be read or the state rejects it. The error's
-   *     `partialResults` holds the parts before the failing block, or only the text when a
-   *     tree check fails, since that check spans every block. None of them is applied to the
-   *     state.
+   * @throws {A2uiError} If a block is unclosed, cannot be read, or the state rejects it. The
+   *     error's `partialResults` holds the parts before the failing block, or only the text
+   *     when a tree check fails, since that check spans every block. None of them is applied
+   *     to the state.
    */
   parseResponse(content: string, {wrapped = true, state}: ParseOptions = {}): ResponsePart[] {
     const target = state ?? this.emptyState();
     const parts: ResponsePart[] = [];
     return target.transaction(() => {
       const touched = new Set<string>();
-      const incomplete = new Set<string>();
       try {
         const rawParts: RawResponsePart[] = wrapped
           ? this.unwrap(content)
@@ -151,10 +149,14 @@ export abstract class Parser {
             parts.push({type: 'text', text: raw.text});
             continue;
           }
+          if (!raw.isFinal) {
+            throw new ParseError(
+              'The response ended inside an unclosed A2UI block, before its closing tag.',
+            );
+          }
           const messages = this.compileBlock(raw.a2uiRaw, raw.isFinal);
           for (const surfaceId of target.apply(messages)) {
             touched.add(surfaceId);
-            if (!raw.isFinal) incomplete.add(surfaceId);
           }
           parts.push({type: 'a2ui', a2ui: messages});
         }
@@ -162,8 +164,7 @@ export abstract class Parser {
         throw withPartialResults(e, parts);
       }
       try {
-        const complete = [...touched].filter(s => !incomplete.has(s));
-        if (complete.length > 0) target.checkTopology(complete);
+        if (touched.size > 0) target.checkTopology([...touched]);
       } catch (e) {
         // The tree check spans every block, so no block is known to be good: only the text is
         // kept.
@@ -172,12 +173,6 @@ export abstract class Parser {
           parts.filter(p => p.type === 'text'),
         );
       }
-      // A truncated block's messages are kept, as the renderer the caller sends them to will
-      // hold them, but its trees are not checked: a cut-off block is missing what it would
-      // have added. Its components are marked checked, so a later turn is not required to
-      // make them reachable; its dangling references and a missing root are still reported
-      // when a later turn checks the surface.
-      target.markChecked(incomplete);
       return parts;
     });
   }
