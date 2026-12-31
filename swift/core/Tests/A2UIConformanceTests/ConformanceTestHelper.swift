@@ -1249,6 +1249,9 @@ extension ConformanceTestHelper {
     "core/rpc_functions.yaml": [
       "handle_rpc": "RPCConformanceTests.swift"
     ],
+    "core/thinking.yaml": [
+      "remove_a2ui_thinking": "ThinkingConformanceTests.swift"
+    ],
     "core/validation_result.yaml": [
       "validate": "BasicCatalogConformanceTests.swift"
     ],

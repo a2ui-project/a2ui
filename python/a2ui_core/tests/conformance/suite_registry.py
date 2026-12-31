@@ -33,6 +33,7 @@ _MESSAGE_PROCESSOR_SCALING = "test_message_processor_scaling_conformance.py"
 _MULTI_CATALOG = "test_multi_catalog_conformance.py"
 _NODE_RESOLUTION = "test_node_resolution_conformance.py"
 _RPC = "test_rpc_conformance.py"
+_THINKING = "test_thinking_conformance.py"
 _VALIDATOR = "test_validator_conformance.py"
 
 
@@ -55,6 +56,7 @@ ACTION_OWNERS: dict[str, str] = {
     "measure_growth": _MESSAGE_PROCESSOR_SCALING,
     "parse_expression_template": _EXPRESSIONS,
     "process_messages": _MESSAGE_PROCESSOR,
+    "remove_a2ui_thinking": _THINKING,
     "resolve_nodes": _NODE_RESOLUTION,
     "resolve_path": _MESSAGE_PROCESSOR,
     "round_trip": _CATALOG,

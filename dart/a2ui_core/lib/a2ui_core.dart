@@ -68,6 +68,7 @@ export 'src/primitives/regex_subset.dart'
         maxRegexValueCodePoints,
         parseRegexSubset;
 export 'src/primitives/semver.dart' hide releaseNumbers;
+export 'src/primitives/thinking.dart';
 export 'src/primitives/uax31.dart';
 export 'src/processing/adapters/v0_9_adapter.dart';
 export 'src/processing/adapters/v1_0_adapter.dart';

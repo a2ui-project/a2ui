@@ -84,6 +84,9 @@ const Map<String, Map<String, String>> coreSuiteActions = {
     'validate': 'validator_conformance_test.dart',
   },
   'core/rpc_functions.yaml': {'handle_rpc': 'rpc_conformance_test.dart'},
+  'core/thinking.yaml': {
+    'remove_a2ui_thinking': 'thinking_conformance_test.dart',
+  },
   'core/validation_result.yaml': {
     'validate': 'validator_conformance_test.dart',
   },
