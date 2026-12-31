@@ -72,6 +72,12 @@ class CodegenCommand extends Command<int> {
 
   @override
   Future<int> run() async {
+    if (!argResults!.wasParsed('catalog')) {
+      usageException('Option catalog is mandatory.');
+    }
+    if (!argResults!.wasParsed('out')) {
+      usageException('Option out is mandatory.');
+    }
     final catalogArg = argResults!['catalog'] as String;
     final outArg = argResults!['out'] as String;
 

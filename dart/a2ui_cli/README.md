@@ -80,3 +80,16 @@ dart run dart/a2ui_cli/bin/a2ui.dart lint \
 ### Options
 
 Pass `--fatal-warnings` to treat warning findings as fatal and exit with code `1` in CI checks.
+
+## Analytics
+
+This build of the A2UI CLI contains no measurement identifiers and sends nothing. Once configured, the CLI reports basic pseudonymous usage data (command names, outcomes, durations, and platform metadata, not file paths, catalog contents, or unrecognized arguments) to Google Analytics 4 under the [Google Privacy Policy](https://policies.google.com/privacy).
+
+On the first run with `stderr` attached to a terminal, the CLI prints a notice and sends nothing on that run. Events are sent when a command finishes, waiting at most 250 ms before exit (and dropping unfinished requests), and never change a command's output or exit code.
+
+- **Disable permanently:** `a2ui --disable-analytics` (sends one final opt-out event and deletes the local client ID in `~/.a2ui/analytics_session.json`, or `%APPDATA%\a2ui\analytics_session.json` on Windows).
+- **Re-enable:** `a2ui --enable-analytics`.
+- **Disable for one run:** pass `--suppress-analytics` before or after the subcommand.
+- **Disable via environment:** set `A2UI_DISABLE_ANALYTICS=1` or `DO_NOT_TRACK=1`.
+
+Analytics is also automatically off in CI environments (such as `CI=true` or `GITHUB_ACTIONS=true`) and when no writable home directory is available.
