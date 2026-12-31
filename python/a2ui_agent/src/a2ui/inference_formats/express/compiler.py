@@ -2747,10 +2747,13 @@ class ExpressCompiler:
     ) -> dict[str, Any]:
         """Maps a function call's positional and keyword arguments to its parameters."""
         fn_props = helper.get_function_properties(fn_name)
+        if len(fn_args) > len(fn_props):
+            raise ExpressValidationError(
+                f"Function '{fn_name}' takes at most {len(fn_props)} arguments"
+                f" ({', '.join(fn_props)}), but {len(fn_args)} are given."
+            )
         compiled_args: dict[str, Any] = {}
         for idx, arg in enumerate(fn_args):
-            if idx >= len(fn_props):
-                continue
             if isinstance(arg, SkippedNode):
                 continue
             val_item = self._compile_value(arg, raw_symbols, ctx, is_action)

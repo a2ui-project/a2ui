@@ -2668,24 +2668,21 @@ export class ExpressCompiler {
     isAction: boolean,
   ): Record<string, unknown> {
     const fnProps = fnHelper.getFunctionProperties(fnName);
+    if (fnArgs.length > fnProps.length) {
+      throw new ExpressValidationError(
+        `Function '${fnName}' takes at most ${fnProps.length} arguments` +
+          ` (${fnProps.join(', ')}), but ${fnArgs.length} are given.`,
+      );
+    }
     const compiledArgs: Record<string, unknown> = {};
     for (let idx = 0; idx < fnArgs.length; idx++) {
       const arg = fnArgs[idx];
-      if (idx < fnProps.length) {
-        if (isExpressNode(arg, 'skipped')) {
-          continue;
-        }
-        const valItem = this._compileValue(
-          arg,
-          rawSymbols,
-          compIds,
-          ctx,
-          targetMajorMinor,
-          isAction,
-        );
-        if (valItem !== undefined && valItem !== null) {
-          compiledArgs[fnProps[idx]] = valItem;
-        }
+      if (isExpressNode(arg, 'skipped')) {
+        continue;
+      }
+      const valItem = this._compileValue(arg, rawSymbols, compIds, ctx, targetMajorMinor, isAction);
+      if (valItem !== undefined && valItem !== null) {
+        compiledArgs[fnProps[idx]] = valItem;
       }
     }
 
