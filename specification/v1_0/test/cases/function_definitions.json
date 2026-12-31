@@ -6,6 +6,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",
@@ -30,6 +31,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",
@@ -55,6 +57,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",
@@ -80,6 +83,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",
@@ -106,6 +110,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",
@@ -132,6 +137,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",
@@ -157,6 +163,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",
@@ -183,6 +190,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",
@@ -209,6 +217,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "functions": {
           "myFunction": {
             "type": "object",

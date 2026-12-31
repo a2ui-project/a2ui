@@ -66,8 +66,8 @@ def catalog_config(entry: str | Mapping[str, Any]) -> CatalogConfig:
     """Builds the catalog registration that a case describes.
 
     A catalog document without a `catalogId` takes its path as its id, and one
-    without a `protocolVersion` runs under v1.0, the version every case is
-    written against.
+    without a `protocolVersion` runs under v0.9, the specification default for
+    undeclared documents.
     """
     if isinstance(entry, str):
         entry = {"catalog": entry}
@@ -75,7 +75,7 @@ def catalog_config(entry: str | Mapping[str, Any]) -> CatalogConfig:
     document = load_conformance_json(path)
     catalog = InMemoryCatalogProvider(
         document,
-        protocol_version=None if "protocolVersion" in document else "1.0",
+        protocol_version=None if "protocolVersion" in document else "v0.9",
         catalog_id=None if "catalogId" in document else path,
     ).load()
     return CatalogConfig(

@@ -65,6 +65,23 @@ def test_in_memory_provider_missing_protocol_version_raises_error():
         provider.load()
 
 
+def test_in_memory_provider_refuses_undeclared_version_at_v1_0():
+    provider = InMemoryCatalogProvider(
+        {"catalogId": "doc/id", "components": {}},
+        protocol_version="1.0",
+    )
+    with pytest.raises(A2uiCatalogError, match="no 'protocolVersion'"):
+        provider.load()
+
+
+def test_in_memory_provider_loads_declared_version_at_v1_0():
+    provider = InMemoryCatalogProvider(
+        {"catalogId": "doc/id", "protocolVersion": "1.0", "components": {}},
+        protocol_version="1.0",
+    )
+    assert provider.load().protocol_version == "1.0"
+
+
 def test_in_memory_provider_conflicting_catalog_id_raises_error():
     provider = InMemoryCatalogProvider(
         {"catalogId": "doc/id", "protocolVersion": "1.0", "components": {}},

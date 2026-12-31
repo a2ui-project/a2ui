@@ -1,0 +1,31 @@
+{
+  "schema": "catalog_definition.json",
+  "tests": [
+    {
+      "description": "Valid catalog that declares protocolVersion 1.0",
+      "valid": true,
+      "data": {
+        "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
+        "components": {}
+      }
+    },
+    {
+      "description": "Invalid catalog omitting protocolVersion",
+      "valid": false,
+      "data": {
+        "catalogId": "https://example.com/catalog.json",
+        "components": {}
+      }
+    },
+    {
+      "description": "Invalid catalog with v-prefixed protocolVersion",
+      "valid": false,
+      "data": {
+        "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "v1.0",
+        "components": {}
+      }
+    }
+  ]
+}

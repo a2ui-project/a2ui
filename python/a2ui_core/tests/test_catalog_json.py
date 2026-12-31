@@ -1276,21 +1276,18 @@ def test_catalog_definition_validates_catalog_schema_relaxation_cases() -> None:
     from pydantic import ValidationError
     from a2ui.core.schema.v1_0.catalog_definition import CatalogDefinition
 
-    suite_path = (
-        Path(REPO_ROOT)
-        / "specification"
-        / "v1_0"
-        / "test"
-        / "cases"
-        / "catalog_schema_relaxation.json"
-    )
-    suite = json.loads(suite_path.read_text(encoding="utf-8"))
-    for case in suite["tests"]:
-        if case["valid"]:
-            CatalogDefinition.model_validate(case["data"])
-        else:
-            with pytest.raises(ValidationError):
+    cases_dir = Path(REPO_ROOT) / "specification" / "v1_0" / "test" / "cases"
+    for filename in (
+        "catalog_schema_relaxation.json",
+        "catalog_protocol_version.json",
+    ):
+        suite = json.loads((cases_dir / filename).read_text(encoding="utf-8"))
+        for case in suite["tests"]:
+            if case["valid"]:
                 CatalogDefinition.model_validate(case["data"])
+            else:
+                with pytest.raises(ValidationError):
+                    CatalogDefinition.model_validate(case["data"])
 
 
 def _catalog_with_ref(ref: str, version: str = "1.0") -> dict[str, Any]:

@@ -45,9 +45,9 @@ void main() {
       expect(caps.inlineCatalogs.single.components.keys, ['Gauge']);
     });
 
-    test('reads an inline catalog that states no version as the entry\'s', () {
+    test('reads a v0.9 inline catalog that states no version as v0.9', () {
       final caps = A2uiRendererCapabilities.fromJson({
-        '1.0': {
+        'v0.9': {
           'supportedCatalogIds': <String>[],
           'inlineCatalogs': [
             {
@@ -62,11 +62,36 @@ void main() {
 
       expect(
         caps
-            .versions[A2uiProtocolVersion.v1_0]!
+            .versions[A2uiProtocolVersion.v0_9]!
             .inlineCatalogs
             .single
             .protocolVersion,
-        A2uiProtocolVersion.v1_0,
+        A2uiProtocolVersion.v0_9,
+      );
+    });
+
+    test('rejects a v1.0 inline catalog that omits protocolVersion', () {
+      expect(
+        () => A2uiRendererCapabilities.fromJson({
+          '1.0': {
+            'supportedCatalogIds': <String>[],
+            'inlineCatalogs': [
+              {
+                'catalogId': 'inline',
+                'components': {
+                  'Gauge': {'type': 'object'},
+                },
+              },
+            ],
+          },
+        }),
+        throwsA(
+          isA<A2uiCatalogError>().having(
+            (e) => e.message,
+            'message',
+            contains("no 'protocolVersion'"),
+          ),
+        ),
       );
     });
 

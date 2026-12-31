@@ -280,6 +280,28 @@
   expect_error:
     category: CatalogError
 
+- name: entry with v1.0 inline catalog missing protocolVersion raises CatalogError
+  description: A v1.0 capabilities entry whose inline catalog omits protocolVersion raises CatalogError.
+  features: [F-AGT-18]
+  action: read_renderer_capabilities
+  args:
+    version: "1.0"
+    metadata:
+      a2uiRendererCapabilities:
+        "1.0":
+          supportedCatalogIds: []
+          inlineCatalogs:
+            - catalogId: "renderer/inline"
+              components:
+                Marquee:
+                  type: object
+                  properties:
+                    component: {const: "Marquee"}
+                    text: {type: string}
+                  required: ["component", "text"]
+  expect_error:
+    category: CatalogError
+
 - name: entry with inline catalog containing unresolvable local ref raises CatalogError
   description: A version entry whose inline catalog contains an unresolvable local $ref raises CatalogError naming the catalogId and $ref.
   action: read_renderer_capabilities

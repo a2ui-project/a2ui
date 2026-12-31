@@ -6,6 +6,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "components": {
           "AppLayout": {
             "type": "object",
@@ -22,6 +23,7 @@
       "valid": true,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "components": {
           "Card": {
             "type": "object",
@@ -38,6 +40,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "components": {
           "Surface": {
             "type": "object",
@@ -51,6 +54,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "components": {
           "AppLayout": {
             "type": "object",
@@ -67,6 +71,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "components": {
           "Container": {
             "type": "object",
@@ -83,6 +88,7 @@
       "valid": false,
       "data": {
         "catalogId": "https://example.com/catalog.json",
+        "protocolVersion": "1.0",
         "components": {
           "AppLayout": {
             "type": "object",

@@ -51,6 +51,7 @@ const basicV10WithScrollTo = basicV10.withEntries(
 const customV10 = new InMemoryCatalogProvider(
   {
     catalogId: CUSTOM_ID,
+    protocolVersion: '1.0',
     components: {
       CustomMetric: {
         type: 'object',

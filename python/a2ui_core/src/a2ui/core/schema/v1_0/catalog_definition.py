@@ -194,12 +194,11 @@ class CatalogDefinition(StrictBaseModel):
     model_config = ConfigDict(populate_by_name=True)
     schema_uri: str | None = Field(default=None, alias="$schema")
     schema_id: str | None = Field(default=None, alias="$id")
-    protocol_version: str | None = Field(
-        default=None,
+    protocol_version: str = Field(
+        ...,
         alias="protocolVersion",
         description=(
             "The A2UI specification version of this catalog definition (e.g. '1.0')."
-            " Defaults to '0.9' if omitted."
         ),
         pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$",
     )

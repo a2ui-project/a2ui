@@ -84,20 +84,19 @@ void _runCase(
     'args:provide_catalog',
   );
   expect(args['provider'], 'file_system');
-  final bool lower =
-      version == SuiteVersion.v0_9 && args['protocol_version'] != 'v0.9';
+  final path = args['path']! as String;
+  final bool keepAsWritten =
+      args['protocol_version'] == 'v0.9' ||
+      (testCase['expect_error'] != null &&
+          args['protocol_version'] == '1.0' &&
+          !_documentDeclaresVersion(path));
+  final bool lower = version == SuiteVersion.v0_9 && !keepAsWritten;
   final provider = FileSystemCatalogProvider(
-    _documentPath(
-      args['path']! as String,
-      lower,
-      temp,
-      testCase['name']! as String,
-    ),
+    _documentPath(path, lower, temp, testCase['name']! as String),
     catalogId: args['catalog_id'] as String?,
     protocolVersion: switch (args['protocol_version']) {
       null => null,
-      final String stated when version == SuiteVersion.v1_0 =>
-        A2uiProtocolVersion.parse(stated),
+      final String stated when !lower => A2uiProtocolVersion.parse(stated),
       _ => A2uiProtocolVersion.v0_9,
     },
   );
@@ -129,4 +128,15 @@ String _documentPath(String path, bool lower, Directory temp, String name) {
       jsonEncode(lowerCatalogDocument(document! as Map<String, Object?>)),
     );
   return lowered.path;
+}
+
+bool _documentDeclaresVersion(String path) {
+  final file = File('$conformanceRoot/$path');
+  if (!file.existsSync()) return false;
+  try {
+    final Object? document = jsonDecode(file.readAsStringSync());
+    return document is Map && document['protocolVersion'] != null;
+  } on Exception {
+    return false;
+  }
 }

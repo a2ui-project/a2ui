@@ -204,10 +204,9 @@ void main() {
       );
     });
 
-    test('reads an inline catalog stating no version as v1.0', () {
-      final List<CatalogApi> active = resolveCatalogs(
-        [CatalogConfig(basic)],
-        A2uiRendererCapabilities.fromJson({
+    test('rejects a v1.0 inline catalog stating no version', () {
+      expect(
+        () => A2uiRendererCapabilities.fromJson({
           '1.0': {
             'supportedCatalogIds': [basic.id],
             'inlineCatalogs': [
@@ -220,9 +219,8 @@ void main() {
             ],
           },
         }),
-        acceptsInlineCatalogs: true,
+        throwsError<A2uiCatalogError>(),
       );
-      expect(active.last.protocolVersion, v1_0);
     });
   });
 
