@@ -1026,10 +1026,10 @@ class ExpressPromptGenerator(PromptGenerator):
 
         desc = (
             f"{common_props_block}## Positional Component Signatures\n\nUse these exact"
-            " positional signatures to instantiate components. Do not output property"
-            f" keys:\n{comp_sigs}\n\n## Positional Function Signatures\n\nUse these"
-            " exact positional signatures to instantiate check rules or logic"
-            f" functions:\n{func_sigs}{catalog_instructions_block}"
+            " signatures to instantiate components. Pass arguments in the order shown"
+            f" or by keyword (`param=value`):\n{comp_sigs}\n\n## Positional Function"
+            " Signatures\n\nUse these exact positional signatures to instantiate check"
+            f" rules or logic functions:\n{func_sigs}{catalog_instructions_block}"
         )
         return desc
 

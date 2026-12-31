@@ -300,8 +300,8 @@ String _catalogSection(
   }
   buffer.write(
     '$heading Positional Component Signatures\n\n'
-    'Use these exact positional signatures to instantiate components. Do not '
-    'output property keys:\n'
+    'Use these exact signatures to instantiate components. Pass arguments in '
+    'the order shown or by keyword (`param=value`):\n'
     '${components.signatures}\n\n'
     '$heading Positional Function Signatures\n\n'
     'Use these exact positional signatures to instantiate check rules or '
