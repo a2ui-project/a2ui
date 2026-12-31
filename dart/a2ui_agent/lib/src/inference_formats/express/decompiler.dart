@@ -19,8 +19,8 @@ import 'compiler.dart';
 import 'schema_helper.dart';
 
 final RegExp _xidContinueChar = RegExp(r'^\p{XID_Continue}$', unicode: true);
-final RegExp _pathText = RegExp(r'^[a-zA-Z0-9_/]*$');
-final RegExp _pathSegment = RegExp(r'^[a-zA-Z0-9_]+$');
+final RegExp _pathText = RegExp(r'^[\p{XID_Continue}/]*$', unicode: true);
+final RegExp _pathSegment = RegExp(r'^\p{XID_Continue}+$', unicode: true);
 final RegExp _tripleQuoteEscape = RegExp(r'"(?="|$)');
 
 /// Words the lexer reads as something other than an identifier.

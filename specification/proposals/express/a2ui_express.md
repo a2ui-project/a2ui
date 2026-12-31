@@ -101,6 +101,7 @@ To connect component properties to the application data model, properties accept
 
 - Absolute paths start with a forward slash after the prefix, for example `$/user/email`. These paths resolve from the root of the shared data model.
 - Relative paths omit the slash, for example `$lastName`. These resolve within list iteration contexts.
+- The keys of a path are made of the characters a variable identifier continues with (`XID_Continue`), so a key such as `größe` reads whole: `$/préférences/größe`.
 
 ### Data model population
 

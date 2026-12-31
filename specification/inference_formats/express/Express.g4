@@ -160,8 +160,9 @@ TRIPLE_STRING     : '"""' ( '\\' . | ~'\\' )*? '"""' ;
 RAW_STRING        : [rR] '"' ~[\r\n"]* '"' ;
 STANDARD_STRING   : '"' ( '\\' . | ~'\\' )*? '"' ;
 
-// Data path literal (e.g. '$/user/id')
-PATH : '$' [a-zA-Z0-9_/]* ;
+// Data path literal (e.g. '$/user/id'); its keys take the characters a UAX 31
+// identifier continues with, so a key such as 'größe' is read whole.
+PATH : '$' [\p{XID_Continue}/]* ;
 
 // Validation check identifier (e.g. '?required'); a catalog function name, UAX 31.
 CHECK : '?' [\p{XID_Start}_] [\p{XID_Continue}]* ;

@@ -1019,6 +1019,30 @@
         dataModel:
           title: "Hello"
 
+- name: test_compile_express_unicode_data_path
+  features: [F-AGT-23, F-AGT-24]
+  description: A data path whose keys are Unicode letters assigns and binds those keys, as a UAX 31 identifier names a variable, rather than ending the path at the first letter outside ASCII.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    $/préférences/größe = "L"
+    root = Text($/préférences/größe)
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text:
+              "@path": "/préférences/größe"
+        dataModel:
+          préférences:
+            größe: "L"
+
 - name: test_compile_express_data_model_only_block
   features: [F-AGT-23]
   description: A block of nothing but data path assignments updates each assigned path in the data model rather than creating a surface or replacing the root data model.

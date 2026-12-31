@@ -290,6 +290,31 @@
     - "root = Text($/title)"
   expect_round_trip: true
 
+- name: test_decompile_express_unicode_data_path
+  features: [F-AGT-23, F-AGT-24, F-AGT-47]
+  description: A data model and a binding whose keys are Unicode letters write back out as Express paths that compile to the same messages.
+  action: decompile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  messages:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "s1"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text:
+              "@path": "/préférences/größe"
+        dataModel:
+          préférences:
+            größe: "L"
+  expect_contains:
+    - '$/préférences/größe = "L"'
+    - "root = Text($/préférences/größe)"
+  expect_round_trip: true
+
 - name: test_decompile_express_update_components
   features: [F-AGT-21]
   description: An updateComponents writes back out as the component assignments it came from, and a block naming no root is an update to a surface that already exists rather than a create.
