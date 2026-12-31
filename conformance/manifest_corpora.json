@@ -22,5 +22,8 @@
       "flutter",
       "swiftui"
     ]
+  },
+  "experimental_decision": {
+    "include": ["experimental/decision/*.yaml"]
   }
 }

@@ -1,0 +1,65 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Model-free conformance suite for `a2ui.experimental.decision.rpc`:
+# `build_predicate_agent_functions`, UAX 31 identifier validation, and
+# `SessionRateLimiter` sliding-window enforcement.
+
+- name: test_rpc_named_predicate_spec_rejects_invalid_and_generic_names
+  description: NamedPredicateSpec rejects non-UAX31 identifiers and forbidden generic proxy names (such as judge and classify).
+  operation: validate_predicate_specs
+  invalid_names:
+    - ""
+    - "123invalid"
+    - "has-hyphen"
+    - "judge"
+    - "classify"
+  valid_names:
+    - "is_polite_feedback"
+    - "matches_refund_policy"
+
+- name: test_rpc_build_predicate_agent_functions_evaluates_boolean_predicate
+  description: build_predicate_agent_functions exposes each NamedPredicateSpec as an AgentFunction that evaluates the server-owned prompt against the decision model and returns a boolean.
+  operation: invoke_predicate
+  predicate:
+    name: "is_polite_feedback"
+    question_prompt: "Is the user feedback polite and constructive?"
+    max_input_length: 200
+  scripted:
+    "predicate:is_polite_feedback": 0.91
+  input_value: "Thanks for the quick delivery!"
+  expect_result: true
+
+- name: test_rpc_session_rate_limiter_enforces_sliding_window
+  description: SessionRateLimiter allows up to max_calls within window_seconds per session, rejects the next call with RATE_LIMITED_ERROR_CODE, isolates distinct sessions, and permits calls again after the window elapses.
+  operation: rate_limiter
+  max_calls: 2
+  window_seconds: 10.0
+  steps:
+    - now: 0.0
+      session_id: "s1"
+      expect_allowed: true
+    - now: 2.0
+      session_id: "s1"
+      expect_allowed: true
+    - now: 4.0
+      session_id: "s1"
+      expect_allowed: false
+      expect_error_code: "RATE_LIMITED"
+    - now: 4.0
+      session_id: "s2"
+      expect_allowed: true
+    - now: 10.5
+      session_id: "s1"
+      expect_allowed: true

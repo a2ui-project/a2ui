@@ -1,0 +1,129 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Model-free conformance suite for `a2ui.experimental.decision.cascade`:
+# `DecisionCascadeRouter` UI gating, tier selection (`text_only`, `template`,
+# `pruned_catalog`), and closure-preserving catalog pruning.
+
+- name: test_cascade_gates_to_text_only_when_needs_ui_below_threshold
+  description: When gate:needs_ui probability is below needs_ui_threshold, DecisionCascadeRouter selects TEXT_ONLY with empty catalogs.
+  operation: route
+  prompt: "What is the capital of France?"
+  config:
+    needs_ui_threshold: 0.5
+  scripted:
+    "gate:needs_ui": 0.12
+  catalogs:
+    - catalogId: "https://example.com/cat/basic"
+      protocolVersion: "1.0"
+      components:
+        Column:
+          type: object
+          properties:
+            children:
+              $ref: "common_types.json#/$defs/ChildList"
+        Text:
+          type: object
+          properties:
+            text:
+              $ref: "common_types.json#/$defs/DynamicString"
+  expect:
+    tier: "text_only"
+    template_id: null
+    catalog_count: 0
+
+- name: test_cascade_selects_template_tier_when_confident
+  description: When gate:needs_ui passes and route:tier chooses template with route:template confidence >= template_min_confidence, DecisionCascadeRouter selects TEMPLATE and returns the matching template.
+  operation: route
+  prompt: "Show my flight itinerary"
+  config:
+    needs_ui_threshold: 0.5
+    template_min_confidence: 0.7
+  templates:
+    - id: "flight_card"
+      description: "Displays flight itinerary details"
+      catalog_id: "https://example.com/cat/basic"
+    - id: "weather_card"
+      description: "Displays weather forecast"
+      catalog_id: "https://example.com/cat/basic"
+  scripted:
+    "gate:needs_ui": 0.95
+    "route:tier": "template"
+    "route:template":
+      flight_card: 0.88
+      weather_card: 0.08
+      none: 0.04
+  catalogs:
+    - catalogId: "https://example.com/cat/basic"
+      protocolVersion: "1.0"
+      components:
+        Column:
+          type: object
+          properties:
+            children:
+              $ref: "common_types.json#/$defs/ChildList"
+        Text:
+          type: object
+          properties:
+            text:
+              $ref: "common_types.json#/$defs/DynamicString"
+  expect:
+    tier: "template"
+    template_id: "flight_card"
+
+- name: test_cascade_prunes_catalog_with_upward_parent_closure
+  description: When PRUNED_CATALOG is selected and a child component restricted by allowedParents is kept, closure-preserving pruning also keeps its required parent container while dropping unrelated components.
+  operation: route
+  prompt: "Show a tabbed settings panel"
+  config:
+    needs_ui_threshold: 0.5
+    prune_threshold: 0.5
+    layout_floor: []
+  scripted:
+    "gate:needs_ui": 0.95
+    "route:tier": "pruned_catalog"
+    "prune:0:Column": 0.1
+    "prune:0:TabPanel": 0.9
+    "prune:0:Text": 0.85
+    "prune:0:UnusedChart": 0.05
+  catalogs:
+    - catalogId: "https://example.com/cat/closure"
+      protocolVersion: "1.0"
+      components:
+        Column:
+          type: object
+          properties:
+            children:
+              $ref: "common_types.json#/$defs/ChildList"
+        TabPanel:
+          type: object
+          allowedParents: ["Column"]
+          properties:
+            child:
+              $ref: "common_types.json#/$defs/ComponentId"
+        Text:
+          type: object
+          properties:
+            text:
+              $ref: "common_types.json#/$defs/DynamicString"
+        UnusedChart:
+          type: object
+          properties:
+            series:
+              type: array
+  expect:
+    tier: "pruned_catalog"
+    template_id: null
+    kept_components: ["Column", "TabPanel", "Text"]
+    dropped_components: ["UnusedChart"]
