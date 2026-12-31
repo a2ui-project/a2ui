@@ -207,6 +207,60 @@ void main() {
       });
     });
 
+    test('formats null values, scalar list items, and non-JSON objects in '
+        'frontmatter', () {
+      final Uri uri = Uri.parse('https://example.com/skills/demo');
+      final skill = Skill(
+        name: 'demo',
+        description: 'Demo skill.',
+        content: 'Body',
+        metadata: {
+          'unset': null,
+          'mixed': [
+            42,
+            true,
+            null,
+            [1, 2],
+            {'nested': 'v'},
+            uri,
+          ],
+          'homepage': uri,
+        },
+      );
+      final String markdown = skill.toMarkdown();
+      expect(markdown, contains('"unset": null'));
+      expect(markdown, contains('- 42'));
+      expect(markdown, contains('- true'));
+      expect(markdown, contains('- null'));
+      expect(markdown, contains('- [1,2]'));
+      expect(markdown, contains('- {"nested":"v"}'));
+      expect(markdown, contains('- "https://example.com/skills/demo"'));
+      expect(
+        markdown,
+        contains('"homepage": "https://example.com/skills/demo"'),
+      );
+
+      final Object? parsed = loadYaml(
+        markdown.substring('---\n'.length, markdown.indexOf('\n---\n')),
+      );
+      expect(parsed, {
+        'name': 'demo',
+        'description': 'Demo skill.',
+        'metadata': {
+          'unset': null,
+          'mixed': [
+            42,
+            true,
+            null,
+            [1, 2],
+            {'nested': 'v'},
+            'https://example.com/skills/demo',
+          ],
+          'homepage': 'https://example.com/skills/demo',
+        },
+      });
+    });
+
     test('defaults the filename to <name>/SKILL.md', () {
       expect(
         Skill(name: 'a2ui', description: '', content: '').filename,
@@ -285,6 +339,14 @@ void main() {
         'a2ui-core/SKILL.md': core.toMarkdown(),
         'a2ui-basic/SKILL.md': catalog.toMarkdown(),
       });
+    });
+
+    test('includes names and filenames in toString representations', () {
+      expect(core.toString(), 'Skill(a2ui-core, a2ui-core/SKILL.md)');
+      expect(
+        skills.toString(),
+        'SkillSet(a2ui-core/SKILL.md, a2ui-basic/SKILL.md)',
+      );
     });
   });
 

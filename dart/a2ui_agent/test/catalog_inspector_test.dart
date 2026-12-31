@@ -116,5 +116,166 @@ void main() {
       expect(info.valueType, PropertyValueType.string);
       expect(info.description, 'Custom product catalog SKU identifier');
     });
+
+    test('classifies inline child lists, named-child label fallbacks, and '
+        'mixed enum unions', () {
+      final CatalogApi catalog = const InMemoryCatalogProvider({
+        'catalogId': 'https://example.com/cat/inspector-branches',
+        'protocolVersion': '1.0',
+        'components': {
+          'Layout': {
+            'type': 'object',
+            'properties': {
+              'id': {'type': 'string'},
+              'component': {'const': 'Layout'},
+              'items': {
+                'oneOf': [
+                  {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                  },
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'componentId': {'type': 'string'},
+                      'path': {'type': 'string'},
+                    },
+                    'required': ['componentId', 'path'],
+                  },
+                ],
+              },
+              'tabsWithOptionalLabel': {
+                'type': 'array',
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'child': {r'$ref': 'common_types.json#/\$defs/ComponentId'},
+                    'rank': {'type': 'integer'},
+                    'title': {'type': 'string'},
+                  },
+                  'required': ['child'],
+                },
+              },
+              'tabsWithNumericFallback': {
+                'type': 'array',
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'child': {r'$ref': 'common_types.json#/\$defs/ComponentId'},
+                    'rank': {'type': 'integer'},
+                  },
+                  'required': ['child'],
+                },
+              },
+              'hybridMode': {
+                'anyOf': [
+                  {
+                    'enum': ['auto', 'manual'],
+                  },
+                  {'type': 'string'},
+                ],
+              },
+            },
+            'required': ['id', 'component'],
+          },
+        },
+      }).load();
+
+      final inspector = CatalogSchemaInspector(catalog);
+
+      expect(
+        inspector.propertyInfo('Layout', 'items').kind,
+        PropertyKind.childList,
+      );
+
+      final PropertyInfo optionalLabel = inspector.propertyInfo(
+        'Layout',
+        'tabsWithOptionalLabel',
+      );
+      expect(optionalLabel.kind, PropertyKind.namedChildArray);
+      expect(optionalLabel.childIdKey, 'child');
+      expect(optionalLabel.labelKey, 'title');
+
+      final PropertyInfo numericFallback = inspector.propertyInfo(
+        'Layout',
+        'tabsWithNumericFallback',
+      );
+      expect(numericFallback.kind, PropertyKind.namedChildArray);
+      expect(numericFallback.childIdKey, 'child');
+      expect(numericFallback.labelKey, 'rank');
+
+      final PropertyInfo hybrid = inspector.propertyInfo(
+        'Layout',
+        'hybridMode',
+      );
+      expect(hybrid.kind, PropertyKind.structured);
+      expect(hybrid.enumValues, equals(['auto', 'manual']));
+    });
+
+    test('PropertyInfo implements value equality, hashCode, and toString', () {
+      final a = PropertyInfo(
+        name: 'align',
+        required: true,
+        kind: PropertyKind.enumValue,
+        valueType: PropertyValueType.string,
+        description: 'Alignment',
+        enumValues: ['start', 'end'],
+      );
+      final sameFields = PropertyInfo(
+        name: 'align',
+        required: true,
+        kind: PropertyKind.enumValue,
+        valueType: PropertyValueType.string,
+        description: 'Alignment',
+        enumValues: ['start', 'end'],
+      );
+      final diffEnumOrder = PropertyInfo(
+        name: 'align',
+        required: true,
+        kind: PropertyKind.enumValue,
+        valueType: PropertyValueType.string,
+        description: 'Alignment',
+        enumValues: ['end', 'start'],
+      );
+      final diffEnumLength = PropertyInfo(
+        name: 'align',
+        required: true,
+        kind: PropertyKind.enumValue,
+        valueType: PropertyValueType.string,
+        description: 'Alignment',
+        enumValues: ['start'],
+      );
+      final noEnum = PropertyInfo(
+        name: 'align',
+        required: true,
+        kind: PropertyKind.enumValue,
+        valueType: PropertyValueType.string,
+        description: 'Alignment',
+      );
+      final sameNoEnum = PropertyInfo(
+        name: 'align',
+        required: true,
+        kind: PropertyKind.enumValue,
+        valueType: PropertyValueType.string,
+        description: 'Alignment',
+      );
+
+      expect(a, equals(a));
+      expect(a, equals(sameFields));
+      expect(a.hashCode, equals(sameFields.hashCode));
+      expect(a, isNot(equals(diffEnumOrder)));
+      expect(a, isNot(equals(diffEnumLength)));
+      expect(a, isNot(equals(noEnum)));
+      expect(noEnum, equals(sameNoEnum));
+      expect(noEnum.hashCode, equals(sameNoEnum.hashCode));
+      expect(a, isNot(equals('align')));
+      expect(
+        a.toString(),
+        allOf(
+          contains('PropertyInfo(name: align'),
+          contains('enumValues: [start, end]'),
+        ),
+      );
+    });
   });
 }
