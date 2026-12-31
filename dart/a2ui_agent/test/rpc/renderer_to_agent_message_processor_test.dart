@@ -601,6 +601,70 @@ void main() {
       expect(ok.value, {'symbol': 'GOOG', 'quantity': 1});
     });
 
+    test('rejects a call passing more than 50 top-level arguments', () async {
+      final processor = RendererToAgentMessageProcessor(
+        catalogs: [
+          _catalog([_fn('echo', (args, _) => args)]),
+        ],
+      );
+      final tooManyArgs = <String, Object?>{
+        for (var i = 0; i < 51; i++) 'arg_$i': i,
+      };
+      final A2uiFunctionResponse response = _reply(
+        await processor.processMessage(_callMsg('echo', tooManyArgs)),
+      );
+      expect(response, _errorCode(RpcErrorCode.invalidFunctionCall));
+      expect(response.error?.message, contains('maximum allowed arguments'));
+    });
+
+    test(
+      'applies property defaults resolved through allOf and local \$defs',
+      () async {
+        final processor = RendererToAgentMessageProcessor(
+          catalogs: [
+            _catalog([
+              AgentFunction(
+                name: 'withComposedDefaults',
+                argumentSchema: Schema.fromMap({
+                  r'$defs': {
+                    'Node': {
+                      'type': 'object',
+                      'default': {'label': 'root'},
+                      'properties': {
+                        'label': {'type': 'string'},
+                        'child': {r'$ref': r'#/$defs/Node'},
+                      },
+                    },
+                  },
+                  'type': 'object',
+                  'properties': {
+                    'mode': {
+                      'allOf': [
+                        {'type': 'string'},
+                        {'default': 'fast'},
+                      ],
+                    },
+                    'tree': {r'$ref': r'#/$defs/Node'},
+                  },
+                }),
+                handler: (args, _) => args,
+              ),
+            ]),
+          ],
+        );
+        final A2uiFunctionResponse ok = _reply(
+          await processor.processMessage(
+            _callMsg('withComposedDefaults', const <String, Object?>{}),
+          ),
+        );
+        expect(ok.error, isNull);
+        expect(ok.value, {
+          'mode': 'fast',
+          'tree': {'label': 'root'},
+        });
+      },
+    );
+
     test('undeclared arguments follow the JSON Schema', () async {
       final processor = RendererToAgentMessageProcessor(
         catalogs: [
