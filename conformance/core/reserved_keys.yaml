@@ -106,6 +106,64 @@
               path: "/var/log/system.log"
               call: "audit"
 
+- name: test_plain_object_with_path_is_not_a_dynamic_string
+  features: [F-CORE-16]
+  description: >-
+    A plain object with a 'path' key is a literal object in v1.0, not a DataBinding,
+    so it is rejected where a DynamicString is expected.
+  catalog:
+    catalogId: custom
+    protocolVersion: "1.0"
+    components:
+      CustomLabel:
+        type: object
+        properties:
+          text:
+            $ref: "common_types.json#/$defs/DynamicString"
+  action: validate
+  payload:
+    - version: "1.0"
+      createSurface:
+        surfaceId: s1
+        catalogId: custom
+        components:
+          - id: root
+            component: CustomLabel
+            text:
+              path: "/user/name"
+  expectError:
+    category: "ValidationError"
+
+- name: test_plain_object_with_call_is_not_a_dynamic_boolean
+  features: [F-CORE-16]
+  description: >-
+    A plain object with a 'call' key is a literal object in v1.0, not a FunctionCall,
+    so it is rejected where a DynamicBoolean is expected.
+  catalog:
+    catalogId: custom
+    protocolVersion: "1.0"
+    components:
+      CustomToggle:
+        type: object
+        properties:
+          enabled:
+            $ref: "common_types.json#/$defs/DynamicBoolean"
+  action: validate
+  payload:
+    - version: "1.0"
+      createSurface:
+        surfaceId: s1
+        catalogId: custom
+        components:
+          - id: root
+            component: CustomToggle
+            enabled:
+              call: "required"
+              args:
+                value: "x"
+  expectError:
+    category: "ValidationError"
+
 - name: test_plain_object_escaped_doubled_at_key
   features: [F-CORE-16]
   description: >-

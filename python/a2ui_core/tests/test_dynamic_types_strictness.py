@@ -283,3 +283,83 @@ def test_v09_basic_catalog_payload_validator_return_type():
     }
     with pytest.raises(A2uiValidationError):
         validator.validate_component(catalog_id_component)
+
+
+_V10_REQUIRED_CHECK = {
+    "condition": {"@call": "required", "args": {"value": {"@path": "/name"}}},
+    "message": "Required",
+}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        {"@path": "/name"},
+        {"@call": "formatString", "args": {"value": "Hi ${/name}"}},
+    ],
+)
+def test_v10_basic_catalog_accepts_prefixed_bindings(text):
+    """A v1.0 DataBinding or FunctionCall is accepted where a DynamicString is expected."""
+    from a2ui.core.basic_catalog.v1_0 import BasicCatalog as BasicCatalogV1_0
+    from a2ui.core.validation.payload_validator import PayloadValidator
+
+    validator = PayloadValidator(BasicCatalogV1_0())
+    validator.validate_component({"id": "root", "component": "Text", "text": text})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        {"path": "/name"},
+        {"call": "formatString", "args": {"value": "Hi ${/name}"}},
+    ],
+)
+def test_v10_basic_catalog_rejects_unprefixed_bindings(text):
+    """A v0.9 `path` or `call` object is a literal in v1.0, not a DynamicString.
+
+    The catalog's components are pydantic models, whose DataBinding and
+    FunctionCall also take the `path` and `call` field names when they are
+    built in code.
+    """
+    from a2ui.core.basic_catalog.v1_0 import BasicCatalog as BasicCatalogV1_0
+    from a2ui.core.validation.payload_validator import PayloadValidator
+
+    validator = PayloadValidator(BasicCatalogV1_0())
+    with pytest.raises(A2uiValidationError):
+        validator.validate_component({"id": "root", "component": "Text", "text": text})
+
+
+@pytest.mark.parametrize("checks_key", ["@checks", "checks"])
+@pytest.mark.parametrize(
+    "rule, valid",
+    [
+        (_V10_REQUIRED_CHECK, True),
+        ({"message": "Required"}, False),
+        (
+            {
+                "condition": {"call": "required", "args": {"value": "x"}},
+                "message": "Required",
+            },
+            False,
+        ),
+        ({"condition": {"path": "/ok"}, "message": "Required"}, False),
+    ],
+)
+def test_v10_basic_catalog_validates_check_rules(checks_key, rule, valid):
+    """v1.0 check rules are validated, and their condition takes `@path` or `@call` only."""
+    from a2ui.core.basic_catalog.v1_0 import BasicCatalog as BasicCatalogV1_0
+    from a2ui.core.validation.payload_validator import PayloadValidator
+
+    validator = PayloadValidator(BasicCatalogV1_0())
+    component = {
+        "id": "root",
+        "component": "TextField",
+        "label": "Name",
+        "value": {"@path": "/name"},
+        checks_key: [rule],
+    }
+    if valid:
+        validator.validate_component(component)
+    else:
+        with pytest.raises(A2uiValidationError):
+            validator.validate_component(component)

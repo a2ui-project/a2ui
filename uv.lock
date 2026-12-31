@@ -216,7 +216,7 @@ dev = [
 requires-dist = [
     { name = "babel", specifier = ">=2.14.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "pydantic", specifier = ">=2.10.0" },
+    { name = "pydantic", specifier = ">=2.11.0" },
     { name = "referencing", specifier = ">=0.37.0" },
     { name = "regex", specifier = ">=2024.11.6" },
 ]
