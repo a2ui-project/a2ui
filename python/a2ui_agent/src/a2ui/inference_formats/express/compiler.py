@@ -2655,6 +2655,17 @@ class ExpressCompiler:
                 return compiled_inline["id"]
             return inline_id
 
+        if call_cat_id is None and not self._defines_function(fn_name, None):
+            # A call written in a value may name a component or a function, so
+            # a name that is neither is not reported as an unknown function.
+            if self._is_multi_catalog:
+                where = f"any active catalog ({', '.join(self.helpers)})"
+            else:
+                where = f"catalog '{self._catalogs[0].catalog_id}'"
+            raise ExpressValidationError(
+                f"'{fn_name}' is neither a component nor a function of {where}."
+            )
+
         call_helper, write_cat_id = self._resolve(
             "function", fn_name, call_cat_id, ctx, f"Call '{fn_name}'", "function"
         )

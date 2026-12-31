@@ -3043,6 +3043,18 @@ export class ExpressCompiler {
       );
     }
 
+    if (fnKwargs.catalogId === undefined && !this.definesFunction(fnName, undefined)) {
+      // A call written in a value may name a component or a function, so a
+      // name that is neither is not reported as an unknown function.
+      const where =
+        this.catalogs.length > 1
+          ? `any active catalog (${[...this.helpers.keys()].join(', ')})`
+          : `catalog '${this.catalogs[0].id}'`;
+      throw new ExpressValidationError(
+        `'${fnName}' is neither a component nor a function of ${where}.`,
+      );
+    }
+
     const [compiledFn] = this.compileFunctionCall(
       callVal,
       rawSymbols,
