@@ -4,7 +4,7 @@
     {
       "label": "Allow multi-version React peer dependencies in published packages",
       "dependencyTypes": ["peer"],
-      "packages": ["@a2ui/react"],
+      "packages": ["@a2ui/react", "@a2ui/storybook-addon"],
       "dependencies": ["react", "react-dom"],
       "isIgnored": true
     },
