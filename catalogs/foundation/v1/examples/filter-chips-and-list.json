@@ -1,0 +1,144 @@
+{
+  "name": "Filter Chips and List",
+  "description": "Demonstrates a toggle Button, Chips across filter-single and filter-multiple variants, a List with literal items and leadingAvatar (image URL and icon token), and an incremental updateDataModel message.",
+  "messages": [
+    {
+      "version": "1.0",
+      "createSurface": {
+        "surfaceId": "directory",
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/foundation/v1alpha/catalog.json",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "spacing": "medium",
+            "children": ["header_row", "status_chips", "attribute_chips", "member_list"]
+          },
+          {
+            "id": "header_row",
+            "component": "Row",
+            "justify": "spaceBetween",
+            "align": "center",
+            "spacing": "small",
+            "children": ["heading_text", "pin_toggle"]
+          },
+          {
+            "id": "heading_text",
+            "component": "Text",
+            "text": "Team Directory",
+            "textStyle": "sys-typescale-headline"
+          },
+          {
+            "id": "pin_toggle",
+            "component": "Button",
+            "variant": "tonal",
+            "labelText": "Pinned only",
+            "leadingIcon": "sys-icon-bookmark",
+            "selected": {
+              "@path": "/filters/pinnedOnly"
+            }
+          },
+          {
+            "id": "status_chips",
+            "component": "Chips",
+            "variant": "filter-single",
+            "value": {
+              "@path": "/filters/status"
+            },
+            "options": [
+              {
+                "label": "All",
+                "value": "all"
+              },
+              {
+                "label": "Active",
+                "value": "active"
+              },
+              {
+                "label": "Away",
+                "value": "away"
+              }
+            ]
+          },
+          {
+            "id": "attribute_chips",
+            "component": "Chips",
+            "variant": "filter-multiple",
+            "selectionColor": "sys-color-brand",
+            "options": [
+              {
+                "label": "On call",
+                "value": "on_call",
+                "selected": {
+                  "@path": "/filters/onCall"
+                }
+              },
+              {
+                "label": "Remote",
+                "value": "remote",
+                "selected": {
+                  "@path": "/filters/remote"
+                }
+              }
+            ]
+          },
+          {
+            "id": "member_list",
+            "component": "List",
+            "variant": "segmented",
+            "size": "two-line",
+            "items": [
+              {
+                "headline": "Ada Lovelace",
+                "supportingText": "Staff Engineer - Core Platform",
+                "trailingSupportingText": "On call",
+                "badge": "NEW",
+                "leadingAvatar": "https://example.com/avatars/ada.png",
+                "trailingIcon": "sys-icon-chevron-right",
+                "action": {
+                  "event": {
+                    "name": "open_member",
+                    "context": {
+                      "memberId": "ada"
+                    }
+                  }
+                }
+              },
+              {
+                "headline": "Grace Hopper",
+                "supportingText": "Principal Architect - Compilers",
+                "trailingSupportingText": "Remote",
+                "leadingAvatar": "sys-icon-user",
+                "trailingIcon": "sys-icon-chevron-right",
+                "action": {
+                  "event": {
+                    "name": "open_member",
+                    "context": {
+                      "memberId": "grace"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataModel": {
+          "filters": {
+            "pinnedOnly": false,
+            "status": "all",
+            "onCall": true,
+            "remote": false
+          }
+        }
+      }
+    },
+    {
+      "version": "1.0",
+      "updateDataModel": {
+        "surfaceId": "directory",
+        "path": "/filters/status",
+        "value": "active"
+      }
+    }
+  ]
+}
