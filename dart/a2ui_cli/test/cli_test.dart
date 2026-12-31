@@ -394,6 +394,28 @@ void main() {
         tmpDir.deleteSync(recursive: true);
       }
     });
+
+    test('prints usage and exits 0 when invoked with no arguments', () async {
+      final ({int exitCode, String stderr, String stdout}) result =
+          await _captureCli([]);
+      expect(result.exitCode, equals(0));
+      expect(result.stdout, contains('A2UI CLI'));
+      expect(result.stderr, isEmpty);
+    });
+
+    test('fails with exit code 64 on unknown short flag', () async {
+      final ({int exitCode, String stderr, String stdout}) result =
+          await _captureCli(['codegen', '-z']);
+      expect(result.exitCode, equals(64));
+      expect(result.stderr, contains("error: unknown option '-z'"));
+    });
+
+    test('fails with exit code 64 on unknown subcommand', () async {
+      final ({int exitCode, String stderr, String stdout}) result =
+          await _captureCli(['nonexistent-cmd']);
+      expect(result.exitCode, equals(64));
+      expect(result.stderr, contains('nonexistent-cmd'));
+    });
   });
 
   group('Compile Tool (tool/compile.dart)', () {
