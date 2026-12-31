@@ -1446,3 +1446,333 @@
         - text: "After"
       expect_in_block: false
   expect_close: []
+
+# --- 10. Rollback of speculatively healed components on rejected blocks ---
+
+- name: test_express_stream_continue_restores_healed_component_on_rejected_statement
+  features: [F-AGT-22, F-AGT-46]
+  description: In continue mode, when a statement whose text was speculatively healed is later rejected, the stream restores the pre-existing component before emitting the ErrorPart.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: ["text"]
+    after_rejected_block: continue
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Column([greeting])\ngreeting = Text(\"Hello\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Column"
+                    children: ["greeting"]
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+      expect_in_block: false
+    - input: "<a2ui>\nsurface(\"s1\", update=true)\ngreeting = Text(\"Wel"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Wel"
+      expect_in_block: true
+    - input: "come abo"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Welcome abo"
+      expect_in_block: true
+    - input: "ard\", \"h1\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+        - error:
+            category: "ValidationError"
+      expect_in_block: false
+  expect_close: []
+
+- name: test_express_stream_end_restores_healed_component_in_partial_results
+  features: [F-AGT-22, F-AGT-46]
+  description: In end mode, when a statement whose text was speculatively healed is later rejected, the stream restores the pre-existing component and includes the restore updateComponents in the error's partial_results.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: ["text"]
+    after_rejected_block: end
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Column([greeting])\ngreeting = Text(\"Hello\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Column"
+                    children: ["greeting"]
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+      expect_in_block: false
+    - input: "<a2ui>\nsurface(\"s1\", update=true)\ngreeting = Text(\"Wel"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Wel"
+      expect_in_block: true
+    - input: "come abo"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Welcome abo"
+      expect_in_block: true
+    - input: "ard\", \"h1\")\n</a2ui>"
+      expect_error:
+        category: "ValidationError"
+      expect_partial_results:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+      expect_in_block: false
+
+- name: test_express_stream_restores_healed_component_when_closing_chunk_fails_later_statement
+  features: [F-AGT-22, F-AGT-46]
+  description: When the chunk that closes a valid healed statement also contains a rejected statement, the chunk rolls back and the stream restores the component to its pre-healing baseline instead of leaving cut-off text.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: ["text"]
+    after_rejected_block: continue
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Column([greeting, note])\ngreeting = Text(\"Hello\")\nnote = Text(\"-\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Column"
+                    children: ["greeting", "note"]
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+                  - id: "note"
+                    component: "Text"
+                    text: "-"
+      expect_in_block: false
+    - input: "<a2ui>\nsurface(\"s1\", update=true)\ngreeting = Text(\"Welcome h"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Welcome h"
+      expect_in_block: true
+    - input: "ere\")\nnote = Text(\"See you\", \"h1\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+        - error:
+            category: "ValidationError"
+      expect_in_block: false
+  expect_close: []
+
+- name: test_express_stream_restores_healed_component_on_unclosed_block_at_close
+  features: [F-AGT-22, F-AGT-46]
+  description: When a wrapped block with a speculatively healed component reaches EOF without a closing tag, close() restores the pre-existing component before emitting the ParseError.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: ["text"]
+    after_rejected_block: continue
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Column([greeting])\ngreeting = Text(\"Hello\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Column"
+                    children: ["greeting"]
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+      expect_in_block: false
+    - input: "<a2ui>\nsurface(\"s1\", update=true)\ngreeting = Text(\"Cut off"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Cut off"
+      expect_in_block: true
+  expect_close:
+    - a2ui:
+        - version: "1.0"
+          updateComponents:
+            surfaceId: "s1"
+            components:
+              - id: "greeting"
+                component: "Text"
+                text: "Hello"
+    - error:
+        category: "ParseError"
+
+- name: test_express_stream_keeps_committed_component_when_healed_equals_final_and_later_statement_fails
+  features: [F-AGT-22, F-AGT-46]
+  description: When a healed chunk already matched the final text of a valid statement and a subsequent chunk closes that statement before a later statement fails, the completed statement stays committed and is not reverted.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: ["text"]
+    after_rejected_block: continue
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Column([greeting, note])\ngreeting = Text(\"Hello\")\nnote = Text(\"-\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Column"
+                    children: ["greeting", "note"]
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+                  - id: "note"
+                    component: "Text"
+                    text: "-"
+      expect_in_block: false
+    - input: "<a2ui>\nsurface(\"s1\", update=true)\ngreeting = Text(\"Welcome here"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Welcome here"
+      expect_in_block: true
+    - input: "\")\n"
+      expect: []
+      expect_in_block: true
+    - input: "note = Text(\"See you\", \"h1\")\n</a2ui>"
+      expect:
+        - error:
+            category: "ValidationError"
+      expect_in_block: false
+  expect_close: []
+
+- name: test_express_stream_does_not_restore_brand_new_component_healed_across_chunks
+  features: [F-AGT-22, F-AGT-46]
+  description: A brand-new component healed across multiple chunks has no pre-existing baseline, so rejecting its statement does not emit a restore update rewinding it to an earlier healed fragment.
+  action: parse_chunk
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+    progressive_keys: ["text"]
+    after_rejected_block: continue
+  steps:
+    - input: "<a2ui>\nsurface(\"s1\")\nroot = Column([greeting])\ngreeting = Text(\"Hello\")\n</a2ui>"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              createSurface:
+                surfaceId: "s1"
+                catalogId: "conformance/simplified"
+                components:
+                  - id: "root"
+                    component: "Column"
+                    children: ["greeting"]
+                  - id: "greeting"
+                    component: "Text"
+                    text: "Hello"
+      expect_in_block: false
+    - input: "<a2ui>\nsurface(\"s1\", update=true)\nfresh = Text(\"Brand"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "fresh"
+                    component: "Text"
+                    text: "Brand"
+      expect_in_block: true
+    - input: " new"
+      expect:
+        - a2ui:
+            - version: "1.0"
+              updateComponents:
+                surfaceId: "s1"
+                components:
+                  - id: "fresh"
+                    component: "Text"
+                    text: "Brand new"
+      expect_in_block: true
+    - input: "\", \"h1\")\n</a2ui>"
+      expect:
+        - error:
+            category: "ValidationError"
+      expect_in_block: false
+  expect_close: []

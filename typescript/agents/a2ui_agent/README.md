@@ -75,7 +75,7 @@ for (const part of stream.close()) send(part);
 
 `close` emits text that was held back because it could have started a tag, throws a `ParseError` if a block is still open, and checks the tree of a response read with `wrapped: false`. A stream that throws has ended. The error's `partialResults` holds the parts the chunk made ready before the failure, which have been applied to the state, so send them too.
 
-By default the first rejected block ends the stream. To show the rest of the response, open the stream with `afterRejectedBlock: 'continue'`. `feed` and `close` then return an `ErrorPart` in place of a rejected block and go on with the text and blocks after it. The messages the block emitted before it was rejected stay in the state.
+By default the first rejected block ends the stream. To show the rest of the response, open the stream with `afterRejectedBlock: 'continue'`. `feed` and `close` then return an `ErrorPart` in place of a rejected block and go on with the text and blocks after it. Complete statements the block emitted before it was rejected stay in the state; any pre-existing component whose last sent value came only from speculative progressive healing (`progressiveKeys`) is reverted with an `updateComponents` message (emitted before the `ErrorPart`, or in `error.partialResults` when ending on rejection).
 
 ```ts
 const stream = processor.openStream({afterRejectedBlock: 'continue'});

@@ -18,6 +18,8 @@ import pytest
 
 from a2ui.core import A2uiIntegrityError
 from a2ui.core import A2uiParseError
+from a2ui.core import Catalog
+from a2ui.core import MessageProcessor
 from a2ui.core.basic_catalog import BasicCatalog
 from a2ui.core.schema import ProtocolVersion
 from a2ui.inference_formats.express import DEFAULT_EXPRESS_PROGRESSIVE_KEYS
@@ -30,6 +32,8 @@ from a2ui.inference_formats.express.response_stream import heal_progressive_frag
 from a2ui.inference_formats.express.response_stream import split_complete_statements
 from a2ui.parser import A2uiCompilationError
 from a2ui.parser import A2uiCompilationParseError
+from a2ui.parser import A2uiPart
+from a2ui.parser import ErrorPart
 from a2ui.parser import TextPart
 from a2ui.utils import RendererState
 
@@ -550,3 +554,158 @@ def test_express_stream_emits_update_components_for_rootless_component_scope():
         },
     }]
     assert unwrapped.close() == []
+
+
+def test_express_stream_restores_v09_healed_component_without_v1_envelope_keys():
+    catalog = BasicCatalog(ProtocolVersion.V0_9)
+    state = RendererState([catalog])
+    client = MessageProcessor([catalog])
+    parser = ExpressParser([catalog], surface_id="s1")
+
+    def _send(parts):
+        for part in parts:
+            if isinstance(part, A2uiPart):
+                client.process_messages(part.a2ui)
+
+    seed = parser.open_stream(state=state)
+    _send(
+        seed.feed(
+            '<a2ui>\nsurface("s1")\nroot = Column([greeting])\n'
+            'greeting = Text("Hello")\n</a2ui>'
+        )
+    )
+    _send(seed.close())
+
+    stream = parser.open_stream(state=state, after_rejected_block="continue")
+    _send(stream.feed('<a2ui>\nsurface("s1", update=true)\ngreeting = Text("Partial'))
+    assert (
+        client.model.get_surface("s1")
+        .components_model.get("greeting")
+        .properties["text"]
+        == "Partial"
+    )
+
+    rejected = stream.feed(' text", "invalidVariant")\n</a2ui>')
+    assert len(rejected) == 2
+    assert isinstance(rejected[0], A2uiPart)
+    assert isinstance(rejected[1], ErrorPart)
+    restore_msg = rejected[0].a2ui[0].model_dump(by_alias=True, exclude_none=True)
+    assert restore_msg == {
+        "version": "v0.9",
+        "updateComponents": {
+            "surfaceId": "s1",
+            "components": [
+                {"id": "greeting", "component": "Text", "text": "Hello"},
+            ],
+        },
+    }
+    _send(rejected)
+    assert (
+        state.get_surface("s1").components_model.get("greeting").properties["text"]
+        == "Hello"
+    )
+    assert (
+        client.model.get_surface("s1")
+        .components_model.get("greeting")
+        .properties["text"]
+        == "Hello"
+    )
+
+
+def test_express_stream_restores_v10_healed_component_with_metadata_and_catalog_id():
+    basic = BasicCatalog(ProtocolVersion.V1_0)
+    extra = Catalog.from_json({
+        "catalogId": "https://example.com/extra/v1",
+        "protocolVersion": "1.0",
+        "components": {
+            "Badge": {
+                "type": "object",
+                "properties": {
+                    "component": {"const": "Badge"},
+                    "text": {"type": "string"},
+                    "tone": {"type": "string", "enum": ["info", "warn"]},
+                },
+                "required": ["component", "text"],
+            },
+        },
+    })
+    catalogs = [basic, extra]
+    state = RendererState(catalogs)
+    client = MessageProcessor(catalogs)
+    parser = ExpressParser(catalogs, surface_id="s1")
+
+    def _send(parts):
+        for part in parts:
+            if isinstance(part, A2uiPart):
+                client.process_messages(part.a2ui)
+
+    seed = parser.open_stream(state=state)
+    _send(
+        seed.feed(
+            '<a2ui>\nsurface("s1")\nroot = Column([badge])\n'
+            'badge = Badge("Initial", extensions={tag: "orig"})\n</a2ui>'
+        )
+    )
+    _send(seed.close())
+
+    stream = parser.open_stream(state=state, after_rejected_block="continue")
+    _send(stream.feed('<a2ui>\nsurface("s1", update=true)\nbadge = Badge("Specul'))
+    assert (
+        client.model.get_surface("s1").components_model.get("badge").properties["text"]
+        == "Specul"
+    )
+
+    rejected = stream.feed('ative", "badTone")\n</a2ui>')
+    assert len(rejected) == 2
+    assert isinstance(rejected[0], A2uiPart)
+    assert isinstance(rejected[1], ErrorPart)
+    restore_msg = rejected[0].a2ui[0].model_dump(by_alias=True, exclude_none=True)
+    assert restore_msg == {
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "s1",
+            "components": [
+                {
+                    "id": "badge",
+                    "component": "Badge",
+                    "text": "Initial",
+                    "@catalogId": "https://example.com/extra/v1",
+                    "@metadata": {"extensions": {"tag": "orig"}},
+                },
+            ],
+        },
+    }
+    _send(rejected)
+    restored = client.model.get_surface("s1").components_model.get("badge")
+    assert restored.properties["text"] == "Initial"
+    assert restored.catalog.catalog_id == "https://example.com/extra/v1"
+    assert restored.metadata == {"extensions": {"tag": "orig"}}
+
+
+def test_express_stream_does_not_restore_brand_new_healed_component():
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    state = RendererState([catalog])
+    parser = ExpressParser([catalog], surface_id="s1")
+
+    seed = parser.open_stream(state=state)
+    seed.feed(
+        '<a2ui>\nsurface("s1")\nroot = Column([greeting])\n'
+        'greeting = Text("Hello")\n</a2ui>'
+    )
+    seed.close()
+
+    stream = parser.open_stream(state=state, after_rejected_block="continue")
+    healed1 = stream.feed('<a2ui>\nsurface("s1", update=true)\nfresh = Text("Brand')
+    assert len(healed1) == 1
+    assert isinstance(healed1[0], A2uiPart)
+    healed2 = stream.feed(" new")
+    assert len(healed2) == 1
+    assert isinstance(healed2[0], A2uiPart)
+
+    rejected = stream.feed('", "h1")\n</a2ui>')
+    assert len(rejected) == 1
+    assert isinstance(rejected[0], ErrorPart)
+    assert (
+        state.get_surface("s1").components_model.get("fresh").properties["text"]
+        == "Brand new"
+    )

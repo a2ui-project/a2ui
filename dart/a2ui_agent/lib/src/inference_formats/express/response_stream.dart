@@ -592,7 +592,10 @@ String _closingDelimiter(String openCh) => switch (openCh) {
 
 /// Reads one streamed Express response chunk by chunk.
 ///
-/// Obtained from [ExpressParser.openStream].
+/// Obtained from [ExpressParser.openStream]. When a block is rejected, any
+/// pre-existing component whose last sent value came only from speculative
+/// progressive healing is reverted via an `updateComponents` message included
+/// in the thrown error's partial results.
 class ExpressResponseStream extends _ExpressStream<ResponsePart> {
   /// Creates a stream for [parser].
   ExpressResponseStream(
@@ -607,8 +610,10 @@ class ExpressResponseStream extends _ExpressStream<ResponsePart> {
 ///
 /// Obtained from [ExpressParser.openContinuingStream]. Reads as
 /// [ExpressResponseStream] does, except that a rejected block is returned as an
-/// [ErrorPart], its messages not emitted yet are dropped, and the text and
-/// blocks after it are read as usual.
+/// [ErrorPart], its messages not emitted yet are dropped, any pre-existing
+/// component whose last sent value came only from speculative progressive
+/// healing is reverted via an `updateComponents` message before the
+/// [ErrorPart], and the text and blocks after it are read as usual.
 class ExpressContinuingResponseStream extends _ExpressStream<StreamPart> {
   /// Creates a continuing stream for [parser].
   ExpressContinuingResponseStream(
@@ -659,6 +664,11 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
   int _scanPos = 0;
   String _lastCompiledPrefix = '';
   final Set<String> _touched = {};
+  // Pre-healing wire snapshots keyed by `(surfaceId, componentId)`. A `null`
+  // value marks a component that did not exist before its first healed write so
+  // later healed chunks do not capture an earlier healed fragment as its
+  // baseline. Cleared whenever `_lastCompiledPrefix` advances.
+  final Map<(String, String), _HealedComponentBaseline?> _healedBaselines = {};
   late Set<String> _initialSurfaces;
   late ExpressScopeSession _session;
 
@@ -671,6 +681,7 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
     _rejected = false;
     _lastCompiledPrefix = '';
     _touched.clear();
+    _healedBaselines.clear();
     _initialSurfaces = Set.unmodifiable(state.surfaceIds);
     _session = ExpressScopeSession(_compiler);
   }
@@ -682,7 +693,7 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
     try {
       _feed(chunk, parts);
     } catch (e) {
-      _fail();
+      _fail(parts, e);
       attachPartialResults(e, parts.whereType<ResponsePart>().toList());
       rethrow;
     }
@@ -715,7 +726,7 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
         return List<P>.from(parts);
       }
     } catch (e) {
-      _fail();
+      _fail(parts, e);
       attachPartialResults(e, parts.whereType<ResponsePart>().toList());
       rethrow;
     }
@@ -734,8 +745,11 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
     return List<P>.from(parts);
   }
 
-  void _fail() {
+  void _fail(List<StreamPart> parts, Object error) {
     _closed = true;
+    if (error is A2uiError) {
+      _restoreHealedComponents(parts);
+    }
     state.markChecked(_touched);
   }
 
@@ -744,6 +758,7 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
       step();
     } on A2uiError catch (e) {
       if (!_continues) rethrow;
+      _restoreHealedComponents(parts);
       parts.add(ErrorPart(e));
       state.markChecked(_touched);
       _rejected = true;
@@ -861,6 +876,7 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
           }
         });
         _lastCompiledPrefix = completePrefix;
+        _healedBaselines.clear();
       } catch (_) {
         _session.restore(savedSession);
         _touched
@@ -890,24 +906,104 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
   List<AgentToRendererMessage> _tryCompileAndApplyHealed(String combined) {
     final Object savedSession = _session.snapshot();
     final savedTouched = Set<String>.from(_touched);
+    final captured = <(String, String), _HealedComponentBaseline?>{};
     try {
-      return state.transaction(() {
-        final List<AgentToRendererMessage> msgs = _compileStep(
+      final List<AgentToRendererMessage> msgs = state.transaction(() {
+        final List<AgentToRendererMessage> compiled = _compileStep(
           combined,
           isFinal: false,
           cachePrefix: false,
         );
-        if (msgs.isNotEmpty) {
-          _apply(msgs);
+        if (compiled.isNotEmpty) {
+          _captureHealedBaselines(compiled, captured);
+          _apply(compiled);
         }
-        return msgs;
+        return compiled;
       });
+      for (final MapEntry<(String, String), _HealedComponentBaseline?> entry
+          in captured.entries) {
+        _healedBaselines.putIfAbsent(entry.key, () => entry.value);
+      }
+      return msgs;
     } on A2uiError {
       _session.restore(savedSession);
       _touched
         ..clear()
         ..addAll(savedTouched);
       return const [];
+    }
+  }
+
+  /// Snapshots pre-existing components (or records `null` for brand-new ones)
+  /// before a healed batch is applied. First-write-wins per `(surfaceId, id)`.
+  void _captureHealedBaselines(
+    Iterable<AgentToRendererMessage> messages,
+    Map<(String, String), _HealedComponentBaseline?> out,
+  ) {
+    for (final msg in messages) {
+      if (msg is CreateSurfaceMessage) {
+        final List<Map<String, dynamic>>? components = msg.components;
+        if (components == null) continue;
+        for (final Map<String, dynamic> comp in components) {
+          final Object? compId = comp['id'];
+          if (compId is! String) continue;
+          final (String, String) key = (msg.surfaceId, compId);
+          if (!_healedBaselines.containsKey(key) && !out.containsKey(key)) {
+            out[key] = null;
+          }
+        }
+        continue;
+      }
+      if (msg is! UpdateComponentsMessage) continue;
+      final String surfaceId = msg.surfaceId;
+      final SurfaceModel<ComponentApi>? surface = state.getSurface(surfaceId);
+      for (final Map<String, dynamic> comp in msg.components) {
+        final Object? compId = comp['id'];
+        if (compId is! String) continue;
+        final (String, String) key = (surfaceId, compId);
+        if (_healedBaselines.containsKey(key) || out.containsKey(key)) continue;
+        final ComponentModel? existing = surface?.componentsModel.get(compId);
+        out[key] = existing != null && surface != null
+            ? _HealedComponentBaseline(
+                surfaceId: surfaceId,
+                version: msg.version,
+                component: _serializeComponentModel(
+                  surface,
+                  existing,
+                  msg.version,
+                ),
+              )
+            : null;
+      }
+    }
+  }
+
+  void _restoreHealedComponents(List<StreamPart> parts) {
+    if (_healedBaselines.isEmpty) return;
+    final List<_HealedComponentBaseline?> pending = _healedBaselines.values
+        .toList();
+    _healedBaselines.clear();
+    final grouped = <(String, String), List<Map<String, dynamic>>>{};
+    for (final entry in pending) {
+      if (entry == null || state.getSurface(entry.surfaceId) == null) continue;
+      grouped
+          .putIfAbsent((entry.surfaceId, entry.version), () => [])
+          .add(entry.component);
+    }
+    if (grouped.isEmpty) return;
+    final restoreMsgs = <AgentToRendererMessage>[
+      for (final entry in grouped.entries)
+        UpdateComponentsMessage(
+          version: entry.key.$2,
+          surfaceId: entry.key.$1,
+          components: entry.value,
+        ),
+    ];
+    try {
+      _touched.addAll(state.apply(restoreMsgs));
+      parts.add(A2uiPart(restoreMsgs));
+    } on A2uiError {
+      // Never mask the original rejection error if restoring fails.
     }
   }
 
@@ -927,6 +1023,7 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
       state.checkTopology(_touched);
       return emitted;
     });
+    _healedBaselines.clear();
     if (models.isNotEmpty) {
       parts.add(A2uiPart(models));
     }
@@ -952,6 +1049,56 @@ abstract class _ExpressStream<P extends StreamPart> extends ResponseReader<P> {
     _touched.addAll(state.apply(messages));
   }
 }
+
+final class _HealedComponentBaseline {
+  const _HealedComponentBaseline({
+    required this.surfaceId,
+    required this.version,
+    required this.component,
+  });
+
+  final String surfaceId;
+  final String version;
+  final Map<String, dynamic> component;
+}
+
+Map<String, dynamic> _serializeComponentModel(
+  SurfaceModel<ComponentApi> surface,
+  ComponentModel comp,
+  String version,
+) {
+  final wire = <String, dynamic>{
+    for (final MapEntry<String, dynamic> entry in comp.properties.entries)
+      entry.key: _deepCopyJsonValue(entry.value),
+    'id': comp.id,
+    'component': comp.type,
+  };
+  if (!version.startsWith('0.') && !version.startsWith('v0.')) {
+    final String? catalogId = comp.catalog;
+    if (catalogId != null && catalogId != surface.defaultCatalog?.id) {
+      wire['@catalogId'] = catalogId;
+    }
+    if (comp.metadata != null) {
+      wire['@metadata'] = _deepCopyJsonValue(comp.metadata);
+    }
+  }
+  return wire;
+}
+
+Object? _deepCopyJsonValue(Object? value) => switch (value) {
+  Map<String, dynamic> m => <String, dynamic>{
+    for (final MapEntry<String, dynamic> e in m.entries)
+      e.key: _deepCopyJsonValue(e.value),
+  },
+  Map<Object?, Object?> m => <String, dynamic>{
+    for (final MapEntry<Object?, Object?> e in m.entries)
+      e.key.toString(): _deepCopyJsonValue(e.value),
+  },
+  List<Object?> l => <Object?>[
+    for (final Object? item in l) _deepCopyJsonValue(item),
+  ],
+  _ => value,
+};
 
 List<Map<String, Object?>> _mergeComponentLists(
   List<Map<String, Object?>> first,

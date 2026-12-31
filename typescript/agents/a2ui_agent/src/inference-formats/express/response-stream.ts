@@ -25,7 +25,13 @@ import {
   ParseError,
   withPartialResults,
 } from '../../errors.js';
-import {A2uiError, AgentToRendererMessage, CatalogApi} from '../../internal/web-core.js';
+import {
+  A2uiError,
+  AgentToRendererMessage,
+  CatalogApi,
+  ComponentModel,
+  SurfaceModel,
+} from '../../internal/web-core.js';
 import {A2UI_INFERENCE_CLOSE_TAG, A2UI_INFERENCE_OPEN_TAG} from '../../parser/constants.js';
 import {ResponsePart, StreamPart} from '../../parser/response-part.js';
 import {ResponseStream} from '../../parser/response-stream.js';
@@ -728,8 +734,11 @@ export interface ExpressStreamOptions {
  * By default the stream ends at the first rejected block: `feed` or `close` throws, and the
  * error's `partialResults` holds the parts the chunk made ready before the failure. Opened
  * with `afterRejectedBlock: 'continue'`, it returns an `ErrorPart` in the block's place,
- * skips the rest of the block, and reads on. Either way the messages the block emitted stay
- * in the state and the components they added are marked checked.
+ * skips the rest of the block, and reads on. Complete statements the block emitted stay in
+ * the state and the components they added are marked checked; any pre-existing component
+ * whose last sent value came only from speculative progressive healing is reverted to its
+ * pre-healing state (emitted as an `updateComponents` message before the `ErrorPart`, or in
+ * `error.partialResults`).
  *
  * @template Part The parts the stream returns. See `ResponseStream`.
  */
@@ -753,6 +762,13 @@ export class ExpressResponseStream<
   private scanPos = 0;
   private lastCompiledPrefix = '';
   private touched = new Set<string>();
+  /**
+   * Pre-healing wire snapshots keyed by `${surfaceId}\0${componentId}`.
+   * A `null` value records that the component did not exist before its first
+   * healed write so later healed chunks do not capture an earlier healed
+   * fragment as its baseline. Cleared whenever `completePrefix` advances.
+   */
+  private healedBaselines = new Map<string, HealedComponentBaseline | null>();
   private initialSurfaces: ReadonlySet<string>;
   private session: ExpressScopeSession;
 
@@ -795,6 +811,7 @@ export class ExpressResponseStream<
     this.rejected = false;
     this.lastCompiledPrefix = '';
     this.touched = new Set<string>();
+    this.healedBaselines.clear();
     this.initialSurfaces = new Set(this.state.surfaceIds);
     this.session = this.newSession();
   }
@@ -807,7 +824,7 @@ export class ExpressResponseStream<
     try {
       this.read(chunk, parts);
     } catch (e) {
-      this.fail();
+      this.fail(parts, e);
       throw withPartialResults(e, parts.filter(isResponsePart));
     }
     // Only a stream that reads past rejected blocks, whose parts are `StreamPart`s, returns an
@@ -844,7 +861,7 @@ export class ExpressResponseStream<
         return parts;
       }
     } catch (e) {
-      this.fail();
+      this.fail(parts, e);
       throw withPartialResults(e, parts.filter(isResponsePart));
     }
     if (this.held) {
@@ -863,24 +880,29 @@ export class ExpressResponseStream<
   }
 
   /**
-   * Ends the stream after a failure. The renderer holds the messages already emitted, and so
-   * does the state, so the components they added are marked checked.
+   * Ends the stream after a failure. Any pre-existing component whose last sent value came
+   * only from speculative progressive healing is reverted before the remaining touched
+   * components are marked checked.
    */
-  private fail(): void {
+  private fail(parts: StreamPart[], error: unknown): void {
     this.closed = true;
+    if (error instanceof A2uiError) {
+      this.restoreHealedComponents(parts);
+    }
     this.state.markChecked(this.touched);
   }
 
   /**
    * Runs a step that reads the open block. If the block is rejected and the stream reads past
-   * rejected blocks, returns an `ErrorPart` for it and skips the rest of it; otherwise the
-   * error propagates.
+   * rejected blocks, reverts any speculatively healed components, returns an `ErrorPart` for
+   * the block, and skips the rest of it; otherwise the error propagates.
    */
   private readBlock(parts: StreamPart[], step: () => void): void {
     try {
       step();
     } catch (e) {
       if (!this.continues || !(e instanceof A2uiError)) throw e;
+      this.restoreHealedComponents(parts);
       parts.push({type: 'error', error: e});
       this.state.markChecked(this.touched);
       this.rejected = true;
@@ -997,6 +1019,7 @@ export class ExpressResponseStream<
           }
         });
         this.lastCompiledPrefix = completePrefix;
+        this.healedBaselines.clear();
       } catch (e) {
         this.session.restore(savedSession);
         this.touched = savedTouched;
@@ -1022,14 +1045,22 @@ export class ExpressResponseStream<
   private tryCompileAndApplyHealed(combined: string): AgentToRendererMessage[] {
     const savedSession = this.session.snapshot();
     const savedTouched = new Set(this.touched);
+    const captured = new Map<string, HealedComponentBaseline | null>();
     try {
-      return this.state.transaction(() => {
-        const msgs = this.compileStep(combined, false, false);
-        if (msgs.length > 0) {
-          this.apply(msgs);
+      const msgs = this.state.transaction(() => {
+        const compiled = this.compileStep(combined, false, false);
+        if (compiled.length > 0) {
+          this.captureHealedBaselines(compiled, captured);
+          this.apply(compiled);
         }
-        return msgs;
+        return compiled;
       });
+      for (const [key, baseline] of captured) {
+        if (!this.healedBaselines.has(key)) {
+          this.healedBaselines.set(key, baseline);
+        }
+      }
+      return msgs;
     } catch (e) {
       if (e instanceof A2uiError) {
         this.session.restore(savedSession);
@@ -1037,6 +1068,112 @@ export class ExpressResponseStream<
         return [];
       }
       throw e;
+    }
+  }
+
+  /**
+   * Snapshots pre-existing components (or records `null` for brand-new ones)
+   * before a healed batch is applied. First-write-wins per `(surfaceId, id)`.
+   */
+  private captureHealedBaselines(
+    messages: readonly AgentToRendererMessage[],
+    out: Map<string, HealedComponentBaseline | null>,
+  ): void {
+    for (const msg of messages) {
+      const rec = msg as unknown as Record<string, unknown>;
+      const version = rec['version'];
+      if (typeof version !== 'string') {
+        continue;
+      }
+      const create = rec['createSurface'] as Record<string, unknown> | undefined;
+      if (
+        create &&
+        typeof create['surfaceId'] === 'string' &&
+        Array.isArray(create['components'])
+      ) {
+        const surfaceId = create['surfaceId'];
+        for (const comp of create['components'] as Record<string, unknown>[]) {
+          const compId = comp?.['id'];
+          if (typeof compId !== 'string') {
+            continue;
+          }
+          const key = `${surfaceId}\0${compId}`;
+          if (!this.healedBaselines.has(key) && !out.has(key)) {
+            out.set(key, null);
+          }
+        }
+        continue;
+      }
+      const upd = rec['updateComponents'] as Record<string, unknown> | undefined;
+      if (!upd || typeof upd['surfaceId'] !== 'string' || !Array.isArray(upd['components'])) {
+        continue;
+      }
+      const surfaceId = upd['surfaceId'];
+      const surface = this.state.getSurface(surfaceId);
+      for (const comp of upd['components'] as Record<string, unknown>[]) {
+        const compId = comp?.['id'];
+        if (typeof compId !== 'string') {
+          continue;
+        }
+        const key = `${surfaceId}\0${compId}`;
+        if (this.healedBaselines.has(key) || out.has(key)) {
+          continue;
+        }
+        const existing = surface?.componentsModel.get(compId);
+        out.set(
+          key,
+          existing && surface
+            ? {
+                surfaceId,
+                version,
+                component: serializeComponentModel(surface, existing, version),
+              }
+            : null,
+        );
+      }
+    }
+  }
+
+  private restoreHealedComponents(parts: StreamPart[]): void {
+    if (this.healedBaselines.size === 0) {
+      return;
+    }
+    const pending = [...this.healedBaselines.values()];
+    this.healedBaselines.clear();
+    const grouped = new Map<
+      string,
+      {surfaceId: string; version: string; components: Record<string, unknown>[]}
+    >();
+    for (const entry of pending) {
+      if (entry === null || !this.state.getSurface(entry.surfaceId)) {
+        continue;
+      }
+      const groupKey = `${entry.surfaceId}\0${entry.version}`;
+      let group = grouped.get(groupKey);
+      if (!group) {
+        group = {surfaceId: entry.surfaceId, version: entry.version, components: []};
+        grouped.set(groupKey, group);
+      }
+      group.components.push(entry.component);
+    }
+    if (grouped.size === 0) {
+      return;
+    }
+    const restoreMsgs: AgentToRendererMessage[] = [];
+    for (const {surfaceId, version, components} of grouped.values()) {
+      restoreMsgs.push({
+        version,
+        updateComponents: {surfaceId, components},
+      } as unknown as AgentToRendererMessage);
+    }
+    try {
+      const touched = this.state.apply(restoreMsgs);
+      for (const id of touched) {
+        this.touched.add(id);
+      }
+      parts.push({type: 'a2ui', a2ui: restoreMsgs});
+    } catch (e) {
+      if (!(e instanceof A2uiError)) throw e;
     }
   }
 
@@ -1059,6 +1196,7 @@ export class ExpressResponseStream<
       }
       this.state.checkTopology(this.touched);
     });
+    this.healedBaselines.clear();
     if (models.length > 0) {
       parts.push({type: 'a2ui', a2ui: models});
     }
@@ -1090,6 +1228,34 @@ export class ExpressResponseStream<
       this.touched.add(id);
     }
   }
+}
+
+interface HealedComponentBaseline {
+  readonly surfaceId: string;
+  readonly version: string;
+  readonly component: Record<string, unknown>;
+}
+
+function serializeComponentModel(
+  surface: SurfaceModel,
+  comp: ComponentModel,
+  version: string,
+): Record<string, unknown> {
+  const wire: Record<string, unknown> = {
+    ...structuredClone(comp.properties),
+    id: comp.id,
+    component: comp.type,
+  };
+  if (!version.startsWith('0.') && !version.startsWith('v0.')) {
+    const catalogId = comp.catalog?.id;
+    if (catalogId && catalogId !== surface.defaultCatalog?.id) {
+      wire['@catalogId'] = catalogId;
+    }
+    if (comp.metadata !== undefined) {
+      wire['@metadata'] = structuredClone(comp.metadata);
+    }
+  }
+  return wire;
 }
 
 function isResponsePart(part: StreamPart): part is ResponsePart {
