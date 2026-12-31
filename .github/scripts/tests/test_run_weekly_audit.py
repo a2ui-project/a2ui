@@ -75,7 +75,9 @@ class TestRunWeeklyAudit(unittest.TestCase):
         ):
             main()
 
-        mock_genai.Client.assert_called_once_with(api_key="fake-key")
+        mock_genai.Client.assert_called_once_with(
+            api_key="fake-key", http_options={"api_version": "v1beta"}
+        )
         mock_client.interactions.create.assert_called_once()
         mock_client.interactions.get.assert_called_with(id="test-id-123")
         mock_sleep.assert_called_once_with(30)
