@@ -300,7 +300,7 @@ class RendererState:
 
         Each message must state a `version` that the catalogs' protocol
         version accepts: none for v0.8, `v0.9` or `v0.9.1` for v0.9 and
-        v0.9.1, and `v1.0` for v1.0. Each component and function call is
+        v0.9.1, and `1.0` for v1.0. Each component and function call is
         checked against the catalog it resolves to, and component ids and
         cycles against the surface's components. References, the root and
         reachability are left to `check_topology`, since a component may name a
@@ -1127,7 +1127,7 @@ def validate_payload(
 
     Each message must state a `version` that the catalogs' protocol version
     accepts, spelled as the specification spells it: none for v0.8, `v0.9` or
-    `v0.9.1` for v0.9 and v0.9.1, and `v1.0` for v1.0.
+    `v0.9.1` for v0.9 and v0.9.1, and `1.0` for v1.0.
 
     Args:
       catalogs: The active catalogs, which must target compatible protocol

@@ -46,7 +46,7 @@ import 'renderer_state.dart';
 /// rejected response is rolled back whole.
 ///
 /// Each message must state a `version` that the catalogs' protocol version
-/// accepts, such as `v0.9` or `v0.9.1` for v0.9 catalogs and `v1.0` for v1.0
+/// accepts, such as `v0.9` or `v0.9.1` for v0.9 catalogs and `1.0` for v1.0
 /// catalogs.
 ///
 /// Throws [A2uiValidationError], or a subclass such as [A2uiIntegrityError],

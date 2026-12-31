@@ -318,7 +318,7 @@ class RendererState {
   /// Checks [messages] against the state and applies them.
   ///
   /// Each message must state a `version` that the catalogs' protocol version
-  /// accepts: `v0.9` or `v0.9.1` for v0.9 and v0.9.1 catalogs, and `v1.0` for
+  /// accepts: `v0.9` or `v0.9.1` for v0.9 and v0.9.1 catalogs, and `1.0` for
   /// v1.0 catalogs. Each component and function call is checked against the
   /// catalog it resolves to, and component ids and cycles against the
   /// surface's components. References, the root and reachability are left to

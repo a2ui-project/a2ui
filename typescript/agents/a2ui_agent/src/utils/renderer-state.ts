@@ -366,7 +366,7 @@ export class RendererState {
    * Checks the messages against the state and applies them.
    *
    * Each message must match the protocol's message schema and state a `version` that the
-   * catalogs' protocol version accepts: `v0.9` or `v0.9.1` for v0.9 and v0.9.1, and `v1.0`
+   * catalogs' protocol version accepts: `v0.9` or `v0.9.1` for v0.9 and v0.9.1, and `1.0`
    * for v1.0. Each component and function call is checked against the catalog it resolves
    * to, and component ids and cycles against the surface's components. References, the root
    * and reachability are left to `checkTopology`, since a component may name a child that a
