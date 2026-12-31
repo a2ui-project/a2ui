@@ -973,6 +973,9 @@ surface("s1")
           '    * name - Name of the series\n'
           '    * color - Hex color code\n'
           '    * data - Points along the line\n'
+          '      List of maps keys:\n'
+          '      * date\n'
+          '      * value\n'
           '  - points: List of maps with keys:\n'
           '    * x - X coordinate\n'
           '    * y - Y coordinate\n'
@@ -1140,6 +1143,395 @@ surface("s1")
       expect(snippet, isNot(contains('@call')));
       expect(snippet, isNot(contains('returnType')));
       expect(snippet, isNot(contains('svgPath')));
+    });
+
+    test('recursively expands 3-level nested BookingOverview properties', () {
+      final CatalogApi booking = Catalog.fromJson({
+        'catalogId': 'https://example.com/booking.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'BookingOverview': {
+            'type': 'object',
+            'description':
+                'Displays a booking summary with a nested confirmation action.',
+            'properties': {
+              'component': {'const': 'BookingOverview'},
+              'basketId': {
+                'type': 'string',
+                'description': 'Basket id from the booking tool result.',
+              },
+              'confirmAction': {
+                'description': "The command the card's Confirm sends.",
+                'anyOf': [
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'command': {
+                        'type': 'object',
+                        'properties': {
+                          'name': {'type': 'string'},
+                          'attributes': {
+                            'anyOf': [
+                              {
+                                'type': 'array',
+                                'items': {
+                                  'type': 'object',
+                                  'properties': {
+                                    'name': {'type': 'string'},
+                                    'value': {
+                                      'type': ['string', 'null'],
+                                    },
+                                  },
+                                  'required': ['name'],
+                                },
+                              },
+                              {'type': 'null'},
+                            ],
+                          },
+                        },
+                        'required': ['name'],
+                      },
+                    },
+                    'required': ['command'],
+                  },
+                  {'type': 'null'},
+                ],
+              },
+            },
+            'required': ['component', 'basketId'],
+          },
+        },
+      });
+
+      final String snippet = processor([booking]).promptSnippet;
+      expect(
+        snippet,
+        contains(
+          '• BookingOverview(basketId (static), confirmAction? (static))\n'
+          '  - Description: Displays a booking summary with a nested '
+          'confirmation action.\n'
+          '  - basketId: Basket id from the booking tool result.\n'
+          "  - confirmAction: The command the card's Confirm sends.\n"
+          '    Map keys:\n'
+          '    * command\n'
+          '      Map keys:\n'
+          '      * name\n'
+          '      * attributes\n'
+          '        List of maps keys:\n'
+          '        * name\n'
+          '        * value',
+        ),
+      );
+    });
+
+    test(r'expands sibling $defs and shared in-memory property maps '
+        'independently', () {
+      final CatalogApi addresses = Catalog.fromJson({
+        'catalogId': 'https://example.com/addresses.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'AddressPair': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'AddressPair'},
+              'billing': {
+                'description': 'Billing address.',
+                r'$ref': r'#/$defs/Address',
+              },
+              'shipping': {
+                'description': 'Shipping address.',
+                r'$ref': r'#/$defs/Address',
+              },
+              'contacts': {
+                'description': 'Primary and backup contacts.',
+                'type': 'object',
+                'properties': {
+                  'primary': {'type': 'object'},
+                  'backup': {'type': 'object'},
+                },
+              },
+            },
+            'required': ['component', 'billing'],
+          },
+        },
+        r'$defs': {
+          'Address': {
+            'type': 'object',
+            'properties': {
+              'street': {'type': 'string'},
+              'geo': {
+                'type': 'object',
+                'properties': {
+                  'lat': {'type': 'number'},
+                  'lng': {'type': 'number'},
+                },
+              },
+            },
+          },
+        },
+      });
+
+      // Wire the exact same Map instance into two sibling sub-keys so we also
+      // prove activePropertyMaps unwinds in its finally block.
+      final sharedContact = <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'email': {'type': 'string'},
+        },
+      };
+      final resolvedProps =
+          addresses.resolvedComponentSchema('AddressPair')!.value['properties']!
+              as Map<Object?, Object?>;
+      final contactsProps =
+          (resolvedProps['contacts']! as Map<Object?, Object?>)['properties']!
+              as Map<Object?, Object?>;
+      contactsProps['primary'] = sharedContact;
+      contactsProps['backup'] = sharedContact;
+
+      final String snippet = processor([addresses]).promptSnippet;
+      expect(
+        snippet,
+        contains(
+          '  - billing: Billing address.\n'
+          '    Map keys:\n'
+          '    * street\n'
+          '    * geo\n'
+          '      Map keys:\n'
+          '      * lat\n'
+          '      * lng\n'
+          '  - shipping: Shipping address.\n'
+          '    Map keys:\n'
+          '    * street\n'
+          '    * geo\n'
+          '      Map keys:\n'
+          '      * lat\n'
+          '      * lng\n'
+          '  - contacts: Primary and backup contacts.\n'
+          '    Map keys:\n'
+          '    * primary\n'
+          '      Map keys:\n'
+          '      * email\n'
+          '    * backup\n'
+          '      Map keys:\n'
+          '      * email',
+        ),
+      );
+    });
+
+    test('stops immediately on direct, mutual, and array in-memory cyclic '
+        'property maps', () {
+      final CatalogApi cyclicCat = Catalog.fromJson({
+        'catalogId': 'https://example.com/in_memory_cycles.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'CyclicTree': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'CyclicTree'},
+              'direct': {'description': 'Self-cyclic map.', 'type': 'object'},
+              'mutual': {
+                'description': 'Mutually cyclic maps.',
+                'type': 'object',
+              },
+              'arrayCycle': {
+                'description': 'Array self-cycle.',
+                'type': 'object',
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+
+      final resolvedProps =
+          cyclicCat.resolvedComponentSchema('CyclicTree')!.value['properties']!
+              as Map<Object?, Object?>;
+
+      // Direct cycle: directNode.self -> directNode (Map<Object?, Object?>).
+      final directProps = <Object?, Object?>{
+        'label': <Object?, Object?>{'type': 'string'},
+      };
+      final directNode = <Object?, Object?>{
+        'description': 'Self-cyclic map.',
+        'type': 'object',
+        'properties': directProps,
+      };
+      directProps['self'] = directNode;
+      resolvedProps['direct'] = directNode;
+
+      // Mutual cycle: nodeA.next -> nodeB, nodeB.back -> nodeA.
+      final aProps = <Object?, Object?>{
+        'labelA': <Object?, Object?>{'type': 'string'},
+      };
+      final bProps = <Object?, Object?>{
+        'labelB': <Object?, Object?>{'type': 'string'},
+      };
+      final nodeA = <Object?, Object?>{
+        'description': 'Mutually cyclic maps.',
+        'type': 'object',
+        'properties': aProps,
+      };
+      final nodeB = <Object?, Object?>{'type': 'object', 'properties': bProps};
+      aProps['next'] = nodeB;
+      bProps['back'] = nodeA;
+      resolvedProps['mutual'] = nodeA;
+
+      // Array self-cycle: treeNode.children.items -> treeNode.
+      final treeProps = <Object?, Object?>{
+        'title': <Object?, Object?>{'type': 'string'},
+      };
+      final treeNode = <Object?, Object?>{
+        'description': 'Array self-cycle.',
+        'type': 'object',
+        'properties': treeProps,
+      };
+      treeProps['children'] = <Object?, Object?>{
+        'type': 'array',
+        'items': treeNode,
+      };
+      resolvedProps['arrayCycle'] = treeNode;
+
+      final String snippet = processor([cyclicCat]).promptSnippet;
+      expect(
+        snippet,
+        contains(
+          '  - direct: Self-cyclic map.\n'
+          '    Map keys:\n'
+          '    * label\n'
+          '    * self - Self-cyclic map.\n'
+          '  - mutual: Mutually cyclic maps.\n'
+          '    Map keys:\n'
+          '    * labelA\n'
+          '    * next\n'
+          '      Map keys:\n'
+          '      * labelB\n'
+          '      * back - Mutually cyclic maps.\n'
+          '  - arrayCycle: Array self-cycle.\n'
+          '    Map keys:\n'
+          '    * title\n'
+          '    * children',
+        ),
+      );
+      expect(RegExp(r'\* label\b').allMatches(snippet).length, 1);
+      expect(RegExp(r'\* labelA\b').allMatches(snippet).length, 1);
+      expect(RegExp(r'\* labelB\b').allMatches(snippet).length, 1);
+      expect(RegExp(r'\* title\b').allMatches(snippet).length, 1);
+    });
+
+    test('skips nested wire envelopes and gives nested enums precedence', () {
+      final CatalogApi nestedRules = Catalog.fromJson({
+        'catalogId': 'https://example.com/nested_rules.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'NestedRulesWidget': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'NestedRulesWidget'},
+              'payload': {
+                'description': 'Structured payload with nested bindings.',
+                'type': 'object',
+                'properties': {
+                  'dynamicTitle': {
+                    'description': 'Bindable or callable title',
+                    'oneOf': [
+                      {
+                        'type': 'object',
+                        'properties': {
+                          '@path': {'type': 'string'},
+                        },
+                        'required': ['@path'],
+                      },
+                      {
+                        'type': 'object',
+                        'properties': {
+                          '@call': {'type': 'string'},
+                          'args': {'type': 'object'},
+                          'returnType': {'type': 'string'},
+                        },
+                        'required': ['@call'],
+                      },
+                      {'type': 'string'},
+                    ],
+                  },
+                  'icon': {
+                    'description': 'Icon choice',
+                    'oneOf': [
+                      {
+                        'type': 'string',
+                        'enum': ['star', 'heart'],
+                      },
+                      {
+                        'type': 'object',
+                        'properties': {
+                          'svgPath': {'type': 'string'},
+                        },
+                      },
+                    ],
+                  },
+                  'details': {
+                    'type': 'object',
+                    'properties': {
+                      'code': {'type': 'string'},
+                      'message': {'type': 'string'},
+                    },
+                  },
+                },
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+
+      final String snippet = processor([nestedRules]).promptSnippet;
+      expect(
+        snippet,
+        contains(
+          '  - payload: Structured payload with nested bindings.\n'
+          '    Map keys:\n'
+          '    * dynamicTitle - Bindable or callable title\n'
+          '    * icon - Icon choice\n'
+          '    * details\n'
+          '      Map keys:\n'
+          '      * code\n'
+          '      * message',
+        ),
+      );
+      expect(snippet, isNot(contains('* @path')));
+      expect(snippet, isNot(contains('* @call')));
+      expect(snippet, isNot(contains('returnType')));
+      expect(snippet, isNot(contains('svgPath')));
+    });
+
+    test('truncates recursive nested property expansion at depth 20', () {
+      Map<String, Object?> current = {'type': 'string'};
+      for (var level = 22; level >= 1; level--) {
+        current = {
+          'type': 'object',
+          'properties': {'level$level': current},
+        };
+      }
+      final CatalogApi deep = Catalog.fromJson({
+        'catalogId': 'https://example.com/deep.json',
+        'protocolVersion': '1.0',
+        'components': {
+          'DeepChain': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'DeepChain'},
+              'root': current,
+            },
+            'required': ['component', 'root'],
+          },
+        },
+      });
+
+      final String snippet = processor([deep]).promptSnippet;
+      expect(snippet, contains('    * level1'));
+      expect(snippet, contains('${' ' * 42}* level20'));
+      expect(snippet, isNot(contains('* level21')));
+      expect(snippet, isNot(contains('* level22')));
+      expect(snippet, isNot(contains('${' ' * 44}Map keys:')));
     });
   });
 
@@ -2604,6 +2996,82 @@ surface("s1")
         RegExp(r'  - size: Font size in px\.').allMatches(undocSnippet).length,
         2,
       );
+    });
+
+    test('omits trailing separator for empty sub-key description and bounds '
+        'diamond DAG expansion', () {
+      final CatalogApi emptyDescCat = Catalog.fromJson({
+        'catalogId': 'test/empty_desc',
+        'protocolVersion': '1.0',
+        'components': {
+          'Panel': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Panel'},
+              'config': {
+                'type': 'object',
+                'properties': {
+                  'mode': {'type': 'string', 'description': ''},
+                  'label': {'type': 'string', 'description': 'Visible label'},
+                },
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+      final String emptyDescSnippet = processor([emptyDescCat]).promptSnippet;
+      expect(
+        emptyDescSnippet,
+        contains(
+          '  - config: Map with keys:\n'
+          '    * mode\n'
+          '    * label - Visible label',
+        ),
+      );
+      expect(emptyDescSnippet, isNot(contains('* mode -')));
+
+      var node = <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'leaf': <String, Object?>{'type': 'string'},
+        },
+      };
+      for (var i = 0; i < 20; i++) {
+        node = <String, Object?>{
+          'type': 'object',
+          'properties': <String, Object?>{'left': node, 'right': node},
+        };
+      }
+      final CatalogApi diamondCat = Catalog.fromJson({
+        'catalogId': 'test/diamond_dag',
+        'protocolVersion': '1.0',
+        'components': {
+          'Diamond': {
+            'type': 'object',
+            'properties': {
+              'component': {'const': 'Diamond'},
+              'root': <String, Object?>{
+                'type': 'object',
+                'properties': <String, Object?>{
+                  'placeholder': {'type': 'string'},
+                },
+              },
+            },
+            'required': ['component'],
+          },
+        },
+      });
+      final diamondProps =
+          diamondCat.resolvedComponentSchema('Diamond')!.value['properties']!
+              as Map<Object?, Object?>;
+      diamondProps['root'] = node;
+      final String diamondSnippet = processor([diamondCat]).promptSnippet;
+      final int nestedHeadings = RegExp(
+        r'^ {6,}Map keys:$',
+        multiLine: true,
+      ).allMatches(diamondSnippet).length;
+      expect(nestedHeadings, 256);
     });
   });
 

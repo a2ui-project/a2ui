@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2ui.org/conformance/test_data/catalogs/nested_express_catalog_v1_0.json",
+  "protocolVersion": "1.0",
+  "title": "Conformance Nested Express Catalog (v1.0)",
+  "description": "Exercises recursive nested object and array-of-object property expansion, sibling $defs reuse, cyclic $defs termination, and depth cap truncation in Express prompt generation.",
+  "catalogId": "conformance/nested_express",
+  "components": {
+    "BookingOverview": {
+      "type": "object",
+      "description": "Displays a booking summary with a nested confirmation action.",
+      "properties": {
+        "component": { "const": "BookingOverview" },
+        "basketId": {
+          "type": "string",
+          "description": "Basket id from the booking tool result."
+        },
+        "confirmAction": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "attributes": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": { "type": "string" },
+                              "value": { "type": ["string", "null"] }
+                            },
+                            "required": ["name"],
+                            "additionalProperties": false
+                          }
+                        },
+                        { "type": "null" }
+                      ]
+                    }
+                  },
+                  "required": ["name"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["command"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ],
+          "description": "The command the card's Confirm sends."
+        }
+      },
+      "required": ["component", "basketId"],
+      "unevaluatedProperties": false
+    },
+    "AddressPair": {
+      "type": "object",
+      "description": "Displays billing and shipping addresses sharing a local $def.",
+      "properties": {
+        "component": { "const": "AddressPair" },
+        "billing": {
+          "description": "Billing address.",
+          "$ref": "#/$defs/Address"
+        },
+        "shipping": {
+          "description": "Shipping address.",
+          "$ref": "#/$defs/Address"
+        }
+      },
+      "required": ["component", "billing"]
+    },
+    "TreeWidget": {
+      "type": "object",
+      "description": "Displays a recursive tree structure.",
+      "properties": {
+        "component": { "const": "TreeWidget" },
+        "rootNode": {
+          "description": "Root node of the tree.",
+          "$ref": "#/$defs/TreeNode"
+        }
+      },
+      "required": ["component", "rootNode"]
+    },
+    "DeepChain": {
+      "type": "object",
+      "description": "Component with a 22-level nested object chain under root.",
+      "properties": {
+        "component": { "const": "DeepChain" },
+        "root": {
+          "type": "object",
+          "properties": {
+            "level1": {
+              "type": "object",
+              "properties": {
+                "level2": {
+                  "type": "object",
+                  "properties": {
+                    "level3": {
+                      "type": "object",
+                      "properties": {
+                        "level4": {
+                          "type": "object",
+                          "properties": {
+                            "level5": {
+                              "type": "object",
+                              "properties": {
+                                "level6": {
+                                  "type": "object",
+                                  "properties": {
+                                    "level7": {
+                                      "type": "object",
+                                      "properties": {
+                                        "level8": {
+                                          "type": "object",
+                                          "properties": {
+                                            "level9": {
+                                              "type": "object",
+                                              "properties": {
+                                                "level10": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "level11": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "level12": {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "level13": {
+                                                              "type": "object",
+                                                              "properties": {
+                                                                "level14": {
+                                                                  "type": "object",
+                                                                  "properties": {
+                                                                    "level15": {
+                                                                      "type": "object",
+                                                                      "properties": {
+                                                                        "level16": {
+                                                                          "type": "object",
+                                                                          "properties": {
+                                                                            "level17": {
+                                                                              "type": "object",
+                                                                              "properties": {
+                                                                                "level18": {
+                                                                                  "type": "object",
+                                                                                  "properties": {
+                                                                                    "level19": {
+                                                                                      "type": "object",
+                                                                                      "properties": {
+                                                                                        "level20": {
+                                                                                          "type": "object",
+                                                                                          "properties": {
+                                                                                            "level21": {
+                                                                                              "type": "object",
+                                                                                              "properties": {
+                                                                                                "level22": {
+                                                                                                  "type": "string"
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "required": ["component", "root"]
+    }
+  },
+  "functions": {},
+  "$defs": {
+    "Address": {
+      "type": "object",
+      "properties": {
+        "street": { "type": "string" },
+        "geo": {
+          "type": "object",
+          "properties": {
+            "lat": { "type": "number" },
+            "lng": { "type": "number" }
+          }
+        }
+      }
+    },
+    "TreeNode": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TreeNode" }
+        }
+      }
+    }
+  }
+}

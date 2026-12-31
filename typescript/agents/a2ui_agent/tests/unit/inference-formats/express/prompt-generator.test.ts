@@ -915,6 +915,9 @@ describe('ExpressPromptGenerator', () => {
           '    * name - Name of the series\n' +
           '    * color - Hex color code\n' +
           '    * data - Points along the line\n' +
+          '      List of maps keys:\n' +
+          '      * date\n' +
+          '      * value\n' +
           '  - points: List of maps with keys:\n' +
           '    * x - X coordinate\n' +
           '    * y - Y coordinate\n' +
@@ -1290,6 +1293,393 @@ describe('ExpressPromptGenerator', () => {
     });
   });
 
+  describe('Nested structured property expansion', () => {
+    it('expands 3-level nested maps and lists of maps for BookingOverview', () => {
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/booking_overview',
+        protocolVersion: '1.0',
+        components: {
+          BookingOverview: {
+            type: 'object',
+            description: 'Displays a booking summary with a nested confirmation action.',
+            properties: {
+              component: {const: 'BookingOverview'},
+              basketId: {
+                type: 'string',
+                description: 'Basket id from the booking tool result.',
+              },
+              confirmAction: {
+                description: "The command the card's Confirm sends.",
+                anyOf: [
+                  {
+                    type: 'object',
+                    properties: {
+                      command: {
+                        type: 'object',
+                        properties: {
+                          name: {type: 'string', minLength: 1},
+                          attributes: {
+                            anyOf: [
+                              {
+                                type: 'array',
+                                items: {
+                                  type: 'object',
+                                  properties: {
+                                    name: {type: 'string'},
+                                    value: {type: ['string', 'null']},
+                                  },
+                                  required: ['name'],
+                                },
+                              },
+                              {type: 'null'},
+                            ],
+                          },
+                        },
+                        required: ['name'],
+                      },
+                    },
+                    required: ['command'],
+                  },
+                  {type: 'null'},
+                ],
+              },
+            },
+            required: ['component', 'basketId'],
+          },
+        },
+      });
+
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain(
+        '• BookingOverview(basketId (static), confirmAction? (static))\n' +
+          '  - Description: Displays a booking summary with a nested confirmation action.\n' +
+          '  - basketId: Basket id from the booking tool result.\n' +
+          "  - confirmAction: The command the card's Confirm sends.\n" +
+          '    Map keys:\n' +
+          '    * command\n' +
+          '      Map keys:\n' +
+          '      * name\n' +
+          '      * attributes\n' +
+          '        List of maps keys:\n' +
+          '        * name\n' +
+          '        * value',
+      );
+    });
+
+    it('expands sibling $defs references independently at both property and nested levels', () => {
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/sibling_defs',
+        protocolVersion: '1.0',
+        components: {
+          AddressPair: {
+            type: 'object',
+            description: 'Displays addresses sharing a local $def.',
+            properties: {
+              component: {const: 'AddressPair'},
+              billing: {
+                description: 'Billing address.',
+                $ref: '#/$defs/Address',
+              },
+              shipping: {
+                description: 'Shipping address.',
+                $ref: '#/$defs/Address',
+              },
+              route: {
+                type: 'object',
+                description: 'Route endpoints.',
+                properties: {
+                  origin: {$ref: '#/$defs/Address'},
+                  destination: {$ref: '#/$defs/Address'},
+                },
+              },
+            },
+            required: ['component', 'billing'],
+          },
+        },
+        $defs: {
+          Address: {
+            type: 'object',
+            properties: {
+              street: {type: 'string'},
+              geo: {
+                type: 'object',
+                properties: {
+                  lat: {type: 'number'},
+                  lng: {type: 'number'},
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain(
+        '  - billing: Billing address.\n' +
+          '    Map keys:\n' +
+          '    * street\n' +
+          '    * geo\n' +
+          '      Map keys:\n' +
+          '      * lat\n' +
+          '      * lng\n' +
+          '  - shipping: Shipping address.\n' +
+          '    Map keys:\n' +
+          '    * street\n' +
+          '    * geo\n' +
+          '      Map keys:\n' +
+          '      * lat\n' +
+          '      * lng\n' +
+          '  - route: Route endpoints.\n' +
+          '    Map keys:\n' +
+          '    * origin\n' +
+          '      Map keys:\n' +
+          '      * street\n' +
+          '      * geo\n' +
+          '        Map keys:\n' +
+          '        * lat\n' +
+          '        * lng\n' +
+          '    * destination\n' +
+          '      Map keys:\n' +
+          '      * street\n' +
+          '      * geo\n' +
+          '        Map keys:\n' +
+          '        * lat\n' +
+          '        * lng',
+      );
+    });
+
+    it('stops cleanly on direct and mutual cyclic $defs without repeating ancestor keys', () => {
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/cyclic_nested_defs',
+        protocolVersion: '1.0',
+        components: {
+          GraphWidget: {
+            type: 'object',
+            description: 'Displays cyclic structures.',
+            properties: {
+              component: {const: 'GraphWidget'},
+              rootNode: {
+                description: 'Root node of the tree.',
+                $ref: '#/$defs/TreeNode',
+              },
+              mutual: {
+                description: 'Mutually recursive node.',
+                $ref: '#/$defs/NodeA',
+              },
+            },
+            required: ['component', 'rootNode'],
+          },
+        },
+        $defs: {
+          TreeNode: {
+            type: 'object',
+            properties: {
+              label: {type: 'string'},
+              children: {
+                type: 'array',
+                items: {$ref: '#/$defs/TreeNode'},
+              },
+            },
+          },
+          NodeA: {
+            type: 'object',
+            properties: {
+              aName: {type: 'string'},
+              bRef: {$ref: '#/$defs/NodeB'},
+            },
+          },
+          NodeB: {
+            type: 'object',
+            properties: {
+              bName: {type: 'string'},
+              aRef: {$ref: '#/$defs/NodeA'},
+            },
+          },
+        },
+      });
+
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain(
+        '  - rootNode: Root node of the tree.\n' +
+          '    Map keys:\n' +
+          '    * label\n' +
+          '    * children\n' +
+          '  - mutual: Mutually recursive node.\n' +
+          '    Map keys:\n' +
+          '    * aName\n' +
+          '    * bRef\n' +
+          '      Map keys:\n' +
+          '      * bName\n' +
+          '      * aRef',
+      );
+      expect(instructions).not.toContain('List of maps keys:');
+      expect(instructions.split('* aName').length - 1).toBe(1);
+    });
+
+    it('skips nested protocol wire envelopes (@path and @call) while expanding sibling domain maps', () => {
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/nested_wire_envelopes',
+        protocolVersion: '1.0',
+        components: {
+          EnvelopeCard: {
+            type: 'object',
+            properties: {
+              component: {const: 'EnvelopeCard'},
+              payload: {
+                type: 'object',
+                description: 'Card payload.',
+                properties: {
+                  title: {
+                    description: 'Dynamic title',
+                    oneOf: [
+                      {
+                        type: 'object',
+                        properties: {'@path': {type: 'string'}},
+                        required: ['@path'],
+                      },
+                      {
+                        type: 'object',
+                        properties: {
+                          '@call': {type: 'string'},
+                          args: {type: 'object'},
+                        },
+                        required: ['@call'],
+                      },
+                      {type: 'string'},
+                    ],
+                  },
+                  subtitle: {
+                    description: 'Bound subtitle',
+                    $ref: 'common_types.json#/$defs/DataBinding',
+                  },
+                  meta: {
+                    type: 'object',
+                    description: 'Metadata map',
+                    properties: {
+                      author: {type: 'string'},
+                    },
+                  },
+                },
+              },
+            },
+            required: ['component', 'payload'],
+          },
+        },
+      });
+
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain(
+        '  - payload: Card payload.\n' +
+          '    Map keys:\n' +
+          '    * title - Dynamic title\n' +
+          '    * subtitle - Bound subtitle\n' +
+          '    * meta - Metadata map\n' +
+          '      Map keys:\n' +
+          '      * author',
+      );
+      expect(instructions).not.toContain('@path');
+      expect(instructions).not.toContain('@call');
+      expect(instructions).not.toContain('* args');
+    });
+
+    it('gives nested enum schemas precedence over nested object branches', () => {
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/nested_enum_precedence',
+        protocolVersion: '1.0',
+        components: {
+          IconPanel: {
+            type: 'object',
+            properties: {
+              component: {const: 'IconPanel'},
+              options: {
+                type: 'object',
+                description: 'Panel options.',
+                properties: {
+                  icon: {
+                    description: 'Icon selection',
+                    oneOf: [
+                      {$ref: '#/$defs/IconEnum'},
+                      {
+                        type: 'object',
+                        properties: {
+                          svgPath: {type: 'string'},
+                        },
+                      },
+                    ],
+                  },
+                  theme: {
+                    type: 'object',
+                    properties: {
+                      accent: {type: 'string'},
+                    },
+                  },
+                },
+              },
+            },
+            required: ['component', 'options'],
+          },
+        },
+        $defs: {
+          IconEnum: {
+            type: 'string',
+            enum: ['home', 'search', 'settings'],
+          },
+        },
+      });
+
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain(
+        '  - options: Panel options.\n' +
+          '    Map keys:\n' +
+          '    * icon - Icon selection\n' +
+          '    * theme\n' +
+          '      Map keys:\n' +
+          '      * accent',
+      );
+      expect(instructions).not.toContain('svgPath');
+    });
+
+    it('truncates recursive structured expansion at depth 20', () => {
+      let leaf: Record<string, unknown> = {type: 'string'};
+      for (let level = 22; level >= 1; level--) {
+        leaf = {
+          type: 'object',
+          properties: {
+            [`level${level}`]: leaf,
+          },
+        };
+      }
+      const cat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/depth_cap',
+        protocolVersion: '1.0',
+        components: {
+          DeepChain: {
+            type: 'object',
+            properties: {
+              component: {const: 'DeepChain'},
+              root: leaf,
+            },
+            required: ['component', 'root'],
+          },
+        },
+      });
+
+      const instructions = new ExpressPromptGenerator([cat]).generateCatalogInstructions(cat);
+      expect(instructions).toContain('    * level1\n');
+      expect(instructions).toContain(`${' '.repeat(2 + 2 * 20)}Map keys:\n`);
+      expect(instructions).toContain(`${' '.repeat(2 + 2 * 20)}* level20`);
+      expect(instructions).not.toContain('level21');
+      expect(instructions).not.toContain('level22');
+      expect(instructions).not.toContain(`${' '.repeat(2 + 2 * 21)}Map keys:`);
+    });
+  });
+
   describe('Common component property deduplication', () => {
     const countOccurrences = (text: string, needle: string): number =>
       text.split(needle).length - 1;
@@ -1542,6 +1932,92 @@ describe('ExpressPromptGenerator', () => {
       ]).generateCatalogInstructions(basicCatalogV10);
       expect(customInstructions).toContain('• CustomOverride()');
       expect(customInstructions).not.toContain('## Common Component Properties');
+    });
+
+    it('stops cyclic allOf $defs at depth 1 and bounds diamond $defs expansion', () => {
+      const cyclicAllOfCat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/cyclic_allof',
+        protocolVersion: '1.0',
+        $defs: {
+          BaseNode: {
+            type: 'object',
+            properties: {
+              label: {type: 'string'},
+            },
+          },
+          AllOfTreeNode: {
+            allOf: [
+              {$ref: '#/$defs/BaseNode'},
+              {
+                type: 'object',
+                properties: {
+                  children: {
+                    type: 'array',
+                    items: {$ref: '#/$defs/AllOfTreeNode'},
+                  },
+                },
+              },
+            ],
+          },
+        },
+        components: {
+          AllOfTree: {
+            type: 'object',
+            properties: {
+              component: {const: 'AllOfTree'},
+              rootNode: {$ref: '#/$defs/AllOfTreeNode'},
+            },
+            required: ['component', 'rootNode'],
+          },
+        },
+      });
+      const cyclicInstructions = new ExpressPromptGenerator([
+        cyclicAllOfCat,
+      ]).generateCatalogInstructions(cyclicAllOfCat);
+      expect(cyclicInstructions).toContain(
+        '  - rootNode: Map with keys:\n    * label\n    * children',
+      );
+      expect(cyclicInstructions).not.toContain('    * children\n      List of maps keys:');
+      expect(cyclicInstructions).not.toContain('      * label');
+
+      const diamondDefs: Record<string, unknown> = {
+        D20: {
+          type: 'object',
+          properties: {leaf: {type: 'string'}},
+        },
+      };
+      for (let i = 19; i >= 0; i--) {
+        diamondDefs[`D${i}`] = {
+          type: 'object',
+          properties: {
+            left: {$ref: `#/$defs/D${i + 1}`},
+            right: {$ref: `#/$defs/D${i + 1}`},
+          },
+        };
+      }
+      const diamondCat = catalogFromTestDocument({
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'test/diamond_budget',
+        protocolVersion: '1.0',
+        $defs: diamondDefs,
+        components: {
+          Diamond: {
+            type: 'object',
+            properties: {
+              component: {const: 'Diamond'},
+              root: {$ref: '#/$defs/D0'},
+            },
+            required: ['component', 'root'],
+          },
+        },
+      });
+      const diamondInstructions = new ExpressPromptGenerator([
+        diamondCat,
+      ]).generateCatalogInstructions(diamondCat);
+      expect(diamondInstructions).toContain('  - root: Map with keys:\n    * left');
+      const nestedMapHeadings = diamondInstructions.match(/^\s{6,}Map keys:$/gm) ?? [];
+      expect(nestedMapHeadings.length).toBe(256);
     });
   });
 });
