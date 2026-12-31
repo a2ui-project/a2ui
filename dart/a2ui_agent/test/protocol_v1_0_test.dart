@@ -185,6 +185,18 @@ void main() {
       expect(processor().activeCatalogs, [basic]);
     });
 
+    test(
+      'forCatalogIds defaults to v1.0 in resolveCatalogs and createProcessor',
+      () {
+        final capabilities = A2uiRendererCapabilities.forCatalogIds([basic.id]);
+        expect(resolveCatalogs([CatalogConfig(basic)], capabilities), [basic]);
+        final A2uiRequestProcessor proc = A2uiGenerator(
+          catalogs: [CatalogConfig(basic)],
+        ).createProcessor(capabilities);
+        expect(proc.activeCatalogs, [basic]);
+      },
+    );
+
     test('rejects capabilities that declare only another version', () {
       expect(
         () => resolveCatalogs([

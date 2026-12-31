@@ -157,7 +157,7 @@ void main() {
               'https://example.com/unknown.json',
               a.id,
               b.id,
-            ]),
+            ], version: A2uiProtocolVersion.v0_9),
           );
       expect(processor.activeCatalogs, [b, a]);
     });
@@ -167,27 +167,35 @@ void main() {
         () => generator().createProcessor(
           A2uiRendererCapabilities.forCatalogIds([
             'https://example.com/unknown.json',
-          ]),
+          ], version: A2uiProtocolVersion.v0_9),
         ),
         throwsA(isA<A2uiCatalogError>()),
       );
     });
 
     test('activates the transformed catalogs', () {
-      final A2uiRequestProcessor processor = generator(
-        transformers: [
-          ComponentPruningTransformer(['Card']),
-        ],
-      ).createProcessor(A2uiRendererCapabilities.forCatalogIds([a.id]));
+      final A2uiRequestProcessor processor =
+          generator(
+            transformers: [
+              ComponentPruningTransformer(['Card']),
+            ],
+          ).createProcessor(
+            A2uiRendererCapabilities.forCatalogIds([
+              a.id,
+            ], version: A2uiProtocolVersion.v0_9),
+          );
       expect(processor.activeCatalogs.single.id, a.id);
       expect(processor.activeCatalogs.single.components.keys, ['Card']);
       expect(a.components.keys, ['Text', 'Card']);
     });
 
     test('binds the active catalogs to the given format', () {
-      final A2uiRequestProcessor processor = generator(
-        format: const _TextFormatFactory(),
-      ).createProcessor(A2uiRendererCapabilities.forCatalogIds([a.id]));
+      final A2uiRequestProcessor processor =
+          generator(format: const _TextFormatFactory()).createProcessor(
+            A2uiRendererCapabilities.forCatalogIds([
+              a.id,
+            ], version: A2uiProtocolVersion.v0_9),
+          );
       expect(
         processor.promptSnippet,
         'Answer in text. Catalogs: (${a.id}). Examples: 0.',
@@ -200,17 +208,24 @@ void main() {
 
     test('prefers a format given for the processor', () {
       final A2uiRequestProcessor processor = generator().createProcessor(
-        A2uiRendererCapabilities.forCatalogIds([a.id]),
+        A2uiRendererCapabilities.forCatalogIds([
+          a.id,
+        ], version: A2uiProtocolVersion.v0_9),
         inferenceFormatFactory: const _TextFormatFactory(),
       );
       expect(processor.promptSnippet, startsWith('Answer in text.'));
     });
 
     test('passes the examples to the format', () {
-      final A2uiRequestProcessor processor = generator(
-        format: const _TextFormatFactory(),
-        examples: [_example(a.id, 'Text')],
-      ).createProcessor(A2uiRendererCapabilities.forCatalogIds([a.id]));
+      final A2uiRequestProcessor processor =
+          generator(
+            format: const _TextFormatFactory(),
+            examples: [_example(a.id, 'Text')],
+          ).createProcessor(
+            A2uiRendererCapabilities.forCatalogIds([
+              a.id,
+            ], version: A2uiProtocolVersion.v0_9),
+          );
       expect(processor.examples, hasLength(1));
       expect(processor.promptSnippet, endsWith('Examples: 1.'));
     });
@@ -224,7 +239,9 @@ void main() {
       );
       expect(
         () => withExample.createProcessor(
-          A2uiRendererCapabilities.forCatalogIds([a.id]),
+          A2uiRendererCapabilities.forCatalogIds([
+            a.id,
+          ], version: A2uiProtocolVersion.v0_9),
         ),
         throwsA(isA<A2uiValidationError>()),
       );
@@ -294,6 +311,7 @@ void main() {
           A2uiRendererCapabilities.forCatalogIds(
             [a.id],
             inlineCatalogs: [inline],
+            version: A2uiProtocolVersion.v0_9,
           ),
         ),
         [a],
@@ -304,7 +322,11 @@ void main() {
       expect(
         () => resolveCatalogs(
           registered,
-          A2uiRendererCapabilities.forCatalogIds([], inlineCatalogs: [inline]),
+          A2uiRendererCapabilities.forCatalogIds(
+            [],
+            inlineCatalogs: [inline],
+            version: A2uiProtocolVersion.v0_9,
+          ),
         ),
         throwsA(isA<A2uiCatalogError>()),
       );
@@ -317,6 +339,7 @@ void main() {
           A2uiRendererCapabilities.forCatalogIds(
             [a.id],
             inlineCatalogs: [inline],
+            version: A2uiProtocolVersion.v0_9,
           ),
           acceptsInlineCatalogs: true,
         ),
@@ -332,6 +355,7 @@ void main() {
           A2uiRendererCapabilities.forCatalogIds(
             [a.id],
             inlineCatalogs: [redefined, redefined],
+            version: A2uiProtocolVersion.v0_9,
           ),
           acceptsInlineCatalogs: true,
         ),
@@ -380,6 +404,7 @@ void main() {
               inline,
               _catalog(inline.id, ['Other']),
             ],
+            version: A2uiProtocolVersion.v0_9,
           ),
           acceptsInlineCatalogs: true,
         ),
