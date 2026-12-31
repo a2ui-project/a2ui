@@ -59,6 +59,36 @@ public struct A2UIColumn: View {
 
   public var body: some View {
     let renderedChildren = children
+    let items = renderedChildren.map { child in
+      let weight = child.double(for: "weight") ?? 0
+      return (node: child, weight: weight.isFinite && weight > 0 ? CGFloat(weight) : 0)
+    }
+    Group {
+      if items.contains(where: { $0.weight > 0 }) {
+        FlexColumnLayout(gap: spacing, alignment: horizontalAlignment) {
+          ForEach(items, id: \.node.id) { item in
+            ComponentNodeView(node: item.node)
+              .frame(
+                maxWidth: align == "stretch" ? .infinity : nil,
+                minHeight: item.weight > 0 ? 0 : nil,
+                maxHeight: item.weight > 0 ? .infinity : nil,
+                alignment: childAlignment
+              )
+              .layoutValue(key: FlexColumnLayout.WeightKey.self, value: item.weight)
+          }
+        }
+      } else {
+        unweightedColumn(renderedChildren)
+      }
+    }
+    .frame(
+      maxWidth: (align == "stretch" || weightedRowChildID == node.identity) ? .infinity : nil,
+      alignment: frameAlignment
+    )
+    .a2uiAccessibilityElement(for: node, children: .contain)
+  }
+
+  private func unweightedColumn(_ renderedChildren: [Node]) -> some View {
     VStack(alignment: horizontalAlignment, spacing: spacing) {
       if justify == "end" || justify == "center" || justify == "spaceAround"
         || justify == "spaceEvenly"
@@ -79,11 +109,6 @@ public struct A2UIColumn: View {
         Spacer(minLength: 0)
       }
     }
-    .frame(
-      maxWidth: (align == "stretch" || weightedRowChildID == node.identity) ? .infinity : nil,
-      alignment: frameAlignment
-    )
-    .a2uiAccessibilityElement(for: node, children: .contain)
   }
 
   private var horizontalAlignment: HorizontalAlignment {
@@ -113,7 +138,7 @@ public struct A2UIColumn: View {
     }
   }
 
-  private var spacing: CGFloat? {
+  private var spacing: CGFloat {
     if isDistributed {
       return 0
     }
