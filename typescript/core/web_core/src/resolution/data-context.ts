@@ -386,6 +386,26 @@ function defineOwn(target: Record<string, unknown>, key: string, value: unknown)
 }
 
 /**
+ * Returns `value` with every `undefined` in it, at any depth of its objects
+ * and arrays, replaced by `null`.
+ *
+ * A binding to a missing path resolves to `undefined`, which JSON drops from
+ * an object: the other cores send `null` in its place.
+ */
+function nullForUndefined(value: unknown): unknown {
+  if (value === undefined) return null;
+  if (Array.isArray(value)) return value.map(nullForUndefined);
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      defineOwn(out, key, nullForUndefined(item));
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
  * The maximum allowed recursion depth for evaluating nested dynamic values or function calls.
  * Prevents call stack exhaustion on deeply nested expression payloads.
  */
@@ -1277,7 +1297,11 @@ export class DataContext {
             return false;
           }
           if (contextEntry) {
-            defineOwn(resolvedContext, contextEntry[0], settled);
+            // An entry that resolves to nothing, such as a binding to a
+            // missing path, is sent as null, as the other cores do, and so is
+            // such a binding nested in an object or an array of the entry: an
+            // undefined value would vanish from the JSON the agent receives.
+            defineOwn(resolvedContext, contextEntry[0], nullForUndefined(settled));
           } else {
             resolvedUserMessage = settled;
           }
