@@ -1,3 +1,9 @@
+## 0.3.3
+
+<!-- release-notes: catalog-mcp 0.3.3 range npm/catalog-mcp/v0.3.2..935b228903a7bf0866abf0e72d038e17fac2ca1f -->
+
+- Bump the `@modelcontextprotocol/sdk` dependency to `^1.32.0` ([#4974](https://github.com/a2ui-project/a2ui/pull/4974)).
+
 ## 0.3.2
 
 <!-- release-notes: catalog-mcp 0.3.2 range npm/catalog-mcp/v0.3.1..8a9b6594f24a6b98f9d99b4f83433f60e51fbd46 -->

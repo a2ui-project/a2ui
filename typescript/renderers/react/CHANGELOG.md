@@ -1,3 +1,9 @@
+## 0.17.4
+
+<!-- release-notes: react 0.17.4 range npm/react/v0.17.3..935b228903a7bf0866abf0e72d038e17fac2ca1f -->
+
+- Bump the `markdown-it` dependency to `^14.3.3` ([#4974](https://github.com/a2ui-project/a2ui/pull/4974)).
+
 ## 0.17.3
 
 <!-- release-notes: react 0.17.3 range npm/react/v0.17.2..8a9b6594f24a6b98f9d99b4f83433f60e51fbd46 -->

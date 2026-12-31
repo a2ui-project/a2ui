@@ -1,3 +1,9 @@
+## 0.2.8
+
+<!-- release-notes: markdown-it 0.2.8 range npm/markdown-it/v0.2.7..935b228903a7bf0866abf0e72d038e17fac2ca1f -->
+
+- Bump the `markdown-it` dependency to `^14.3.3` ([#4974](https://github.com/a2ui-project/a2ui/pull/4974)).
+
 ## 0.2.7
 
 <!-- release-notes: markdown-it 0.2.7 range npm/markdown-it/v0.2.6..05a4b86bff68923fd0e6d85e4b20fc6193147422 -->
