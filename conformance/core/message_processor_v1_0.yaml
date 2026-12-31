@@ -506,7 +506,7 @@
                 component: "Column"
                 children: ["c1"]
       expectError:
-        category: "IntegrityError"
+        category: "RecursionError"
         surfaceId: "s_cycle"
         rendererError:
           version: "1.0"

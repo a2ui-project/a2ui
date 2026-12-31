@@ -345,8 +345,8 @@ void main() {
       expect(model.detectCycles(), {'root', 'a'});
     });
 
-    test('detectCycles throws A2uiIntegrityError on cycles and self-references '
-        'and A2uiRecursionError when maxDepth is exceeded', () {
+    test('detectCycles throws A2uiRecursionError on self-references, cycles '
+        'and over-deep chains', () {
       model.addComponent(
         ComponentModel('self', 'Column', {
           'children': ['self'],
@@ -354,7 +354,7 @@ void main() {
       );
       expect(
         () => model.detectCycles(rootId: 'self'),
-        throwsA(isA<A2uiIntegrityError>()),
+        throwsA(isA<A2uiRecursionError>()),
       );
 
       model.addComponent(
@@ -362,13 +362,52 @@ void main() {
           'children': ['root'],
         }),
       );
-      expect(() => model.detectCycles(), throwsA(isA<A2uiIntegrityError>()));
+      expect(() => model.detectCycles(), throwsA(isA<A2uiRecursionError>()));
 
       model.removeComponent('self');
       model.removeComponent('b');
       expect(
         () => model.detectCycles(maxDepth: 0),
         throwsA(isA<A2uiRecursionError>()),
+      );
+    });
+
+    test('detectCycles reports only the components of the cycle', () {
+      // root -> b -> c -> d -> c: only c and d are in the cycle.
+      model.addComponent(
+        ComponentModel('b', 'Column', {
+          'children': ['c'],
+        }),
+      );
+      model.addComponent(
+        ComponentModel('c', 'Column', {
+          'children': ['d'],
+        }),
+      );
+      model.addComponent(
+        ComponentModel('d', 'Column', {
+          'children': ['c'],
+        }),
+      );
+      expect(
+        () => model.detectCycles(),
+        throwsA(
+          isA<A2uiRecursionError>().having((e) => e.cycle, 'cycle', [
+            'c',
+            'd',
+            'c',
+          ]),
+        ),
+      );
+
+      model.get('d')!.properties = {
+        'children': ['d'],
+      };
+      expect(
+        () => model.detectCycles(),
+        throwsA(
+          isA<A2uiRecursionError>().having((e) => e.cycle, 'cycle', ['d', 'd']),
+        ),
       );
     });
 
@@ -393,7 +432,7 @@ void main() {
             'children': ['a2'],
           },
         ], ValidationConfig.relaxed),
-        throwsA(isA<A2uiIntegrityError>()),
+        throwsA(isA<A2uiRecursionError>()),
       );
       expect(model.get('a')!.type, 'Text');
     });

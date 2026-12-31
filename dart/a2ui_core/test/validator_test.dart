@@ -338,7 +338,7 @@ void main() {
               updateComponents([card('root', 'root')]),
             ]),
           ),
-          throwsA(isA<A2uiIntegrityError>()),
+          throwsA(isA<A2uiRecursionError>()),
         );
       });
 

@@ -346,7 +346,7 @@ void main() {
               ),
             ]),
           ),
-          throwsA(isA<A2uiIntegrityError>()),
+          throwsA(isA<A2uiRecursionError>()),
         );
       });
 

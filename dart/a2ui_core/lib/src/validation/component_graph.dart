@@ -371,9 +371,8 @@ void checkDuplicateComponentIds(
 /// components it does not reach are then walked on their own, so a cycle among
 /// unreachable components is still found.
 ///
-/// Throws [A2uiIntegrityError] for a self-reference or a cycle, and
-/// [A2uiRecursionError] for a chain deeper than [maxDepth], which defaults to
-/// [maxComponentDepth].
+/// Throws [A2uiRecursionError] for a self-reference, a cycle, or a chain
+/// deeper than [maxDepth], which defaults to [maxComponentDepth].
 Set<String> detectComponentCycles(
   Set<String> ids,
   Iterable<ComponentReference> Function(String id) referencesOf, {
@@ -385,10 +384,10 @@ Set<String> detectComponentCycles(
   for (final id in ids) {
     for (final ComponentReference reference in referencesOf(id)) {
       if (reference.id == id) {
-        throw A2uiIntegrityError(
+        throw A2uiRecursionError(
           "Self-reference detected: Component '$id' references itself in "
           "field '${reference.field}'",
-          componentIds: [id],
+          cycle: [id, id],
         );
       }
     }
@@ -410,9 +409,9 @@ Set<String> detectComponentCycles(
       final String next = reference.id;
       if (!ids.contains(next)) continue;
       if (onStack.contains(next)) {
-        throw A2uiIntegrityError(
+        throw A2uiRecursionError(
           "Circular reference detected involving component '$next'",
-          componentIds: [...onStack, next],
+          cycle: [...onStack.skipWhile((id) => id != next), next],
         );
       }
       if (!visited.contains(next)) visit(next, depth + 1);
@@ -446,9 +445,9 @@ Set<String> detectComponentCycles(
 /// count, always. The root is [ValidationConfig.rootId], or [defaultRootId]
 /// when that is null. An empty surface passes.
 ///
-/// Throws [A2uiIntegrityError] for a missing root, a dangling reference, a
-/// self-reference, a cycle, or an unreachable component; [A2uiRecursionError]
-/// for an over-deep chain or an expanded node count above
+/// Throws [A2uiIntegrityError] for a missing root, a dangling reference, or an
+/// unreachable component; [A2uiRecursionError] for a self-reference, a cycle,
+/// an over-deep chain, or an expanded node count above
 /// [ValidationConfig.maxExpandedNodes]; and [RangeError] if
 /// [ValidationConfig.maxExpandedNodes] is less than 1.
 void checkComponentGraph(

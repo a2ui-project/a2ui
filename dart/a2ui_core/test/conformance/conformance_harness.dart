@@ -421,8 +421,7 @@ String? extractErrorCode(A2uiError error) {
 }
 
 /// Matches the error type an `expectError.category` names. `ValidationError`
-/// and `RecursionError` accept the sibling types the SDKs raise for the same
-/// condition.
+/// accepts the sibling types the SDKs raise for the same condition.
 Matcher categoryMatches(String? category) => switch (category) {
   null => isA<A2uiError>(),
   'ParseError' => isA<A2uiParseError>(),
@@ -434,10 +433,7 @@ Matcher categoryMatches(String? category) => switch (category) {
   ),
   'CatalogError' => isA<A2uiCatalogError>(),
   'IntegrityError' => isA<A2uiIntegrityError>(),
-  'RecursionError' => anyOf(
-    isA<A2uiRecursionError>(),
-    isA<A2uiIntegrityError>(),
-  ),
+  'RecursionError' => isA<A2uiRecursionError>(),
   'DataError' => isA<A2uiDataError>(),
   'StateError' => isA<A2uiStateError>(),
   'ExpressionError' => isA<A2uiExpressionError>(),

@@ -169,7 +169,7 @@ void main() {
         relaxed,
         model.refFields,
       ),
-      throwsA(isA<A2uiIntegrityError>()),
+      throwsA(isA<A2uiRecursionError>()),
     );
   });
 
@@ -188,7 +188,7 @@ void main() {
     ];
     expect(
       () => model.checkComponentsUpdate(unreported, relaxed, model.refFields),
-      throwsA(isA<A2uiIntegrityError>()),
+      throwsA(isA<A2uiRecursionError>()),
     );
     apply(model, unreported, report: false);
     expect(
@@ -199,7 +199,7 @@ void main() {
         relaxed,
         model.refFields,
       ),
-      throwsA(isA<A2uiIntegrityError>()),
+      throwsA(isA<A2uiRecursionError>()),
     );
   });
 

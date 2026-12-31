@@ -114,7 +114,7 @@ class MessageErrorMapper {
       return error is A2uiRpcError ? error.code : 'INVALID_FUNCTION_CALL';
     }
     if (error is A2uiCatalogError) return 'CATALOG_NOT_FOUND';
-    if (error is A2uiRecursionError || _isCircularError(error)) {
+    if (error is A2uiRecursionError) {
       return 'RECURSION_LIMIT_EXCEEDED';
     }
     if (error is A2uiIntegrityError) return 'INTEGRITY_ERROR';
@@ -125,11 +125,6 @@ class MessageErrorMapper {
     }
     return error.code;
   }
-
-  static bool _isCircularError(A2uiError error) =>
-      error is A2uiIntegrityError &&
-      (error.message.contains('Circular reference') ||
-          error.message.contains('Self-reference'));
 
   static String _mapValidationCode(A2uiValidationError error, String version) {
     final bool isCompositionCode =

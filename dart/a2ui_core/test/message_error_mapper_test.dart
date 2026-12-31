@@ -51,7 +51,7 @@ void main() {
       expect(mappedResolution.error.path, isNull);
     });
 
-    test('maps recursion and cycle errors to RECURSION_LIMIT_EXCEEDED', () {
+    test('maps recursion errors to RECURSION_LIMIT_EXCEEDED', () {
       final recursionErr = A2uiRecursionError(
         'Depth exceeded',
         cycle: const ['a', 'b', 'a'],
@@ -66,32 +66,9 @@ void main() {
       expect(mappedRecursion.error.surfaceId, 'surf-rec');
       expect(mappedRecursion.error.functionCallId, isNull);
       expect(mappedRecursion.error.path, isNull);
-
-      final circularIntegrity = A2uiIntegrityError(
-        'Circular reference detected in component graph',
-        surfaceId: 'surf-circ',
-      );
-      final ErrorMessage mappedCircular = MessageErrorMapper.map(
-        circularIntegrity,
-        defaultVersion: '1.0',
-      );
-      expect(mappedCircular.error.code, 'RECURSION_LIMIT_EXCEEDED');
-      expect(mappedCircular.error.surfaceId, 'surf-circ');
-      expect(mappedCircular.error.functionCallId, isNull);
-      expect(mappedCircular.error.path, isNull);
-
-      final selfRefIntegrity = A2uiIntegrityError(
-        'Self-reference on component c1',
-        surfaceId: 'surf-self',
-      );
-      final ErrorMessage mappedSelfRef = MessageErrorMapper.map(
-        selfRefIntegrity,
-        defaultVersion: '1.0',
-      );
-      expect(mappedSelfRef.error.code, 'RECURSION_LIMIT_EXCEEDED');
     });
 
-    test('maps non-circular A2uiIntegrityError to INTEGRITY_ERROR', () {
+    test('maps A2uiIntegrityError to INTEGRITY_ERROR', () {
       final integrityErr = A2uiIntegrityError(
         'Orphan component c2',
         componentIds: const ['c2'],
