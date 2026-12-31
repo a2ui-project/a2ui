@@ -76,6 +76,10 @@ function WidgetItem({id, name, isSelected, onRename, onDelete, onNavigate}: Widg
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Enter and Escape that end an IME composition belong to the IME.
+    // Safari fires that keydown after compositionend, with isComposing false and keyCode 229,
+    // so keep the keyCode check even though keyCode is deprecated.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
       handleRenameSubmit();
     } else if (e.key === 'Escape') {
