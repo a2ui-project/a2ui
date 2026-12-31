@@ -34,7 +34,7 @@ import {
 import type {ReactHostElement} from '../../src/catalog/react_host_element';
 import {toWebComponent} from '../../src/catalog/to_web_component';
 import {A2uiSurface} from '../../src/A2uiSurface';
-import {HostRegistry} from '../../src/host_registry';
+import {HostOwner, HostRegistry} from '../../src/host_registry';
 import {basicCatalog as webCoreBasicCatalog} from '@a2ui/web_core/v0_9/basic_catalog';
 
 /** View render counts, keyed per component instance. */
@@ -997,6 +997,47 @@ describe('host elements', () => {
     await flushMicrotasks();
 
     expect(HostRegistry.forSurface(surface).entries()).toHaveLength(0);
+  });
+
+  it('releases every owner on unmount, under StrictMode too', async () => {
+    const surface = setupWithLitList();
+    add(surface, 'root', 'List', {children: ['kid']});
+    add(surface, 'kid', 'Text', {text: 'kid'});
+    const registry = HostRegistry.forSurface(surface) as unknown as {
+      listeners: Map<unknown, unknown>;
+      snapshots: Map<unknown, unknown>;
+    };
+
+    for (let i = 0; i < 3; i++) {
+      const {container, unmount} = render(
+        <React.StrictMode>
+          <A2uiSurface surface={surface} />
+        </React.StrictMode>,
+      );
+      await flushMicrotasks();
+      expect(container.querySelector(tagOf(TextImpl))).toHaveTextContent('kid');
+
+      unmount();
+      await flushMicrotasks();
+    }
+
+    expect(registry.listeners.size).toBe(0);
+    expect(registry.snapshots.size).toBe(0);
+  });
+
+  it('keeps a resubscribed owner when an old unsubscribe runs again', () => {
+    const surface = setupWithLitList();
+    const registry = HostRegistry.forSurface(surface);
+    const owner = new HostOwner(surface);
+
+    const unsubscribeFirst = registry.subscribe(owner, () => {});
+    unsubscribeFirst();
+    registry.subscribe(owner, () => {});
+    const snapshot = registry.getSnapshot(owner);
+
+    unsubscribeFirst();
+
+    expect(registry.getSnapshot(owner)).toBe(snapshot);
   });
 });
 
