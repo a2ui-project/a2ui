@@ -1732,6 +1732,51 @@ describe('MessageProcessor', () => {
     });
   });
 
+  describe('signal batching', () => {
+    function setup() {
+      const cat = new Catalog('test-cat', '1.0', BASIC_COMPONENTS, BASIC_FUNCTIONS);
+      const proc = new MessageProcessor([cat]);
+      proc.processMessages([
+        {
+          version: '1.0',
+          createSurface: {surfaceId: 's1', catalogId: 'test-cat', dataModel: {a: 'x', b: 'y'}},
+        },
+      ]);
+      const seen: Array<string | undefined> = [];
+      const call = {'@call': 'formatString', args: {value: '${/a}-${/b}'}};
+      const context = new DataContext(proc.getSurface('s1')!, '/');
+      context.subscribeDynamicValue<string>(call, value => seen.push(value));
+      const messages = [
+        {version: '1.0', updateDataModel: {surfaceId: 's1', path: '/a', value: '1'}},
+        {version: '1.0', updateDataModel: {surfaceId: 's1', path: '/b', value: '2'}},
+      ] as any[];
+      return {proc, seen, messages};
+    }
+
+    it('notifies subscribers once, with the state processMessages leaves', () => {
+      const {proc, seen, messages} = setup();
+      proc.processMessages(messages);
+      assert.deepStrictEqual(seen, ['1-2']);
+    });
+
+    it('notifies subscribers once, with the state processMessagesWithErrors leaves', () => {
+      const {proc, seen, messages} = setup();
+      const errors = proc.processMessagesWithErrors(messages);
+      assert.deepStrictEqual(errors, []);
+      assert.deepStrictEqual(seen, ['1-2']);
+    });
+
+    it('notifies subscribers of the messages applied before one fails', () => {
+      const {proc, seen, messages} = setup();
+      const unknown = {
+        version: '1.0',
+        updateDataModel: {surfaceId: 'nope', path: '/', value: {}},
+      } as any;
+      assert.throws(() => proc.processMessages([messages[0], unknown]));
+      assert.deepStrictEqual(seen, ['1-y']);
+    });
+  });
+
   describe('updateDataModel null handling', () => {
     for (const version of ['0.9', '0.9.1']) {
       it(`stores null at a non-root path on a v${version} surface`, () => {

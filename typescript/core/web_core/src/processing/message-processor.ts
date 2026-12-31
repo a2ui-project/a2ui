@@ -664,6 +664,10 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   /**
    * Processes a list of messages, a message wrapper, or raw operations synchronously.
    *
+   * The messages are applied in one signal batch: subscribers see the state
+   * the whole batch leaves, never one between two of its messages, such as
+   * the components on screen reading the data model that replaces theirs.
+   *
    * @param messages The messages or operations to process.
    * @param context Contextual execution options.
    */
@@ -678,10 +682,12 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
         const operations = this.prepareOperations(messages, ctx => {
           currentContext = ctx;
         });
-        for (const op of operations) {
-          currentContext = this.contextFromOperation(op, initialContext);
-          this.processOperation(op, context);
-        }
+        batchWrite(() => {
+          for (const op of operations) {
+            currentContext = this.contextFromOperation(op, initialContext);
+            this.processOperation(op, context);
+          }
+        });
       } catch (err: unknown) {
         this.handleProcessingError(err, currentContext);
         if (!this.reportErrorsOnly) {
@@ -696,6 +702,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
    * and returning them as spec-compliant outbound `RendererErrorMessage` objects instead
    * of throwing.
    *
+   * The messages are applied in one signal batch, as `processMessages` applies them.
+   *
    * @param messages Array of messages or single message payload to process.
    * @param context Optional execution context.
    * @return Array of `RendererErrorMessage` envelopes produced by failed messages.
@@ -706,25 +714,27 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       // An item of a top-level array is one wrapper deep, as it is in `processMessages`.
       const wrapperDepth = Array.isArray(messages) ? 1 : 0;
       const errors: RendererErrorMessage[] = [];
-      for (const item of items) {
-        const itemEnvelopeContext = extractEnvelopeErrorContext(item, this.defaultVersion);
-        let currentContext = itemEnvelopeContext;
-        try {
-          const operations = this.prepareOperations(
-            item as ProcessableMessagePayload,
-            ctx => {
-              currentContext = ctx;
-            },
-            wrapperDepth,
-          );
-          for (const op of operations) {
-            currentContext = this.contextFromOperation(op, itemEnvelopeContext);
-            this.processOperation(op, context);
+      batchWrite(() => {
+        for (const item of items) {
+          const itemEnvelopeContext = extractEnvelopeErrorContext(item, this.defaultVersion);
+          let currentContext = itemEnvelopeContext;
+          try {
+            const operations = this.prepareOperations(
+              item as ProcessableMessagePayload,
+              ctx => {
+                currentContext = ctx;
+              },
+              wrapperDepth,
+            );
+            for (const op of operations) {
+              currentContext = this.contextFromOperation(op, itemEnvelopeContext);
+              this.processOperation(op, context);
+            }
+          } catch (err: unknown) {
+            errors.push(this.handleProcessingError(err, currentContext));
           }
-        } catch (err: unknown) {
-          errors.push(this.handleProcessingError(err, currentContext));
         }
-      }
+      });
       return errors;
     });
   }
