@@ -1026,6 +1026,16 @@
     other: "Many items"
   expect: "Many items"
 
+- name: test_evaluate_function_pluralize_negative_one
+  description: Verifies pluralize picks the CLDR category of a negative count by its absolute value, so -1 takes the one form in English.
+  action: evaluate_function
+  function: pluralize
+  args:
+    value: -1
+    one: "degree"
+    other: "degrees"
+  expect: "degree"
+
 # --- FormatNumberFunction ---
 - name: test_evaluate_function_format_number_decimals
   description: Verifies formatNumber formats with decimals and grouping.

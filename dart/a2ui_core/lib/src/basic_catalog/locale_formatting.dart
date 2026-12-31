@@ -268,9 +268,10 @@ const List<String> _pluralCategories = [
 /// Picks the entry of [forms] for the quantity [value].
 ///
 /// An explicit `zero`, `one` or `two` form wins for exactly 0, 1 or 2;
-/// otherwise the locale's CLDR plural category picks the form. A category
-/// without a form falls back to `other`. Presence, not truthiness, decides:
-/// an empty string is a valid form.
+/// otherwise the locale's CLDR plural category of the absolute value picks
+/// the form, so -1 takes the `one` form in English. A category without a form
+/// falls back to `other`. Presence, not truthiness, decides: an empty string
+/// is a valid form.
 String pluralize(
   Object? value,
   Map<String, Object?> forms, {
@@ -288,7 +289,7 @@ String pluralize(
     category = 'other';
   } else {
     category = Intl.pluralLogic<String>(
-      number,
+      number.abs(),
       zero: _pluralCategories[0],
       one: _pluralCategories[1],
       two: _pluralCategories[2],
