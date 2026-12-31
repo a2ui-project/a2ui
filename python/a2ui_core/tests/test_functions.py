@@ -258,6 +258,30 @@ def test_formatting_format_currency():
     )
 
 
+@pytest.mark.parametrize("version", ["0.9", "1.0"])
+@pytest.mark.parametrize(
+    ("value", "pattern", "expected"),
+    [
+        (1784116800000, "yyyy-MM-dd HH:mm:ss", "2026-07-15 12:00:00"),
+        (0, "ISO", "1970-01-01T00:00:00.000Z"),
+        (-1, "ISO", "1969-12-31T23:59:59.999Z"),
+        (1784116800123.9, "ISO", "2026-07-15T12:00:00.123Z"),
+        ("1784116800000", "ISO", ""),
+        (False, "ISO", ""),
+        (math.inf, "ISO", ""),
+        (10**30, "ISO", ""),
+    ],
+)
+def test_format_date_epoch_milliseconds(
+    version: str, value: Any, pattern: str, expected: str
+) -> None:
+    from a2ui.core.basic_catalog import BasicCatalog
+
+    function = BasicCatalog(version).get_function("formatDate")
+    assert function is not None
+    assert function.execute({"value": value, "format": pattern}) == expected
+
+
 def test_formatting_format_date():
     assert (
         invoke(

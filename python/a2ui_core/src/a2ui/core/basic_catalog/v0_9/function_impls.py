@@ -46,7 +46,7 @@ from .function_apis import (
 )
 
 from ...expressions.expression_parser import ExpressionParser
-from ..locale_formatting import apply_currency_spacing, get_locale
+from ..locale_formatting import apply_currency_spacing, get_locale, parse_date_value
 from babel.numbers import format_decimal, format_currency, get_currency_symbol
 import re as _re
 
@@ -312,13 +312,8 @@ def create_format_date_implementation(
     ) -> str:
         val = args.get("value")
         fmt = str(args.get("format", "yyyy-MM-dd"))
-        if not val:
-            return ""
         try:
-            val_str = str(val)
-            if val_str.endswith("Z"):
-                val_str = val_str[:-1] + "+00:00"
-            dt = datetime.datetime.fromisoformat(val_str)
+            dt = parse_date_value(val)
             if dt.tzinfo is not None:
                 dt = dt.astimezone(datetime.timezone.utc)
             if fmt == "ISO":

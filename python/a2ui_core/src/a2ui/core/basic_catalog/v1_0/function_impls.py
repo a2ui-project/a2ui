@@ -47,7 +47,7 @@ from .function_apis import (
 )
 from ...expressions.expression_parser import ExpressionParser
 from ...schema.v1_0.constants import PROTOCOL_VERSION
-from ..locale_formatting import apply_currency_spacing, get_locale
+from ..locale_formatting import apply_currency_spacing, get_locale, parse_date_value
 from babel.numbers import format_decimal, format_currency, get_currency_symbol
 import re as _re
 
@@ -368,10 +368,8 @@ def create_format_date_implementation(
     ) -> str:
         val = args.get("value")
         fmt = str(args.get("format", "yyyy-MM-dd"))
-        if not val:
-            return ""
         try:
-            dt = datetime.datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+            dt = parse_date_value(val)
             if fmt == "ISO":
                 # Mirror JavaScript's Date.prototype.toISOString(): always the
                 # UTC instant, always exactly three fractional digits. A naive
