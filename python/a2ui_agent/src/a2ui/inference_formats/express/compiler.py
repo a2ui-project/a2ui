@@ -2066,11 +2066,8 @@ class ExpressCompiler:
 
         sibling_value_path = None
         custom_envelope = comp_helper.get_custom_envelope_properties(comp_name)
-        non_check_properties = (
-            properties
-            if "checks" in custom_envelope
-            else [p for p in properties if p != "checks"]
-        )
+        is_checkable = comp_helper.component_is_checkable.get(comp_name, False)
+        has_custom_check_rules = comp_helper.has_custom_check_rules(comp_name)
         raw_checks = []
 
         # Collect (prop_name, arg_val) pairs from positional and keyword args
@@ -2084,6 +2081,20 @@ class ExpressCompiler:
                     raw_checks.append(arg)
                 continue
             pos_args.append(arg)
+
+        checks_key = (
+            "checks"
+            if has_custom_check_rules and not is_checkable
+            else envelope_key("checks", ctx.at_least_v10)
+        )
+        # A custom `checks` property takes a positional slot, unless `?check(...)`
+        # expressions target bare `checks`, which are written anywhere in the call.
+        non_check_properties = (
+            properties
+            if "checks" in custom_envelope
+            and not (raw_checks and has_custom_check_rules and checks_key == "checks")
+            else [p for p in properties if p != "checks"]
+        )
 
         required_props = set(comp_helper.get_component_required(comp_name))
         prop_idx = 0
@@ -2214,11 +2225,12 @@ class ExpressCompiler:
             if prop_name == "value" and _resolves_to_path(arg, raw_symbols):
                 sibling_value_path = mapped_val
 
-        if (
-            raw_checks
-            and "checks" not in properties
-            and not comp_helper.component_is_checkable.get(comp_name, False)
-        ):
+        if raw_checks and not is_checkable and not has_custom_check_rules:
+            if "checks" in custom_envelope:
+                raise ExpressValidationError(
+                    f"Component '{comp_name}' declares a 'checks' property that"
+                    " does not take CheckRule checks, so it cannot take ?check(...)."
+                )
             raise ExpressValidationError(
                 f"Component '{comp_name}' does not declare a 'checks' property,"
                 " so it cannot take checks."
@@ -2233,7 +2245,15 @@ class ExpressCompiler:
                     condition, message = self._compile_check(rc, raw_symbols, ctx)
                     compiled_checks.append({"condition": condition, "message": message})
             if compiled_checks:
-                comp_dict[envelope_key("checks", ctx.at_least_v10)] = compiled_checks
+                # `_` leaves a slot as None; a bare `checks` keyword collides with
+                # the v1.0 `@checks` envelope too.
+                if comp_dict.get(checks_key) is not None or (
+                    checks_key != "checks"
+                    and "checks" not in custom_envelope
+                    and comp_dict.get("checks") is not None
+                ):
+                    raise ExpressDuplicatePropertyError(comp_name, "checks")
+                comp_dict[checks_key] = compiled_checks
 
         ctx.active_value_path = None
         for req_prop in comp_helper.get_component_required(comp_name):

@@ -382,6 +382,60 @@ valueField = TextField("Deal Value", $/form/value, "0.00", "number", ?required)"
         with self.assertRaises(ExpressValidationError):
             compiler.compile('surface("main", extensions={a: 1})\nc1 = Text("Hi")')
 
+    def test_v10_checkable_with_required_custom_checks_keeps_positional_slot(self):
+        """A v1.0 Checkable component with required custom CheckRule[] keeps its positional slot alongside ?check(...)."""
+        base = self.catalog.to_json()
+        v1_catalog = Catalog.from_json(
+            {
+                "catalogId": "test/v10_checkable_custom_checks",
+                "components": {
+                    "Form": {
+                        "allOf": [
+                            {"$ref": "common_types.json#/$defs/Checkable"},
+                            {
+                                "properties": {
+                                    "component": {"const": "Form"},
+                                    "label": {"type": "string"},
+                                    "checks": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "common_types.json#/$defs/CheckRule"
+                                        },
+                                    },
+                                },
+                                "required": ["component", "label", "checks"],
+                            },
+                        ]
+                    }
+                },
+                "functions": base["functions"],
+            },
+            protocol_version="1.0",
+        )
+        v1_compiler = ExpressCompiler([v1_catalog], version="1.0")
+
+        pos_only = to_message_dicts(
+            v1_compiler.compile('root = Form("L", [{condition: $/a, message: "own"}])')
+        )[0]["createSurface"]["components"][0]
+        self.assertEqual([c["message"] for c in pos_only["checks"]], ["own"])
+        self.assertNotIn("@checks", pos_only)
+
+        for expr in (
+            (
+                'root = Form("L", checks=[{condition: $/a, message: "own"}],'
+                ' ?required($/b, "env"))'
+            ),
+            (
+                'root = Form("L", [{condition: $/a, message: "own"}],'
+                ' ?required($/b, "env"))'
+            ),
+        ):
+            comp = to_message_dicts(v1_compiler.compile(expr))[0]["createSurface"][
+                "components"
+            ][0]
+            self.assertEqual([c["message"] for c in comp["checks"]], ["own"])
+            self.assertEqual([c["message"] for c in comp["@checks"]], ["env"])
+
 
 def _links_catalog(protocol_version: str) -> Catalog:
     """Builds a catalog whose `Links` component nests an action inside each list item.

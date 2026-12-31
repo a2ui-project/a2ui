@@ -31,9 +31,13 @@ from a2ui.core import (
     inline_local_refs,
     to_protocol_version,
 )
+from a2ui.core.catalog import (
+    get_custom_envelope_properties,
+    is_component_checkable,
+)
 from a2ui.core.common import is_at_least_version
 from a2ui.core.schema import ProtocolVersion
-from a2ui.utils.component_envelope import AT_ENVELOPE_MIXIN_KEYS, ENVELOPE_MIXIN_NAMES
+from a2ui.utils.component_envelope import AT_ENVELOPE_MIXIN_KEYS
 
 _COMMON_DEF_RE = re.compile(r"(?:^|/)common_types\.json#/(?:\$defs|definitions)/(\w+)$")
 _LOCAL_DEF_RE = re.compile(r"^#/(?:\$defs|definitions)/(\w+)$")
@@ -51,13 +55,9 @@ def _load_common_def_names() -> frozenset[str]:
 
 _PRESERVED_COMMON_DEF_NAMES: frozenset[str] = _load_common_def_names()
 
-_STANDARD_CATALOG_ID_DESCRIPTION = (
-    "The catalog ID for this component, overriding any surface-level default catalogId."
-)
-
 
 def _is_standard_checks_schema(schema: Any) -> bool:
-    """Returns whether a bare `checks` property schema is the `Checkable` mixin's."""
+    """Returns whether a bare `checks` property schema is a `CheckRule` array / `Checkable`."""
     if not isinstance(schema, dict):
         return False
     ref = schema.get("$ref")
@@ -68,14 +68,6 @@ def _is_standard_checks_schema(schema: Any) -> bool:
         isinstance(items, dict)
         and isinstance(items.get("$ref"), str)
         and items["$ref"].endswith("/CheckRule")
-    )
-
-
-def _is_standard_catalog_id_schema(schema: Any) -> bool:
-    """Returns whether a bare `catalogId` property schema is `ComponentCommon`'s."""
-    return (
-        isinstance(schema, dict)
-        and schema.get("description") == _STANDARD_CATALOG_ID_DESCRIPTION
     )
 
 
@@ -373,7 +365,6 @@ class CatalogSchemaHelper:
         for name, schema in self.components.items():
             props: dict[str, Any] = {}
             reqs: list[str] = []
-            is_checkable = False
 
             # Crawl the root schema and its nested allOf for properties.
             # Prioritize specific component definition schemas over common mixins
@@ -382,55 +373,22 @@ class CatalogSchemaHelper:
             # keeps the position of its first occurrence; its schema comes from
             # `get_property_schema`, where the component's own definition wins.
             for sub in _ordered_component_sub_schemas(schema):
-                ref = sub.get("$ref")
-                if isinstance(ref, str) and "Checkable" in ref:
-                    is_checkable = True
                 sub_props = sub.get("properties")
                 if isinstance(sub_props, dict):
                     for pk, pv in sub_props.items():
-                        props.setdefault(pk, pv)
+                        if pk not in props:
+                            props[pk] = pv
                 sub_reqs = sub.get("required")
                 if isinstance(sub_reqs, list):
                     for r in sub_reqs:
                         if r not in reqs:
                             reqs.append(r)
 
-            # A catalog may also declare the checks mixin inline: as the v1.0
-            # `@checks` key, or as a bare `checks` array of check rules.
-            if "@checks" in props or _is_standard_checks_schema(props.get("checks")):
-                is_checkable = True
-
-            # Bare names of the envelope mixins that the component declares as
-            # its own properties. A checkable component's own `checks` is the
-            # checks slot, and a `catalogId` with the standard mixin schema is
-            # the catalog override.
-            custom_envelope = {k for k in ENVELOPE_MIXIN_NAMES if k in props}
-            if "checks" in custom_envelope and _is_standard_checks_schema(
-                props["checks"]
-            ):
-                custom_envelope.discard("checks")
-            if "catalogId" in custom_envelope and _is_standard_catalog_id_schema(
-                props["catalogId"]
-            ):
-                custom_envelope.discard("catalogId")
-            meta_schema = props.get("metadata")
-            if (
-                isinstance(meta_schema, dict)
-                and isinstance(meta_schema.get("properties"), dict)
-                and set(meta_schema["properties"]) == {"extensions"}
-                and meta_schema.get("additionalProperties") is False
-            ):
-                custom_envelope.discard("metadata")
-            a11y_schema = props.get("accessibility")
-            if isinstance(a11y_schema, dict) and (
-                str(a11y_schema.get("$ref", "")).endswith("/AccessibilityAttributes")
-                or (
-                    isinstance(a11y_schema.get("properties"), dict)
-                    and {"label", "description"} <= set(a11y_schema["properties"])
-                    and a11y_schema.get("additionalProperties") is False
-                )
-            ):
-                custom_envelope.discard("accessibility")
+            # Delegate mixin vs custom envelope classification directly to
+            # a2ui_core so inference formats and PayloadValidator stay in exact
+            # parity.
+            is_checkable = is_component_checkable(self.catalog_model, name)
+            custom_envelope = get_custom_envelope_properties(self.catalog_model, name)
 
             # Filter out structural properties component, id, and catalogId
             # (unless the component declares its own catalogId property), the
@@ -453,7 +411,7 @@ class CatalogSchemaHelper:
                     self.component_property_enums[(name, k)] = enum_val
 
             # If it's checkable, add checks at the end, once, unless the
-            # component defines a custom non-CheckRule checks property itself.
+            # component defines a custom checks property itself.
             if is_checkable and "checks" not in custom_envelope:
                 ordered_keys.append("checks")
 
@@ -504,6 +462,12 @@ class CatalogSchemaHelper:
         not fall back to them when the `@`-prefixed envelope key is absent.
         """
         return self.component_custom_envelope.get(name, frozenset())
+
+    def has_custom_check_rules(self, name: str) -> bool:
+        """Returns whether the component declares a custom bare `checks` property of `CheckRule` items."""
+        return "checks" in self.get_custom_envelope_properties(
+            name
+        ) and _is_standard_checks_schema(self.get_property_schema(name, "checks"))
 
     def get_function_properties(self, name: str) -> list[str]:
         """Returns the ordered properties of a catalog or system function's arguments."""
