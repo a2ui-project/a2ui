@@ -1,6 +1,6 @@
 # A2UI Agent Experimental
 
-`a2ui-agent-experimental` holds experimental agent extensions for A2UI, built on [`a2ui-core`](../a2ui_core/README.md) and [`a2ui-agent-sdk`](../a2ui_agent/README.md). Each experiment is a separate subpackage of the `a2ui.experimental` namespace. The first one is `a2ui.experimental.decision`, the framework-neutral decision-model kernel.
+`a2ui-agent-experimental` holds experimental agent extensions for A2UI, built on [`a2ui-core`](../a2ui_core/README.md) and [`a2ui-agent-sdk`](../a2ui_agent/README.md). Each experiment is a separate subpackage of the `a2ui.experimental` namespace (such as `a2ui.experimental.decision` and `a2ui.experimental.vertical`).
 
 Everything in this package can change or be removed in any release. The entry points emit a `UserWarning` when they are used. Set the `A2UI_SUPPRESS_EXPERIMENTAL_FEATURE_WARNINGS` environment variable to `1` to silence the warnings.
 
@@ -23,6 +23,10 @@ Available in `a2ui.experimental.decision`:
 - `a2ui.experimental.decision.rpc`: Server-owned submit-time named boolean predicates with per-session sliding-window rate limiting (`NamedPredicateSpec`, `SessionRateLimiter`, `build_predicate_agent_functions`).
 - `a2ui.experimental.decision.gated`: Boolean region gating and mutually exclusive variants over A2UI v1.0 templates (`GatedTemplateEvaluator`, `GatedTemplateSpec`, `extract_gates_and_variants`, `prune_components`).
 - `a2ui.experimental.decision.prose`: Decision-gated prose-to-surface upgrade with flat typed field extraction (`ProseSurfaceUpgrader`, `ProseTemplateSpec`, `TypedFieldSpec`, `StructuredOutputExtractor`, `DeterministicMockExtractor`).
+
+Available in `a2ui.experimental.vertical`:
+
+- `a2ui.experimental.vertical`: Flat, constructor-based Vertical inference format for standalone non-nested components across A2UI v0.9, v0.9.1, and v1.0 (`VerticalFormat`, `VerticalFormatFactory`, `VerticalParser`, `VerticalResponseStream`, `VerticalCompiler`, `VerticalDecompiler`, `VerticalParseError`, `VerticalValidationError`). See [`src/a2ui/experimental/vertical/README.md`](src/a2ui/experimental/vertical/README.md).
 
 Public APIs consumed from `a2ui-agent-sdk`:
 

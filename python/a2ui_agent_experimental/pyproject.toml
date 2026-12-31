@@ -15,11 +15,11 @@
 [project]
 name = "a2ui-agent-experimental"
 dynamic = ["version"]
-description = "Experimental agent extensions for A2UI, including the decision-model kernel"
+description = "Experimental agent extensions for A2UI, including the decision-model kernel and Vertical inference format"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
-keywords = ["a2ui", "agent", "ui", "experimental", "decision"]
+keywords = ["a2ui", "agent", "ui", "experimental", "decision", "vertical"]
 dependencies = [
   "a2ui-core>=0.7.0",
   # 0.13.0 is the last release without `a2ui.utils.experimental.CatalogSchemaInspector`.

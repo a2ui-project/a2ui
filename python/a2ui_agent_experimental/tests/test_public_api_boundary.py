@@ -51,6 +51,7 @@ _ALLOWED_PUBLIC_FACADES = frozenset({
     "a2ui.processor",
     "a2ui.prompt",
     "a2ui.rpc",
+    "a2ui.skill",
     "a2ui.transformers",
     "a2ui.transformers.macros",
     "a2ui.utils",
@@ -66,6 +67,7 @@ _ALLOWED_TEST_FACADES = _ALLOWED_PUBLIC_FACADES | frozenset({
     "a2ui.experimental.decision.presets.basic",
     "a2ui.experimental.decision.prose",
     "a2ui.experimental.decision.rpc",
+    "a2ui.experimental.vertical",
 })
 
 
