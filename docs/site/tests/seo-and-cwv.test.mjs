@@ -33,6 +33,7 @@ import {
 } from '../scripts/postbuild-seo.mjs';
 import {
   buildBreadcrumbJsonLd,
+  buildDocJsonLd,
   buildRobotsTxt,
   DEFAULT_OG_IMAGE_PATH,
   GOOGLE_FONTS_URL,
@@ -43,6 +44,12 @@ import {rehypeLocalDocAssets} from '../src/plugins/rehype-local-doc-assets.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const siteRoot = path.resolve(__dirname, '..');
+
+function parseJsonLdBlocks(html) {
+  return [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(
+    match => JSON.parse(match[1]),
+  );
+}
 
 function walkFiles(dir, suffix, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -169,6 +176,36 @@ test('buildBreadcrumbJsonLd resolves canonical section targets, skips self/dupli
     url: 'https://a2ui.org/--foo--bar--/leaf/',
   });
   assert.equal(hyphenated.itemListElement[1].name, 'Foo Bar');
+});
+
+test('buildDocJsonLd emits TechArticle metadata with normalized dates', () => {
+  const article = buildDocJsonLd({
+    title: 'Quickstart',
+    description: 'Run a small A2UI app.',
+    url: 'https://a2ui.org/quickstart/',
+    dateModified: new Date('2026-12-10T12:30:00Z'),
+    datePublished: '2026-12-01T08:00:00+00:00',
+  });
+  assert.deepEqual(article, {
+    '@context': 'https://schema.org',
+    '@type': 'TechArticle',
+    headline: 'Quickstart',
+    description: 'Run a small A2UI app.',
+    url: 'https://a2ui.org/quickstart/',
+    dateModified: '2026-12-10T12:30:00.000Z',
+    datePublished: '2026-12-01T08:00:00+00:00',
+  });
+
+  const minimal = buildDocJsonLd({
+    title: 'Specification',
+    url: '/specification/v1.0-a2ui/',
+    dateModified: '2026-12-12T15:30:00Z',
+    siteOrigin: 'https://preview.a2ui.org',
+  });
+  assert.equal(minimal.url, 'https://preview.a2ui.org/specification/v1.0-a2ui/');
+  assert.equal(minimal.dateModified, '2026-12-12T15:30:00Z');
+  assert.equal('description' in minimal, false);
+  assert.equal('datePublished' in minimal, false);
 });
 
 test('injectSitemapLastmod adds and replaces <lastmod> entries including pretty-printed XML', () => {
@@ -553,6 +590,11 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
         /<meta\b[^>]*\bproperty=["']og:url["']/i,
         `${rel} in ASTRO_BASE build must omit og:url`,
       );
+      assert.doesNotMatch(
+        html,
+        /"@type":"TechArticle"/,
+        `${rel} in ASTRO_BASE build must omit TechArticle JSON-LD`,
+      );
     }
     return;
   }
@@ -641,8 +683,10 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
   assert.doesNotMatch(notFoundHtml, /<meta\b[^>]*\bproperty="og:url"/i);
   assert.doesNotMatch(notFoundHtml, /<link\b[^>]*\brel="sitemap"/i);
   assert.doesNotMatch(notFoundHtml, /Playfair\+Display/i);
+  assert.doesNotMatch(notFoundHtml, /"@type":"TechArticle"/);
 
-  // Starlight docs page has canonical, og:image, BreadcrumbList JSON-LD, non-blocking fonts, and zero Playfair Display
+  // Starlight docs page has canonical, og:image, TechArticle and BreadcrumbList JSON-LD,
+  // non-blocking fonts, and zero Playfair Display
   const quickstartHtml = fs.readFileSync(path.join(distDir, 'quickstart/index.html'), 'utf8');
   assert.ok(quickstartHtml.includes('<link rel="canonical" href="https://a2ui.org/quickstart/"'));
   assert.ok(
@@ -655,6 +699,41 @@ test('built dist/ satisfies Search Console, robots.txt, sitemap, canonical, 404,
     /<script type="application\/ld\+json">.*?"@type":"BreadcrumbList".*?<\/script>/,
   );
   assert.doesNotMatch(quickstartHtml, /Playfair\+Display/i);
+
+  const quickstartTechArticle = parseJsonLdBlocks(quickstartHtml).find(
+    entry => entry['@type'] === 'TechArticle',
+  );
+  assert.ok(quickstartTechArticle, 'quickstart page missing TechArticle JSON-LD');
+  assert.equal(quickstartTechArticle.headline, 'Quickstart');
+  assert.equal(quickstartTechArticle.url, 'https://a2ui.org/quickstart/');
+  assert.ok(quickstartTechArticle.description);
+  assert.match(
+    quickstartTechArticle.dateModified,
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/,
+  );
+
+  // Frontmatter lastUpdated overrides the git-derived dateModified.
+  const whenToUseHtml = fs.readFileSync(path.join(distDir, 'when-to-use-a2ui/index.html'), 'utf8');
+  const whenToUseTechArticle = parseJsonLdBlocks(whenToUseHtml).find(
+    entry => entry['@type'] === 'TechArticle',
+  );
+  assert.ok(whenToUseTechArticle, 'when-to-use-a2ui page missing TechArticle JSON-LD');
+  assert.match(whenToUseTechArticle.dateModified, /^2026-12-04T/);
+
+  // Spec wrapper pages include the date of their --8<-- included specification source.
+  const specHtml = fs.readFileSync(
+    path.join(distDir, 'specification/v1.0-a2ui/index.html'),
+    'utf8',
+  );
+  const specTechArticle = parseJsonLdBlocks(specHtml).find(
+    entry => entry['@type'] === 'TechArticle',
+  );
+  assert.ok(specTechArticle, 'v1.0 spec page missing TechArticle JSON-LD');
+  assert.equal(specTechArticle.url, 'https://a2ui.org/specification/v1.0-a2ui/');
+  assert.match(
+    specTechArticle.dateModified,
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/,
+  );
 
   // Every redirect stub in dist/ on root builds omits conflicting noindex and has a fragmentless canonical
   const allHtmlFiles = walkFiles(distDir, '.html');

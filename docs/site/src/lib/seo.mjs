@@ -139,3 +139,44 @@ export function buildBreadcrumbJsonLd({title, url, siteOrigin = DEFAULT_SITE_ORI
     itemListElement: breadcrumbItems,
   };
 }
+
+function formatJsonLdDate(value) {
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+/**
+ * Builds a `TechArticle` JSON-LD payload for an indexable Starlight doc page.
+ *
+ * @param {{
+ *   title: string,
+ *   description?: string,
+ *   url: string,
+ *   dateModified: string | Date,
+ *   datePublished?: string | Date,
+ *   siteOrigin?: string | URL,
+ * }} options
+ * @returns {Record<string, unknown>}
+ */
+export function buildDocJsonLd({
+  title,
+  description,
+  url,
+  dateModified,
+  datePublished,
+  siteOrigin = DEFAULT_SITE_ORIGIN,
+}) {
+  const originUrl = new URL('/', siteOrigin).href;
+  const pageUrl = new URL(url, originUrl);
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'TechArticle',
+    headline: title,
+    ...(description ? {description} : {}),
+    url: pageUrl.href,
+    dateModified: formatJsonLdDate(dateModified),
+  };
+  if (datePublished) {
+    jsonLd.datePublished = formatJsonLdDate(datePublished);
+  }
+  return jsonLd;
+}
