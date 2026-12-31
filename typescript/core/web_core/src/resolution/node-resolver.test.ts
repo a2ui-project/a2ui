@@ -723,6 +723,24 @@ describe('NodeResolver defect coverage (fixes over the Python reference)', () =>
     item0Emissions.dispose();
     resolver.dispose();
   });
+
+  it('emits new props when data below a bound path changes', () => {
+    const {surface, resolver} = setup();
+    surface.dataModel.set('/items', [{name: 'A'}, {name: 'B'}]);
+    add(surface, 'root', 'Box', {value: {path: '/items'}});
+    const root = getValue(resolver.rootNode);
+    assert.ok(root);
+    const emissions = countEmissions(root.props);
+
+    surface.dataModel.set('/items/0', {name: 'A2'});
+    assert.strictEqual(emissions.count, 1);
+    surface.dataModel.set('/items/1/name', 'B2');
+    assert.strictEqual(emissions.count, 2);
+    assert.deepStrictEqual(bound(root, 'value'), [{name: 'A2'}, {name: 'B2'}]);
+
+    emissions.dispose();
+    resolver.dispose();
+  });
 });
 
 describe('NodeResolver malformed and unusual payloads', () => {
