@@ -193,6 +193,58 @@ void main() {
       },
     );
 
+    test(
+      'immediately cancels when given an already-cancelled signal',
+      () async {
+        final RpcHandler h = handler();
+        final signal = CancellationSignal()..cancel();
+        await expectLater(
+          h.callAgentFunction(
+            's1',
+            FunctionCall(call: 'queryInventory', args: const {}),
+            options: CallOptions(
+              functionCallId: 'pre-cancelled',
+              signal: signal,
+            ),
+          ),
+          throwsA(
+            rpcError(RpcErrorCode.cancelled, functionCallId: 'pre-cancelled'),
+          ),
+        );
+        expect(sent, isEmpty);
+        expect(h.pendingCallCount, 0);
+      },
+    );
+
+    test('completes when outboundListener returns a Future', () async {
+      final delivered = Completer<void>();
+      final h = RpcHandler(
+        catalogs: [catalog],
+        outboundListener: (message) async {
+          await Future<void>.microtask(() {});
+          sent.add(message);
+          delivered.complete();
+        },
+      );
+      addTearDown(h.dispose);
+
+      final Future<Object?> future = h.callAgentFunction(
+        's1',
+        FunctionCall(call: 'ping', args: const {}),
+        options: const CallOptions(functionCallId: 'async-send'),
+      );
+      await delivered.future;
+      expect(sent, hasLength(1));
+
+      h.handleAgentFunctionResponse(
+        AgentFunctionResponseMessage(
+          version: '1.0',
+          response: const A2uiFunctionResponse.value('async-send', 'pong'),
+        ),
+      );
+      expect(await future, 'pong');
+    });
+
     test('generates unique ids when none is given', () async {
       final RpcHandler h = handler();
       // Settled with CANCELLED when the handler is disposed.
@@ -752,6 +804,228 @@ void main() {
         RpcErrorCode.invalidFunctionCall,
         "Invalid function arguments for 'typed'",
       );
+    });
+
+    test(
+      'reports malformed callFunction payload as INVALID_FUNCTION_CALL',
+      () async {
+        final A2uiFunctionResponse r = await run(
+          handler(),
+          CallRendererFunctionMessage(
+            version: '1.0',
+            functionCallId: 'bad-payload',
+            callFunction: const <String, Object?>{'@call': 42},
+          ),
+        );
+        expectError(r, RpcErrorCode.invalidFunctionCall, '@call');
+      },
+    );
+
+    test('resolves cross-catalog nested calls against surface and headless '
+        'contexts', () async {
+      final Catalog<ComponentApi, FunctionImplementation> secondary = _catalog(
+        'secondary',
+        [
+          _Fn(
+            'tag',
+            (_, _) => 'from-secondary',
+            allowedCallers: AllowedCallers.rendererOrAgent,
+          ),
+          _Fn(
+            'secretDefault',
+            (_, _) => 'nope',
+            allowedCallers: AllowedCallers.rendererOnly,
+          ),
+        ],
+      );
+      final multiSurface = SurfaceModel<ComponentApi>(
+        'multi',
+        defaultCatalog: secondary,
+        availableCatalogs: [catalog],
+        protocolVersion: '1.0',
+      );
+      addTearDown(multiSurface.dispose);
+
+      final h = RpcHandler(
+        catalogs: [catalog, secondary],
+        outboundListener: sent.add,
+      );
+      addTearDown(h.dispose);
+
+      // Nested call resolves a function from the surface's defaultCatalog
+      // (indexed in availableCatalogs) when the outer call targets `basic`.
+      final RendererFunctionResponseMessage defaultFallback = await h
+          .handleCallRendererFunction(
+            _inbound(
+              'echo',
+              catalogId: 'basic',
+              id: 'cross-default',
+              args: {
+                'value': {
+                  '@call': 'tag',
+                  'catalogId': 'secondary',
+                  'args': <String, Object?>{},
+                },
+              },
+            ),
+            surface: multiSurface,
+          );
+      expect(defaultFallback.response.error, isNull);
+      expect(defaultFallback.response.value, 'from-secondary');
+
+      // Nested rendererOnly function in surface.defaultCatalog is rejected.
+      final RendererFunctionResponseMessage forbiddenDefault = await h
+          .handleCallRendererFunction(
+            _inbound(
+              'echo',
+              catalogId: 'basic',
+              id: 'cross-forbidden',
+              args: {
+                'value': {
+                  '@call': 'secretDefault',
+                  'catalogId': 'secondary',
+                  'args': <String, Object?>{},
+                },
+              },
+            ),
+            surface: multiSurface,
+          );
+      expectError(
+        forbiddenDefault.response,
+        RpcErrorCode.invalidFunctionCall,
+        'rendererOnly',
+      );
+
+      // Nested call with non-map args still inspects inner calls.
+      final RendererFunctionResponseMessage nonMapArgs = await h
+          .handleCallRendererFunction(
+            _inbound(
+              'echo',
+              catalogId: 'basic',
+              id: 'non-map-args',
+              args: {
+                'value': {
+                  '@call': 'echo',
+                  'catalogId': 123,
+                  'args': [
+                    {
+                      '@call': 'rendererOnly',
+                      'catalogId': 'basic',
+                      'args': <String, Object?>{},
+                    },
+                  ],
+                },
+              },
+            ),
+            surface: multiSurface,
+          );
+      expectError(
+        nonMapArgs.response,
+        RpcErrorCode.invalidFunctionCall,
+        'rendererOnly',
+      );
+
+      // Headless nested call in the active catalog succeeds; unknown catalog
+      // fails closed.
+      final A2uiFunctionResponse headlessSame = await run(
+        h,
+        _inbound(
+          'echo',
+          catalogId: 'basic',
+          id: 'headless-same',
+          args: {
+            'value': {
+              '@call': 'echo',
+              'catalogId': 'basic',
+              'args': {'value': 'ok'},
+            },
+          },
+        ),
+        withSurface: false,
+      );
+      expect(headlessSame.error, isNull);
+      expect(headlessSame.value, 'ok');
+
+      final A2uiFunctionResponse headlessUnknown = await run(
+        h,
+        _inbound(
+          'echo',
+          catalogId: 'basic',
+          id: 'headless-unknown',
+          args: {
+            'value': {
+              '@call': 'echo',
+              'catalogId': 'does-not-exist',
+              'args': {'value': 'x'},
+            },
+          },
+        ),
+        withSurface: false,
+      );
+      expectError(
+        headlessUnknown,
+        RpcErrorCode.executionError,
+        'Catalog not found: does-not-exist',
+      );
+    });
+
+    test(
+      'preserves A2uiRpcError thrown directly by a target function',
+      () async {
+        final Catalog<ComponentApi, FunctionImplementation> custom = _catalog(
+          'custom',
+          [
+            _Fn(
+              'throwsRpc',
+              (_, _) => throw A2uiRpcError(
+                'custom rpc failure',
+                RpcErrorCode.timeout,
+              ),
+            ),
+          ],
+        );
+        final h = RpcHandler(catalogs: [custom], outboundListener: sent.add);
+        addTearDown(h.dispose);
+
+        final A2uiFunctionResponse r = await run(
+          h,
+          _inbound('throwsRpc', catalogId: 'custom'),
+          withSurface: false,
+        );
+        expectError(r, RpcErrorCode.timeout, 'custom rpc failure');
+      },
+    );
+
+    test('rejects a forbidden nested call invoked inside a target function via '
+        'resolveDynamicValue', () async {
+      final Catalog<ComponentApi, FunctionImplementation> custom = _catalog(
+        'custom',
+        [
+          _Fn(
+            'callsForbidden',
+            (_, ctx) => ctx.resolveDynamicValue(<String, Object?>{
+              '@call': 'secret',
+              'catalogId': 'custom',
+              'args': <String, Object?>{},
+            }),
+            allowedCallers: AllowedCallers.rendererOrAgent,
+          ),
+          _Fn(
+            'secret',
+            (_, _) => 'top-secret',
+            allowedCallers: AllowedCallers.rendererOnly,
+          ),
+        ],
+      );
+      final h = RpcHandler(catalogs: [custom], outboundListener: sent.add);
+      addTearDown(h.dispose);
+
+      final A2uiFunctionResponse r = await run(
+        h,
+        _inbound('callsForbidden', catalogId: 'custom'),
+        withSurface: false,
+      );
+      expectError(r, RpcErrorCode.invalidFunctionCall, 'rendererOnly');
     });
 
     test('reports a throwing implementation as EXECUTION_ERROR', () async {

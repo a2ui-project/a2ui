@@ -41,9 +41,12 @@ void main() {
         r'\0',
         r'[\b]',
         'a{1,1000}',
-        '[-a]',
-        '[a-]',
+        r'[-a]',
+        r'[a-]',
         r'[\-a]',
+        r'[\t\n\x41\u0042]',
+        'a{0}',
+        '(a|b){0}',
         '.',
       ];
       for (final pattern in validPatterns) {
@@ -91,6 +94,9 @@ void main() {
         r'a{5,3}',
         r'a{}',
         r'a{,3}',
+        r'a{1,x}',
+        r'a{1,2',
+        r'a{9999999999}',
         r'{2}',
         r'*',
         r'+',
@@ -98,8 +104,15 @@ void main() {
         r'^*',
         r'(?=a)+',
         r'(abc',
+        r'(?:abc',
+        r'(?=abc',
+        r'(?!abc',
         r'abc)',
         r'[abc',
+        r'[a-',
+        r'[a--b]',
+        r'[a\',
+        r'[\k]',
         r'abc]',
         r'abc}',
         '\\',
@@ -183,6 +196,7 @@ void main() {
         r'(\d|[0-5])+',
         r'(\w|\d)+',
         '([a-m]|[g-z])*',
+        '(a{0}b|b)+',
       ];
       for (final pattern in evilAlt) {
         final RegexAnalysisResult res = analyzeRegex(pattern);
@@ -196,6 +210,7 @@ void main() {
         '(a|ab)',
         '(a|ab)?',
         r'(\d|[a-f])+',
+        '((a|b)|c)+',
       ];
       for (final pattern in safeAlt) {
         expect(analyzeRegex(pattern).ok, isTrue, reason: pattern);
@@ -214,6 +229,8 @@ void main() {
         r'\s*.*',
         r'(\d+)(\d+)',
         r'\d+\b\d+',
+        r'(a|b)+(b|c)+',
+        r'(?:a?b)+b+',
       ];
       for (final pattern in evilAdj) {
         final RegexAnalysisResult res = analyzeRegex(pattern);
@@ -226,6 +243,9 @@ void main() {
         r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
         r'\d+[a-z]+\d+',
         r'\d{1,3}\d+',
+        r'(a|b)+c+',
+        r'(?:a{0}b)+c+',
+        r'a+b{0}c+',
       ];
       for (final pattern in safeAdj) {
         expect(analyzeRegex(pattern).ok, isTrue, reason: pattern);
@@ -246,6 +266,60 @@ void main() {
       final RegExp r1 = compileGuarded(r'^\d{3}-\d{2}-\d{4}$');
       final RegExp r2 = compileGuarded(r'^\d{3}-\d{2}-\d{4}$');
       expect(identical(r1, r2), isTrue);
+    });
+
+    test('continues compiling and matching past the 256-entry cache limit', () {
+      const oldestPattern = r'^lru_oldest_0$';
+      final RegExp oldest = compileGuarded(oldestPattern);
+      expect(oldest.hasMatch('lru_oldest_0'), isTrue);
+
+      for (var i = 0; i < 260; i++) {
+        final RegExp re = compileGuarded('^lru_fill_$i\$');
+        expect(re.hasMatch('lru_fill_$i'), isTrue);
+        expect(re.hasMatch('lru_fill_${i + 1}'), isFalse);
+      }
+
+      // Re-compiling after >256 distinct patterns still compiles and matches
+      // (the Dart VM canonicalizes RegExp instances by pattern and flags, so
+      // eviction is not observable via identical()).
+      final RegExp recompiled = compileGuarded(oldestPattern);
+      expect(recompiled.hasMatch('lru_oldest_0'), isTrue);
+      expect(recompiled.hasMatch('other'), isFalse);
+    });
+  });
+
+  group('CodePointRange and RegexSyntaxError value semantics', () {
+    test(
+      'CodePointRange implements value equality, hashCode, and toString',
+      () {
+        const a = CodePointRange(0x41, 0x5A);
+        const sameBounds = CodePointRange(0x41, 0x5A);
+        const diffLo = CodePointRange(0x42, 0x5A);
+        const diffHi = CodePointRange(0x41, 0x5B);
+
+        expect(a, equals(a));
+        expect(a, equals(sameBounds));
+        expect(a.hashCode, equals(sameBounds.hashCode));
+        expect(a, isNot(equals(diffLo)));
+        expect(a, isNot(equals(diffHi)));
+        expect(a, isNot(equals('A-Z')));
+        expect(a.toString(), 'CodePointRange(65, 90)');
+      },
+    );
+
+    test('RegexSyntaxError includes offset and message in toString', () {
+      expect(
+        () => parseRegexSubset('abc)'),
+        throwsA(
+          isA<RegexSyntaxError>()
+              .having((RegexSyntaxError e) => e.offset, 'offset', 3)
+              .having(
+                (RegexSyntaxError e) => e.toString(),
+                'toString',
+                contains('RegexSyntaxError at 3:'),
+              ),
+        ),
+      );
     });
   });
 }
