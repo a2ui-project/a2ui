@@ -86,6 +86,42 @@ struct A2UIIconTests {
     _ = view.body
   }
 
+  @Test func iconResolvesRawJSONValueStringAndObject() {
+    let stringNode = Node(
+      id: "iconJSONString",
+      type: "Icon",
+      properties: ["name": JSONValue.string("mail")]
+    )
+    #expect(A2UIIcon(node: stringNode).iconSource == .sfSymbol("mail"))
+
+    let boundStringNode = Node(
+      id: "iconBoundJSONString",
+      type: "Icon",
+      properties: [
+        "name": DataBinding<JSONValue>(identity: .path("/icon"), value: .string("menu"))
+      ]
+    )
+    #expect(A2UIIcon(node: boundStringNode).iconSource == .sfSymbol("menu"))
+
+    let svgNode = Node(
+      id: "iconJSONSVG",
+      type: "Icon",
+      properties: [
+        "name": JSONValue.object(["svgPath": .string("M10 10 H 90 V 90 H 10 Z")])
+      ]
+    )
+    #expect(A2UIIcon(node: svgNode).iconSource == .svg("M10 10 H 90 V 90 H 10 Z"))
+
+    let legacyPathNode = Node(
+      id: "iconJSONLegacyPath",
+      type: "Icon",
+      properties: [
+        "name": JSONValue.object(["path": .string("M0 0 L10 10 Z")])
+      ]
+    )
+    #expect(A2UIIcon(node: legacyPathNode).iconSource == .svg("M0 0 L10 10 Z"))
+  }
+
   @Test func svgPathParserParsesCommands() {
     let path = SVGPathParser.parse(
       "M0 0 L10 10 H20 V30 C1 2 3 4 5 6 S7 8 9 10 Q11 12 13 14 T15 16 Z")

@@ -73,14 +73,12 @@ public struct A2UIIcon: View {
       return .sfSymbol(str)
     }
 
-    // 3. Raw JSONValue fallback
-    if let json = node.jsonValue(for: "name") {
-      if let str = json.stringValue, !str.isEmpty {
-        return .sfSymbol(str)
-      }
-      if let svgPath = (json["svgPath"] ?? json["path"])?.stringValue, !svgPath.isEmpty {
-        return .svg(svgPath)
-      }
+    // 3. Raw JSONValue object fallback (strings are already handled by node.string(for:) above)
+    if let json = node.jsonValue(for: "name"),
+      let svgPath = (json["svgPath"] ?? json["path"])?.stringValue,
+      !svgPath.isEmpty
+    {
+      return .svg(svgPath)
     }
 
     return .unknown
