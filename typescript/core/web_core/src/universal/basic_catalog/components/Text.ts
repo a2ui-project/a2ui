@@ -23,7 +23,7 @@ import {Context} from '../context/context.js';
 import type {MarkdownRenderer} from '../context/markdown.js';
 import {markdown} from '../directives/directives.js';
 
-const NON_MARKDOWN_VARIANTS = new Set<string>(['h1', 'h2', 'h3', 'h4', 'h5', 'caption']);
+const NON_MARKDOWN_VARIANTS = new Set<string>(['h1', 'h2', 'h3', 'h4', 'h5']);
 
 export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupportedApis> {
   /** @nocollapse */
@@ -126,6 +126,18 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
     const a11yLabel = getAccessibilityLabel(props.accessibility);
     const a11yDescription = getAccessibilityDescription(props.accessibility);
 
+    if (variant === 'caption') {
+      const renderedInline = markdown(text, this.markdownRenderer, {renderMode: 'inline'});
+      return html`<span
+        class="a2ui-text a2ui-text-caption"
+        style=${flexStyle}
+        role=${a11yLabel !== nothing ? 'note' : nothing}
+        aria-label=${a11yLabel}
+        aria-description=${a11yDescription}
+        ><em>${renderedInline}</em></span
+      >`;
+    }
+
     if (NON_MARKDOWN_VARIANTS.has(variant)) {
       let content = html`${text}`;
       switch (variant) {
@@ -154,15 +166,6 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
             ${text}
           </h5>`;
           break;
-        case 'caption':
-          return html`<span
-            class="a2ui-text a2ui-text-caption"
-            style=${flexStyle}
-            role=${a11yLabel !== nothing ? 'note' : nothing}
-            aria-label=${a11yLabel}
-            aria-description=${a11yDescription}
-            ><em>${text}</em></span
-          >`;
       }
       return html`<span class="a2ui-text a2ui-text-${variant}" style=${flexStyle}
         >${content}</span

@@ -58,6 +58,18 @@ describe('MarkdownItRenderer', () => {
     assert.match(result2, /<h1>Hello<\/h1>/);
   });
 
+  it('renders inline markdown without block elements', () => {
+    const renderer = new MarkdownItRenderer();
+    const result = renderer.renderInline('**Bold** and *italic*');
+    assert.strictEqual(result, '<strong>Bold</strong> and <em>italic</em>');
+  });
+
+  it('applies tag classes to inline markdown', () => {
+    const renderer = new MarkdownItRenderer();
+    const result = renderer.renderInline('**Bold**', {strong: ['custom-class']});
+    assert.strictEqual(result, '<strong class="custom-class">Bold</strong>');
+  });
+
   it('handles empty tagClassMap', () => {
     const renderer = new MarkdownItRenderer();
     const result = renderer.render('# Hello', {});
@@ -69,6 +81,16 @@ describe('renderMarkdown', () => {
   it('renders markdown successfully', async () => {
     const html = await renderMarkdown('# Hello World');
     assert.match(html, /<h1>Hello World<\/h1>/);
+  });
+
+  it('renders inline markdown in inline renderMode', async () => {
+    const html = await renderMarkdown('**Bold** note', {renderMode: 'inline'});
+    assert.strictEqual(html, '<strong>Bold</strong> note');
+  });
+
+  it('leaves block syntax as text in inline renderMode', async () => {
+    const html = await renderMarkdown('### Clothes', {renderMode: 'inline'});
+    assert.strictEqual(html, '### Clothes');
   });
 
   it('sanitizes malicious markdown links', async () => {
