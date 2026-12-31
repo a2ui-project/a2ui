@@ -412,8 +412,8 @@ CommonSchemas.functionCall]`, and raw JSON Schemas may `$ref` the absolute
   the action context and runs as a user activation.
 - Child references must be top-level properties, or properties of the
   objects in a top-level array (like `Tabs`'s `tabs[].child`), declared with
-  `CommonSchemas.componentId` / `childList` (v0.9) or a `$ref` to
-  `common_types.json#/$defs/Child` / `ChildList` (v1.0). Otherwise the
+  `CommonSchemas.componentId` / `childList` (v0.9) or
+  `CommonSchemasV1.child` / `childList` / `componentId` (v1.0). Otherwise the
   builder receives id strings, except for a plain string `child` or a plain
   string-array `children`, which are resolved by name. Wrap each child you decorate in
   `KeyedSubtree(key: NodeKey(child.instanceId), ...)`.
@@ -688,26 +688,25 @@ import 'package:json_schema_builder/json_schema_builder.dart' hide ValidationRes
 
 #### Schemas: `A2uiSchemas` → `CommonSchemas` (v0.9) / `CommonSchemasV1` (v1.0)
 
-| `A2uiSchemas.`                   | v0.9 `CommonSchemas.`                                                             | v1.0                                                               |
-| -------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `stringReference()`              | `dynamicString`                                                                   | `CommonSchemasV1.dynamicString`                                    |
-| `stringReference(enumValues:)`   | `Schema.string(enumValues:)` for literal-only, or an `allOf` with `dynamicString` | same                                                               |
-| `numberReference()`              | `dynamicNumber`                                                                   | `CommonSchemasV1.dynamicNumber`                                    |
-| `booleanReference()`             | `dynamicBoolean`                                                                  | `CommonSchemasV1.dynamicBoolean`                                   |
-| `stringArrayReference()`         | `dynamicStringList`                                                               | `CommonSchemasV1.dynamicStringList`                                |
-| `propertyReference()`            | `dynamicValue`                                                                    | `CommonSchemasV1.dynamicValue`                                     |
-| `listOrReference(items: X)`      | `Schema.combined(anyOf: [Schema.list(items: X), dataBinding, functionCall])`      | same, from `CommonSchemasV1`                                       |
-| `dataBindingSchema()`            | `dataBinding` (`{path}`)                                                          | `CommonSchemasV1.dataBinding` (`{@path}`)                          |
-| `functionCall()`                 | `functionCall` (`{call, args, returnType}`)                                       | `CommonSchemasV1.functionCall` (`{@call, args, catalogId}`)        |
-| `componentReference()`           | `componentId`                                                                     | `Schema.fromMap({r'$ref': r'common_types.json#/$defs/Child'})`     |
-| `componentArrayReference()`      | `childList`                                                                       | `Schema.fromMap({r'$ref': r'common_types.json#/$defs/ChildList'})` |
-| `action()`                       | `action`                                                                          | `Schema.fromMap({r'$ref': r'common_types.json#/$defs/Action'})`    |
-| `checkable()` as `'checks': ...` | `Schema.list(items: CommonSchemas.checkRule)`                                     | `Schema.list(items: CommonSchemasV1.checkRule)`                    |
-| `validationCheck()`              | `checkRule`                                                                       | `CommonSchemasV1.checkRule`                                        |
-| (none)                           | `accessibilityAttributes`, `componentCommon`                                      | same on `CommonSchemasV1`                                          |
+| `A2uiSchemas.`                   | v0.9 `CommonSchemas.`                                                             | v1.0                                                        |
+| -------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `stringReference()`              | `dynamicString`                                                                   | `CommonSchemasV1.dynamicString`                             |
+| `stringReference(enumValues:)`   | `Schema.string(enumValues:)` for literal-only, or an `allOf` with `dynamicString` | same                                                        |
+| `numberReference()`              | `dynamicNumber`                                                                   | `CommonSchemasV1.dynamicNumber`                             |
+| `booleanReference()`             | `dynamicBoolean`                                                                  | `CommonSchemasV1.dynamicBoolean`                            |
+| `stringArrayReference()`         | `dynamicStringList`                                                               | `CommonSchemasV1.dynamicStringList`                         |
+| `propertyReference()`            | `dynamicValue`                                                                    | `CommonSchemasV1.dynamicValue`                              |
+| `listOrReference(items: X)`      | `Schema.combined(anyOf: [Schema.list(items: X), dataBinding, functionCall])`      | same, from `CommonSchemasV1`                                |
+| `dataBindingSchema()`            | `dataBinding` (`{path}`)                                                          | `CommonSchemasV1.dataBinding` (`{@path}`)                   |
+| `functionCall()`                 | `functionCall` (`{call, args, returnType}`)                                       | `CommonSchemasV1.functionCall` (`{@call, args, catalogId}`) |
+| `componentReference()`           | `componentId`                                                                     | `CommonSchemasV1.child` (or `CommonSchemasV1.componentId`)  |
+| `componentArrayReference()`      | `childList`                                                                       | `CommonSchemasV1.childList`                                 |
+| `action()`                       | `action`                                                                          | `CommonSchemasV1.action`                                    |
+| `checkable()` as `'checks': ...` | `Schema.list(items: CommonSchemas.checkRule)`                                     | `Schema.list(items: CommonSchemasV1.checkRule)`             |
+| `validationCheck()`              | `checkRule`                                                                       | `CommonSchemasV1.checkRule`                                 |
+| (none)                           | `accessibilityAttributes`, `componentCommon`                                      | same on `CommonSchemasV1`                                   |
 
-`CommonSchemasV1` has no `action`, `componentId` or `childList` member; use
-the `$ref` forms. A child reference declared as plain `Schema.string()` is
+A child reference declared as plain `Schema.string()` is
 not resolved to a node and the builder receives the id string. Note that
 `A2uiSchemas.checkable()` returned `S.list(items: validationCheck())` for the
 `'checks'` property itself, whereas `CommonSchemas.checkable` is an enclosing
@@ -1381,7 +1380,7 @@ final rating = ComponentImplementation(
       'label': CommonSchemas.dynamicString,
       'value': CommonSchemas.dynamicNumber,
       'checks': Schema.list(items: CommonSchemas.checkRule), // feeds props.isValid
-      'onChanged': CommonSchemas.action, // v1.0: Schema.fromMap({r'$ref': r'common_types.json#/$defs/Action'})
+      'onChanged': CommonSchemas.action, // v1.0: CommonSchemasV1.action
     },
     required: ['value'],
   ),
@@ -1480,8 +1479,8 @@ final panel = ComponentImplementation(
     properties: {
       // Child references: top-level properties of the common types, or such
       // properties of the objects in a top-level array (like Tabs's tabs[].child).
-      'header': CommonSchemas.componentId, // v1.0: Schema.fromMap({r'$ref': r'common_types.json#/$defs/Child'})
-      'children': CommonSchemas.childList, // v1.0: Schema.fromMap({r'$ref': r'common_types.json#/$defs/ChildList'})
+      'header': CommonSchemas.componentId, // v1.0: CommonSchemasV1.child
+      'children': CommonSchemas.childList, // v1.0: CommonSchemasV1.childList
     },
     required: ['children'],
   ),

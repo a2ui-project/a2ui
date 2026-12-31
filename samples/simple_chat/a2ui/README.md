@@ -31,8 +31,6 @@ Issues found during generation, per example.
   `A2uiRendererCapabilities.forCatalogIds` defaults to protocol v0.9.
 - [#4701](https://github.com/a2ui-project/a2ui/issues/4701): every Express
   answer targets surface `main` unless the prompt says otherwise.
-- [#4702](https://github.com/a2ui-project/a2ui/issues/4702): `CommonSchemasV1`
-  has no `action` schema for custom components.
 
 ### ts_react
 

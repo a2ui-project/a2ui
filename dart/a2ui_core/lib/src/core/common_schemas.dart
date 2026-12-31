@@ -356,10 +356,122 @@ class CommonSchemasV1 {
     'CheckRule',
   );
 
+  /// The unique identifier for a component within a surface.
+  ///
+  /// Omits the spec's UAX #31 `pattern`
+  /// (`^[\p{XID_Start}_][\p{XID_Continue}]*$`) because `json_schema_builder`
+  /// does not compile `\p{...}` in Unicode mode; `PayloadValidator` and
+  /// `MessageProcessor` enforce UAX #31 directly in Dart.
+  ///
+  /// For single-child component slots in hand-built v1.0 catalogs, prefer
+  /// [child], which mirrors `common_types.json#/$defs/Child`.
+  static final Schema componentId = _withRef(
+    Schema.string(
+      description:
+          'The unique identifier for a component, used for both definitions '
+          'and references within the same surface.',
+    ),
+    'ComponentId',
+  );
+
+  /// A reference to a single child component within a surface.
+  ///
+  /// Mirrors `common_types.json#/$defs/Child` for single-child slots (see also
+  /// [componentId] and [childList]). Like [componentId], omits the spec's
+  /// UAX #31 `pattern` because `json_schema_builder` does not compile `\p{...}`
+  /// in Unicode mode; `PayloadValidator` and `MessageProcessor` enforce UAX #31
+  /// directly in Dart.
+  static final Schema child = _withRef(
+    Schema.string(description: 'A reference to a single child component ID.'),
+    'Child',
+  );
+
+  /// A static list of child component ids or a data-model list template.
+  static final Schema childList = _withRef(
+    Schema.combined(
+      oneOf: [
+        Schema.list(
+          description: 'A static list of child component IDs.',
+          items: componentId,
+        ),
+        Schema.object(
+          description:
+              'A template for generating a dynamic list of children from a '
+              'data model list. The `componentId` is the component to use as '
+              'a template.',
+          properties: {
+            'componentId': componentId,
+            'path': Schema.string(
+              description:
+                  'The path to the list of component property objects in the '
+                  'data model.',
+            ),
+          },
+          required: ['componentId', 'path'],
+          additionalProperties: false,
+        ),
+      ],
+    ),
+    'ChildList',
+  );
+
+  /// An interaction handler that dispatches an event or invokes a function.
+  static final Schema action = _withRef(
+    Schema.combined(
+      description:
+          'Defines an interaction handler that can either trigger an '
+          'agent-side event or execute a local renderer-side function.',
+      oneOf: [
+        Schema.object(
+          description: 'Triggers an agent-side event.',
+          properties: {
+            'event': Schema.object(
+              description: 'The event to dispatch to the agent.',
+              properties: {
+                'name': Schema.string(
+                  description:
+                      'The name of the action to be dispatched to the agent.',
+                ),
+                'userMessage': Schema.fromMap(<String, Object?>{
+                  ...dynamicString.value,
+                  'description':
+                      'An optional human-readable message describing the '
+                      'action performed by the user, resolved by the '
+                      'renderer and included in the outbound action message.',
+                }),
+                'context': Schema.fromMap(<String, Object?>{
+                  'type': 'object',
+                  'description':
+                      'A JSON object containing the key-value pairs for the '
+                      'action context. Values can be literals or paths. Use '
+                      'literal values unless the value must be dynamically '
+                      'bound to the data model. Do NOT use paths for static '
+                      'IDs.',
+                  'additionalProperties': dynamicValue.value,
+                }),
+              },
+              required: ['name'],
+              additionalProperties: false,
+            ),
+          },
+          required: ['event'],
+          additionalProperties: false,
+        ),
+        Schema.object(
+          description: 'Executes a renderer or agent-side function.',
+          properties: {'functionCall': functionCall},
+          required: ['functionCall'],
+          additionalProperties: false,
+        ),
+      ],
+    ),
+    'Action',
+  );
+
   static final Schema componentCommon = _withRef(
     Schema.object(
       properties: {
-        'id': CommonSchemas.componentId,
+        'id': componentId,
         '@catalogId': Schema.string(),
         '@accessibility': accessibilityAttributes,
         '@metadata': Schema.object(
