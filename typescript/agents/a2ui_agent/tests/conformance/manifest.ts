@@ -147,7 +147,9 @@ export function registerAfterEachManifestRecorder(): void {
     current.recorded = true;
     const state = ctx.task.result?.state;
     if (state === 'skip') {
-      const reason = current.skipReason?.trim() || ctx.task.result?.note?.trim() || undefined;
+      // Vitest stores the note given to `ctx.skip(note)` here, but `TaskResult` leaves it out.
+      const note = (ctx.task.result as {note?: string} | undefined)?.note;
+      const reason = current.skipReason?.trim() || note?.trim() || undefined;
       recordCase(current.suite, current.name, 'skipped', reason, current.version);
       return;
     }

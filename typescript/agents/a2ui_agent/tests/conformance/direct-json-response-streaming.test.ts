@@ -100,10 +100,8 @@ function declaredVersion(args: StreamingArgs): string | undefined {
   const file = path.split('/').pop()!;
   const [match] = file.match(/v\d+_\d+(_\d+)?/) ?? [];
   if (match) return match.slice(1).replace(/_/g, '.');
-  const document = new FileSystemCatalogProvider(conformancePath(path)).load().toSchema() as {
-    protocolVersion?: string;
-  };
-  return document.protocolVersion?.replace(/^v/, '');
+  const catalog = new FileSystemCatalogProvider(conformancePath(path)).load();
+  return catalog.protocolVersion.replace(/^v/, '');
 }
 
 function makeParser(

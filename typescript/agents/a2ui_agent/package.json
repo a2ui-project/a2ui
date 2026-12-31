@@ -48,7 +48,7 @@
     "test:unit": "vitest run tests/unit",
     "test:conformance": "vitest run tests/conformance",
     "test:timing": "wireit",
-    "typecheck": "tsc -p tsconfig.check.json --noEmit",
+    "typecheck": "wireit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "wireit",
@@ -80,8 +80,23 @@
     "test": {
       "command": "vitest run",
       "dependencies": [
-        "build"
+        "build",
+        "typecheck"
       ]
+    },
+    "typecheck": {
+      "command": "tsc -p tsconfig.check.json --noEmit",
+      "dependencies": [
+        "build"
+      ],
+      "files": [
+        "src/**/*.ts",
+        "tests/**/*.ts",
+        "vitest.config.ts",
+        "tsconfig.json",
+        "tsconfig.check.json"
+      ],
+      "output": []
     },
     "test:timing": {
       "command": "node --expose-gc --test --test-concurrency=1 \"tests/timing/**/*_test.mjs\"",

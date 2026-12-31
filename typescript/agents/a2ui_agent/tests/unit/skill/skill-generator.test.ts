@@ -317,7 +317,6 @@ describe('SkillGenerator', () => {
 
   it('handles promptGenerator returning undefined/empty in generateCatalogSkill() defensively', () => {
     const mockFmt = {
-      catalogs: [catalog],
       promptGenerator: {
         generateCatalogInstructions: () => undefined as unknown as string,
         generateExamples: () => undefined as unknown as string,
