@@ -5,15 +5,17 @@ This guide outlines the workflow for project maintainers publishing web packages
 
 ## Prerequisites: Authentication
 
-Publishing requires access to Google's internal Artifact Registry. Google Cloud
-CLI must be authenticated before starting:
+Publishing requires access to Google's internal Artifact Registry. Set up the
+authentication described in go/a2ui-release before starting. The release
+scripts read the access token from that setup when needed.
+
+The `--trust-ci` option of `publish_npm.mjs` also needs the
+[GitHub CLI](https://cli.github.com/), authenticated with an account that can
+read the workflow runs of `a2ui-project/a2ui`:
 
 ```sh
-gcloud auth login
+gh auth login
 ```
-
-The release scripts retrieve this authentication token using
-`gcloud auth print-access-token` when needed.
 
 ---
 
@@ -52,8 +54,7 @@ Merge this branch into `main` through a `release(npm):` PR.
 ### 2. Publish to Staging (from `main`)
 
 Once the new versions land in `main` and it is checked out locally,
-`publish_npm.mjs` can be used to build, test, and upload the packages to
-Google's internal Artifact Registry:
+`publish_npm.mjs` can be used to verify packages internally (see go/a2ui-release):
 
 ```sh
 ./typescript/scripts/publish_npm.mjs --package=lit --package=web_core
@@ -61,7 +62,12 @@ Google's internal Artifact Registry:
 
 This script publishes requested packages in the correct dependency order (e.g.,
 ensuring `web_core` is published before `lit`), runs unit tests, and verifies
-that required core packages exist on the registry.
+that required core packages exist on the registry. Packages whose version the
+public npm registry already serves are skipped, even if the staging registry
+does not list them yet; only versions that are new to npm are built and staged.
+The script stops if a local version is older than the latest version on npm or
+on the staging registry. If it cannot reach the public npm registry, it prints a
+warning and compares with the staging registry alone.
 
 By default, the script runs in dry-run mode to prevent accidental uploads; the
 `--no-dry-run` flag can be passed to actually upload the packages:
@@ -70,8 +76,8 @@ By default, the script runs in dry-run mode to prevent accidental uploads; the
 ./typescript/scripts/publish_npm.mjs --package=lit --package=web_core --no-dry-run
 ```
 
-Artifacts are uploaded to: [go/a2ui-oss-exit-gate-artifacts](https://go/a2ui-oss-exit-gate-artifacts).
-This URL points to a web app that allows verifying that the packages have been uploaded correctly.
+The go/a2ui-release page links the web app that lists the uploaded artifacts, where the
+upload can be verified.
 
 For each package it should be checked:
 
@@ -82,12 +88,35 @@ For each package it should be checked:
 
 - `-p, --package=<name>`: Package(s) to publish. Can be specified multiple times. Accepts short names (e.g., `web_core`) or scoped names (e.g., `@a2ui/web_core`).
 - `--no-dry-run`: Actually publish the packages. By default, the script runs in dry-run mode.
-- `--skip-tests`: Skip building and testing packages before publishing. **Not recommended.**
+- `--trust-ci`: Instead of running tests locally, require a successful
+  [Web and Node.js CI](../../../.github/workflows/web_ci.yml) run in
+  `a2ui-project/a2ui` for the exact commit being published (looked up with the
+  GitHub CLI, `gh`). The working tree must be clean. Use this when the local
+  machine cannot run the browser tests, for example when headless Chrome cannot
+  start and `@a2ui/angular`'s Karma tests time out; publishing a merge commit
+  from `main` that CI already tested is the normal flow anyway.
+
+    A run counts only when both of these hold:
+    1. A push to `main`, the nightly schedule or a manual dispatch started it. A
+       run for a pull request tests the merge commit of the pull request, not the
+       commit it reports.
+    2. Its `ci-renderers` job passed. That job builds and tests every workspace
+       under `typescript/`. A push that changes no file the job depends on, such
+       as a documentation change, succeeds with the job skipped.
+
+    When the tip of `main` is such a commit, start a full run, wait for it to
+    pass, and run the script again. Manual runs ignore the path filters:
+
+    ```sh
+    gh workflow run web_ci.yml --repo a2ui-project/a2ui --ref main
+    ```
+
+- `--skip-tests`: Skip testing packages before publishing without any verification. **Not recommended**; prefer `--trust-ci`. The two options cannot be combined.
 
 ### 3. Trigger Public Release (from `main`)
 
 Once packages are verified in staging, a release manifest must be uploaded to
-trigger the internal Exit Gate pipeline, which publishes them to npm:
+trigger the internal release pipeline, which publishes them to npm:
 
 ```sh
 ./typescript/scripts/upload_manifest.mjs --package=web_core --package=lit
@@ -100,14 +129,14 @@ Similarly to `publish_npm.mjs`, this script runs in dry-run by default, so the
 ./typescript/scripts/upload_manifest.mjs --package=web_core --package=lit --no-dry-run
 ```
 
-Confirmation emails from Exit Gate and npm reporting on the progress of the
+Confirmation emails from the release pipeline and npm reporting on the progress of the
 actual publishing will be sent automatically. Publishing normally takes around
 5 minutes.
 
 **CLI parameters for `upload_manifest.mjs`:**
 
 - `-p, --package=<name>`: Package(s) to trigger release for (e.g., `--package=lit`). Can be specified multiple times.
-- `--no-dry-run`: Actually trigger the public release via Exit Gate. By default, the script runs in dry-run mode.
+- `--no-dry-run`: Actually trigger the public release. By default, the script runs in dry-run mode.
 
 ### 4. Post-registry tagging
 

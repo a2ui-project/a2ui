@@ -110,7 +110,7 @@ The assistant uses the [`a2ui-release-python`](../../../.agents/skills/a2ui-rele
 
 Publishing is handled by the [Release Python SDKs](../../../.github/workflows/release-pypi.yml) workflow on `main`. There is no version file to edit and no package build or upload to run locally.
 
-Once the release pull request is merged to `main`, the workflow reads each package's target version and release notes from the merged `## X.Y.Z` heading in its `CHANGELOG.md` above its latest release tag (optionally cross-checking the version against the workflow's optional `bump` input). It verifies each changelog with `release_notes.py verify-release`, tags the release commit, builds distributions, stages the artifacts in the OSS Exit Gate Artifact Registry, and uploads the manifest that triggers publishing. The Exit Gate emails `a2ui-core-working-group@google.com` when publishing starts and again when it finishes. The GitHub release is updated with a link to the published version once it appears on PyPI, either by the release run itself or by the hourly [Confirm PyPI publication](../../../.github/workflows/release-verify-pypi.yml) workflow.
+Once the release pull request is merged to `main`, the workflow reads each package's target version and release notes from the merged `## X.Y.Z` heading in its `CHANGELOG.md` above its latest release tag (optionally cross-checking the version against the workflow's optional `bump` input). It verifies each changelog with `release_notes.py verify-release`, tags the release commit, builds distributions, stages the artifacts in Google's internal Artifact Registry, and uploads the manifest that triggers the internal release pipeline. The pipeline emails `a2ui-core-working-group@google.com` when publishing starts and again when it finishes. The GitHub release is updated with a link to the published version once it appears on PyPI, either by the release run itself or by the hourly [Confirm PyPI publication](../../../.github/workflows/release-verify-pypi.yml) workflow.
 
 If an assistant is unavailable, maintainers can merge the `release(python):` pull request first and then dispatch the workflow manually from the Actions tab on `main`. Leave `bump` empty to release each package at the version in its merged `CHANGELOG.md` heading (including mixed bump levels in one run), or set `bump` to cross-check a uniform bump across all listed packages. Always run with `dry_run: true` first to verify the plan and artifact staging before running with `dry_run: false`.
 
@@ -155,13 +155,13 @@ each dependency that satisfies its pins.
 
 A new package with no release tags starts from `0.0.0`, so its first release pull request adds `## 0.1.0` (matching a `minor` bump). Before its first release, complete two one-time setup steps:
 
-1. Add the package name to the OSS Exit Gate allowlist for `a2ui/pypi` (see
+1. Add the package name to the allowlist of the internal release pipeline (see
    `go/a2ui-release#pypi`).
 2. Sign in to `https://pypi.org/manage/account/publishing/` with the shared PyPI
    publisher account (credentials in `go/a2ui-release#pypi`). Under the
-   **Google** tab, register a **Pending Publisher** for the new package name
-   with email `a2ui-py@oss-exit-gate-prod.iam.gserviceaccount.com` and an empty
-   subject.
+   **Google** tab, register a **Pending Publisher** for the new package name,
+   with the service account email and the subject that `go/a2ui-release#pypi`
+   gives.
 
 When signing in to PyPI, you can generate the 6-digit MFA code from the MFA
 setup key on the command line:
@@ -174,8 +174,7 @@ When PyPI reports an "unrecognized device", look up the verification email in
 https://groups.google.com/a/google.com/g/a2ui-pypi-publish-bot.
 
 PyPI indexes pending publishers for Google Cloud uniquely by `(email, sub)`.
-Every A2UI Python package uses
-`a2ui-py@oss-exit-gate-prod.iam.gserviceaccount.com` with an empty subject, so
+Every A2UI Python package uses the same service account and subject, so
 **only one Pending Publisher can be registered at a time**. Registering a second
 pending package while the first is still pending fails with:
 
@@ -190,23 +189,19 @@ you can register the next Pending Publisher.
 
 #### If authentication fails
 
-The Exit Gate authorizes this repository through Workload Identity Federation,
-matching the workflow file path and branch exactly against an allowlist entry in
-Google's internal project config:
-
-```
-builders: "github_workflow:a2ui-project/a2ui/.github/workflows/release-pypi.yml@refs/heads/main"
-```
+The internal release pipeline authorizes this repository by the exact path of
+the workflow file and its branch, `.github/workflows/release-pypi.yml` on
+`main`. go/a2ui-release describes the internal configuration.
 
 Two consequences worth knowing. Renaming `release-pypi.yml` breaks releases
 until the internal config is updated. And the workflow cannot be triggered by
-pushing a tag, because the matched claim includes the triggering ref, which is
-why the release is dispatched from `main` and creates its own tag rather than
-being started by one.
+pushing a tag, because the pipeline also matches the ref that triggered the
+run, which is why the release is dispatched from `main` and creates its own tag
+rather than being started by one.
 
 To test access and artifact staging without publishing anything, run the
 [Release Python SDKs](../../../.github/workflows/release-pypi.yml) workflow with
-`dry_run: true`. See go/oss-exit-gate-builders and go/oss-exit-gate-onduty.
+`dry_run: true`. For the internal contacts, see go/a2ui-release.
 
 ### Swift Package Manager
 
