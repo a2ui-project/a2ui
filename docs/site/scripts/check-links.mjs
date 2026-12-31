@@ -549,6 +549,80 @@ export function checkDistLinks({
   };
 }
 
+const MARKDOWN_SITE_LINK_RE =
+  /\]\(\s*<?(https?:\/\/a2ui\.org(?=[/?#)\s>])[^)\s>]*|\/[^)\s>]*)>?(?:\s+"[^"]*")?\)/g;
+const SKIPPED_MARKDOWN_DIRS = new Set(['_astro', 'pr-preview', 'preview']);
+
+function walkMarkdownFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!SKIPPED_MARKDOWN_DIRS.has(entry.name)) walkMarkdownFiles(abs, out);
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      out.push(abs);
+    }
+  }
+  return out;
+}
+
+function stripFencedCode(markdown) {
+  return markdown.replace(/^([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\2[ \t]*$/gm, '');
+}
+
+/**
+ * Validates the agent-facing Markdown: every a2ui.org link (absolute or root-relative) in
+ * `llms.txt`, `llms-full.txt`, and the `.md` mirrors resolves to a built file, and every built
+ * HTML page (other than redirect stubs) has a `<page>.md` mirror.
+ */
+export function checkMarkdownBundle({distDir, base = ''}) {
+  const basePrefix = normalizeBasePrefix(base);
+  const errors = [];
+  let checkedLinks = 0;
+  const files = [
+    ...['llms.txt', 'llms-full.txt']
+      .map(name => path.join(distDir, name))
+      .filter(f => fs.existsSync(f)),
+    ...walkMarkdownFiles(distDir),
+  ];
+  for (const file of files) {
+    const rel = path.relative(distDir, file).replace(/\\/g, '/');
+    const text = stripFencedCode(fs.readFileSync(file, 'utf8'));
+    for (const match of text.matchAll(MARKDOWN_SITE_LINK_RE)) {
+      let sitePath = match[1].replace(/^https?:\/\/a2ui\.org/, '') || '/';
+      // Root-relative links in an ASTRO_BASE build (PR previews) carry the base prefix.
+      if (
+        basePrefix &&
+        !/^https?:/.test(match[1]) &&
+        (sitePath === basePrefix || sitePath.startsWith(`${basePrefix}/`))
+      ) {
+        sitePath = sitePath.slice(basePrefix.length) || '/';
+      }
+      const pathOnly = sitePath.split('#')[0].split('?')[0] || '/';
+      checkedLinks++;
+      const target =
+        pathOnly === '/'
+          ? {exists: fs.existsSync(path.join(distDir, 'index.html'))}
+          : resolveDistFile(distDir, pathOnly);
+      if (!target.exists) {
+        errors.push(`${rel}: link to ${match[1]} does not resolve to a built file`);
+      }
+    }
+  }
+
+  for (const htmlFile of walkHtmlFiles(distDir)) {
+    const rel = path.relative(distDir, htmlFile).replace(/\\/g, '/');
+    if (rel === 'index.html' || rel === '404.html' || !rel.endsWith('/index.html')) continue;
+    const slug = rel.slice(0, -'/index.html'.length);
+    if (SKIPPED_MARKDOWN_DIRS.has(slug.split('/')[0])) continue;
+    const html = fs.readFileSync(htmlFile, 'utf8');
+    if (/<meta\s+http-equiv=["']refresh["']/i.test(html)) continue;
+    if (!fs.existsSync(path.join(distDir, `${slug}.md`))) {
+      errors.push(`/${slug}/ has no Markdown mirror at /${slug}.md`);
+    }
+  }
+  return {ok: errors.length === 0, errors, checkedFiles: files.length, checkedLinks};
+}
+
 export function verifyDistCname(distDir, expectedDomain = 'a2ui.org') {
   const cnamePath = path.join(path.resolve(distDir), 'CNAME');
   if (!fs.existsSync(cnamePath)) {
@@ -597,9 +671,18 @@ function runCli() {
     process.exit(1);
   }
 
+  const mdResult = checkMarkdownBundle({distDir, base});
+  if (!mdResult.ok) {
+    console.error(`\n[check-links] Found ${mdResult.errors.length} Markdown bundle error(s):`);
+    for (const err of mdResult.errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exit(1);
+  }
+
   const relDist = path.relative(defaultSiteRoot, distDir) || '.';
   console.log(
-    `[check-links] Verified ${result.checkedLinks} internal link(s) and ${result.checkedAnchors} #fragment anchor(s) across ${result.checkedFiles} HTML page(s) in ${relDist}. 0 errors.`,
+    `[check-links] Verified ${result.checkedLinks} internal link(s) and ${result.checkedAnchors} #fragment anchor(s) across ${result.checkedFiles} HTML page(s), and ${mdResult.checkedLinks} link(s) across ${mdResult.checkedFiles} llms/Markdown file(s) in ${relDist}. 0 errors.`,
   );
 }
 

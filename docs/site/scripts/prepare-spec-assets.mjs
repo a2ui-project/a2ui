@@ -56,6 +56,86 @@ function resolveCatalogPublishRelativePath(catalogPath) {
   return normalized;
 }
 
+function walkJsonFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== 'node_modules') walkJsonFiles(abs, out);
+    } else if (entry.isFile() && entry.name.endsWith('.json')) {
+      out.push(abs);
+    }
+  }
+  return out;
+}
+
+function readTopLevelId(file) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const uri = typeof parsed.$id === 'string' ? parsed.$id : parsed.catalogId;
+  return typeof uri === 'string' ? uri : null;
+}
+
+/**
+ * Publishes `<version>/catalog.json` (the version's basic catalog) for every version whose
+ * root-level schemas reference a relative `catalog.json`.
+ *
+ * @return {string[]} Versions that got a default catalog.
+ */
+export function publishDefaultVersionCatalogs(specDest, versions) {
+  const done = [];
+  for (const version of versions) {
+    const versionDir = path.join(specDest, version);
+    const referencesRelativeCatalog = fs
+      .readdirSync(versionDir, {withFileTypes: true})
+      .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+      .some(entry =>
+        /"\$ref"\s*:\s*"catalog\.json(?:#|")/.test(
+          fs.readFileSync(path.join(versionDir, entry.name), 'utf8'),
+        ),
+      );
+    if (!referencesRelativeCatalog) continue;
+    const dest = path.join(versionDir, 'catalog.json');
+    if (fs.existsSync(dest)) continue;
+    const basic = path.join(versionDir, 'catalogs/basic/catalog.json');
+    if (!fs.existsSync(basic)) {
+      throw new Error(
+        `[prepare-spec-assets] ${version} schemas reference catalog.json, but no basic catalog is staged at ${basic}`,
+      );
+    }
+    fs.copyFileSync(basic, dest);
+    done.push(version);
+  }
+  return done;
+}
+
+/**
+ * Copies each JSON document to the path its `$id` / `catalogId` declares under
+ * https://a2ui.org/specification/, unless a file is already staged there.
+ *
+ * @return {string[]} Publish paths (relative to `specification/`) that were added.
+ */
+export function publishAtDeclaredIds(specDest, files) {
+  const added = [];
+  for (const file of files) {
+    const uri = readTopLevelId(file);
+    if (!uri || !uri.startsWith(SPEC_ID_PREFIX) || !uri.endsWith('.json')) continue;
+    const rel = path.posix.normalize(uri.slice(SPEC_ID_PREFIX.length));
+    if (!rel || rel.startsWith('..') || path.posix.isAbsolute(rel)) continue;
+    const dest = path.join(specDest, rel);
+    if (fs.existsSync(dest)) continue;
+    fs.mkdirSync(path.dirname(dest), {recursive: true});
+    fs.copyFileSync(file, dest);
+    added.push(rel);
+  }
+  return added;
+}
+
 function copyRecursive(src, dest, {required = true} = {}) {
   if (!fs.existsSync(src)) {
     if (required) {
@@ -275,8 +355,23 @@ export function prepareSpecAssets({
     }
   }
 
+  // Serve the relative `catalog.json` that version-root schemas `$ref` (e.g. v0.9's
+  // `server_to_client.json` -> `catalog.json#/$defs/anyComponent`). Validators that fetch
+  // `$ref`s resolve it to `<version>/catalog.json`; publish the version's basic catalog there
+  // as the default so the URI resolves instead of returning 404.
+  const defaultCatalogs = publishDefaultVersionCatalogs(specDest, specVersions);
+
+  // Publish every staged or repo catalog/schema at its own `$id` / `catalogId` URI, so each
+  // identifier under https://a2ui.org/specification/ resolves (e.g. the v0.8 minimal catalog).
+  const published = publishAtDeclaredIds(specDest, [
+    ...walkJsonFiles(specDest),
+    ...walkJsonFiles(path.join(repoRoot, 'catalogs')).filter(
+      file => path.basename(file) === 'catalog.json',
+    ),
+  ]);
+
   log(
-    '[prepare-spec-assets] Staged assets, CNAME, llms.txt, and specification JSON schemas into public/.',
+    `[prepare-spec-assets] Staged assets, CNAME, llms.txt, and specification JSON schemas into public/ (default catalogs: ${defaultCatalogs.join(', ') || 'none'}; published at declared ids: ${published.length}).`,
   );
 }
 
