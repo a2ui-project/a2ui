@@ -61,6 +61,12 @@ _NO_SYSTEM_FUNCTIONS = (
     " v1.0 only."
 )
 
+_V1_TEMPLATE_CALLS = (
+    "The parser gives the calls in a template the returnType any, which a v0.9"
+    " argument schema such as DynamicString refuses, so the calls a template"
+    " makes are checked as function calls in v1.0 only."
+)
+
 V1_ONLY_CASES: dict[str, str] = {
     # Express cases
     "test_compile_express_index_system_function": _NO_SYSTEM_FUNCTIONS,
@@ -107,6 +113,17 @@ V1_ONLY_CASES: dict[str, str] = {
     "test_renderer_state_template_and_nested_static_child_index_accepted_and_orphan_preserved": (
         _NO_SYSTEM_FUNCTIONS
     ),
+    "test_renderer_state_template_resolves_in_the_surface_default_catalog": (
+        _ONE_CATALOG_PER_SURFACE
+    ),
+    "test_renderer_state_template_call_arguments_checked": _V1_TEMPLATE_CALLS,
+    "test_renderer_state_template_calling_agent_only_function_rejected": (
+        "Protocol v0.9 function schema does not support allowedCallers."
+    ),
+    "test_renderer_state_template_calling_index_outside_list_template_rejected": (
+        _NO_SYSTEM_FUNCTIONS
+    ),
+    "test_renderer_state_template_calls_checked_and_accepted": _NO_SYSTEM_FUNCTIONS,
     "test_compile_express_event_user_message": _NO_USER_MESSAGE,
     "test_compile_express_event_user_message_binding_with_context": _NO_USER_MESSAGE,
     "test_decompile_express_event_action_with_user_message": _NO_USER_MESSAGE,

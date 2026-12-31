@@ -946,6 +946,7 @@ List<FunctionApi> basicFunctionSignaturesV0_9() => [
       'properties': <String, Object?>{
         'value': <String, Object?>{
           r'$ref': r'https://a2ui.org/specification/v0_9/common_types.json#/$defs/DynamicString',
+          'x-a2ui-template': 'interpolation',
         },
       },
       'required': <Object?>['value'],

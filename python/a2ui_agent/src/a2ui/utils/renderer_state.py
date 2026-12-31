@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from a2ui.core import (
     A2uiCatalogError,
     A2uiError,
+    A2uiExpressionError,
     A2uiIntegrityError,
     A2uiValidationError,
     CatalogApi,
@@ -47,6 +48,7 @@ from a2ui.core.catalog import (
     is_system_function_name,
 )
 from a2ui.core.common import is_at_least_version, to_protocol_version
+from a2ui.core.expressions import ExpressionParser
 from a2ui.core.processing import (
     InternalCallRendererFunctionOp,
     InternalCreateSurfaceOp,
@@ -68,6 +70,7 @@ from a2ui.core.validation import (
     validate_component_integrity,
     validate_system_function,
 )
+from a2ui.core.validation.payload_validator import check_renderer_may_call
 from a2ui.utils.component_envelope import get_envelope_value
 
 __all__ = [
@@ -339,16 +342,21 @@ class RendererState:
 
         The surface must have its root, and every reference must resolve.
         Every component added or replaced since the surface's tree was last
-        checked must be reachable from the root, within the depth limit. On a
-        v1.0 surface, no component reachable from the root without crossing a
-        list template may contain a `{"@call": "@index"}` function call (string
-        arguments evaluated at render time by catalog functions such as
-        `formatString` are not parsed). A component that an update left
-        unreachable, by rewriting its parent's children, is accepted: the
-        protocol has no message that removes one component, so replacing part
-        of a canvas always leaves such components behind. A surface with no
-        components yet passes, since its components may arrive later. Surfaces
-        that are deleted are skipped.
+        checked must be reachable from the root, within the depth limit. In
+        such a component, the literal value of a function argument that the
+        function's catalog marks with `x-a2ui-template: "interpolation"`, such
+        as the value of the basic catalog's `formatString`, must parse, and
+        each function it calls must be one the call's catalog defines. On a
+        v1.0 surface, each call such a template makes is also checked as a
+        call written in the component is: its arguments must match the
+        function's schema, and the function may not be `agentOnly`. No
+        component reachable from the root without crossing a list template
+        may contain a `{"@call": "@index"}` function call, nor a template
+        that calls `@index`. A component that an update left unreachable, by
+        rewriting its parent's children, is accepted: the protocol has no
+        message that removes one component, so replacing part of a canvas
+        always leaves such components behind. A surface with no components yet passes, since its components
+        may arrive later. Surfaces that are deleted are skipped.
 
         A v0.8 surface whose updates are still buffered, waiting for its
         `beginRendering`, is rejected, as a v0.9 update to a surface that was
@@ -391,8 +399,16 @@ class RendererState:
                 raise A2uiIntegrityError(
                     f"Component '{unreachable[0]}' is not reachable from '{root_id}'"
                 )
+            checker = _TemplateChecker()
             _check_index_template_scope(
-                surface, self._protocol_version, components, root_id
+                surface, self._protocol_version, components, root_id, checker
+            )
+            _check_templates(
+                surface,
+                self._protocol_version,
+                components,
+                self._changed.get(surface_id, set()),
+                checker,
             )
         # An assumed surface was not checked, so what changed on it stays
         # recorded for the check after its v0.8 `beginRendering`.
@@ -1098,16 +1114,20 @@ def validate_payload(
     must resolve once every message in the payload is applied: a component may
     name a child that a later message adds. On a v1.0 surface that the payload
     creates, no component reachable from the root without crossing a list
-    template may contain a `{"@call": "@index"}` function call (string arguments
-    evaluated at render time by catalog functions such as `formatString` are not
-    parsed). A surface that the payload only
-    updates may already hold components, so references to components outside
-    the payload and a missing root are accepted there. Each of its components
-    is still checked against a catalog that defines all of them, and the
-    surface passes if one such catalog accepts it. A caller that knows the
-    catalog an earlier payload created the surface with passes it in
-    `surface_catalog_ids`, and the surface is then checked against that
-    catalog only.
+    template may contain a `{"@call": "@index"}` function call. On a surface
+    that the payload creates, the literal value of a function argument that the
+    function's catalog marks with `x-a2ui-template: "interpolation"`, such as
+    the value of the basic catalog's `formatString`, must parse, and each
+    function it calls must be one the call's catalog defines. On a v1.0
+    surface, each call such a template makes is checked as a call written in
+    the component is: its arguments must match the function's schema, its
+    function may not be `agentOnly`, and a call to `@index` counts as a
+    `{"@call": "@index"}` call. A surface that the payload only updates may already hold components, so
+    references to components outside the payload and a missing root are
+    accepted there. Each of its components is still checked against a catalog
+    that defines all of them, and the surface passes if one such catalog accepts it. A caller that knows the catalog an earlier payload created the
+    surface with passes it in `surface_catalog_ids`, and the surface is then
+    checked against that catalog only.
 
     A v1.0 `callRendererFunction` is checked against the catalogs, never run:
     its catalog must be active and declare the function, the agent must be
@@ -1470,8 +1490,14 @@ def _check_index_template_scope(
     fallback_version: ProtocolVersion,
     components: Mapping[str, ComponentModel],
     root_id: str,
+    checker: _TemplateChecker,
 ) -> None:
-    """Raises if a v1.0 component reachable without a template calls `@index`."""
+    """Raises if a v1.0 component reachable without a template calls `@index`.
+
+    A literal template counts too: the renderer resolves the calls it makes
+    where the component is, so `${@index()}` fails outside a list template as
+    `{"@call": "@index"}` does. See `_TemplateChecker`.
+    """
     if not is_at_least_version(
         surface.protocol_version or fallback_version, ProtocolVersion.V1_0
     ):
@@ -1486,12 +1512,263 @@ def _check_index_template_scope(
         comp = components.get(comp_id)
         if comp is None:
             continue
-        if _contains_index_call(comp.properties):
+        subject = f"Component '{comp_id}'"
+        if _contains_index_call(comp.properties) or any(
+            call.get("@call") == INDEX_FUNCTION_NAME
+            for catalog, outer in _component_calls(surface, comp, "@call")
+            for _, call in checker.template_calls(
+                catalog, outer["@call"], outer.get("args"), subject
+            )
+        ):
             raise A2uiValidationError(
-                f"Component '{comp_id}' calls '{INDEX_FUNCTION_NAME}' outside a"
-                " list template."
+                f"{subject} calls '{INDEX_FUNCTION_NAME}' outside a list template."
             )
         stack.extend(reversed(list(_iter_static_child_ids(comp))))
+
+
+TEMPLATE_KEYWORD = "x-a2ui-template"
+"""The catalog keyword that marks a function argument as a template."""
+
+INTERPOLATION_SYNTAX = "interpolation"
+"""The protocol's template syntax, `${...}` expressions, as a template mark value."""
+
+
+def _template_arguments(catalog: CatalogApi) -> dict[str, dict[str, str]]:
+    """Returns the arguments each function of `catalog` marks as templates.
+
+    Each function maps to its marked arguments, and each argument to the syntax
+    its `x-a2ui-template` mark names. The marks are read from the catalog's
+    document, in either form of its `functions`.
+    """
+    functions = catalog.to_json().get("functions")
+    if isinstance(functions, Mapping):
+        entries = [
+            (name, _get_path(entry, "properties", "args", "properties"))
+            for name, entry in functions.items()
+        ]
+    elif isinstance(functions, list):
+        entries = [
+            (entry.get("name"), _get_path(entry, "parameters", "properties"))
+            for entry in functions
+            if isinstance(entry, Mapping)
+        ]
+    else:
+        entries = []
+    marks: dict[str, dict[str, str]] = {}
+    for name, args in entries:
+        if not isinstance(name, str) or not isinstance(args, Mapping):
+            continue
+        marked = {
+            arg: schema[TEMPLATE_KEYWORD]
+            for arg, schema in args.items()
+            if isinstance(schema, Mapping)
+            and isinstance(schema.get(TEMPLATE_KEYWORD), str)
+        }
+        if marked:
+            marks[name] = marked
+    return marks
+
+
+def _get_path(value: Any, *keys: str) -> Any:
+    """Returns the value at `keys` under nested mappings, or None."""
+    for key in keys:
+        if not isinstance(value, Mapping):
+            return None
+        value = value.get(key)
+    return value
+
+
+def _function_calls(value: Any, call_key: str) -> Iterator[Mapping[str, Any]]:
+    """Yields each function call under a property value, outermost first."""
+    if isinstance(value, list):
+        for item in value:
+            yield from _function_calls(item, call_key)
+    elif isinstance(value, Mapping):
+        if isinstance(value.get(call_key), str):
+            yield value
+        for item in value.values():
+            yield from _function_calls(item, call_key)
+
+
+def _as_v10_value(part: Any) -> Any:
+    """Returns a parsed template part as the v1.0 dynamic value it resolves as.
+
+    `ExpressionParser` writes a call as `{"call", "args", "returnType"}` and
+    a binding as `{"path"}`; the v1.0 renderer resolves them as
+    `{"@call", "args"}` and `{"@path"}`, as `formatString` does.
+    """
+    if isinstance(part, list):
+        return [_as_v10_value(item) for item in part]
+    if isinstance(part, Mapping):
+        if isinstance(part.get("call"), str):
+            args = part.get("args")
+            return {
+                "@call": part["call"],
+                "args": (
+                    {k: _as_v10_value(v) for k, v in args.items()}
+                    if isinstance(args, Mapping)
+                    else {}
+                ),
+            }
+        if isinstance(part.get("path"), str):
+            return {"@path": part["path"]}
+    return part
+
+
+class _TemplateChecker:
+    """Checks the literal templates of function calls against their catalogs.
+
+    The renderer parses the literal value of an argument that the function's
+    catalog marks with `x-a2ui-template: "interpolation"` when it evaluates the
+    call, and resolves each function the template calls in the catalog the
+    call ran in. A template that does not parse, or that calls a function that
+    catalog does not define, fails there. A template bound to the data model is
+    only known at render time, and a syntax other than `interpolation` is not
+    parsed: neither is checked.
+
+    From v1.0 each call a template makes is a v1.0 function call that the
+    renderer makes, so it gets the checks a call written in the component
+    gets: its arguments must match the function's schema, its function may not
+    be `agentOnly`, and a system function's arguments must match its
+    definition. `_check_index_template_scope` checks where it calls `@index`.
+    """
+
+    def __init__(self) -> None:
+        self._parser = ExpressionParser()
+        self._marks: dict[int, dict[str, dict[str, str]]] = {}
+
+    def _marked(self, catalog: CatalogApi, name: str) -> Mapping[str, str]:
+        marks = self._marks.get(id(catalog))
+        if marks is None:
+            marks = self._marks[id(catalog)] = _template_arguments(catalog)
+        return marks.get(name, {})
+
+    def template_calls(
+        self,
+        catalog: CatalogApi,
+        name: str,
+        args: Any,
+        subject: str,
+    ) -> Iterator[tuple[str, Mapping[str, Any]]]:
+        """Yields each call that the call's literal templates make.
+
+        Each call comes as a v1.0 function call, outermost first, with the
+        start of a message that names its template. A call that a template
+        makes runs in `catalog` too, and the calls its own literal templates
+        make follow it.
+
+        Raises:
+          A2uiValidationError: If a template does not parse, or calls a
+            function that `catalog` does not define.
+        """
+        if not isinstance(args, Mapping):
+            return
+        for arg, syntax in self._marked(catalog, name).items():
+            template = args.get(arg)
+            if syntax != INTERPOLATION_SYNTAX or not isinstance(template, str):
+                continue
+            where = f"{subject} calls '{name}' with a template in '{arg}'"
+            try:
+                parts = self._parser.parse(template)
+            except A2uiExpressionError as e:
+                raise A2uiValidationError(f"{where} that does not parse: {e}") from e
+            for call in _function_calls(_as_v10_value(parts), "@call"):
+                yield where, call
+                nested = call["@call"]
+                if is_system_function_name(nested):
+                    continue
+                if catalog.functions.get(nested) is None:
+                    raise A2uiValidationError(
+                        f"{where} that calls '{nested}', which catalog"
+                        f" '{catalog.catalog_id}' does not define."
+                    )
+                yield from self.template_calls(
+                    catalog, nested, call.get("args"), subject
+                )
+
+    def check_call(
+        self,
+        catalog: CatalogApi,
+        name: str,
+        args: Any,
+        subject: str,
+        protocol_version: ProtocolVersion | str,
+    ) -> None:
+        """Raises if a literal template among the call's arguments fails.
+
+        `protocol_version` is the surface's: before v1.0 the calls a template
+        makes are only looked up in `catalog`.
+        """
+        at_least_v10 = is_at_least_version(protocol_version, ProtocolVersion.V1_0)
+        for where, call in self.template_calls(catalog, name, args, subject):
+            if not at_least_v10:
+                continue
+            nested = call["@call"]
+            nested_args = call.get("args")
+            try:
+                if is_system_function_name(nested):
+                    validate_system_function(nested, nested_args, protocol_version)
+                else:
+                    check_renderer_may_call(catalog, nested)
+                    PayloadValidator(
+                        catalog, config=STRICT_VALIDATION
+                    ).validate_function(nested, nested_args)
+            except A2uiValidationError as e:
+                raise A2uiValidationError(
+                    f"{where} that calls '{nested}' in a way the renderer refuses: {e}",
+                    details=e.details,
+                ) from e
+
+
+def _component_calls(
+    surface: SurfaceModel, comp: ComponentModel, call_key: str
+) -> Iterator[tuple[CatalogApi, Mapping[str, Any]]]:
+    """Yields each catalog function call in a component, with its catalog.
+
+    A call runs in the catalog it names, or else in the surface's default
+    catalog. A call whose catalog the surface lacks is skipped: the call's own
+    catalog check reports it.
+    """
+    for call in _function_calls(comp.properties, call_key):
+        if is_system_function_name(call[call_key]):
+            continue
+        catalog_id = call.get("catalogId")
+        try:
+            catalog = surface.resolve_catalog(
+                catalog_id if isinstance(catalog_id, str) else None
+            )
+        except A2uiCatalogError:
+            continue
+        yield catalog, call
+
+
+def _check_templates(
+    surface: SurfaceModel,
+    fallback_version: ProtocolVersion,
+    components: Mapping[str, ComponentModel],
+    changed: Iterable[str],
+    checker: _TemplateChecker,
+) -> None:
+    """Raises if a changed component holds a literal template that fails.
+
+    Each function call in the component runs in the catalog it names, or else
+    in the surface's default catalog; see `_TemplateChecker`.
+    """
+    protocol_version = surface.protocol_version or fallback_version
+    at_least_v10 = is_at_least_version(protocol_version, ProtocolVersion.V1_0)
+    call_key = "@call" if at_least_v10 else "call"
+    for comp_id in sorted(changed):
+        comp = components.get(comp_id)
+        if comp is None:
+            continue
+        for catalog, call in _component_calls(surface, comp, call_key):
+            checker.check_call(
+                catalog,
+                call[call_key],
+                call.get("args"),
+                f"Component '{comp_id}'",
+                protocol_version,
+            )
 
 
 def _check_agent_may_make(catalog: CatalogApi, name: str, where: str) -> None:

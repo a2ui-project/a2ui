@@ -1755,6 +1755,93 @@ void main() {
       });
     });
   });
+
+  group('v1.0 template call checks', () {
+    final CatalogApi basicV10 = BasicCatalog.v1_0();
+
+    void validateText(Object? template) => validatePayload(
+      [basicV10],
+      [
+        CreateSurfaceMessage(
+          version: '1.0',
+          surfaceId: 's',
+          catalogId: BasicCatalog.v1_0Id,
+          components: [
+            {
+              'id': 'root',
+              'component': 'Text',
+              'text': {
+                '@call': 'formatString',
+                'args': {'value': template},
+              },
+            },
+          ],
+        ),
+      ],
+    );
+
+    void validateListRow(String template) => validatePayload(
+      [basicV10],
+      [
+        CreateSurfaceMessage(
+          version: '1.0',
+          surfaceId: 's',
+          catalogId: BasicCatalog.v1_0Id,
+          components: [
+            {
+              'id': 'root',
+              'component': 'List',
+              'children': {'componentId': 'row', 'path': '/items'},
+            },
+            {
+              'id': 'row',
+              'component': 'Text',
+              'text': {
+                '@call': 'formatString',
+                'args': {'value': template},
+              },
+            },
+          ],
+        ),
+      ],
+    );
+
+    Matcher refused(String message) => throwsA(
+      isA<A2uiValidationError>().having(
+        (e) => e.message,
+        'message',
+        contains(message),
+      ),
+    );
+
+    test('checks the arguments of a template call against the schema', () {
+      expect(
+        () => validateText(r'${formatNumber(value: ${/n}, decimals: true)}'),
+        refused(
+          "with a template in 'value' that calls 'formatNumber' in a way the "
+          'renderer refuses',
+        ),
+      );
+    });
+
+    test('checks the arguments of a template system call', () {
+      expect(
+        () => validateListRow(r'Row ${@index(start: 1)}'),
+        refused("that calls '@index' in a way the renderer refuses"),
+      );
+    });
+
+    test('accepts @index in a template inside a list row', () {
+      validateListRow(r'Row ${@index(offset: 1)}');
+    });
+
+    test('scopes @index in a nested template', () {
+      expect(
+        () => validateText(r"${formatString(value: 'Row ${@index()}')}"),
+        refused("Component 'root' calls '@index' outside a list template"),
+      );
+    });
+  });
 }
 
 /// A deep copy of [value], a JSON value.

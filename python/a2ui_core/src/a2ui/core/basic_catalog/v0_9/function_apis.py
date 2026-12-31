@@ -127,7 +127,9 @@ class FormatStringArgs(StrictBaseModel):
             {"unevaluatedProperties": False}, drop=("additionalProperties",)
         ),
     )
-    value: DynamicString = Field(...)
+    value: DynamicString = Field(
+        ..., json_schema_extra={"x-a2ui-template": "interpolation"}
+    )
 
 
 class FormatStringApi(FunctionApi):

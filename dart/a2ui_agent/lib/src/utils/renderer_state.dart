@@ -355,16 +355,21 @@ class RendererState {
   ///
   /// The surface must have its root, and every reference must resolve. Every
   /// component added or replaced since the surface's tree was last checked
-  /// must be reachable from the root, within the depth limit. On a v1.0
-  /// surface, no component reachable from the root without crossing a list
-  /// template may contain a `{"@call": "@index"}` function call (string
-  /// arguments evaluated at render time by catalog functions such as
-  /// `formatString` are not parsed). A component that an update left
-  /// unreachable, by rewriting its parent's children, is accepted: the protocol
-  /// has no message that removes one component, so replacing part of a canvas
-  /// always leaves such components behind. A surface with no components yet
-  /// passes, since its components may arrive later. Surfaces that are deleted
-  /// or assumed are skipped.
+  /// must be reachable from the root, within the depth limit. In such a
+  /// component, the literal value of a function argument that the function's
+  /// catalog marks with `x-a2ui-template: "interpolation"`, such as the value
+  /// of the basic catalog's `formatString`, must parse, and each function it
+  /// calls must be one the call's catalog defines. On a v1.0 surface, each
+  /// call such a template makes is also checked as a call written in the
+  /// component is: its arguments must match the function's schema, and the
+  /// function may not be `agentOnly`. No component reachable from the root
+  /// without crossing a list template may contain a `{"@call": "@index"}`
+  /// function call, nor a template that calls `@index`. A component that an
+  /// update left unreachable, by rewriting its parent's children, is
+  /// accepted: the protocol has no message that removes one component, so
+  /// replacing part of a canvas always leaves such components behind. A
+  /// surface with no components yet passes, since its components may arrive
+  /// later. Surfaces that are deleted or assumed are skipped.
   ///
   /// Throws [A2uiValidationError] if a surface's tree is incomplete or
   /// invalid.
@@ -393,7 +398,14 @@ class RendererState {
           componentIds: unreachable,
         );
       }
-      _checkIndexTemplateScope(surface, _protocolVersion, rootId);
+      final checker = _TemplateChecker();
+      _checkIndexTemplateScope(surface, _protocolVersion, rootId, checker);
+      _checkTemplates(
+        surface,
+        _protocolVersion,
+        _changed[surfaceId] ?? const <String>{},
+        checker,
+      );
     }
     // An assumed surface was not checked, so what changed on it stays
     // recorded for the check after it is created.
@@ -1389,12 +1401,285 @@ bool _containsIndexCall(Object? value) => switch (value) {
   _ => false,
 };
 
+/// The catalog keyword that marks a function argument as a template.
+const String _templateKeyword = 'x-a2ui-template';
+
+/// The protocol's template syntax, `${...}` expressions, as a template mark
+/// value.
+const String _interpolationSyntax = 'interpolation';
+
+/// Each function call under a property [value], outermost first.
+Iterable<Map<Object?, Object?>> _functionCalls(
+  Object? value,
+  String callKey,
+) sync* {
+  switch (value) {
+    case final List<Object?> list:
+      for (final item in list) {
+        yield* _functionCalls(item, callKey);
+      }
+    case final Map<Object?, Object?> map:
+      if (map[callKey] is String) yield map;
+      for (final Object? item in map.values) {
+        yield* _functionCalls(item, callKey);
+      }
+    default:
+      break;
+  }
+}
+
+/// A parsed template [part] as the v1.0 dynamic value it resolves as.
+///
+/// [ExpressionParser] writes a call as `{call, args, returnType}` and a
+/// binding as `{path}`; the v1.0 renderer resolves them as `{@call, args}` and
+/// `{@path}`, as `formatString` does.
+Object? _asV10Value(Object? part) => switch (part) {
+  final List<Object?> list => [for (final item in list) _asV10Value(item)],
+  final Map<Object?, Object?> map when map['call'] is String => {
+    '@call': map['call'],
+    'args': <String, Object?>{
+      if (map['args'] case final Map<Object?, Object?> args)
+        for (final MapEntry(:key, :value) in args.entries)
+          '$key': _asV10Value(value),
+    },
+  },
+  final Map<Object?, Object?> map when map['path'] is String => {
+    '@path': map['path'],
+  },
+  _ => part,
+};
+
+/// The one system function v1.0 defines, and the only argument it takes.
+const String _indexFunction = '@index';
+const String _indexOffset = 'offset';
+
+/// Throws if [args] are not arguments of the v1.0 system function [name].
+///
+/// `a2ui_core` checks a system function call as `MessageProcessor` resolves
+/// it, but publishes no function for it, so the same rules are restated here:
+/// v1.0 defines only `@index`, whose one argument, `offset`, is a
+/// `DynamicNumber`.
+void _checkSystemCall(String name, Map<Object?, Object?> args) {
+  if (name != _indexFunction) {
+    throw A2uiValidationError(
+      "The '@' namespace is reserved; only '$_indexFunction' is defined.",
+    );
+  }
+  for (final MapEntry(:key, :value) in args.entries) {
+    if (key != _indexOffset) {
+      throw A2uiValidationError(
+        "'$_indexFunction' takes only '$_indexOffset', not '$key'.",
+      );
+    }
+    final bool dynamicNumber = switch (value) {
+      num() => true,
+      final Map<Object?, Object?> map =>
+        map['@path'] is String || map['@call'] is String,
+      _ => false,
+    };
+    if (!dynamicNumber) {
+      throw A2uiValidationError(
+        "'$_indexFunction' takes a number for '$_indexOffset'.",
+      );
+    }
+  }
+}
+
+/// Checks the literal templates of function calls against their catalogs.
+///
+/// The renderer parses the literal value of an argument that the function's
+/// catalog marks with `x-a2ui-template: "interpolation"` when it evaluates the
+/// call, and resolves each function the template calls in the catalog the call
+/// ran in. A template that does not parse, or that calls a function that
+/// catalog does not define, fails there. A template bound to the data model is
+/// only known at render time, and a syntax other than `interpolation` is not
+/// parsed: neither is checked.
+///
+/// From v1.0 each call a template makes is a v1.0 function call that the
+/// renderer makes, so it gets the checks a call written in the component
+/// gets: its arguments must match the function's schema, its function may not
+/// be `agentOnly`, and a system function's arguments must match its
+/// definition. [_checkIndexTemplateScope] checks where it calls `@index`.
+class _TemplateChecker {
+  final ExpressionParser _parser = ExpressionParser();
+  final Map<Catalog<ComponentApi, FunctionImplementation>, PayloadValidator>
+  _validators = {};
+
+  /// The arguments [function] marks as templates, each with the syntax its
+  /// mark names.
+  Map<String, String> _marked(FunctionApi function) {
+    final Object? properties = function.argumentSchema.value['properties'];
+    if (properties is! Map<Object?, Object?>) return const {};
+    return {
+      for (final MapEntry(:key, :value) in properties.entries)
+        if (key is String && value is Map<Object?, Object?>)
+          if (value[_templateKeyword] case final String syntax) key: syntax,
+    };
+  }
+
+  /// Each call that the call's literal templates make.
+  ///
+  /// Each call comes as a v1.0 function call, outermost first, with the start
+  /// of a message that names its template. A call that a template makes runs
+  /// in [catalog] too, and the calls its own literal templates make follow
+  /// it.
+  ///
+  /// Throws [A2uiValidationError] if a template does not parse, or calls a
+  /// function that [catalog] does not define.
+  Iterable<(String, Map<Object?, Object?>)> templateCalls(
+    Catalog<ComponentApi, FunctionImplementation> catalog,
+    String name,
+    Object? args,
+    String subject,
+  ) sync* {
+    if (args is! Map<Object?, Object?>) return;
+    final FunctionApi? function = catalog.functions[name];
+    if (function == null) return;
+    for (final MapEntry(key: arg, value: syntax) in _marked(function).entries) {
+      final Object? template = args[arg];
+      if (syntax != _interpolationSyntax || template is! String) continue;
+      final where = "$subject calls '$name' with a template in '$arg'";
+      final List<Object?> parts;
+      try {
+        parts = _parser.parse(template);
+      } on A2uiExpressionError catch (e) {
+        throw A2uiValidationError('$where that does not parse: ${e.message}');
+      }
+      for (final Map<Object?, Object?> call in _functionCalls(
+        _asV10Value(parts),
+        '@call',
+      )) {
+        yield (where, call);
+        final nested = call['@call']! as String;
+        if (nested.startsWith('@')) continue;
+        if (!catalog.functions.containsKey(nested)) {
+          throw A2uiValidationError(
+            "$where that calls '$nested', which catalog '${catalog.id}' does "
+            'not define.',
+          );
+        }
+        yield* templateCalls(catalog, nested, call['args'], subject);
+      }
+    }
+  }
+
+  /// Throws if a literal template among the call's [args] fails.
+  ///
+  /// [protocolVersion] is the surface's: before v1.0 the calls a template
+  /// makes are only looked up in [catalog]. [componentId] names the component
+  /// that holds the call, whose calls the renderer makes.
+  void checkCall(
+    Catalog<ComponentApi, FunctionImplementation> catalog,
+    String name,
+    Object? args,
+    String subject,
+    A2uiProtocolVersion protocolVersion, {
+    required String componentId,
+  }) {
+    final bool atLeastV10 = protocolVersion.isAtLeast(A2uiProtocolVersion.v1_0);
+    for (final (String where, Map<Object?, Object?> call) in templateCalls(
+      catalog,
+      name,
+      args,
+      subject,
+    )) {
+      if (!atLeastV10) continue;
+      final nested = call['@call']! as String;
+      final nestedArgs = call['args']! as Map<String, Object?>;
+      try {
+        if (nested.startsWith('@')) {
+          _checkSystemCall(nested, nestedArgs);
+        } else {
+          _validators
+              .putIfAbsent(catalog, () => PayloadValidator(catalog: catalog))
+              .validateFunctionArgs(
+                nested,
+                nestedArgs,
+                componentId: componentId,
+              );
+        }
+      } on A2uiValidationError catch (e) {
+        throw A2uiValidationError(
+          "$where that calls '$nested' in a way the renderer refuses: "
+          '${e.message}',
+        );
+      }
+    }
+  }
+}
+
+/// Each catalog function call in [comp], a component on [surface], with the
+/// catalog it runs in.
+///
+/// A call runs in the catalog it names, or else in the surface's default
+/// catalog. A call whose catalog the surface lacks is skipped: the call's own
+/// catalog check reports it.
+Iterable<(Catalog<ComponentApi, FunctionImplementation>, Map<Object?, Object?>)>
+_componentCalls(
+  SurfaceModel<ComponentApi> surface,
+  ComponentModel comp,
+  String callKey,
+) sync* {
+  for (final Map<Object?, Object?> call in _functionCalls(
+    comp.properties,
+    callKey,
+  )) {
+    if ((call[callKey]! as String).startsWith('@')) continue;
+    final Object? catalogId = call['catalogId'];
+    final Catalog<ComponentApi, FunctionImplementation> catalog;
+    try {
+      catalog = surface.resolveCatalog(catalogId is String ? catalogId : null);
+    } on A2uiError {
+      continue;
+    }
+    yield (catalog, call);
+  }
+}
+
+/// Throws if a [changed] component on [surface] holds a literal template that
+/// fails.
+///
+/// Each function call in the component runs in the catalog it names, or else
+/// in the surface's default catalog; see [_TemplateChecker].
+void _checkTemplates(
+  SurfaceModel<ComponentApi> surface,
+  A2uiProtocolVersion fallbackVersion,
+  Iterable<String> changed,
+  _TemplateChecker checker,
+) {
+  final A2uiProtocolVersion surfaceVersion =
+      A2uiProtocolVersion.tryParse(surface.protocolVersion ?? '') ??
+      fallbackVersion;
+  final callKey = surfaceVersion.isAtLeast(A2uiProtocolVersion.v1_0)
+      ? '@call'
+      : 'call';
+  for (final String compId in changed.toList()..sort()) {
+    final ComponentModel? comp = surface.componentsModel.get(compId);
+    if (comp == null) continue;
+    for (final (catalog, call) in _componentCalls(surface, comp, callKey)) {
+      checker.checkCall(
+        catalog,
+        call[callKey]! as String,
+        call['args'],
+        "Component '$compId'",
+        surfaceVersion,
+        componentId: compId,
+      );
+    }
+  }
+}
+
 /// Throws if a v1.0 component on [surface] reachable from [rootId] without
 /// crossing a list template calls `@index`.
+///
+/// A literal template counts too: the renderer resolves the calls it makes
+/// where the component is, so `${@index()}` fails outside a list template as
+/// `{"@call": "@index"}` does. See [_TemplateChecker].
 void _checkIndexTemplateScope(
   SurfaceModel<ComponentApi> surface,
   A2uiProtocolVersion fallbackVersion,
   String rootId,
+  _TemplateChecker checker,
 ) {
   final A2uiProtocolVersion surfaceVersion =
       A2uiProtocolVersion.tryParse(surface.protocolVersion ?? '') ??
@@ -1408,9 +1693,20 @@ void _checkIndexTemplateScope(
     if (!visited.add(compId)) continue;
     final ComponentModel? comp = components.get(compId);
     if (comp == null) continue;
-    if (_containsIndexCall(comp.properties)) {
+    final subject = "Component '$compId'";
+    if (_containsIndexCall(comp.properties) ||
+        _componentCalls(surface, comp, '@call').any(
+          (entry) => checker
+              .templateCalls(
+                entry.$1,
+                entry.$2['@call']! as String,
+                entry.$2['args'],
+                subject,
+              )
+              .any((found) => found.$2['@call'] == _indexFunction),
+        )) {
       throw A2uiValidationError(
-        "Component '$compId' calls '@index' outside a list template.",
+        "$subject calls '$_indexFunction' outside a list template.",
       );
     }
     final List<String> children = _staticChildIds(surface, comp).toList();

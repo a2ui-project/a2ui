@@ -45,12 +45,15 @@ _STRICT_TYPE_KEYWORDS = frozenset({
     "properties",
     "required",
     "type",
+    "x-a2ui-template",
     "x-a2ui-url-context",
 })
 
 # Keywords that only annotate a schema, which may sit next to a keyword that
 # determines the whole type (`$ref`, `const`, a union or a one-item `allOf`).
-_ANNOTATION_KEYWORDS = frozenset({"description", "default", "x-a2ui-url-context"})
+_ANNOTATION_KEYWORDS = frozenset(
+    {"description", "default", "x-a2ui-template", "x-a2ui-url-context"}
+)
 
 # Keywords that only apply to a schema with an explicit `type`.
 _TYPED_KEYWORDS = frozenset({"properties", "required", "items", "additionalProperties"})
@@ -73,7 +76,11 @@ _CONSTRAINT_KEYWORDS: dict[str, str] = {
 }
 
 # Annotation keywords of a property that spec-faithful models only publish.
-_PUBLISHED_KEYWORDS: tuple[str, ...] = ("format", "x-a2ui-url-context")
+_PUBLISHED_KEYWORDS: tuple[str, ...] = (
+    "format",
+    "x-a2ui-template",
+    "x-a2ui-url-context",
+)
 
 
 def json_type_name(value: Any) -> str:
