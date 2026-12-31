@@ -144,10 +144,10 @@ export const MyProfileApi = {
     username: CommonSchemas.DynamicString, // Can be literal "Alice" or {'@path': "/user/name"}
     bio: CommonSchemas.DynamicString,
     avatarUrl: CommonSchemas.DynamicString,
-    onEdit: CommonSchemas.Action, // Resolves to a clickable () => void
+    onEdit: CommonSchemas.Action, // Resolves to a function that runs the action
     isEditable: CommonSchemas.DynamicBoolean,
-    // Add 'checks' if you want validation support
-    checks: CommonSchemas.Checkable.shape.checks,
+    // Add '@checks' if you want validation support ('checks' in a v0.9 catalog)
+    '@checks': CommonSchemas.Checkable.shape['@checks'],
   }),
 };
 ```
@@ -162,9 +162,9 @@ The `createComponentImplementation` factory uses a **Generic Binder** to resolve
 import {createComponentImplementation} from '@a2ui/react';
 
 export const MyProfile = createComponentImplementation(MyProfileApi, ({props, buildChild}) => {
-  // 'props' is strictly inferred from the Zod schema:
-  // props.username is 'string' (resolved from DynamicString)
-  // props.onEdit is '() => void' (resolved from Action)
+  // 'props' is inferred from the Zod schema:
+  // props.username is the resolved string (from DynamicString)
+  // props.onEdit is '(options?: ActionDispatchOptions) => Promise<void>' (resolved from Action)
 
   return (
     <div className="profile-widget">
@@ -173,7 +173,7 @@ export const MyProfile = createComponentImplementation(MyProfileApi, ({props, bu
       <p>{props.bio}</p>
 
       {props.isEditable && (
-        <button onClick={props.onEdit} disabled={props.isValid === false}>
+        <button onClick={() => void props.onEdit()} disabled={props.isValid === false}>
           Edit Profile
         </button>
       )}
@@ -236,7 +236,7 @@ The Generic Binder is a framework-agnostic engine that transforms raw JSON paylo
 - **Two-Way Binding**: If a schema uses a dynamic type (like `DynamicString`), the binder automatically injects a setter. For a property `username`, it adds `props.setUsername(val: string)`, which updates the underlying data model.
 - **Action Context**: `Action` properties are resolved into ready-to-call functions. When called, they automatically resolve their deep context bindings (e.g., gathering form data from the model) before notifying the server.
 - **Nested Values**: Lists and objects are resolved item by item, so an action, a binding or a child list inside a list item resolves as it does at the top level, and its props are typed so.
-- **Reactive Validation**: If your schema includes `checks`, the binder reactively evaluates the rules and injects `props.isValid` and `props.validationErrors` based on the results of the logic functions.
+- **Reactive Validation**: If your schema includes `@checks` (`checks` in a v0.9 catalog), the binder reactively evaluates the rules and injects `props.isValid` and `props.validationErrors` based on the results of the logic functions.
 
 ## Binderless Components
 
