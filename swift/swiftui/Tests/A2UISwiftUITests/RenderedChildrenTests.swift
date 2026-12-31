@@ -93,13 +93,45 @@ struct RenderedChildrenTests {
     #expect(try measureOrigins(container, ["a", "b", "c", "x"]) == reference)
   }
 
-  /// Hosts a `container` ("Row" or "Column") with `justify: spaceBetween` and returns the
-  /// origins of its Text children. "x" is a child of an unknown type.
-  private func measureOrigins(_ container: String, _ ids: [String]) throws -> [String: CGPoint] {
+  @Test(arguments: [
+    ("Row", "spaceAround", 45, 90),
+    ("Row", "spaceEvenly", 60, 60),
+    ("Row", "spaceBetween", 0, 180),
+    ("Column", "spaceAround", 36, 72),
+    ("Column", "spaceEvenly", 48, 48),
+    ("Column", "spaceBetween", 0, 144),
+  ])
+  func distributedSpacing(
+    container: String, justify: String, edge: CGFloat, gap: CGFloat
+  ) throws {
+    let origins = try measureOrigins(container, ["a", "b"], justify: justify)
+    let a = try #require(origins["a"])
+    let b = try #require(origins["b"])
+    if container == "Row" {
+      #expect(a.x == edge)
+      #expect(b.x - a.x - 60 == gap)
+    } else {
+      #expect(a.y == edge)
+      #expect(b.y - a.y - 28 == gap)
+    }
+  }
+
+  @Test func spaceAroundDistributesBothGapsAcrossThreeVisibleChildren() throws {
+    let origins = try measureOrigins("Row", ["a", "x", "b", "c"], justify: "spaceAround")
+    #expect(origins["a"]?.x == 20)
+    #expect(origins["b"]?.x == 120)
+    #expect(origins["c"]?.x == 220)
+  }
+
+  /// Returns the origins of the Text children. "x" is a child of an unknown type.
+  private func measureOrigins(
+    _ container: String, _ ids: [String], justify: String = "spaceBetween"
+  ) throws -> [String: CGPoint] {
     let recorder = OriginRecorder()
     let base = BasicCatalogImplementation.makeCatalog(version: .v091)
     let probedText = ComponentImplementation(api: BasicCatalogComponents.text) { node in
       Text(node.string(for: "text") ?? "")
+        .frame(width: 60, height: 28)
         .background(
           GeometryReader { proxy in
             let origin = proxy.frame(in: .named("container")).origin
@@ -128,7 +160,7 @@ struct RenderedChildrenTests {
         id: "root",
         type: container,
         properties: [
-          "justify": .string("spaceBetween"),
+          "justify": .string(justify),
           "children": .array(ids.map(JSONValue.string)),
         ]
       )
