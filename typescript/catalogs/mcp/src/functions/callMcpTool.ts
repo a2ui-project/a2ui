@@ -139,7 +139,7 @@ import {
   type MessageProcessor,
 } from '@a2ui/web_core/v1_0';
 import type {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {CallToolResultSchema} from '@modelcontextprotocol/sdk/types.js';
+import {CallToolResultSchema, ListToolsResultSchema} from '@modelcontextprotocol/sdk/types.js';
 import type {CallToolResult, ReadResourceResult} from '@modelcontextprotocol/sdk/types.js';
 import {z} from 'zod';
 
@@ -208,6 +208,9 @@ export type ToolResultContent = Pick<McpToolDataPayload, 'structuredContent' | '
 
 /** Maximum number of decoded UI resources to cache per implementation. */
 const MAX_CACHED_RESOURCES = 100;
+
+/** Maximum number of `tools/list` pages to read per client. */
+const MAX_TOOL_LIST_PAGES = 100;
 
 /** Subset of the MCP `Client` interface used by this catalog. */
 export type McpToolClient = Pick<Client, 'request' | 'readResource' | 'listTools'>;
@@ -366,7 +369,7 @@ export function createCallMcpToolImplementation(
     return decoded;
   }
 
-  /** Queries `tools/list` once per client to discover UI resource URIs declared by tools. */
+  /** Reads the `tools/list` pages once per client to discover UI resource URIs declared by tools. */
   function getDeclaredUiResourceUris(client: McpToolClient): Promise<Map<string, string[]>> {
     const cached = declaredUiResourceUris.get(client);
     if (cached) {
@@ -375,13 +378,35 @@ export function createCallMcpToolImplementation(
 
     const discovery = (async () => {
       const uris = new Map<string, string[]>();
+      const requestedCursors = new Set<string | undefined>();
+      let cursor: string | undefined;
       try {
-        const {tools} = await client.listTools();
-        for (const tool of tools ?? []) {
-          const declared = readUiResourceUris(tool);
-          if (declared.length > 0) {
-            uris.set(tool.name, declared);
+        // The last page has no `nextCursor`, which leaves `cursor` undefined as in the first request.
+        // Any other repeated cursor also ends the loop: a server or a client wrapper that ignores
+        // `cursor` would return the same page forever.
+        while (requestedCursors.size < MAX_TOOL_LIST_PAGES && !requestedCursors.has(cursor)) {
+          requestedCursors.add(cursor);
+          // Each `listTools()` call clears the output schemas that `client.callTool()` checks against,
+          // so only the first page uses it.
+          const {tools, nextCursor} =
+            cursor === undefined
+              ? await client.listTools()
+              : await client.request(
+                  {method: 'tools/list', params: {cursor}},
+                  ListToolsResultSchema,
+                );
+          for (const tool of tools ?? []) {
+            const declared = readUiResourceUris(tool);
+            if (declared.length > 0) {
+              uris.set(tool.name, declared);
+            }
           }
+          cursor = nextCursor ?? undefined;
+        }
+        if (cursor !== undefined && !requestedCursors.has(cursor)) {
+          console.warn(
+            `Reached maximum of ${MAX_TOOL_LIST_PAGES} tools/list pages; some tools may not be discovered.`,
+          );
         }
       } catch (err) {
         console.warn('Could not query MCP tool UI resources:', err);
