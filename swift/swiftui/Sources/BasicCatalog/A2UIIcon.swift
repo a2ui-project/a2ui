@@ -70,19 +70,12 @@ public struct A2UIIcon: View {
           return .svg(svgPath)
         }
       }
-      if trimmed.starts(with: "M") || trimmed.starts(with: "m") {
-        return .svg(trimmed)
-      }
       return .sfSymbol(str)
     }
 
     // 3. Raw JSONValue fallback
     if let json = node.jsonValue(for: "name") {
       if let str = json.stringValue, !str.isEmpty {
-        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.starts(with: "M") || trimmed.starts(with: "m") {
-          return .svg(trimmed)
-        }
         return .sfSymbol(str)
       }
       if let svgPath = (json["svgPath"] ?? json["path"])?.stringValue, !svgPath.isEmpty {
