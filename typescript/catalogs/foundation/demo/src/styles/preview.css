@@ -1,0 +1,214 @@
+/*
+ * Copyright 2024 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* Import `@a2ui/catalog-foundation/styles.css` after Tailwind so
+   `@layer a2ui-foundation` comes after Tailwind's `@layer base` Preflight
+   while unlayered app styles below still take precedence. */
+@import 'tailwindcss';
+@import 'basecoat-css';
+@import '@a2ui/catalog-foundation/styles.css';
+@import '../basecoat.css';
+
+:root {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+/* Suppress per-component color/border transitions across the single paint frame
+   of a toolbar Theme/Contrast/Preset switch so backgrounds, text, and controls
+   update atomically without transition stagger. */
+html.a2ui-theme-switching *,
+html.a2ui-theme-switching *::before,
+html.a2ui-theme-switching *::after {
+  transition: none !important;
+}
+
+.a2ui-high-contrast {
+  --background: #ffffff;
+  --foreground: #000000;
+  --card: #ffffff;
+  --card-foreground: #000000;
+  --popover: #ffffff;
+  --popover-foreground: #000000;
+  --primary: #000000;
+  --primary-foreground: #ffffff;
+  --secondary: #e5e5e5;
+  --secondary-foreground: #000000;
+  --muted: #e5e5e5;
+  --muted-foreground: #1f1f1f;
+  --accent: #e5e5e5;
+  --accent-foreground: #000000;
+  --destructive: #7f1d1d;
+  --destructive-foreground: #ffffff;
+  --border: #000000;
+  --input: #000000;
+  --ring: #000000;
+}
+
+.a2ui-high-contrast.dark {
+  --background: #000000;
+  --foreground: #ffffff;
+  --card: #000000;
+  --card-foreground: #ffffff;
+  --popover: #000000;
+  --popover-foreground: #ffffff;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #1f1f1f;
+  --secondary-foreground: #ffffff;
+  --muted: #1f1f1f;
+  --muted-foreground: #ededed;
+  --accent: #1f1f1f;
+  --accent-foreground: #ffffff;
+  --destructive: #fecaca;
+  --destructive-foreground: #000000;
+  --border: #ffffff;
+  --input: #ffffff;
+  --ring: #ffffff;
+}
+
+/* Match the Storybook Story canvas chrome to the active host color scheme so
+   dark and high-contrast stories have no bright margin around the stage,
+   without altering Storybook Docs pages (.sbdocs-wrapper). */
+body.sb-show-main.sb-main-padded,
+body.sb-show-main.sb-main-centered,
+body.sb-show-main.sb-main-fullscreen {
+  background: var(--a2ui-sys-color-background);
+  color: var(--a2ui-sys-color-foreground);
+}
+
+/* Default Styles: reset host adapter tokens so Foundation renders its own built-in styles. */
+.a2ui-standalone,
+html[data-theme-preset='default'] .a2ui-story-stage {
+  --a2ui-host-background: initial;
+  --a2ui-host-foreground: initial;
+  --a2ui-host-foreground-muted: initial;
+  --a2ui-host-surface: initial;
+  --a2ui-host-surface-muted: initial;
+  --a2ui-host-primary: initial;
+  --a2ui-host-primary-foreground: initial;
+  --a2ui-host-brand: initial;
+  --a2ui-host-brand-foreground: initial;
+  --a2ui-host-outline: initial;
+  --a2ui-host-danger: initial;
+  --a2ui-host-danger-foreground: initial;
+  --a2ui-host-radius: initial;
+  --a2ui-host-radius-sm: initial;
+  --a2ui-host-radius-md: initial;
+  --a2ui-host-radius-xl: initial;
+  --a2ui-host-font-sans: initial;
+  --a2ui-host-font-mono: initial;
+}
+
+/* Basecoat Adapter: distinct Slate & Indigo host theme flowing through src/basecoat.css. */
+html.a2ui-basecoat:not(.a2ui-high-contrast) {
+  --background: light-dark(#f8fafc, #0b1120);
+  --foreground: light-dark(#0f172a, #f1f5f9);
+  --card: light-dark(#ffffff, #111c33);
+  --card-foreground: light-dark(#0f172a, #f1f5f9);
+  --popover: light-dark(#ffffff, #111c33);
+  --popover-foreground: light-dark(#0f172a, #f1f5f9);
+  --primary: light-dark(#4338ca, #818cf8);
+  --primary-foreground: light-dark(#ffffff, #0f172a);
+  --secondary: light-dark(#f1f5f9, #1e293b);
+  --secondary-foreground: light-dark(#0f172a, #f1f5f9);
+  --muted: light-dark(#f1f5f9, #1e293b);
+  --muted-foreground: light-dark(#475569, #94a3b8);
+  --accent: light-dark(#f1f5f9, #1e293b);
+  --accent-foreground: light-dark(#0f172a, #f1f5f9);
+  --destructive: light-dark(#e11d48, #fb7185);
+  --destructive-foreground: light-dark(#ffffff, #4c0519);
+  --border: light-dark(#cbd5e1, rgba(148, 163, 184, 0.28));
+  --input: light-dark(#cbd5e1, rgba(148, 163, 184, 0.28));
+  --ring: light-dark(#4338ca, #818cf8);
+  --radius: 0.75rem;
+  --a2ui-host-brand: light-dark(#7e22ce, #d8b4fe);
+  --a2ui-host-brand-foreground: light-dark(#ffffff, #2e1065);
+}
+
+.a2ui-story-stage {
+  padding: 1.25rem;
+  border-radius: 0.625rem;
+  background: var(--a2ui-sys-color-background);
+  color: var(--a2ui-sys-color-foreground);
+}
+
+/* Give Column stories explicit vertical height so justify (center, spaceBetween, end) is visible. */
+.a2ui-column-story-stage a2ui-foundation-column {
+  min-height: 220px;
+}
+
+/* Host preset typography and shape identities apply in both standard and high contrast. */
+html[data-theme-preset='editorial'] .a2ui-story-stage {
+  --a2ui-font-family-title:
+    'Roboto Condensed', 'DIN Condensed', 'Arial Narrow', 'Liberation Sans Narrow',
+    'Nimbus Sans Narrow', 'DejaVu Sans Condensed', ui-sans-serif, sans-serif;
+  --a2ui-font-family-body:
+    'Iowan Old Style', 'Georgia', 'Liberation Serif', 'DejaVu Serif', ui-serif, serif;
+  --a2ui-sys-shape-small: 0px;
+  --a2ui-sys-shape-medium: 0px;
+  --a2ui-sys-shape-large: 0px;
+}
+
+html[data-theme-preset='ocean'] .a2ui-story-stage {
+  --a2ui-font-family-title:
+    'Iowan Old Style', 'Georgia', 'Liberation Serif', 'DejaVu Serif', ui-serif, serif;
+  --a2ui-sys-shape-small: 0.75rem;
+  --a2ui-sys-shape-medium: 1rem;
+  --a2ui-sys-shape-large: 1.5rem;
+}
+
+html[data-theme-preset='brutalist'] .a2ui-story-stage {
+  --a2ui-font-family-title:
+    ui-monospace, 'SFMono-Regular', 'Noto Sans Mono', 'Liberation Mono', Menlo, monospace;
+  --a2ui-font-family-body:
+    ui-monospace, 'SFMono-Regular', 'Noto Sans Mono', 'Liberation Mono', Menlo, monospace;
+  --a2ui-font-family-monospace: 'Courier New', Courier, 'Nimbus Mono PS', monospace;
+  --a2ui-sys-shape-small: 0px;
+  --a2ui-sys-shape-medium: 0px;
+  --a2ui-sys-shape-large: 0px;
+}
+
+html:not(.a2ui-high-contrast)[data-theme-preset='editorial'] .a2ui-story-stage {
+  --a2ui-sys-color-primary: light-dark(#1c1917, #f5f5f4);
+  --a2ui-sys-color-primary-foreground: light-dark(#fafaf9, #1c1917);
+  --a2ui-sys-color-brand: light-dark(#9f1239, #fda4af);
+  --a2ui-sys-color-brand-foreground: light-dark(#ffffff, #4c0519);
+  --a2ui-sys-color-surface: light-dark(#fafaf9, #1c1917);
+  --a2ui-sys-color-surface-muted: light-dark(#f5f5f4, #292524);
+  --a2ui-sys-color-outline: light-dark(#d6d3d1, rgba(245, 245, 244, 0.2));
+}
+
+html:not(.a2ui-high-contrast)[data-theme-preset='ocean'] .a2ui-story-stage {
+  --a2ui-sys-color-primary: light-dark(#0f766e, #5eead4);
+  --a2ui-sys-color-primary-foreground: light-dark(#ffffff, #042f2e);
+  --a2ui-sys-color-brand: light-dark(#0369a1, #38bdf8);
+  --a2ui-sys-color-brand-foreground: light-dark(#ffffff, #082f49);
+  --a2ui-sys-color-surface: light-dark(#f0fdfa, #0b1920);
+  --a2ui-sys-color-surface-muted: light-dark(#ccfbf1, #132a35);
+  --a2ui-sys-color-outline: light-dark(#99f6e4, rgba(94, 234, 212, 0.24));
+}
+
+html:not(.a2ui-high-contrast)[data-theme-preset='brutalist'] .a2ui-story-stage {
+  --a2ui-sys-color-primary: light-dark(#312e81, #a5b4fc);
+  --a2ui-sys-color-primary-foreground: light-dark(#ffffff, #1e1b4b);
+  --a2ui-sys-color-brand: light-dark(#c2410c, #fdba74);
+  --a2ui-sys-color-brand-foreground: light-dark(#ffffff, #431407);
+  --a2ui-sys-color-outline: light-dark(#18181b, #e4e4e7);
+}
