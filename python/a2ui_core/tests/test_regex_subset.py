@@ -33,6 +33,7 @@ from a2ui.core import (
 from a2ui.core.common import (
     CharSetNode,
     CodePointRange,
+    LookaheadNode,
 )
 from a2ui.core.common.regex_subset import (
     chars,
@@ -123,6 +124,11 @@ def test_grammar_acceptance(pattern: str) -> None:
         r"\u{DFFF}",
         "\ud800",
         "\udc00",
+        r"(?=a(?=b))",
+        r"(?=a(?!b))",
+        r"(?!a(?=b))",
+        r"(?!a(?!b))",
+        r"^.*(?=a.*(?=a.*(?=a.*b)))$",
     ],
 )
 def test_unsupported_syntax_rejections(pattern: str) -> None:
@@ -195,6 +201,41 @@ def test_rule_1_pattern_too_long() -> None:
         "(a|b+)+",
         "((?:a+))+",
         r"(\d+){2,}",
+        # Repeated nullable bodies that can consume characters (bounded and unbounded).
+        "(a?){1000}a{1000}",
+        "(a?){500}a{500}",
+        "(?:a?){1000}a{1000}",
+        "((a?)){1000}a{1000}",
+        "(a?b?){100}a{1000}",
+        "(a|b?){1000}a{1000}",
+        "(a|){1000}a{1000}",
+        "(a|){30}",
+        "(a{0,2}){2}",
+        "((?:a?){1}){2}",
+        "(a?){1000,}a{1000}",
+        "(a?){500,}a{500}",
+        "(a?){19,}b",
+        "(a?a?)+c",
+        "(a{0,2})+b",
+        "(a?)+",
+        "(a?)*",
+        # Excessive or unbounded zero-width repeats.
+        "(?:){17}",
+        "(?:){65535}",
+        "(?:)+",
+        # Variable-length bodies that overlap across iterations (exponential backtracking).
+        "(a{1,2})+",
+        "^(a{1,2}){30}$",
+        "^(?:a?a)+$",
+        "^(?:aa?)+$",
+        "^(?:a?ba?)+$",
+        "^(?:a?ba?){30}$",
+        "^(?:a?a?b)+$",
+        "^(?:a{1,2}|b)+$",
+        "^(?:a{1,2}b?){30}$",
+        "((?:a{1,2}b){1,4})+",
+        "^(?:a{1,2}){11,12}a$",
+        "(?:a{1,4}){6}b",
     ],
 )
 def test_rule_2_nested_quantifier_rejected(pattern: str) -> None:
@@ -211,7 +252,24 @@ def test_rule_2_nested_quantifier_rejected(pattern: str) -> None:
         "(?:ab+)?c",
         "(a+){0,1}",
         r"(\d{1,3}){1,4}",
-        "(a{1,2})+",
+        r"(?:\d{2,4}){2}",
+        "(?:ab?){3}c",
+        "(?:ab?){0,2}",
+        "(?:ab?)+c",
+        "(?:a?b)+c",
+        "(a|b){2,4}",
+        "(a?){1}",
+        "(a?){0,1}",
+        "((?=a?)){2}",
+        "(?:^^){2}",
+        "(|){2}",
+        "(?:){16}",
+        r"[^\s\S]+",
+        "(a{0}){2}",
+        r"^(\d{1,3}\.){3}\d{1,3}$",
+        r"^([0-9a-fA-F]{4}:){7}[0-9a-fA-F]{4}$",
+        r"^([a-z0-9]{1,63}\.)+[a-z]{2,63}$",
+        "^(?:a{1,4}){6}b$",
     ],
 )
 def test_rule_2_nested_quantifier_accepted(pattern: str) -> None:
@@ -226,6 +284,17 @@ def test_rule_2_nested_quantifier_accepted(pattern: str) -> None:
         r"(\d|[0-5])+",
         r"(\w|\d)+",
         "([a-m]|[g-z])*",
+        "^(a|a){1,1000}$",
+        "^(a|a){30}$",
+        "(a|aa){1000}b",
+        "(a|ab){13}",
+        "^(x(a|a))+$",
+        "^(a(b|b)){30}$",
+        "^(?:a(?:b|bc)){30}$",
+        "^(?:a|ab){11,12}a$",
+        "^(?:a|ab|c){8}$",
+        "(?:a|ab|ac|ad){6}a",
+        "(?:a{1,5}b|a{1,5}c){11}",
     ],
 )
 def test_rule_3_overlapping_alternation_rejected(pattern: str) -> None:
@@ -244,6 +313,12 @@ def test_rule_3_overlapping_alternation_rejected(pattern: str) -> None:
         "(a|ab)",
         "(a|ab)?",
         r"(\d|[a-f])+",
+        "^(?:foo|bar|baz){1,5}$",
+        "^(?:ab|ac){1,2}$",
+        "^(?:a|ab){11,12}$",
+        "^(?:a|ab){11,12}c$",
+        "^(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)$",
+        "^(01|02|03|04|05|06|07|08|09|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31)$",
     ],
 )
 def test_rule_3_overlapping_alternation_accepted(pattern: str) -> None:
@@ -262,6 +337,70 @@ def test_rule_3_overlapping_alternation_accepted(pattern: str) -> None:
         r"\s*.*",
         r"(\d+)(\d+)",
         r"\d+\b\d+",
+        # Grouped adjacent unbounded overlaps and large bounded-unbounded overlaps.
+        "(?:a+b?)(?:a+b?)c",
+        "(?:x|a+)(?:y|a+)b",
+        "^(?:^a+)(?:a+$)",
+        "^a+(a{1,4096})?b$",
+        "^a+a{1,4096}b$",
+        "^a+a{0,65}b$",
+        "^a{1,4096}a+b$",
+        "^(?:x+|a{1,4096})a+b$",
+        "^(?:a{1,4096}x*)a+b$",
+        "^(?:x+|a{1,4096})(?:y+|a+)b$",
+        "^(?:ab)+(?:ab){0,100}c$",
+        "^(?:ab){0,100}(?:ab)+c$",
+        "^(?:[a-z]-?){0,65}[a-z]+$",
+        # Chained overlapping unbounded quantifiers (O(n^3)+ polynomial blowup), including trailing
+        # unbounded quantifiers that backtrack when `$` or a disjoint suffix fails.
+        "^.*a.*a.*a.*b$",
+        "(?:.*a)(?:.*a)(?:.*a)b",
+        "^(?=.*a.*a.*a.*b).*$",
+        r"^.*@.*\..*$",
+        "^a+aa+aa+b$",
+        "^a+aa+aa+$",
+        # Unanchored O(n^2) patterns become O(n^3) across start offsets.
+        ".*a.*b",
+        ".*?a.*?b",
+        "[ab]+a[ab]+c",
+        "a+aa+b",
+        "a{1,2000}a{1,2000}b",
+        "a{1,64}a{1,64}a{1,64}b",
+        "(?:a{1,64}){2}a{1,64}b",
+        "(?=.*a.*b).*",
+        "(?=.*a.*b)^",
+        # Combined unbounded + bounded backtracking blowups.
+        "^.*a.*a{1,64}b$",
+        "^a+a{1,64}a{1,64}a{1,64}c$",
+        f"^.*a.*{'a?' * 12}ab$",
+        f"^.*a.*{'(a|.)' * 11}b$",
+        "^.*a.*(a{1,64}){2}b$",
+        "^.*a.*aa{1,4096}b$",
+        "^.*(?:a|aa){12}z$",
+        "^a+aa{1,4096}a{1,4096}b$",
+        # Lookahead evaluated after a backtracking prefix (O(n^3)+).
+        "^.*(?=.*a.*b)a$",
+        "^.*(?=.*a.*b)$",
+        "^.*a.*(?=.*a.*b)a$",
+        "^.*(?=[a-z]+a[a-z]+c)a$",
+        r"^.*(?=.*a.*\d)a$",
+        "^.*a.*(?=a{1,2000}a{1,2000}b)a$",
+        # Chained optional / ambiguous sequential terms, unrolled suffix runs, and large overlapping
+        # bounded runs.
+        f"^{'a?' * 25}{'a' * 25}$",
+        f"^{'(a|.)' * 22}b$",
+        f"^.*a.*{'(a|b)' * 45}$",
+        f".*{'(a|b)' * 45}$",
+        f"^.*a.*{'(?:a|b)' * 30}$",
+        f"^.*a.*{'(?=a)' * 45}$",
+        f"^.*a.*{'a' * 240}$",
+        f".*{'a' * 240}$",
+        f"^.*a.*{'(?:aaaaaaaaaaaaaaa)' * 12}$",
+        f"^.*!.*{'\\B' * 45}b$",
+        f"^.*!.*(?={'\\B' * 15})b$",
+        f"^.*a.*(?=(?:{'|'.join(chr(0x00C0 + i) for i in range(66))}))$",
+        "^a{1,2000}a{1,2000}a{1,2000}b$",
+        "^a{1,100}a{1,100}a{1,100}b$",
     ],
 )
 def test_rule_4_adjacent_overlap_rejected(pattern: str) -> None:
@@ -280,6 +419,33 @@ def test_rule_4_adjacent_overlap_rejected(pattern: str) -> None:
         r"^(?=.*\d).{8,}$",
         r"\d+-\d+",
         r"[a-z]+\d+",
+        r"^https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s]*)?$",
+        r"^https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s]{1,200})?$",
+        r"^[0-9]+(?:\.[0-9]{1,20})?$",
+        r"^[0-9]+(?:\.[0-9]{1,100})?$",
+        r"^[a-z]+(?:-[a-z0-9]{1,100})?$",
+        r"^(?:[a-z]{1,100}-)[a-z]+$",
+        r"^(?:[a-z]{1,100}-){0,65}[a-z]+$",
+        r"^a+(?:b.{1,100})?$",
+        r"^a+(?:ba){0,65}$",
+        r"^a+a{1,65}b$",
+        r"^.*(?:foo|bar|baz){1,5}$",
+        r"a+(?:a(?:a{0,100}){0})b",
+        r"^.{1,4096}\.pdf$",
+        r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+        r".*abcd",
+        r"foo.*bar",
+        r"^.*foo.*bar$",
+        r"^.*foo.*(?=bar!)$",
+        r"^.*foo.*(?=a|b|c|d)$",
+        r"^.*foo.*(?:a)(?:b)(?:c)(?:d)$",
+        r"^.*@.*\.com$",
+        r"^https?:\/\/.*\/.*\.pdf$",
+        r"^https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z0-9.-]+\.com$",
+        r"^(?=.*foo.*bar).*$",
+        r"^(?=.*a.*b)(?=.*c.*d).*$",
+        r"^\+?[0-9]{1,3}[-.\s]?\(?[0-9]{3}\)?[-.\s]?[0-9]{3}[-.\s]?[0-9]{4}$",
+        r"^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)(?=.*[@$!%*?&]).{8,}$",
     ],
 )
 def test_rule_4_adjacent_overlap_accepted(pattern: str) -> None:
@@ -296,6 +462,20 @@ def test_analysis_helpers() -> None:
     grouped = parse_regex_subset("(((a)))")
     assert isinstance(unwrap(grouped), CharSetNode)
     assert check_regex_safety("a", grouped) is None
+
+    nested_lookahead_tree = LookaheadNode(
+        negated=False,
+        child=LookaheadNode(
+            negated=False,
+            child=CharSetNode(ranges=(CodePointRange(0x61, 0x61),)),
+        ),
+    )
+    assert (
+        check_regex_safety("(?=a(?=a))", nested_lookahead_tree) == "UNSUPPORTED_SYNTAX"
+    )
+
+    deep_nested = "^(" * 83 + "^^" + ")" * 83
+    assert analyze_regex(deep_nested).ok is True
 
     merged = normalize_ranges([
         CodePointRange(10, 5),
@@ -325,6 +505,11 @@ def test_translate_to_python_semantics() -> None:
     assert regex_test(r"^\w+$", "café") is False
     assert regex_test(r"\b", "é") is False
     assert regex_test(r"\B", "é") is True
+    assert regex_test(r"\b", "") is False
+    assert regex_test(r"\B", "") is True
+    assert regex_test(r"\bcat\b", "écat") is True
+    assert regex_test(r"\bcat\b", "😀cat") is True
+    assert regex_test("^" + r"\B" * 30 + r"\b$", "") is False
     assert regex_test(r"^.$", "😀") is True
     assert regex_test(r"^\u{1F600}+$", "😀😀") is True
 
