@@ -71,6 +71,94 @@ struct MessageProcessorTests {
     return (processor, handler)
   }
 
+  // MARK: - Omitted ValidationConfig
+
+  /// A v0.9.1 catalog of a `box` with one child, and a `leaf` that only a `box` may hold.
+  private func makeGraphCatalog() throws -> AnyCatalog {
+    let boxSchema = try Schema(
+      instance: """
+        {"type": "object", "properties": {"child": {"type": "string",
+          "description": "REF:common_types.json#/$defs/ComponentId"}}}
+        """
+    )
+    return Catalog(
+      id: "graph",
+      components: [
+        AnyComponentAPI(name: "box", schema: boxSchema),
+        AnyComponentAPI(name: "leaf", schema: boxSchema, allowedParents: ["box"]),
+      ]
+    )
+  }
+
+  private func graphPayload(_ components: String) throws -> JSONValue {
+    try JSONValue.parse(
+      """
+      [
+        {
+          "version": "v0.9.1",
+          "createSurface": { "surfaceId": "s1", "catalogId": "graph" }
+        },
+        {
+          "version": "v0.9.1",
+          "updateComponents": { "surfaceId": "s1", "components": [\(components)] }
+        }
+      ]
+      """
+    )
+  }
+
+  private nonisolated static let selfReference =
+    #"{ "id": "root", "component": "box", "child": "root" }"#
+
+  private nonisolated static let cycle = """
+    { "id": "root", "component": "box", "child": "a" },
+    { "id": "a", "component": "box", "child": "root" }
+    """
+
+  @Test(arguments: [selfReference, cycle])
+  func processorWithoutConfigSkipsTopologyChecks(components: String) throws {
+    let processor = MessageProcessor(catalogs: [try makeGraphCatalog()])
+    try processor.processMessages(try graphPayload(components))
+    let surface = try #require(processor.surfaceGroupModel["s1"])
+    #expect(!surface.componentsModel.components.isEmpty)
+  }
+
+  @Test func processorWithoutConfigSkipsDepthLimit() throws {
+    // Longer than the default depth limit of 50.
+    let chain = (0...60)
+      .map { #"{ "id": "n\#($0)", "component": "box", "child": "n\#($0 + 1)" }"# }
+      .joined(separator: ",")
+    let processor = MessageProcessor(catalogs: [try makeGraphCatalog()])
+    try processor.processMessages(try graphPayload(chain))
+    let surface = try #require(processor.surfaceGroupModel["s1"])
+    #expect(!surface.componentsModel.components.isEmpty)
+  }
+
+  @Test func processorWithoutConfigAppliesCallConfigTopologyChecks() throws {
+    let processor = MessageProcessor(catalogs: [try makeGraphCatalog()])
+    #expect(throws: A2UIRecursionError.self) {
+      try processor.processMessages(try graphPayload(Self.cycle), validationConfig: .relaxed)
+    }
+  }
+
+  @Test func processorWithoutConfigRejectsDuplicateIDsAndComposition() throws {
+    let duplicate = MessageProcessor(catalogs: [try makeGraphCatalog()])
+    #expect(throws: A2UIIntegrityError.self) {
+      try duplicate.processMessages(
+        try graphPayload(
+          #"{ "id": "root", "component": "box" }, { "id": "root", "component": "box" }"#
+        )
+      )
+    }
+
+    let composition = MessageProcessor(catalogs: [try makeGraphCatalog()])
+    #expect(throws: A2UIValidationError.self) {
+      try composition.processMessages(
+        try graphPayload(#"{ "id": "root", "component": "leaf" }"#)
+      )
+    }
+  }
+
   // MARK: - Atomic Failure & Error Continuation
 
   @Test func processUpdateComponentsAtomicFailure() throws {

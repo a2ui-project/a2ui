@@ -132,7 +132,7 @@ struct MessageProcessorScalingConformanceTests {
     )
     let catalogs = try ConformanceTestHelper.buildCatalogs(for: testCase)
 
-    // The processor applies a validation config always; "none" leaves it at its default.
+    // "none" builds the processor without a validation config.
     let configName = testCase.args?["validation_config"]?.stringValue
     let config: ValidationConfig?
     switch configName {
@@ -145,12 +145,7 @@ struct MessageProcessorScalingConformanceTests {
       let written = try ConformanceTiming.writePayload(template, size: size)
       let payload = try JSONValue.parse(Data(written.utf8))
       return {
-        let processor =
-          if let config {
-            MessageProcessor(catalogs: catalogs, validationConfig: config)
-          } else {
-            MessageProcessor(catalogs: catalogs)
-          }
+        let processor = MessageProcessor(catalogs: catalogs, validationConfig: config)
         try processor.processMessages(payload)
       }
     }

@@ -41,8 +41,7 @@ public struct ValidationConfig: Sendable, Equatable, Hashable {
   /// When this is on, the graph check accepts a component that references itself or one of its
   /// ancestors, and the ``NodeResolver`` renders the repeated reference as a `cyclic` placeholder
   /// node and reports `CYCLIC_REFERENCE` on the surface. The global depth limit and the catalog
-  /// composition constraints still apply. ``relaxed`` leaves this off, so a cycle is rejected
-  /// unless a host opts in.
+  /// composition constraints still apply. ``relaxed`` leaves this off, so it rejects cycles.
   public var allowCyclicReferences: Bool
 
   /// The target protocol version (e.g. `"v0.9.1"`), or `nil` when unspecified.
@@ -106,8 +105,8 @@ public struct ValidationConfig: Sendable, Equatable, Hashable {
 
   /// Relaxed validation rules suitable for streaming or incremental component updates.
   ///
-  /// This is the default processing mode of ``MessageProcessor``. It also permits unknown
-  /// elements (see ``allowUnknownElements``).
+  /// It also permits unknown elements (see ``allowUnknownElements``). A ``MessageProcessor``
+  /// created without a config skips topology checks altogether.
   public static let relaxed = ValidationConfig(
     allowOrphanComponents: true,
     allowDanglingReferences: true,

@@ -110,7 +110,7 @@ struct MessageProcessorCallConfigTests {
     try processor.processMessages(try undeclaredThemePayload(surfaceID: "relaxed_call"))
     let surface = try #require(processor.surfaceGroupModel["relaxed_call"])
     #expect(surface.theme == nil)
-    #expect(processor.validationConfig == .relaxed)
+    #expect(processor.validationConfig == nil)
   }
 
   @Test func callConfigLeavesOutRulesAsStrict() throws {

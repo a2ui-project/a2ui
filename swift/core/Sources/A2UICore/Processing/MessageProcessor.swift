@@ -42,11 +42,16 @@ public final class MessageProcessor: ObservableObject {
   /// that it routes to the agent. Defaults to 30 seconds.
   public var agentFunctionTimeoutSeconds: TimeInterval = 30.0
 
-  /// The validation configuration controlling strictness.
+  /// The validation configuration controlling strictness, or `nil` if the processor was created
+  /// without one.
+  ///
+  /// Without a config, graph topology (root presence, dangling references, self-references,
+  /// cycles, depth, expanded node count and reachability) is not checked, and unknown elements
+  /// are accepted.
   ///
   /// A processing call that passes its own `validationConfig` uses that one instead, for that
   /// call only.
-  public let validationConfig: ValidationConfig
+  public let validationConfig: ValidationConfig?
 
   /// The catalogs the processor holds, in priority order: the ones it was created with, then the
   /// ones ``addCatalog(_:)`` added.
@@ -76,13 +81,14 @@ public final class MessageProcessor: ObservableObject {
   /// - Parameters:
   ///   - catalogs: The catalogs available to surfaces managed by this processor.
   ///   - actionHandler: An optional handler for client-side actions and errors.
-  ///   - validationConfig: The validation configuration controlling strictness.
-  ///     Defaults to `.relaxed` for streaming updates.
+  ///   - validationConfig: The validation configuration controlling strictness. `nil`, the
+  ///     default, skips topology checks and accepts unknown elements, as described on
+  ///     ``validationConfig``.
   ///   - adapterFactory: Optional version adapter factory. Defaults to `.shared`.
   public init(
     catalogs: [any CatalogProtocol],
     actionHandler: (any ActionHandling)? = nil,
-    validationConfig: ValidationConfig = .relaxed,
+    validationConfig: ValidationConfig? = nil,
     adapterFactory: VersionAdapterFactory = .shared
   ) {
     let anyCatalogs = catalogs.map { $0.eraseToAnyCatalog() }
@@ -113,12 +119,13 @@ public final class MessageProcessor: ObservableObject {
   /// - Parameters:
   ///   - catalog: The catalog available to surfaces managed by this processor.
   ///   - actionHandler: An optional handler for client-side actions and errors.
-  ///   - validationConfig: The validation configuration controlling strictness.
-  ///     Defaults to `.relaxed` for streaming updates.
+  ///   - validationConfig: The validation configuration controlling strictness. `nil`, the
+  ///     default, skips topology checks and accepts unknown elements, as described on
+  ///     ``validationConfig``.
   public convenience init(
     catalog: any CatalogProtocol,
     actionHandler: (any ActionHandling)? = nil,
-    validationConfig: ValidationConfig = .relaxed
+    validationConfig: ValidationConfig? = nil
   ) {
     self.init(catalogs: [catalog], actionHandler: actionHandler, validationConfig: validationConfig)
   }
@@ -759,7 +766,7 @@ public final class MessageProcessor: ObservableObject {
       envelopeVersion = adapter.version
       operations = try adapter.extractOperations(
         from: payload,
-        allowUnknownElements: config.allowUnknownElements
+        allowUnknownElements: config?.allowUnknownElements ?? true
       )
     } catch {
       let rawContext = extractRawEnvelopeContext(from: payload, error: error)
@@ -942,12 +949,12 @@ public final class MessageProcessor: ObservableObject {
 
   private func adaptToOperations(
     _ message: AgentToRendererMessage,
-    config: ValidationConfig
+    config: ValidationConfig?
   ) throws -> [InternalOperation] {
     let adapter = adapterFactory.getAdapter(for: message.version)
     return try adapter.adaptMessage(
       message,
-      allowUnknownElements: config.allowUnknownElements
+      allowUnknownElements: config?.allowUnknownElements ?? true
     )
   }
 
@@ -967,7 +974,7 @@ public final class MessageProcessor: ObservableObject {
   private func processOperation(
     _ operation: InternalOperation,
     isUserActivated: Bool = false,
-    config: ValidationConfig
+    config: ValidationConfig?
   ) throws {
     switch operation {
     case .createSurface(let op):
@@ -987,7 +994,7 @@ public final class MessageProcessor: ObservableObject {
 
   private func processCreateSurfaceOp(
     _ op: InternalCreateSurfaceOp,
-    config: ValidationConfig
+    config: ValidationConfig?
   ) throws {
     guard surfaceGroupModel.surfacesMap[op.surfaceID] == nil else {
       throw A2UIIntegrityError(
@@ -1044,11 +1051,11 @@ public final class MessageProcessor: ObservableObject {
         op.theme,
         surfaceID: op.surfaceID,
         against: targetCatalog,
-        config: config
+        config: config ?? .relaxed
       )
     }
 
-    let maxNodes = config.maxExpandedNodes ?? GraphTopologyValidator.maxExpandedNodes
+    let maxNodes = config?.maxExpandedNodes ?? GraphTopologyValidator.maxExpandedNodes
     guard maxNodes >= 1 else {
       throw A2UIValidationError(
         "maxExpandedNodes must be a positive integer, got \(maxNodes)"
@@ -1261,7 +1268,7 @@ public final class MessageProcessor: ObservableObject {
 
   private func processUpdateComponentsOp(
     _ op: InternalUpdateComponentsOp,
-    config: ValidationConfig
+    config: ValidationConfig?
   ) throws {
     guard let surface = surfaceGroupModel.surfacesMap[op.surfaceID] else {
       throw A2UIIntegrityError(
@@ -1308,9 +1315,10 @@ public final class MessageProcessor: ObservableObject {
   private func validateComponentsBatch(
     _ components: [[String: JSONValue]],
     on surface: SurfaceViewModel,
-    config: ValidationConfig
+    config: ValidationConfig?
   ) throws {
-    var effectiveConfig = config
+    // Without a config, component schemas are still checked, accepting unknown elements.
+    var effectiveConfig = config ?? .relaxed
     if surface.protocolVersion.isAtLeastV10
       && !(effectiveConfig.protocolVersion?.isAtLeastV10 ?? false)
     {
@@ -1347,10 +1355,16 @@ public final class MessageProcessor: ObservableObject {
     }
 
     guard !components.isEmpty else { return }
-    try validateComponentGraph(components, on: surface, config: effectiveConfig)
+    try validateComponentGraph(
+      components,
+      on: surface,
+      config: config == nil ? nil : effectiveConfig
+    )
   }
 
   /// Checks the component graph of `surface` with `components` applied.
+  ///
+  /// Without a config, only duplicate batch ids and composition constraints are checked.
   ///
   /// When the config allows dangling references and a missing root, the graph check finds only
   /// self-references, cycles, chains deeper than the depth limit and composition violations. The
@@ -1363,17 +1377,13 @@ public final class MessageProcessor: ObservableObject {
   private func validateComponentGraph(
     _ components: [[String: JSONValue]],
     on surface: SurfaceViewModel,
-    config: ValidationConfig
+    config: ValidationConfig?
   ) throws {
     let held = surface.componentsModel.components
     let catalogs = surface.catalogs
     let defaultCatalogID = surface.defaultCatalogID
     // The graph checks read each component's catalog from `@catalogId`.
     let components = components.map { topologyComponent($0, on: surface) }
-    // The bound assumes the graph is acyclic, so a config that admits cycles checks the whole
-    // surface each time.
-    let checksBatch =
-      config.allowDanglingReferences && config.allowMissingRoot && !config.allowCyclicReferences
     var batch: [String: [String: JSONValue]] = [:]
     for component in components {
       guard let id = component["id"]?.stringValue else { continue }
@@ -1381,6 +1391,18 @@ public final class MessageProcessor: ObservableObject {
         throw A2UIIntegrityError("Duplicate component ID: \(id)")
       }
     }
+
+    guard let config else {
+      // The graph may now hold cycles, which a recorded bound assumes it does not.
+      graphBounds[surface.surfaceID] = nil
+      try validateComposition(components, on: surface)
+      return
+    }
+
+    // The bound assumes the graph is acyclic, so a config that admits cycles checks the whole
+    // surface each time.
+    let checksBatch =
+      config.allowDanglingReferences && config.allowMissingRoot && !config.allowCyclicReferences
 
     if checksBatch, let bound = graphBounds[surface.surfaceID], bound.surface === surface,
       bound.revision == surface.componentsModel.revision,
@@ -1425,6 +1447,26 @@ public final class MessageProcessor: ObservableObject {
       }
       graphBounds[surface.surfaceID] = ComponentGraphBound(surface: surface, graph: graph)
     }
+  }
+
+  /// Checks the composition constraints of `surface` with `components` applied.
+  private func validateComposition(
+    _ components: [[String: JSONValue]],
+    on surface: SurfaceViewModel
+  ) throws {
+    // Most catalogs declare no constraints, and then the surface need not be read.
+    let hasConstraints = surface.catalogs.values.contains { catalog in
+      catalog.components.values.contains {
+        $0.allowedParents != nil || $0.allowedChildren != nil
+      }
+    }
+    guard hasConstraints else { return }
+    try GraphTopologyValidator.validateComposition(
+      components: try buildCombinedComponentsForTopology(components, on: surface),
+      rootID: "root",
+      catalogs: surface.catalogs,
+      defaultCatalogID: surface.defaultCatalogID
+    )
   }
 
   /// Returns a component as the graph checks read it: with the catalog it runs in under

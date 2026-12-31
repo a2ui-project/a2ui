@@ -81,11 +81,6 @@ The native Swift processing engine and state model for A2UI.
   in `A2UISwiftUITests`), and
   `core/message_processor_scaling.yaml` timing cases unless `A2UI_PERFORMANCE=1` or
   `A2UI_RUN_TIMING=1` is set.
-- **Default `ValidationConfig` on `MessageProcessor`**: `MessageProcessor`'s initializers take a
-  non-optional `validationConfig: ValidationConfig = .relaxed` whose
-  `allowCyclicReferences` defaults to `false`, so a processor built without an explicit config
-  still checks for self-references and cycles rather than skipping all step-4 topology validation
-  (tracked in #4506).
 
 ## **Validation & Execution Recipes**
 
