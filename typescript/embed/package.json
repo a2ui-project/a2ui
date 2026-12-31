@@ -1,7 +1,7 @@
 {
   "name": "@a2ui/embed",
-  "version": "0.0.1",
-  "description": "Embed A2UI in MCP Apps: renders A2UI v1.0 surfaces from MCP tool results in any MCP Apps host.",
+  "version": "0.0.1-alpha.1",
+  "description": "(experimental) Embed A2UI in MCP Apps: renders A2UI v1.0 surfaces from MCP tool results in any MCP Apps host.",
   "homepage": "https://a2ui.org/",
   "repository": {
     "directory": "typescript/embed",
