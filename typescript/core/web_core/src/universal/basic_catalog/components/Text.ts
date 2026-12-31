@@ -169,7 +169,7 @@ export class A2uiBasicTextElement extends BasicCatalogA2uiLitElement<TextSupport
       >`;
     }
 
-    const renderedMarkdown = markdown(text, this.markdownRenderer);
+    const renderedMarkdown = markdown(text, this.markdownRenderer, {mode: 'basicCatalog'});
     return html`<span
       class="a2ui-text a2ui-text-${variant}"
       style=${flexStyle}

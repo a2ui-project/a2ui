@@ -37,7 +37,7 @@ export const DEFAULT_MCP_APPS_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:";
 
 /** The test apps, bundled from `tests/fixtures/<name>.ts`. */
-export type TestAppName = 'embed_app' | 'embed_app_plain';
+export type TestAppName = 'embed_app' | 'embed_app_links' | 'embed_app_plain';
 
 const appScripts = new Map<TestAppName, Promise<string>>();
 

@@ -1539,9 +1539,9 @@ describe('ComponentHostComponent', () => {
       expect(panelGlobal.querySelector('em')).toBeNull();
       expect(panelGlobal.querySelector('strong')).toBeNull();
 
-      expect(rendererA).toHaveBeenCalledWith('Alpha text', undefined);
-      expect(rendererB).toHaveBeenCalledWith('Beta text', undefined);
-      expect(globalRenderer).toHaveBeenCalledWith('Global text', undefined);
+      expect(rendererA).toHaveBeenCalledWith('Alpha text', {mode: 'basicCatalog'});
+      expect(rendererB).toHaveBeenCalledWith('Beta text', {mode: 'basicCatalog'});
+      expect(globalRenderer).toHaveBeenCalledWith('Global text', {mode: 'basicCatalog'});
       expect(getMarkdownRenderer()).toBe(globalRenderer);
     });
 

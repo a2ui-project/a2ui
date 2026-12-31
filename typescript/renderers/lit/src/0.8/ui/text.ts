@@ -130,6 +130,7 @@ export class Text extends Root {
 
     return html`${markdown(markdownText, this.markdownRenderer, {
       tagClassMap: Styles.appendToAll(this.theme.markdown, ['ol', 'ul', 'li'], {}),
+      mode: 'basicCatalog',
     })}`;
   }
 

@@ -43,13 +43,21 @@ function isHintedStyles(styles: unknown): styles is HintedStyles {
  * Markdown-it instance for rendering markdown text.
  * Uses synchronous import to ensure availability at first render (matches Lit renderer).
  *
- * Configuration matches Lit's markdown directive (uses MarkdownIt defaults):
+ * Configuration matches the basic catalog's `Text`:
  * - html: false (default) - Security: disable raw HTML
  * - linkify: false (default) - Don't auto-convert URLs/emails to links
  * - breaks: false (default) - Don't convert \n to <br>
  * - typographer: false (default) - Don't use smart quotes/dashes
+ * - links render as their text and images as their alt text
  */
 const markdownRenderer = new MarkdownIt();
+markdownRenderer.renderer.rules.link_open = () => '';
+markdownRenderer.renderer.rules.link_close = () => '';
+markdownRenderer.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  const alt = self.renderInlineAsText(token?.children ?? [], options, env);
+  return markdownRenderer.utils.escapeHtml(alt);
+};
 
 /**
  * Maps HTML tag names to their markdown-it token names.
@@ -90,7 +98,7 @@ function renderWithTheme(text: string, markdownTheme: Types.Theme['markdown']): 
 
   if (themeMap) {
     for (const [tag, classes] of Object.entries(themeMap)) {
-      if (!classes) continue;
+      if (!classes || tag === 'a') continue;
       const tokenName = TAG_TO_TOKEN[tag];
       if (!tokenName) continue;
 
@@ -138,11 +146,11 @@ function renderWithTheme(text: string, markdownTheme: Types.Theme['markdown']): 
  * - **Bold** and *italic* text
  * - Lists (ordered and unordered)
  * - `inline code` and code blocks
- * - [Links](url) (auto-linkified URLs too)
  * - Blockquotes
  * - Horizontal rules
  *
- * Note: Raw HTML is disabled for security.
+ * Links render as their text and images as their alt text, matching the
+ * basic catalog's `Text`. Raw HTML is disabled for security.
  */
 export const Text = memo(function Text({node, surfaceId}: A2UIComponentProps<Types.TextNode>) {
   const {theme, resolveString} = useA2UIComponent(node, surfaceId);

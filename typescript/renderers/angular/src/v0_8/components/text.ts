@@ -111,6 +111,7 @@ export class Text extends DynamicComponent<TextNode> {
 
     return this.markdownRenderer.render(value, {
       tagClassMap: Styles.appendToAll(this.theme.markdown, ['ol', 'ul', 'li'], {}),
+      mode: 'basicCatalog',
     });
   });
 

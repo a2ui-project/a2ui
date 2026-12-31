@@ -1239,10 +1239,10 @@ describe('startEmbedApp markdown', () => {
     return warn.calls.allArgs().filter(args => String(args[0]).includes('MarkdownDirective'));
   }
 
-  it('renders headings, lists, code and links without a warning', async () => {
+  it('renders headings, lists, code and link and image text without a warning', async () => {
     const warn = await start();
     await renderText(
-      '## Steps\n\n- Open the **issue**\n- Run `yarn test`\n\n[Docs](https://a2ui.org/docs)',
+      '## Steps\n\n- Open the **issue**\n- Run `yarn test`\n\n[Docs](https://a2ui.org/docs) ![Chart](https://a2ui.org/chart.png)',
     );
 
     const text = await renderedText();
@@ -1254,7 +1254,8 @@ describe('startEmbedApp markdown', () => {
     ]);
     expect(text.querySelector('strong')?.textContent).toBe('issue');
     expect(text.querySelector('code')?.textContent).toBe('yarn test');
-    expect(text.querySelector('a')?.getAttribute('href')).toBe('https://a2ui.org/docs');
+    expect(text.querySelector('a, img')).toBeNull();
+    expect(text.textContent).toContain('Docs Chart');
     expect(markdownWarnings(warn)).toEqual([]);
   });
 
@@ -1274,7 +1275,7 @@ describe('startEmbedApp markdown', () => {
   });
 
   it('opens links through the host instead of navigating the app', async () => {
-    await start();
+    await start({app: 'embed_app_links'});
     await renderText('See [the issue](https://github.com/a2ui-project/a2ui/issues/1).');
     const link = await waitFor(
       () => deepQuery(host.document, '.a2ui-text-body a') as HTMLAnchorElement | null,
@@ -1290,7 +1291,7 @@ describe('startEmbedApp markdown', () => {
   });
 
   it('shows a notice when the host does not open links', async () => {
-    await start({capabilities: {serverTools: {}}});
+    await start({app: 'embed_app_links', capabilities: {serverTools: {}}});
     await renderText('[Docs](https://a2ui.org/docs)');
     const link = await waitFor(() => deepQuery(host.document, '.a2ui-text-body a'), 'the link');
 
@@ -1306,7 +1307,7 @@ describe('startEmbedApp markdown', () => {
   });
 
   it('shows a notice when opening a link rejects', async () => {
-    await start();
+    await start({app: 'embed_app_links'});
     host.onOpenLink = async () => {
       throw new Error('Blocked by policy');
     };
@@ -1326,7 +1327,7 @@ describe('startEmbedApp markdown', () => {
   });
 
   it('suppresses an open-link error notice after the session is replaced', async () => {
-    await start();
+    await start({app: 'embed_app_links'});
     let rejectOpenLink: ((error: Error) => void) | undefined;
     host.onOpenLink = () =>
       new Promise((_, reject) => {
@@ -1361,7 +1362,7 @@ describe('startEmbedApp markdown', () => {
   });
 
   it('suppresses an open-link error notice after close', async () => {
-    await start();
+    await start({app: 'embed_app_links'});
     let resolveOpenLink: ((result: {isError?: boolean}) => void) | undefined;
     host.onOpenLink = () =>
       new Promise(resolve => {
@@ -1385,7 +1386,7 @@ describe('startEmbedApp markdown', () => {
   });
 
   it('scrolls in-page fragment links without navigating the srcdoc frame', async () => {
-    await start();
+    await start({app: 'embed_app_links'});
     await renderText('[Jump](#section) [Encoded](#my%20section) [Bad](#bad) [Top](#)');
     const text = await waitFor(() => {
       const body = deepQuery(host.document, '.a2ui-text-body');
@@ -1424,7 +1425,7 @@ describe('startEmbedApp markdown', () => {
   });
 
   it('prevents navigation and does not open relative or malformed links', async () => {
-    await start();
+    await start({app: 'embed_app_links'});
     await renderText(
       '[Local](/docs) [Empty]() [Proto](//example.com/p) [SingleHttps](https:/docs) [SingleHttp](http:/docs)',
     );

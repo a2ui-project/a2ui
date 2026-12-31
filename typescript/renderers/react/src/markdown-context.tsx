@@ -15,7 +15,7 @@
  */
 
 import {createContext, useContext, type ComponentType} from 'react';
-import type {MarkdownRenderer} from '@a2ui/web_core';
+import type {MarkdownRenderer, MarkdownRendererOptions} from '@a2ui/web_core';
 
 export const MarkdownContext = createContext<MarkdownRenderer | undefined>(undefined);
 
@@ -25,6 +25,8 @@ export const useMarkdownRenderer = () => useContext(MarkdownContext);
 export interface MarkdownComponentProps {
   /** The Markdown to render. */
   markdown: string;
+  /** The Markdown subset requested by the component. Defaults to `'full'`. */
+  mode?: MarkdownRendererOptions['mode'];
 }
 
 /**

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {rawMarkdownRenderer} from './raw-markdown.js';
+import {rawBasicCatalogMarkdownRenderer, rawMarkdownRenderer} from './raw-markdown.js';
 import {sanitize} from './sanitizer.js';
 import type {
   MarkdownRenderer,
@@ -34,6 +34,8 @@ export async function renderMarkdown(
   value: string,
   options?: MarkdownRendererOptions,
 ): Promise<string> {
-  const htmlString = rawMarkdownRenderer.render(value, options?.tagClassMap);
+  const renderer =
+    options?.mode === 'basicCatalog' ? rawBasicCatalogMarkdownRenderer : rawMarkdownRenderer;
+  const htmlString = renderer.render(value, options?.tagClassMap);
   return sanitize(htmlString);
 }

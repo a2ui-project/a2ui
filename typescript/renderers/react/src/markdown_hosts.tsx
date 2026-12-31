@@ -30,7 +30,7 @@
 
 import React, {type ComponentType, useCallback, useContext} from 'react';
 import {createPortal} from 'react-dom';
-import type {MarkdownRenderer} from '@a2ui/web_core';
+import type {MarkdownRenderer, MarkdownRendererOptions} from '@a2ui/web_core';
 import {getMarkdownRenderer, setMarkdownRenderer} from '@a2ui/web_core/universal/host';
 import {type HostOwner, ownerAbove} from './host_registry';
 import {MarkdownComponentContext, type MarkdownComponentProps} from './markdown-context';
@@ -38,11 +38,13 @@ import {useSyncExternalStore} from './use_sync_external_store';
 
 const TAG = 'a2ui-react-markdown';
 const ATTRIBUTE = 'data-markdown';
+const MODE_ATTRIBUTE = 'data-markdown-mode';
 
 /** A connected Markdown host and the Markdown it holds. */
 interface MarkdownHostEntry {
   readonly host: Element;
   readonly markdown: string;
+  readonly mode?: MarkdownRendererOptions['mode'];
   /** Tells the portals apart, since a host's Markdown never changes. */
   readonly key: string;
 }
@@ -54,11 +56,16 @@ class MarkdownHosts {
   private readonly listeners = new Map<HostOwner, Set<() => void>>();
   private nextKey = 0;
 
-  add(host: Element, markdown: string, owner: HostOwner): void {
+  add(
+    host: Element,
+    markdown: string,
+    mode: MarkdownRendererOptions['mode'],
+    owner: HostOwner,
+  ): void {
     const current = this.hosts.get(host);
-    if (current?.owner === owner) return;
+    if (current?.owner === owner && current.entry.mode === mode) return;
     const key = current?.entry.key ?? String(this.nextKey++);
-    this.hosts.set(host, {entry: {host, markdown, key}, owner});
+    this.hosts.set(host, {entry: {host, markdown, mode, key}, owner});
     if (current) this.publish(current.owner);
     this.publish(owner);
   }
@@ -128,7 +135,14 @@ function defineMarkdownHost(): void {
       connectedCallback() {
         this.style.display = 'contents';
         const owner = ownerAbove(this);
-        if (owner) markdownHosts.add(this, this.getAttribute(ATTRIBUTE) ?? '', owner);
+        if (owner) {
+          markdownHosts.add(
+            this,
+            this.getAttribute(ATTRIBUTE) ?? '',
+            markdownMode(this.getAttribute(MODE_ATTRIBUTE)),
+            owner,
+          );
+        }
       }
 
       disconnectedCallback() {
@@ -141,6 +155,11 @@ function defineMarkdownHost(): void {
   );
 }
 
+/** Reads a Markdown mode attribute, ignoring unknown values. */
+function markdownMode(value: string | null): MarkdownRendererOptions['mode'] {
+  return value === 'full' || value === 'basicCatalog' ? value : undefined;
+}
+
 /** Escapes text for a double-quoted HTML attribute value. */
 function escapeAttribute(text: string): string {
   return text
@@ -151,9 +170,11 @@ function escapeAttribute(text: string): string {
 }
 
 /** The Markdown renderer `A2uiSurface` registers with web_core for `MarkdownComponentContext`. */
-export const renderMarkdownHost: MarkdownRenderer = async markdown => {
+export const renderMarkdownHost: MarkdownRenderer = async (markdown, options) => {
   defineMarkdownHost();
-  return `<${TAG} ${ATTRIBUTE}="${escapeAttribute(markdown)}"></${TAG}>`;
+  const mode = options?.mode;
+  const modeAttribute = mode ? ` ${MODE_ATTRIBUTE}="${escapeAttribute(mode)}"` : '';
+  return `<${TAG} ${ATTRIBUTE}="${escapeAttribute(markdown)}"${modeAttribute}></${TAG}>`;
 };
 
 /** How many mounted surfaces have registered `renderMarkdownHost`. */
@@ -200,8 +221,8 @@ const MarkdownPortals: React.FC<{
   const hosts = useSyncExternalStore(subscribe, getSnapshot);
   return (
     <>
-      {hosts.map(({host, markdown, key}) =>
-        createPortal(<Component markdown={markdown} />, host, key),
+      {hosts.map(({host, markdown, mode, key}) =>
+        createPortal(<Component markdown={markdown} mode={mode} />, host, key),
       )}
     </>
   );
