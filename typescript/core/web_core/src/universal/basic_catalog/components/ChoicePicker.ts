@@ -20,9 +20,9 @@ import {classMap} from 'lit/directives/class-map.js';
 import {
   getAccessibilityDescription,
   getAccessibilityLabel,
-  getValidationErrorId,
+  getValidationMessageId,
   hasAttributeValue,
-  renderValidationErrors,
+  renderValidationMessages,
 } from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
 import type {ChoicePickerSupportedApis} from './supported_apis.js';
@@ -50,6 +50,7 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
    * - `--a2ui-choicepicker-chip-font-weight`: Font weight of chip buttons. Defaults to `normal`.
    * - `--a2ui-choicepicker-chip-background-selected`: Background and border color of selected chip buttons. Defaults to `--a2ui-color-primary`.
    * - `--a2ui-choicepicker-color-error`: Text color of validation error messages. Defaults to `red`.
+   * - `--a2ui-choicepicker-color-warning`: Text color of warning hint messages. Defaults to `light-dark(#8a5300, #f0b44c)`.
    *
    * Shared text-field and global theme variables read by this component:
    *
@@ -71,7 +72,7 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
    * - `--a2ui-spacing-s`: Fallback horizontal filter padding, filter bottom margin, and vertical chip padding.
    * - `--a2ui-spacing-m`: Fallback filter border radius and horizontal chip padding.
    * - `--a2ui-font-size-s`: Fallback font size of the host element, group label, and option labels.
-   * - `--a2ui-font-size-xs`: Fallback chip font size and validation error message font size.
+   * - `--a2ui-font-size-xs`: Fallback chip font size and validation error and hint message font size.
    *
    * @nocollapse
    */
@@ -164,6 +165,12 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
       color: var(--a2ui-choicepicker-color-error, red);
       font-size: var(--a2ui-font-size-xs, 0.75rem);
     }
+    .a2ui-hint-message {
+      font-size: var(--a2ui-font-size-xs, 0.75rem);
+    }
+    .a2ui-hint-warning {
+      color: var(--a2ui-choicepicker-color-warning, light-dark(#8a5300, #f0b44c));
+    }
   `;
 
   @state() filter = '';
@@ -218,7 +225,7 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
     const a11yLabel = getAccessibilityLabel(props.accessibility);
     const a11yDescription = getAccessibilityDescription(props.accessibility);
     const isInvalid = props.isValid === false;
-    const errorId = getValidationErrorId(this.domId, props);
+    const messageId = getValidationMessageId(this.domId, props);
 
     return html`
       ${hasVisibleLabel ? html`<label id=${labelId}>${props.label}</label>` : nothing}
@@ -240,7 +247,7 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
         aria-labelledby=${a11yLabel === nothing && hasVisibleLabel ? labelId : nothing}
         aria-description=${a11yDescription}
         aria-invalid=${isInvalid ? 'true' : nothing}
-        aria-describedby=${errorId}
+        aria-describedby=${messageId}
         class=${classMap({
           'a2ui-choice-picker': true,
           'a2ui-options-group': !isChips,
@@ -277,7 +284,7 @@ export class A2uiChoicePickerElement extends BasicCatalogA2uiLitElement<ChoicePi
               `,
         )}
       </div>
-      ${renderValidationErrors(this.domId, props)}
+      ${renderValidationMessages(this.domId, props)}
     `;
   }
 }

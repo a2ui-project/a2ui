@@ -18,9 +18,9 @@ import {html, nothing, css} from 'lit';
 import {
   getAccessibilityDescription,
   getAccessibilityLabel,
-  getValidationErrorId,
+  getValidationMessageId,
   hasAttributeValue,
-  renderValidationErrors,
+  renderValidationMessages,
 } from './accessibility.js';
 import {BasicCatalogA2uiLitElement} from './basic-catalog-a2ui-lit-element.js';
 import type {DateTimeInputSupportedApis} from './supported_apis.js';
@@ -86,6 +86,7 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
    * - `--a2ui-datetimeinput-label-font-size`: Font size of the label. Defaults to `--a2ui-label-font-size`, then `--a2ui-font-size-s`.
    * - `--a2ui-datetimeinput-label-font-weight`: Font weight of the label. Defaults to `bold`.
    * - `--a2ui-datetimeinput-color-error`: Text color of validation error messages. Defaults to `red`.
+   * - `--a2ui-datetimeinput-color-warning`: Text color of warning hint messages. Defaults to `light-dark(#8a5300, #f0b44c)`.
    *
    * Global theme variables read by this component:
    *
@@ -93,7 +94,7 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
    * - `--a2ui-spacing-s`: Gap between combined date and time inputs.
    * - `--a2ui-label-font-size`: Fallback font size of the label. Defaults to `--a2ui-font-size-s`.
    * - `--a2ui-font-size-s`: Fallback label font size when `--a2ui-label-font-size` is unset.
-   * - `--a2ui-font-size-xs`: Font size of validation error messages.
+   * - `--a2ui-font-size-xs`: Font size of validation error and hint messages.
    * - `--a2ui-text-color-text`: Text color of the label. Defaults to `--a2ui-color-on-background`.
    * - `--a2ui-color-on-background`: Fallback text color of the label.
    * - `--a2ui-color-border`: Fallback border color of the input elements.
@@ -142,6 +143,12 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
     .a2ui-error-message {
       color: var(--a2ui-datetimeinput-color-error, red);
       font-size: var(--a2ui-font-size-xs, 0.75rem);
+    }
+    .a2ui-hint-message {
+      font-size: var(--a2ui-font-size-xs, 0.75rem);
+    }
+    .a2ui-hint-warning {
+      color: var(--a2ui-datetimeinput-color-warning, light-dark(#8a5300, #f0b44c));
     }
   `;
 
@@ -200,7 +207,7 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
     const hasVisibleLabel = hasAttributeValue(props.label);
     const a11yLabel = getAccessibilityLabel(props.accessibility);
     const a11yDescription = getAccessibilityDescription(props.accessibility);
-    const errorId = getValidationErrorId(this.domId, props);
+    const messageId = getValidationMessageId(this.domId, props);
 
     return html`
       <div class="a2ui-date-time-container">
@@ -228,7 +235,7 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
                   aria-label=${a11yLabel}
                   aria-description=${!isCombined ? a11yDescription : nothing}
                   aria-invalid=${isInvalid ? 'true' : nothing}
-                  aria-describedby=${errorId}
+                  aria-describedby=${messageId}
                   .value=${dateValue}
                   @change=${handleDateChange}
                   class="a2ui-date-time-input"
@@ -248,7 +255,7 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
                     : nothing}
                   aria-description=${!isCombined ? a11yDescription : nothing}
                   aria-invalid=${isInvalid ? 'true' : nothing}
-                  aria-describedby=${errorId}
+                  aria-describedby=${messageId}
                   .value=${timeValue}
                   @change=${handleTimeChange}
                   class="a2ui-date-time-input"
@@ -256,7 +263,7 @@ export class A2uiDateTimeInputElement extends BasicCatalogA2uiLitElement<DateTim
               `
             : nothing}
         </div>
-        ${renderValidationErrors(this.domId, props)}
+        ${renderValidationMessages(this.domId, props)}
       </div>
     `;
   }
