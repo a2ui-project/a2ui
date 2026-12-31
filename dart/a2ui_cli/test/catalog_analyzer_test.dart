@@ -247,5 +247,338 @@ void main() {
       expect(scalarChecks.isCheckable, isFalse);
       expect(scalarChecks.properties.keys, equals(['checks']));
     });
+
+    test('deduplicates identical nested object shapes and disambiguates collisions', () {
+      Map<String, Object?> richObjectSchema({
+        String? extraKey,
+        int? minVal,
+        int? maxItemsVal,
+        bool requiredLabel = true,
+        bool nullableLabel = false,
+        String labelType = 'string',
+        List<String> kindValues = const ['a', 'b'],
+        String titleRef = r'common_types.json#/$defs/DynamicString',
+        String nestedKey = 'flag',
+        String tagItemType = 'string',
+        String mixedSecondType = 'integer',
+      }) => <String, Object?>{
+        'type': 'object',
+        'properties': {
+          'label': {
+            'type': nullableLabel ? [labelType, 'null'] : labelType,
+          },
+          'count': {'type': 'integer', 'minimum': minVal ?? 1, 'maximum': 10},
+          'kind': {'type': 'string', 'enum': kindValues},
+          'child': {r'$ref': r'common_types.json#/$defs/Child'},
+          'children': {r'$ref': r'common_types.json#/$defs/ChildList'},
+          'title': {r'$ref': titleRef},
+          'nested': {
+            'type': 'object',
+            'properties': {
+              nestedKey: {'type': 'boolean'},
+            },
+          },
+          'tags': {
+            'type': 'array',
+            'items': {'type': tagItemType},
+            'minItems': 1,
+            'maxItems': maxItemsVal ?? 5,
+          },
+          'attrs': {'type': 'object'},
+          'mixed': {
+            'oneOf': [
+              {'type': 'string'},
+              {'type': mixedSecondType},
+            ],
+          },
+          ?extraKey: {'type': 'boolean'},
+        },
+        'required': [if (requiredLabel) 'label'],
+      };
+
+      final json = <String, Object?>{
+        'catalogId': 'dedup_catalog',
+        'protocolVersion': '1.0',
+        'components': {
+          'Widget': {
+            'properties': {
+              'item': {
+                'oneOf': [
+                  richObjectSchema(),
+                  richObjectSchema(),
+                  richObjectSchema(extraKey: 'extra'),
+                  richObjectSchema(requiredLabel: false),
+                  richObjectSchema(nullableLabel: true),
+                  richObjectSchema(minVal: 2),
+                  richObjectSchema(maxItemsVal: 8),
+                  richObjectSchema(labelType: 'integer'),
+                  richObjectSchema(kindValues: const ['a', 'c']),
+                  richObjectSchema(
+                    titleRef: r'common_types.json#/$defs/DynamicNumber',
+                  ),
+                  richObjectSchema(nestedKey: 'enabled'),
+                  richObjectSchema(tagItemType: 'integer'),
+                  richObjectSchema(mixedSecondType: 'boolean'),
+                ],
+              },
+            },
+          },
+        },
+      };
+
+      final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(
+        CodegenCatalog.fromJson(json),
+      );
+      final PropertyDescriptor itemProp =
+          analysed.components['Widget']!.properties['item']!;
+      final union = itemProp.type as UnionType;
+      final List<String> modelNames = union.options
+          .cast<ObjectModelType>()
+          .map((ObjectModelType m) => m.name)
+          .toList();
+
+      // First two branches share identical shape and deduplicate to WidgetItem.
+      expect(modelNames[0], equals('WidgetItem'));
+      expect(modelNames[1], equals('WidgetItem'));
+      // Third branch disambiguates using first property name; later ones use numeric suffixes.
+      expect(modelNames[2], equals('WidgetItemLabel'));
+      expect(modelNames[3], equals('WidgetItem3'));
+      // Every distinguishing variant produces its own distinct model.
+      expect(modelNames.toSet().length, equals(12));
+      expect(analysed.objectModels.keys, containsAll(modelNames.toSet()));
+    });
+
+    test('disambiguates colliding enum names with different values', () {
+      final json = <String, Object?>{
+        'catalogId': 'enum_collision_catalog',
+        'protocolVersion': '1.0',
+        'components': {
+          'Row': {
+            'properties': {
+              'justify': {
+                'type': 'string',
+                'enum': ['start', 'end'],
+              },
+            },
+          },
+          'Column': {
+            'properties': {
+              'justify': {
+                'type': 'string',
+                'enum': ['start', 'center', 'end'],
+              },
+            },
+          },
+        },
+      };
+
+      final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(
+        CodegenCatalog.fromJson(json),
+      );
+      final rowEnum =
+          analysed.components['Row']!.properties['justify']!.type as EnumType;
+      final colEnum =
+          analysed.components['Column']!.properties['justify']!.type
+              as EnumType;
+      expect(rowEnum.name, equals('FlexJustify'));
+      expect(colEnum.name, equals('FlexJustify2'));
+      expect(analysed.enums.keys, containsAll(['FlexJustify', 'FlexJustify2']));
+    });
+
+    test('resolves standalone DataBinding, FunctionCall, REF descriptions, '
+        'and v1.0 Child arrays', () {
+      final json = <String, Object?>{
+        'catalogId': 'types_edge_catalog',
+        'protocolVersion': '1.0',
+        'components': {
+          'Panel': {
+            'properties': {
+              'directBinding': {
+                'description':
+                    r'REF:common_types.json#/$defs/DataBinding|Bound path',
+              },
+              'bindingUnion': {
+                'oneOf': [
+                  {r'$ref': r'common_types.json#/$defs/DataBinding'},
+                ],
+              },
+              'callUnion': {
+                'oneOf': [
+                  {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                ],
+              },
+              'basePlusCall': {
+                'oneOf': [
+                  {'type': 'string'},
+                  {r'$ref': r'common_types.json#/$defs/FunctionCall'},
+                ],
+              },
+              'childArray': {
+                'type': 'array',
+                'items': {r'$ref': r'common_types.json#/$defs/Child'},
+              },
+            },
+          },
+        },
+      };
+
+      final catalog = CodegenCatalog.fromJson(json);
+      expect(
+        catalog.components['Panel']!.rawSchema,
+        containsPair('properties', contains('directBinding')),
+      );
+
+      final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(catalog);
+      final Map<String, PropertyDescriptor> props =
+          analysed.components['Panel']!.properties;
+
+      expect(props['directBinding']!.type, isA<DataBindingType>());
+      expect(props['directBinding']!.description, equals('Bound path'));
+      expect(props['bindingUnion']!.type, isA<DataBindingType>());
+      expect(props['callUnion']!.type, isA<FunctionCallType>());
+      expect(props['basePlusCall']!.type, isA<UnionType>());
+      expect(
+        (props['basePlusCall']!.type as UnionType).options,
+        containsAll([
+          isA<PrimitiveType>().having(
+            (PrimitiveType t) => t.primitive,
+            'primitive',
+            PrimitiveKind.string,
+          ),
+          isA<FunctionCallType>(),
+        ]),
+      );
+      expect(props['childArray']!.type, isA<ComponentListType>());
+    });
+
+    test('tightens minItems and maxItems across allOf branches', () {
+      final json = <String, Object?>{
+        'catalogId': 'allof_list_bounds_catalog',
+        'protocolVersion': '1.0',
+        'components': {
+          'Panel': {
+            'properties': {
+              'boundedList': {
+                'allOf': [
+                  {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                    'minItems': 1,
+                    'maxItems': 10,
+                  },
+                  {'minItems': 3, 'maxItems': 6},
+                ],
+              },
+            },
+          },
+        },
+      };
+
+      final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(
+        CodegenCatalog.fromJson(json),
+      );
+      final PropertyDescriptor boundedList =
+          analysed.components['Panel']!.properties['boundedList']!;
+      expect(boundedList.minItems, equals(3));
+      expect(boundedList.maxItems, equals(6));
+    });
+
+    test('singularizes -ches array property names for item models', () {
+      final json = <String, Object?>{
+        'catalogId': 'singularize_catalog',
+        'protocolVersion': '1.0',
+        'components': {
+          'Panel': {
+            'properties': {
+              'matches': {
+                'type': 'array',
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'score': {'type': 'number'},
+                  },
+                },
+              },
+            },
+          },
+        },
+      };
+
+      final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(
+        CodegenCatalog.fromJson(json),
+      );
+      final matchesList =
+          analysed.components['Panel']!.properties['matches']!.type as ListType;
+      expect(
+        (matchesList.elementType as ObjectModelType).name,
+        equals('PanelMatch'),
+      );
+    });
+
+    test('falls back to PrimitiveKind.any for non-map property and parameter '
+        'schemas', () {
+      final json = <String, Object?>{
+        'catalogId': 'non_map_schemas_catalog',
+        'protocolVersion': '1.0',
+        'components': {
+          'Panel': {
+            'properties': {
+              'badProp': 'not-a-map',
+              'items': {
+                'type': 'array',
+                'items': {
+                  'type': 'object',
+                  'properties': {'badNested': 'not-a-map'},
+                },
+              },
+            },
+          },
+        },
+        'functions': {
+          'compute': {
+            'returnType': 'string',
+            'properties': {
+              '@call': {'const': 'compute'},
+              'args': {
+                'type': 'object',
+                'properties': {'badParam': 'not-a-map'},
+              },
+            },
+          },
+        },
+      };
+
+      final catalog = CodegenCatalog.fromJson(json);
+      expect(
+        catalog.functions['compute']!.rawSchema,
+        containsPair('properties', contains('badParam')),
+      );
+
+      final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(catalog);
+      expect(
+        analysed.components['Panel']!.properties['badProp']!.type,
+        isA<PrimitiveType>().having(
+          (PrimitiveType t) => t.primitive,
+          'primitive',
+          PrimitiveKind.any,
+        ),
+      );
+      expect(
+        analysed.objectModels['PanelItem']!.properties['badNested']!.type,
+        isA<PrimitiveType>().having(
+          (PrimitiveType t) => t.primitive,
+          'primitive',
+          PrimitiveKind.any,
+        ),
+      );
+      expect(
+        analysed.functions['compute']!.parameters['badParam']!.type,
+        isA<PrimitiveType>().having(
+          (PrimitiveType t) => t.primitive,
+          'primitive',
+          PrimitiveKind.any,
+        ),
+      );
+    });
   });
 }

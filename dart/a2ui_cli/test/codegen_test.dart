@@ -1229,5 +1229,143 @@ void main() {
         expect(v09Code, isNot(contains('catalog_id=CATALOG_ID')));
       },
     );
+
+    test(
+      'wraps long Literal enums, disambiguates colliding function class names, '
+      'and formats non-primitive enum literals',
+      () {
+        const catalog = AnalysedCatalog(
+          catalogId: 'https://example.com/catalogs/emitter/v1/catalog.json',
+          specVersion: '1.0',
+          components: {
+            'Alert': AnalysedComponentApi(
+              name: 'Alert',
+              properties: {
+                'mode': PropertyDescriptor(
+                  name: 'mode',
+                  isRequired: false,
+                  type: EnumType(
+                    name: 'AlertMode',
+                    values: [
+                      1,
+                      'informational_banner',
+                      'confirmation_dialog',
+                      'warning_notification',
+                      'critical_interruption',
+                      <String>['fallback'],
+                    ],
+                  ),
+                ),
+              },
+              requiredProperties: [],
+            ),
+            'AlertFunction': AnalysedComponentApi(
+              name: 'AlertFunction',
+              properties: {},
+              requiredProperties: [],
+            ),
+          },
+          functions: {
+            'alert': AnalysedFunctionApi(
+              name: 'alert',
+              parameters: {},
+              requiredParameters: [],
+              returnKind: A2uiReturnType.void_,
+            ),
+          },
+          enums: {
+            'AlertMode': EnumType(
+              name: 'AlertMode',
+              values: [
+                1,
+                'informational_banner',
+                'confirmation_dialog',
+                'warning_notification',
+                'critical_interruption',
+                <String>['fallback'],
+              ],
+            ),
+          },
+          objectModels: {},
+        );
+
+        final String code = PythonEmitter(catalog).generate();
+        expect(
+          code,
+          contains('AlertMode = Literal[\n    1, "informational_banner"'),
+        );
+        expect(code, contains('"[fallback]"'));
+        expect(
+          code,
+          contains(
+            'class AlertFunction2(VoidFunctionCall, catalog_id=CATALOG_ID):',
+          ),
+        );
+      },
+    );
+
+    test(
+      'creates missing parent and output directories when emitting to disk',
+      () {
+        final AnalysedCatalog analysed = CatalogAnalyzer.analyzeCodegen(
+          CodegenCatalog.fromJson({
+            'catalogId': 'https://example.com/catalogs/mkdir/v1/catalog.json',
+            'protocolVersion': '1.0',
+            'components': <String, Object?>{},
+          }),
+        );
+        final emitter = PythonEmitter(analysed);
+
+        final Directory tmpDir = Directory.systemTemp.createTempSync(
+          'codegen-mkdir-',
+        );
+        try {
+          final String nestedFilePath = p.join(
+            tmpDir.path,
+            'nested_file_parent',
+            'custom.py',
+          );
+          final List<String> writtenFile = emitter.emit(nestedFilePath);
+          expect(writtenFile, equals([nestedFilePath]));
+          expect(File(nestedFilePath).existsSync(), isTrue);
+
+          final String nestedDirPath = p.join(tmpDir.path, 'nested_out_dir');
+          final List<String> writtenDir = emitter.emit(nestedDirPath);
+          expect(writtenDir, hasLength(1));
+          expect(File(writtenDir.single).existsSync(), isTrue);
+        } finally {
+          tmpDir.deleteSync(recursive: true);
+        }
+      },
+    );
+  });
+
+  group('typeToPython', () {
+    test(
+      'maps nested dynamic unions and non-canonical dynamic union options',
+      () {
+        const nestedWithCanonical = DynamicType(
+          UnionType([
+            UnionType([PrimitiveType(PrimitiveKind.string)]),
+            DynamicType(PrimitiveType(PrimitiveKind.integer)),
+            ObjectModelType('CustomItem'),
+          ]),
+        );
+        expect(
+          typeToPython(nestedWithCanonical),
+          equals(
+            'DynamicString | DynamicNumber | CustomItem | NonVoidFunctionCall',
+          ),
+        );
+
+        const fallbackOnly = DynamicType(
+          UnionType([ObjectModelType('ItemA'), ObjectModelType('ItemB')]),
+        );
+        expect(
+          typeToPython(fallbackOnly),
+          equals('ItemA | ItemB | DataBinding | NonVoidFunctionCall'),
+        );
+      },
+    );
   });
 }

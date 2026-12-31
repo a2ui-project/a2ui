@@ -1039,6 +1039,393 @@ void main() {
         ),
       );
     });
+
+    test('reports non-string top-level fields and non-map containers', () {
+      final List<CatalogLintFinding> findings = lintCatalog(<String, Object?>{
+        'catalogId': 123,
+        'protocolVersion': 1.0,
+        'title': true,
+        'description': ['not a string'],
+        r'$defs': ['not a map'],
+        'components': 'not a map',
+        'functions': 42,
+      });
+
+      final List<(String, String?)> summary = findings
+          .map((CatalogLintFinding f) => (f.code, f.path))
+          .toList();
+      expect(summary, contains(('invalid_catalog_schema', '/protocolVersion')));
+      expect(summary, contains(('invalid_catalog_schema', '/catalogId')));
+      expect(summary, contains(('invalid_catalog_schema', '/title')));
+      expect(summary, contains(('invalid_catalog_schema', '/description')));
+      expect(summary, contains(('invalid_catalog_schema', r'/$defs')));
+      expect(summary, contains(('invalid_catalog_schema', '/components')));
+      expect(summary, contains(('invalid_catalog_schema', '/functions')));
+    });
+
+    test('reports non-map component schemas and invalid allowedChildren/'
+        'allowedParents', () {
+      final List<CatalogLintFinding> findings = lintCatalog(
+        _v1Catalog(
+          components: {
+            'NotAnObject': 'bad',
+            'BadSlots': {
+              'type': 'object',
+              'properties': {
+                'component': {'const': 'BadSlots'},
+              },
+              'required': ['component'],
+              'allowedChildren': [1, 2],
+              'allowedParents': 'SingleString',
+            },
+          },
+        ),
+      );
+
+      expect(
+        findings,
+        containsAll([
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/components/NotAnObject',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/components/BadSlots/allowedChildren',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/components/BadSlots/allowedParents',
+              ),
+        ]),
+      );
+    });
+
+    test(
+      'follows list-indexed local JSON pointers and catalog.json# self refs',
+      () {
+        final List<CatalogLintFinding> validListPtr = lintCatalog(
+          _v1Catalog(
+            defs: {
+              'variants': [
+                {'type': 'string'},
+              ],
+              'BaseText': {
+                'type': 'object',
+                'properties': {
+                  'label': {r'$ref': r'#/$defs/variants/0'},
+                },
+              },
+            },
+            components: {
+              'Banner': {
+                'type': 'object',
+                'allOf': [
+                  {r'$ref': r'catalog.json#/$defs/BaseText'},
+                  {
+                    'type': 'object',
+                    'properties': {
+                      'component': {'const': 'Banner'},
+                    },
+                    'required': ['component'],
+                  },
+                ],
+              },
+            },
+          ),
+        );
+        expect(
+          validListPtr.where(
+            (CatalogLintFinding f) => f.severity == LintSeverity.error,
+          ),
+          isEmpty,
+        );
+
+        final List<CatalogLintFinding> outOfBounds = lintCatalog(
+          _v1Catalog(
+            defs: {
+              'variants': [
+                {'type': 'string'},
+              ],
+            },
+            components: {
+              'Banner': {
+                'type': 'object',
+                'properties': {
+                  'component': {'const': 'Banner'},
+                  'label': {r'$ref': r'#/$defs/variants/99'},
+                  'badIdx': {r'$ref': r'#/$defs/variants/notAnInt'},
+                },
+                'required': ['component'],
+              },
+            },
+          ),
+        );
+        expect(
+          outOfBounds.where(
+            (CatalogLintFinding f) => f.code == 'unresolved_local_ref',
+          ),
+          hasLength(2),
+        );
+      },
+    );
+
+    test('reports function schema, discriminator, and metadata errors', () {
+      // v1.0 map-form function errors
+      final List<CatalogLintFinding> v1MapFindings = lintCatalog(
+        _v1Catalog(
+          functions: <String, Object?>{
+            'notAnObj': 'bad',
+            'legacyCallFn': {
+              'type': 'object',
+              'returnType': 123,
+              'requiresUserActivation': 'yes',
+              'allowedCallers': 99,
+              'properties': {
+                'call': {'const': 'legacyCallFn'},
+                'args': {'type': 'object'},
+              },
+            },
+            'badCallersEnum': {
+              'type': 'object',
+              'allowedCallers': 'nobody',
+              'properties': {
+                '@call': {'const': 'badCallersEnum'},
+                'returnType': {'type': 'string'},
+                'args': {'type': 'object'},
+              },
+              'required': ['@call', 'args'],
+            },
+          },
+        ),
+      );
+      expect(
+        v1MapFindings,
+        containsAll([
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/notAnObj',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_discriminator',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/legacyCallFn/properties/call',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/legacyCallFn/requiresUserActivation',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/legacyCallFn/allowedCallers',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/legacyCallFn/returnType',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/badCallersEnum/allowedCallers',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/badCallersEnum/returnType',
+              ),
+        ]),
+      );
+
+      // v0.9 list-form function errors (non-map entry, missing name, duplicate, non-string returnType, missing properties.returnType const)
+      final List<CatalogLintFinding> v09ListFindings = lintCatalog(
+        <String, Object?>{
+          'catalogId': 'https://example.com/v09/catalog.json',
+          'protocolVersion': 'v0.9',
+          'components': <String, Object?>{},
+          'functions': <Object?>[
+            'not-a-map',
+            {'returnType': 'string'},
+            {
+              'name': 'dupFn',
+              'returnType': 'string',
+              'parameters': {'type': 'object'},
+            },
+            {
+              'name': 'dupFn',
+              'returnType': 'string',
+              'parameters': {'type': 'object'},
+            },
+            {
+              'name': 'badReturnType',
+              'returnType': 42,
+              'properties': {
+                'returnType': {'type': 'string'},
+                'args': {'type': 'object'},
+              },
+            },
+          ],
+        },
+      );
+      expect(
+        v09ListFindings,
+        containsAll([
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having((CatalogLintFinding f) => f.path, 'path', '/functions/0'),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/1/name',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having((CatalogLintFinding f) => f.path, 'path', '/functions/3')
+              .having(
+                (CatalogLintFinding f) => f.message,
+                'message',
+                contains('more than one'),
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/4/returnType',
+              ),
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_catalog_schema',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/4/properties/returnType',
+              ),
+        ]),
+      );
+
+      // v0.9 map-form function discriminator mismatch
+      final List<CatalogLintFinding> v09MapFindings = lintCatalog(
+        <String, Object?>{
+          'catalogId': 'https://example.com/v09/catalog.json',
+          'protocolVersion': 'v0.9',
+          'components': <String, Object?>{},
+          'functions': <String, Object?>{
+            'wrongConst': {
+              'type': 'object',
+              'returnType': 'string',
+              'properties': {
+                'call': {'const': 'otherName'},
+                'args': {'type': 'object'},
+              },
+            },
+          },
+        },
+      );
+      expect(
+        v09MapFindings,
+        contains(
+          isA<CatalogLintFinding>()
+              .having(
+                (CatalogLintFinding f) => f.code,
+                'code',
+                'invalid_discriminator',
+              )
+              .having(
+                (CatalogLintFinding f) => f.path,
+                'path',
+                '/functions/wrongConst/properties/call',
+              ),
+        ),
+      );
+    });
   });
 
   group('conformance/core/catalog.yaml from_json parity', () {
