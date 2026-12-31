@@ -7,6 +7,11 @@
     "ignore": ["CNAME", "**/.*"],
     "redirects": [
       {
+        "source": "/pr-preview/:rest*",
+        "destination": "https://a2ui-project.github.io/a2ui/pr-preview/:rest*",
+        "type": 302
+      },
+      {
         "source": "/specification/extensions/a2a/docs/a2ui_extension_specification.md",
         "destination": "/specification/v1.0-a2ui-extension-specification/",
         "type": 301

@@ -15,15 +15,16 @@
  */
 
 // Stages, deploys, comments on, and cleans up per-PR `docs/site` previews
-// hosted under `https://a2ui.org/pr-preview/pr-<N>/` on the `gh-pages` branch.
+// hosted under `https://a2ui-project.github.io/a2ui/pr-preview/pr-<N>/` on the
+// `gh-pages` branch. a2ui.org itself is served from Firebase Hosting, so the
+// `gh-pages` branch only carries previews plus a root redirect to a2ui.org.
 //
 // Security invariants:
 // 1. Untrusted PR code runs only in the unprivileged `pull_request` workflow
 //    (`docs_site_preview.yml`), which calls the `stage` CLI subcommand to
 //    produce a static HTML bundle.
-// 2. Privileged reconciliation runs from `main`: `docs_build_and_deploy.yml` prunes closed and
-//    stale previews before pushing one atomic `gh-pages` commit on main merges,
-//    while `docs_site_preview_deploy.yml` handles `workflow_run` PR deploys,
+// 2. Privileged reconciliation runs from `main`: `docs_site_preview_deploy.yml`
+//    handles `workflow_run` PR deploys,
 //    daily cleanup sweeps, and manual runs without checking out PR code,
 //    validating that staged bundles contain no symlinks or `.git` directories
 //    and resolving the PR number from GitHub's API rather than artifact
@@ -37,6 +38,24 @@ import {fileURLToPath} from 'node:url';
 export const PREVIEW_COMMENT_MARKER = '<!-- a2ui-docs-site-preview -->';
 export const PREVIEW_SUBDIR = 'pr-preview';
 export const SITE_ORIGIN = 'https://a2ui.org';
+// GitHub Pages project site for `a2ui-project/a2ui` (no custom domain): previews live here.
+export const PREVIEW_SITE_ORIGIN = 'https://a2ui-project.github.io/a2ui';
+// Top-level `gh-pages` entries the preview pipeline keeps; everything else is removed.
+const GH_PAGES_KEEP = new Set(['.git', '.nojekyll', PREVIEW_SUBDIR, 'index.html']);
+const GH_PAGES_ROOT_REDIRECT = [
+  '<!doctype html>',
+  '<html lang="en">',
+  '<head>',
+  '<meta charset="utf-8">',
+  '<title>A2UI</title>',
+  '<meta name="robots" content="noindex, nofollow">',
+  `<link rel="canonical" href="${SITE_ORIGIN}/">`,
+  `<meta http-equiv="refresh" content="0;url=${SITE_ORIGIN}/">`,
+  '</head>',
+  `<body><a href="${SITE_ORIGIN}/">A2UI documentation has moved to ${SITE_ORIGIN.replace('https://', '')}</a></body>`,
+  '</html>',
+  '',
+].join('\n');
 export const MAX_BUNDLE_BYTES = 200 * 1024 * 1024;
 export const MAX_CHANGED_PAGE_LINKS = 10;
 export const DEFAULT_STALE_PREVIEW_DAYS = 30;
@@ -523,7 +542,7 @@ export function collectChangedPreviewLinks({
   prFiles,
   previewSiteDir,
   prNumber,
-  siteOrigin = SITE_ORIGIN,
+  siteOrigin = PREVIEW_SITE_ORIGIN,
   maxLinks = MAX_CHANGED_PAGE_LINKS,
 }) {
   const parsedPr = parsePositivePrNumber(prNumber);
@@ -662,8 +681,26 @@ export function prunePreviewDirectory({
 }
 
 /**
+ * Makes the `gh-pages` root preview-only: removes every top-level entry except
+ * `.nojekyll` and `pr-preview/` (old copies of the main site and its `CNAME`, which
+ * would otherwise point GitHub Pages at a2ui.org) and writes an `index.html` that
+ * redirects to a2ui.org.
+ */
+export function makeGhPagesPreviewOnly(ghPagesDir) {
+  const removed = [];
+  for (const entry of fs.readdirSync(ghPagesDir)) {
+    if (GH_PAGES_KEEP.has(entry)) continue;
+    fs.rmSync(path.join(ghPagesDir, entry), {recursive: true, force: true});
+    removed.push(entry);
+  }
+  fs.writeFileSync(path.join(ghPagesDir, 'index.html'), GH_PAGES_ROOT_REDIRECT);
+  return removed.sort();
+}
+
+/**
  * Updates `ghPagesDir/pr-preview/` on disk: deploys `deploy` (if provided) and
  * deletes any `pr-<M>` subdirectories whose PR number is not in `openPrNumbers`.
+ * Also keeps the `gh-pages` root preview-only (see `makeGhPagesPreviewOnly`).
  */
 export function syncGhPagesPreviewTree({
   ghPagesDir,
@@ -696,6 +733,7 @@ export function syncGhPagesPreviewTree({
   }
 
   const removedPrNumbers = prunePreviewSubdirs(previewRoot, openSet);
+  makeGhPagesPreviewOnly(ghPagesDir);
   return {deployedPrNumber, removedPrNumbers};
 }
 
@@ -759,14 +797,10 @@ export function commitAndPushGhPages({
       syncResult.removedPrNumbers,
       staleSet,
     );
-    const hasPreviewPath =
-      fs.existsSync(path.join(ghPagesDir, PREVIEW_SUBDIR)) ||
-      Boolean(execGit(['ls-files', '--', PREVIEW_SUBDIR]).trim());
-    const managedPaths = hasPreviewPath ? ['.nojekyll', PREVIEW_SUBDIR] : ['.nojekyll'];
+    // The whole tree is managed: previews, `.nojekyll`, the root redirect, and removals.
+    execGit(['add', '-A', '--', '.']);
 
-    execGit(['add', '-A', '--', ...managedPaths]);
-
-    const stagedStatus = execGit(['status', '--porcelain', '--', ...managedPaths]);
+    const stagedStatus = execGit(['status', '--porcelain', '--', '.']);
     if (!stagedStatus.trim()) {
       return {pushed: false, ...syncResult, closedRemovedPrNumbers, staleRemovedPrNumbers};
     }
@@ -800,7 +834,7 @@ export function formatActivePreviewComment({
   headSha,
   runUrl,
   changedLinks = [],
-  siteOrigin = SITE_ORIGIN,
+  siteOrigin = PREVIEW_SITE_ORIGIN,
   staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
 }) {
   const parsedPr = parsePositivePrNumber(prNumber);
@@ -1035,9 +1069,10 @@ async function postDeployedPreviewComment({
 }
 
 /**
- * Reconciles `siteDir/pr-preview/` before `docs_build_and_deploy.yml` pushes the main site to
- * `gh-pages`. Fails open on GitHub API errors so transient outages never block
- * production documentation deployments.
+ * Prunes closed and stale previews from a local site tree's `pr-preview/`. Fails open
+ * on GitHub API errors. (Used to run before main-site pushes to `gh-pages`; a2ui.org
+ * is now deployed to Firebase Hosting, and `docs_site_preview_deploy.yml` prunes
+ * `gh-pages` directly.)
  */
 export async function reconcileMainSitePreviews({
   github,
@@ -1088,7 +1123,7 @@ export default async function reconcileDocsSitePreviews({
   context,
   ghPagesDir,
   bundleDir = null,
-  siteOrigin = SITE_ORIGIN,
+  siteOrigin = PREVIEW_SITE_ORIGIN,
   staleAfterDays = DEFAULT_STALE_PREVIEW_DAYS,
   now = new Date(),
   execGit,

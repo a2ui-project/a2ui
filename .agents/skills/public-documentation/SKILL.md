@@ -121,11 +121,11 @@ Run this checklist before opening or updating any pull request touching `docs/si
 5. **Include the mandatory live preview URL in the PR description**: Every PR modifying `docs/site/`, `specification/`, or `catalogs/` deploys an automated preview via GitHub Actions. Always include the root preview link and direct deep links to each modified page in the PR description using this exact format (note `/pr-preview/`, not `/preview/`, and include trailing slashes):
 
    ```markdown
-   **Live Preview**: https://a2ui.org/pr-preview/pr-<PR_NUMBER>/
+   **Live Preview**: https://a2ui-project.github.io/a2ui/pr-preview/pr-<PR_NUMBER>/
 
    **Modified pages:**
 
-   - https://a2ui.org/pr-preview/pr-<PR_NUMBER>/<route>/
+   - https://a2ui-project.github.io/a2ui/pr-preview/pr-<PR_NUMBER>/<route>/
    ```
 
 6. **Keep the PR description current**: Before squash-merging, update the PR description so it reflects the final merged architecture, routes, and preview links rather than early draft paths.

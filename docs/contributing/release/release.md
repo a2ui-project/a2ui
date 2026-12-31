@@ -288,7 +288,7 @@ run `swift package resolve`. `Package.resolved` should show
 
 ### Documentation website
 
-[Astro and Starlight](https://starlight.astro.build/), configured in [.github/workflows/docs_build_and_deploy.yml](../../../.github/workflows/docs_build_and_deploy.yml), updates https://a2ui.org/ whenever the content of [docs/site](../../site) changes.
+[Astro and Starlight](https://starlight.astro.build/) builds the site, and Cloud Build ([docs/site/cloudbuild.yaml](../../site/cloudbuild.yaml)) deploys it to Firebase Hosting at https://a2ui.org/ whenever the content of [docs/site](../../site), [specification](../../../specification) or [catalogs](../../../catalogs) changes on `main`.
 
 ## Internal troubleshooting and notes
 
