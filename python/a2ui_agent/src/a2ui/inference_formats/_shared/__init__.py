@@ -58,4 +58,14 @@ __all__ = [
     "surface_catalog_id",
     "to_message_dicts",
     "to_message_models",
+    "wire_version",
 ]
+
+
+def wire_version(version: str | None) -> str | None:
+    """Returns a version override as it is written on the wire.
+
+    v0.9 messages carry "v0.9" and v1.0 messages carry "1.0", so "v1.0", which the
+    docstrings use, is accepted as another spelling of "1.0".
+    """
+    return "1.0" if version == "v1.0" else version

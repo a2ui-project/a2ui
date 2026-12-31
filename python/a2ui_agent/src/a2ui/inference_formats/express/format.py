@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from collections.abc import Sequence
 
+from a2ui.inference_formats._shared import wire_version
 from a2ui.core import CatalogApi
 from a2ui.core.schema import AgentToRendererMessage
 from a2ui.inference_format import InferenceFormat
@@ -49,7 +50,7 @@ class ExpressFormat(InferenceFormat):
             list(allowed_messages) if allowed_messages is not None else None
         )
         self.surface_id = surface_id
-        self._version = version
+        self._version = wire_version(version)
         self._progressive_keys: frozenset[str] = (
             frozenset(progressive_keys)
             if progressive_keys is not None
@@ -125,7 +126,7 @@ class ExpressFormatFactory(InferenceFormatFactory):
             list(allowed_messages) if allowed_messages is not None else None
         )
         self._surface_id = surface_id
-        self._version = version
+        self._version = wire_version(version)
         self._progressive_keys: frozenset[str] = (
             frozenset(progressive_keys)
             if progressive_keys is not None

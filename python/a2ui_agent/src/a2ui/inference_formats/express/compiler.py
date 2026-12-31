@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from antlr4 import CommonTokenStream, InputStream
 
+from a2ui.inference_formats._shared import wire_version
 from a2ui.core import A2uiCatalogError, CatalogApi
 from a2ui.core.common import is_at_least_version, is_valid_uax31_identifier
 from a2ui.core.schema import AgentToRendererMessage, ProtocolVersion
@@ -874,7 +875,7 @@ class ExpressScopeSession:
     ) -> None:
         self.compiler = compiler
         self.surface_id = surface_id
-        self.version = version or compiler.version
+        self.version = wire_version(version) or compiler.version
         self._scope_states: dict[int, _ScopeStreamState] = {}
         self._emitted_units: set[int] = set()
         self.has_emitted: bool = False
@@ -1371,7 +1372,9 @@ class ExpressCompiler:
                 they target a version before v1.0.
         """
         self._catalogs = check_mixed_catalogs(catalogs)
-        self.version = version or catalogs_protocol_version(self._catalogs)
+        self.version = wire_version(version) or catalogs_protocol_version(
+            self._catalogs
+        )
         # The helpers read the common types and system functions of the
         # target version, which a `version=` override can change.
         self.helpers = build_catalog_helpers(self._catalogs, self.version)
@@ -1574,7 +1577,7 @@ class ExpressCompiler:
             ExpressCompilerError: If a component property, parameter, databinding,
                 catalog, or reference is invalid.
         """
-        target_version = version or self.version
+        target_version = wire_version(version) or self.version
         ctx = _CompileContext(target_version)
         if self._is_multi_catalog and not ctx.at_least_v10:
             raise A2uiCatalogError(
