@@ -884,6 +884,272 @@ Created by triage bot skill ($skillUrl)
         expect(File('${dir.path}/$name').existsSync(), isTrue, reason: name);
       }
     });
+
+    test('uses --login without querying /user and handles trailing separator '
+        'on --out and omitted --until', () async {
+      final Directory dir = await Directory.systemTemp.createTemp('report');
+      addTearDown(() => dir.delete(recursive: true));
+      var queriedUser = false;
+      final github = GitHubClient(
+        token: 'token',
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/user') {
+            queriedUser = true;
+            return http.Response('{"message": "should not call /user"}', 500);
+          }
+          if (request.url.path == '/search/issues') {
+            return http.Response(
+              jsonEncode({'total_count': 0, 'items': <Object?>[]}),
+              200,
+            );
+          }
+          return http.Response('{"message": "Not Found"}', 404);
+        }),
+      );
+      final out = StringBuffer();
+
+      final int code = await runTriageReport(
+        [
+          'report',
+          '--since',
+          '2026-11-01',
+          '--login',
+          'explicit-triager',
+          '--out',
+          '${dir.path}${Platform.pathSeparator}',
+        ],
+        out: out,
+        connect: () async => github,
+      );
+
+      expect(code, 0);
+      expect(queriedUser, isFalse);
+      expect(out.toString(), contains('Triage report for explicit-triager'));
+      expect(File('${dir.path}/report.txt').existsSync(), isTrue);
+      expect(File('${dir.path}/items.json').readAsStringSync().trim(), '[]');
+    });
+
+    test('unsubscribes from all items in items.json', () async {
+      final Directory dir = await Directory.systemTemp.createTemp('unsub');
+      addTearDown(() => dir.delete(recursive: true));
+      final itemsFile = File('${dir.path}/items.json')
+        ..writeAsStringSync(
+          jsonEncode([
+            {
+              'id': 'I_1',
+              'url': 'https://github.com/a2ui-project/a2ui/issues/1',
+            },
+            {
+              'id': 'I_2',
+              'url': 'https://github.com/a2ui-project/a2ui/issues/2',
+            },
+          ]),
+        );
+      final unsubscribedIds = <String>[];
+      final github = GitHubClient(
+        token: 'token',
+        httpClient: MockClient((request) async {
+          expect(request.url.path, '/graphql');
+          final body = jsonDecode(request.body) as Map<String, Object?>;
+          final vars = body['variables']! as Map<String, Object?>;
+          unsubscribedIds.add(vars['id']! as String);
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'updateSubscription': {
+                  'subscribable': {'viewerSubscription': 'UNSUBSCRIBED'},
+                },
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      final out = StringBuffer();
+      final err = StringBuffer();
+
+      final int code = await runTriageReport(
+        ['unsubscribe', itemsFile.path],
+        out: out,
+        err: err,
+        connect: () async => github,
+      );
+
+      expect(code, 0);
+      expect(unsubscribedIds, unorderedEquals(['I_1', 'I_2']));
+      expect(out.toString(), 'Unsubscribed from 2 items.\n');
+      expect(err.toString(), isEmpty);
+    });
+
+    test('reports partial failures when unsubscribing', () async {
+      final Directory dir = await Directory.systemTemp.createTemp('unsub');
+      addTearDown(() => dir.delete(recursive: true));
+      final itemsFile = File('${dir.path}/items.json')
+        ..writeAsStringSync(
+          jsonEncode([
+            {
+              'id': 'I_ok',
+              'url': 'https://github.com/a2ui-project/a2ui/issues/10',
+            },
+            {
+              'id': 'I_fail',
+              'url': 'https://github.com/a2ui-project/a2ui/issues/11',
+            },
+          ]),
+        );
+      final github = GitHubClient(
+        token: 'token',
+        httpClient: MockClient((request) async {
+          final body = jsonDecode(request.body) as Map<String, Object?>;
+          final vars = body['variables']! as Map<String, Object?>;
+          if (vars['id'] == 'I_fail') {
+            return http.Response(
+              jsonEncode({
+                'errors': [
+                  {'message': 'Forbidden'},
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'updateSubscription': {
+                  'subscribable': {'viewerSubscription': 'UNSUBSCRIBED'},
+                },
+              },
+            }),
+            200,
+          );
+        }),
+      );
+      final out = StringBuffer();
+
+      final int code = await runTriageReport(
+        ['unsubscribe', itemsFile.path],
+        out: out,
+        connect: () async => github,
+      );
+
+      expect(code, 1);
+      expect(
+        out.toString(),
+        allOf(
+          contains('Unsubscribed from 1 item.\n'),
+          contains('Failed for 1 item:\n'),
+          contains('https://github.com/a2ui-project/a2ui/issues/11'),
+          contains('Forbidden'),
+        ),
+      );
+    });
+
+    test('rejects malformed entries in items.json and missing files', () async {
+      final Directory dir = await Directory.systemTemp.createTemp('unsub');
+      addTearDown(() => dir.delete(recursive: true));
+      final badFile = File('${dir.path}/items.json')
+        ..writeAsStringSync(
+          jsonEncode([
+            {'id': 'I_only'},
+          ]),
+        );
+
+      final badErr = StringBuffer();
+      expect(
+        await runTriageReport(
+          ['unsubscribe', badFile.path],
+          err: badErr,
+          connect: () => fail('connected'),
+        ),
+        1,
+      );
+      expect(badErr.toString(), contains('Not an item in ${badFile.path}'));
+
+      final missingErr = StringBuffer();
+      expect(
+        await runTriageReport(
+          ['unsubscribe', '${dir.path}/does_not_exist.json'],
+          err: missingErr,
+          connect: () => fail('connected'),
+        ),
+        1,
+      );
+      expect(missingErr.toString(), isNotEmpty);
+    });
+
+    test('prints error and stack trace for non-Exception errors', () async {
+      final Directory dir = await Directory.systemTemp.createTemp('err');
+      addTearDown(() => dir.delete(recursive: true));
+      final err = StringBuffer();
+
+      final int code = await runTriageReport(
+        ['report', '--since', '2026-11-01', '--out', dir.path],
+        err: err,
+        connect: () async => throw StateError('unexpected failure'),
+      );
+
+      expect(code, 1);
+      expect(
+        err.toString(),
+        allOf(
+          contains('Bad state: unexpected failure'),
+          contains('report_test.dart'),
+        ),
+      );
+    });
+
+    test(
+      'rejects paste and --copy on non-macOS platforms',
+      onPlatform: const {
+        'mac-os': Skip('Clipboard copy invokes osascript/open on macOS'),
+      },
+      () async {
+        final Directory dir = await Directory.systemTemp.createTemp('paste');
+        addTearDown(() => dir.delete(recursive: true));
+
+        for (final dest in ['chat', 'log']) {
+          final err = StringBuffer();
+          final int code = await runTriageReport(
+            ['paste', dir.path, '--to', dest],
+            err: err,
+            connect: () => fail('connected'),
+          );
+          expect(code, 1, reason: dest);
+          expect(
+            err.toString(),
+            contains('Copying works only on macOS.'),
+            reason: dest,
+          );
+        }
+
+        final copyErr = StringBuffer();
+        final github = GitHubClient(
+          token: 'token',
+          httpClient: MockClient(
+            (request) async => http.Response(
+              jsonEncode({'total_count': 0, 'items': <Object?>[]}),
+              200,
+            ),
+          ),
+        );
+        final int copyCode = await runTriageReport(
+          [
+            'report',
+            '--since',
+            '2026-11-01',
+            '--login',
+            'explicit-triager',
+            '--out',
+            dir.path,
+            '--copy',
+          ],
+          err: copyErr,
+          connect: () async => github,
+        );
+        expect(copyCode, 1);
+        expect(copyErr.toString(), contains('Copying works only on macOS.'));
+      },
+    );
   });
 
   group('collectReport', () {

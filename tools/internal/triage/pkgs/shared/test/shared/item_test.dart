@@ -31,6 +31,44 @@ void main() {
     });
   });
 
+  group('Item.withLabels', () {
+    test('replaces labels while preserving all other fields', () {
+      const author = User(login: 'alice', type: 'User');
+      final original = Item(
+        number: 12,
+        state: 'closed',
+        htmlUrl: 'https://github.com/a2ui-project/a2ui/pull/12',
+        title: 'Fix crash',
+        createdAt: DateTime.utc(2026, 6, 1, 9, 30),
+        authorAssociation: 'CONTRIBUTOR',
+        user: author,
+        labels: const ['status: needs-triage'],
+        assignees: const ['bob'],
+        hasMilestone: true,
+        isPullRequest: true,
+        isDraft: true,
+        commentCount: 5,
+      );
+
+      final Item updated = original.withLabels(const ['P1', 'type: bug']);
+
+      expect(updated.labels, ['P1', 'type: bug']);
+      expect(original.labels, ['status: needs-triage']);
+      expect(updated.number, original.number);
+      expect(updated.state, original.state);
+      expect(updated.htmlUrl, original.htmlUrl);
+      expect(updated.title, original.title);
+      expect(updated.createdAt, original.createdAt);
+      expect(updated.authorAssociation, original.authorAssociation);
+      expect(updated.user, same(author));
+      expect(updated.assignees, original.assignees);
+      expect(updated.hasMilestone, original.hasMilestone);
+      expect(updated.isPullRequest, original.isPullRequest);
+      expect(updated.isDraft, original.isDraft);
+      expect(updated.commentCount, original.commentCount);
+    });
+  });
+
   group('isApprovedByTeam', () {
     Contribution review(
       String state,
