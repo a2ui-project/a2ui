@@ -1073,3 +1073,26 @@ def test_atom_decompiler_ignores_at_envelope_when_custom_property_shares_name() 
     atom_src = decompiler.decompile(payload)
     assert atom_src.count(":metadata") == 1
     assert ':metadata "custom-value"' in atom_src
+
+
+def test_parameterless_delete_surface_and_default_surface_prompt(
+    basic: CatalogApi,
+) -> None:
+    fmt = AtomFormat([basic])
+    rules = fmt.prompt_generator.generate_base_rules()
+    assert 'default ID "main"' in rules
+    assert '(deleteSurface) to delete the default "main" surface.' in rules
+    msgs = to_message_dicts(fmt.create_parser().compile("(deleteSurface)"))
+    assert msgs == [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}]
+
+    custom_fmt = AtomFormat([basic], surface_id="sidebar")
+    custom_rules = custom_fmt.prompt_generator.generate_base_rules()
+    assert 'default ID "sidebar"' in custom_rules
+    assert '(deleteSurface) to delete the default "sidebar" surface.' in custom_rules
+    assert '"main"' not in custom_rules
+    custom_msgs = to_message_dicts(
+        custom_fmt.create_parser().compile("(deleteSurface)")
+    )
+    assert custom_msgs == [
+        {"version": "1.0", "deleteSurface": {"surfaceId": "sidebar"}}
+    ]

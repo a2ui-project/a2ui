@@ -38,6 +38,7 @@ from a2ui.inference_formats.express import (
     ExpressDuplicateParamError,
     ExpressDuplicatePropertyError,
     ExpressForbiddenDatabindingError,
+    ExpressFormat,
     ExpressInvalidParamError,
     ExpressParseError,
     ExpressParser,
@@ -381,6 +382,58 @@ valueField = TextField("Deal Value", $/form/value, "0.00", "number", ?required)"
 
         with self.assertRaises(ExpressValidationError):
             compiler.compile('surface("main", extensions={a: 1})\nc1 = Text("Hi")')
+
+    def test_delete_surface_defaults_and_argument_validation(self):
+        compiler = ExpressCompiler([self.catalog], version="1.0")
+        for dsl, surface_id, expected_id in [
+            ("deleteSurface()", "main", "main"),
+            ("deleteSurface(  )", "main", "main"),
+            ("deleteSurface()", "sidebar", "sidebar"),
+            ('deleteSurface("main")', "sidebar", "main"),
+            ('deleteSurface(surfaceId="custom")', "main", "custom"),
+        ]:
+            with self.subTest(dsl=dsl, surface_id=surface_id):
+                msgs = to_message_dicts(compiler.compile(dsl, surface_id=surface_id))
+                self.assertEqual(
+                    msgs,
+                    [{"version": "1.0", "deleteSurface": {"surfaceId": expected_id}}],
+                )
+
+        # ExpressFormat defaults to "main" and forwards custom surface_id to its parser.
+        default_msgs = to_message_dicts(
+            ExpressFormat([self.catalog]).create_parser().compile("deleteSurface()")
+        )
+        self.assertEqual(
+            default_msgs,
+            [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}],
+        )
+        custom_msgs = to_message_dicts(
+            ExpressFormat([self.catalog], surface_id="sidebar")
+            .create_parser()
+            .compile("deleteSurface()")
+        )
+        self.assertEqual(
+            custom_msgs,
+            [{"version": "1.0", "deleteSurface": {"surfaceId": "sidebar"}}],
+        )
+
+        # Malformed arguments must raise ExpressValidationError rather than
+        # falling back to deleting the default surface.
+        invalid_calls = [
+            'deleteSurface(id="other")',
+            'deleteSurface(surface_id="other")',
+            "deleteSurface(null)",
+            "deleteSurface(surfaceId=null)",
+            'deleteSurface("")',
+            'deleteSurface("   ")',
+            'deleteSurface("a", "b")',
+            'deleteSurface("a", surfaceId="b")',
+            "deleteSurface(123)",
+        ]
+        for bad_dsl in invalid_calls:
+            with self.subTest(bad_dsl=bad_dsl):
+                with self.assertRaises(ExpressValidationError):
+                    compiler.compile(bad_dsl, surface_id="main")
 
 
 def _links_catalog(protocol_version: str) -> Catalog:

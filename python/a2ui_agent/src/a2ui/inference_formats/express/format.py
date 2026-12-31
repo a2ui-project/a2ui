@@ -97,6 +97,7 @@ class ExpressFormat(InferenceFormat):
                 self._catalogs,
                 examples=self._examples,
                 allowed_messages=self._allowed_messages,
+                surface_id=self.surface_id,
                 version=self._version,
             )
         return self._prompt_generator

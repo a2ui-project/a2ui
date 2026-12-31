@@ -85,11 +85,13 @@ The host compiler will compile your A2UI Express output into the correct JSON en
 
 7. Logic and validation: prefix client check rules with '?', e.g., ?required or ?regex("^[0-9]{5}$"). To specify a custom error message for validation failures, append it as an extra string argument, e.g. ?regex("^[0-9]{5}$", "Postal code must be 5 digits"). Use \`_\` to skip optional positional arguments before the message (never pass \`null\`).`;
 
+const DEFAULT_SURFACE_ID = 'main';
+
 // Rule 15 when both surface creation and component updates are allowed. It is
 // the last rule of `EXPRESS_RULES_SUFFIX`, and `generateBaseRules` swaps it for
 // one of the narrower variants below when `allowedMessages` restricts either.
 const SURFACE_RULE_CREATE_AND_UPDATE =
-  '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:\n' +
+  '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface (omitting `surface(...)` defaults to `"main"`). A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:\n' +
   '    surface("dashboard-surface-1")\n' +
   '    root = ComponentA(...)\n' +
   '    # Update an existing surface:\n' +
@@ -105,7 +107,7 @@ const EXPRESS_RULES_SUFFIX = `9. Nested functions: call client functions directl
     And define the template component variable on another line, utilizing relative path references prefixed with $:
     itemTemplate = Image($url)
 
-12. To delete a user interface surface, output the standalone \`deleteSurface(surfaceId)\` command (no variable assignment):
+12. To delete a user interface surface, output the standalone \`deleteSurface(surfaceId)\` command (no variable assignment). Omit the argument (\`deleteSurface()\`) to delete the default \`"main"\` surface:
     deleteSurface("dashboard-surface-1")
 
 13. Static properties: Arguments annotated with '(static)' in the signatures below MUST be defined as literal values or arrays inline. You CANNOT use a dynamic data binding path (prefixed by $) for these arguments.
@@ -113,16 +115,16 @@ const EXPRESS_RULES_SUFFIX = `9. Nested functions: call client functions directl
 14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.${SURFACE_RULE_CREATE_AND_UPDATE}`;
 
 const SURFACE_RULE_CREATE_ONLY =
-  '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface:\n' +
+  '\n\n15. Surface targeting: Output `surface(surfaceId)` to target a surface (omitting `surface(...)` defaults to `"main"`). A scope that defines `root` creates a new surface:\n' +
   '    surface("dashboard-surface-1")\n' +
   '    root = ComponentA(...)';
 
 const SURFACE_RULE_UPDATE_ONLY =
-  '\n\n15. Surface targeting: Output `surface(surfaceId, update=true)` to update an existing surface (including `root`), or `surface(surfaceId)` when updating components without defining `root`:\n' +
+  '\n\n15. Surface targeting: Output `surface(surfaceId, update=true)` to update an existing surface (including `root`), or `surface(surfaceId)` when updating components without defining `root` (omitting `surface(...)` defaults to `"main"`):\n' +
   '    surface("dashboard-surface-1", update=true)';
 
 const SURFACE_RULE_DATA_ONLY =
-  '\n\n15. Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface:\n' +
+  '\n\n15. Surface targeting: Output `surface(surfaceId)` to specify or target a user interface surface (omitting `surface(...)` defaults to `"main"`):\n' +
   '    surface("dashboard-surface-1")';
 
 /**
@@ -563,6 +565,7 @@ export class ExpressPromptGenerator extends PromptGenerator {
     AgentToRendererMessage[] | AgentToRendererMessage[][] | string
   >;
   private readonly version: string;
+  private readonly surfaceId: string;
   private readonly helpers: Map<string, CatalogSchemaHelper>;
 
   /**
@@ -572,15 +575,18 @@ export class ExpressPromptGenerator extends PromptGenerator {
    *     `updateComponents`, `updateDataModel`, `deleteSurface`). The base rules drop the
    *     instructions for messages outside it.
    * @param version Optional wire protocol version override.
+   * @param surfaceId Default surface ID documented in the prompt rules.
    */
   constructor(
     catalogs: CatalogApi[],
     examples?: Record<string, AgentToRendererMessage[] | AgentToRendererMessage[][] | string>,
     private readonly allowedMessages?: readonly string[],
     version?: string,
+    surfaceId = DEFAULT_SURFACE_ID,
   ) {
     super(catalogs);
     this.version = resolveExpressVersion(this.catalogs, version);
+    this.surfaceId = surfaceId;
     this.examples = examples;
     this.helpers = buildSchemaHelpers(this.catalogs, this.version);
   }
@@ -673,7 +679,7 @@ export class ExpressPromptGenerator extends PromptGenerator {
         !allowedMessages.includes('DeleteSurfaceMessage')
       ) {
         rules = rules.replace(
-          /\n\n12\. To delete a user interface surface, output the standalone `deleteSurface\(surfaceId\)` command \(no variable assignment\):\n {4}deleteSurface\("dashboard-surface-1"\)/,
+          /\n\n12\. To delete a user interface surface, output the standalone `deleteSurface\(surfaceId\)` command \(no variable assignment\)\. Omit the argument \(`deleteSurface\(\)`\) to delete the default `"main"` surface:\n {4}deleteSurface\("dashboard-surface-1"\)/,
           '',
         );
       }
@@ -732,6 +738,12 @@ export class ExpressPromptGenerator extends PromptGenerator {
     const rootComponent = exampleRootComponent(this.catalogs);
     if (rootComponent !== undefined) {
       rules = rules.replace(ROOT_EXAMPLE_LINE, `root = ${rootComponent}(...)`);
+    }
+    if (this.surfaceId !== DEFAULT_SURFACE_ID) {
+      rules = rules.replaceAll(
+        `\`"${DEFAULT_SURFACE_ID}"\``,
+        () => `\`${JSON.stringify(this.surfaceId)}\``,
+      );
     }
 
     const hasMultiCatalogRules = this.catalogs.length > 1 && wantsComponentsOrData;

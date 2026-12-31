@@ -18,6 +18,10 @@ import json
 import os
 import unittest
 from a2ui.core import Catalog
+from a2ui.inference_formats import (
+    to_message_dicts,
+)
+from a2ui.inference_formats.experimental.elemental import ElementalFormat
 from a2ui.inference_formats.experimental.elemental.compiler import (
     ElementalCompiler,
     _is_action_property,
@@ -25,9 +29,6 @@ from a2ui.inference_formats.experimental.elemental.compiler import (
     _schema_expects_option_objects,
     _get_enum_values,
     _escape_nested_script_tags,
-)
-from a2ui.inference_formats import (
-    to_message_dicts,
 )
 
 from ..repo_paths import find_repo_root
@@ -883,6 +884,52 @@ class TestElementalCompiler(unittest.TestCase):
             _get_primitive_property_type({"$ref": "#/$defs/dynamicstring"}),
             "string",
         )
+
+    def test_delete_surface_defaults_and_attribute_validation(self):
+        for html_input, surface_id, expected_id in [
+            ("<ui-delete-surface />", "main", "main"),
+            ("<ui-delete-surface></ui-delete-surface>", "main", "main"),
+            ("<ui-delete-surface />", "sidebar", "sidebar"),
+            ('<ui-delete-surface surface-id="main" />', "sidebar", "main"),
+            ('<ui-delete-surface surface-id="custom" />', "main", "custom"),
+        ]:
+            with self.subTest(html_input=html_input, surface_id=surface_id):
+                msgs = to_message_dicts(
+                    self.compiler.compile(html_input, surface_id=surface_id)
+                )
+                self.assertEqual(len(msgs), 1)
+                self.assertEqual(msgs[0]["deleteSurface"], {"surfaceId": expected_id})
+
+        # ElementalFormat defaults to "main" and forwards custom surface_id to its parser.
+        default_msgs = to_message_dicts(
+            ElementalFormat([self.catalog])
+            .create_parser()
+            .compile("<ui-delete-surface />")
+        )
+        self.assertEqual(len(default_msgs), 1)
+        self.assertEqual(default_msgs[0]["deleteSurface"], {"surfaceId": "main"})
+
+        custom_msgs = to_message_dicts(
+            ElementalFormat([self.catalog], surface_id="sidebar")
+            .create_parser()
+            .compile("<ui-delete-surface />")
+        )
+        self.assertEqual(len(custom_msgs), 1)
+        self.assertEqual(custom_msgs[0]["deleteSurface"], {"surfaceId": "sidebar"})
+
+        # Unknown attributes or empty surface-id must raise ValueError rather than
+        # falling back to deleting the default surface.
+        invalid_tags = [
+            '<ui-delete-surface id="other" />',
+            '<ui-delete-surface surfaceId="other" />',
+            '<ui-delete-surface surface-id="" />',
+            '<ui-delete-surface surface-id="   " />',
+            "<ui-delete-surface surface-id />",
+        ]
+        for bad_html in invalid_tags:
+            with self.subTest(bad_html=bad_html):
+                with self.assertRaises(ValueError):
+                    self.compiler.compile(bad_html, surface_id="main")
 
 
 if __name__ == "__main__":

@@ -65,6 +65,7 @@ export class ExpressFormat implements InferenceFormat {
       options.examples,
       options.allowedMessages,
       this.version,
+      this.surfaceId,
     );
   }
 

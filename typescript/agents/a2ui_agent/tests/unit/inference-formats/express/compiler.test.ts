@@ -25,6 +25,7 @@ import {
 } from '../../../../src/index.js';
 import {ExpressCompiler} from '../../../../src/inference-formats/express/compiler.js';
 import {ExpressDecompiler} from '../../../../src/inference-formats/express/decompiler.js';
+import {ExpressFormat} from '../../../../src/inference-formats/express/format.js';
 import {
   ExpressForbiddenDatabindingError,
   ExpressParseError,
@@ -1117,6 +1118,46 @@ root = Tabs([{title: "Static Title", child: $/dynamic_child}])
           },
         },
       ]);
+    });
+
+    it('defaults parameterless deleteSurface() to surfaceId and rejects invalid arguments', () => {
+      const compiler = new ExpressCompiler([simplifiedCatalog]);
+      expect(compiler.compile('deleteSurface()', 'main')).toEqual([
+        {version: '1.0', deleteSurface: {surfaceId: 'main'}},
+      ]);
+      expect(compiler.compile('deleteSurface(  )', 'sidebar')).toEqual([
+        {version: '1.0', deleteSurface: {surfaceId: 'sidebar'}},
+      ]);
+      expect(compiler.compile('deleteSurface("explicit")', 'main')).toEqual([
+        {version: '1.0', deleteSurface: {surfaceId: 'explicit'}},
+      ]);
+      expect(compiler.compile('deleteSurface(surfaceId="kw")', 'main')).toEqual([
+        {version: '1.0', deleteSurface: {surfaceId: 'kw'}},
+      ]);
+
+      expect(
+        new ExpressFormat([simplifiedCatalog]).createParser().compile('deleteSurface()'),
+      ).toEqual([{version: '1.0', deleteSurface: {surfaceId: 'main'}}]);
+      expect(
+        new ExpressFormat([simplifiedCatalog], {surfaceId: 'sidebar'})
+          .createParser()
+          .compile('deleteSurface()'),
+      ).toEqual([{version: '1.0', deleteSurface: {surfaceId: 'sidebar'}}]);
+
+      const invalidCalls = [
+        'deleteSurface(id="other")',
+        'deleteSurface(surface_id="other")',
+        'deleteSurface(null)',
+        'deleteSurface(surfaceId=null)',
+        'deleteSurface("")',
+        'deleteSurface("   ")',
+        'deleteSurface("a", "b")',
+        'deleteSurface("a", surfaceId="b")',
+        'deleteSurface(123)',
+      ];
+      for (const bad of invalidCalls) {
+        expect(() => compiler.compile(bad, 'main')).toThrow(ExpressValidationError);
+      }
     });
 
     it('inlines a variable holding a function call with catalogId and rejects invalid catalogId overrides on variables', () => {

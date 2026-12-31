@@ -1613,7 +1613,13 @@ export class ExpressCompiler {
     for (const stmt of statements) {
       const [stmtType, ...stmtArgs] = stmt;
       if (stmtType === 'EXPR') {
-        currentScope = this.appendExprUnit(stmtArgs[0], currentScope, units, targetMajorMinor);
+        currentScope = this.appendExprUnit(
+          stmtArgs[0],
+          currentScope,
+          units,
+          surfaceId,
+          targetMajorMinor,
+        );
       } else if (stmtType === 'ASSIGN') {
         const [varName, parsedVal] = stmtArgs as [string, ExpressValue];
         if (currentScope === null) {
@@ -1630,6 +1636,7 @@ export class ExpressCompiler {
     parsedVal: unknown,
     currentScope: SurfaceScope | null,
     units: CompilationUnit[],
+    surfaceId: string,
     targetMajorMinor: [number, number],
   ): SurfaceScope | null {
     if (!isExpressNode(parsedVal, 'call')) {
@@ -1648,7 +1655,7 @@ export class ExpressCompiler {
       return nextScope;
     }
     if (parsedVal.name === 'deleteSurface') {
-      units.push({kind: 'delete', surfaceId: this.parseDeleteSurfaceId(parsedVal)});
+      units.push({kind: 'delete', surfaceId: this.parseDeleteSurfaceId(parsedVal, surfaceId)});
       return currentScope;
     }
     units.push({kind: 'call', stmt: parsedVal, scope: currentScope});
@@ -1664,16 +1671,24 @@ export class ExpressCompiler {
     }
   }
 
-  private parseDeleteSurfaceId(parsedVal: ExpressCallNode): string {
+  private parseDeleteSurfaceId(parsedVal: ExpressCallNode, defaultSurfaceId: string): string {
     const args = parsedVal.args;
     const kwargs = parsedVal.kwargs;
-    if (args.length > 0 && typeof args[0] === 'string') {
-      return args[0];
+    const unknownKwargs = Object.keys(kwargs).filter(k => k !== 'surfaceId');
+    const hasKwarg = Object.prototype.hasOwnProperty.call(kwargs, 'surfaceId');
+    if (unknownKwargs.length > 0 || args.length > 1 || (args.length > 0 && hasKwarg)) {
+      throw new ExpressValidationError("deleteSurface() accepts at most one 'surfaceId' argument.");
     }
-    if (typeof kwargs.surfaceId === 'string') {
-      return kwargs.surfaceId;
+    if (args.length === 0 && !hasKwarg) {
+      return defaultSurfaceId;
     }
-    throw new ExpressValidationError('deleteSurface() requires the id of the surface to delete.');
+    const target = hasKwarg ? kwargs.surfaceId : args[0];
+    if (typeof target !== 'string' || target.trim().length === 0) {
+      throw new ExpressValidationError(
+        "deleteSurface() argument 'surfaceId' must be a non-empty string.",
+      );
+    }
+    return target;
   }
 
   /**

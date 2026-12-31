@@ -117,14 +117,14 @@ _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly 
     And define the template component variable on another line, utilizing relative path references prefixed with $:
     itemTemplate = Image($url)
 
-12. To delete a user interface surface, output the standalone `deleteSurface(surfaceId)` command (no variable assignment):
+12. To delete a user interface surface, output the standalone `deleteSurface(surfaceId)` command (no variable assignment). Omit the argument (`deleteSurface()`) to delete the default `"main"` surface:
     deleteSurface("dashboard-surface-1")
 
 13. Static properties: Arguments annotated with '(static)' in the signatures below MUST be defined as literal values or arrays inline. You CANNOT use a dynamic data binding path (prefixed by $) for these arguments.
 
 14. Required actions: Parameters named 'action' (or annotated in component signatures) are strictly required. You must pass a valid Event (e.g. Event("click")) or function call. If no specific action is described in the user request, you must provide a dummy click event like Event("click") instead of passing null or omitting the parameter.
 
-15. Surface targeting: Output `surface(surfaceId)` to target a surface. A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:
+15. Surface targeting: Output `surface(surfaceId)` to target a surface (omitting `surface(...)` defaults to `"main"`). A scope that defines `root` creates a new surface; to update an existing surface (including `root`), pass `update=true`:
     surface("dashboard-surface-1")
     root = ComponentA(...)
     # Update an existing surface:
@@ -132,7 +132,8 @@ _EXPRESS_RULES_SUFFIX = r"""9. Nested functions: call client functions directly 
     root = ..."""
 
 _CREATE_SURFACE_RULE = (
-    "Surface targeting: Output `surface(surfaceId)` to target a surface."
+    "Surface targeting: Output `surface(surfaceId)` to target a surface"
+    ' (omitting `surface(...)` defaults to `"main"`).'
     " A scope that defines `root` creates a new surface:\n"
     'surface("dashboard-surface-1")\n'
     "root = ComponentA(...)"
@@ -141,13 +142,14 @@ _CREATE_SURFACE_RULE = (
 _UPDATE_SURFACE_RULE = (
     "Surface targeting: Output `surface(surfaceId, update=true)` to update an"
     " existing surface (including `root`), or `surface(surfaceId)` when"
-    " updating components without defining `root`:\n"
+    " updating components without defining `root` (omitting `surface(...)`"
+    ' defaults to `"main"`):\n'
     'surface("dashboard-surface-1", update=true)'
 )
 
 _DATA_SURFACE_RULE = (
     "Surface targeting: Output `surface(surfaceId)` to specify or target a"
-    " user interface surface:\n"
+    ' user interface surface (omitting `surface(...)` defaults to `"main"`):\n'
     'surface("dashboard-surface-1")'
 )
 
@@ -158,6 +160,8 @@ EXPRESS_RULES = (
 _EXPRESS_RULES_PRE_V1_0 = (
     f"{_EXPRESS_RULES_PREFIX}\n\n{_EVENT_RULE_PRE_V1_0}\n\n{_EXPRESS_RULES_SUFFIX}"
 ).replace("\r\n", "\n")
+
+_DEFAULT_SURFACE_ID = "main"
 
 # Rule 15's example line. `generate_base_rules` replaces its placeholder name
 # with a component the active catalogs define.
@@ -717,6 +721,7 @@ class ExpressPromptGenerator(PromptGenerator):
         examples: Sequence[Sequence[AgentToRendererMessage]] | None = None,
         allowed_messages: Sequence[str] | None = None,
         *,
+        surface_id: str = _DEFAULT_SURFACE_ID,
         version: str | None = None,
     ):
         from .decompiler import ExpressDecompiler
@@ -731,6 +736,7 @@ class ExpressPromptGenerator(PromptGenerator):
         self._allowed_messages = (
             list(allowed_messages) if allowed_messages is not None else None
         )
+        self._surface_id = surface_id
         self._version = version or catalogs_protocol_version(checked)
         self._helpers = build_catalog_helpers(self._catalogs, self._version)
         self._decompiler = ExpressDecompiler(self._catalogs, version=self._version)
@@ -770,6 +776,11 @@ class ExpressPromptGenerator(PromptGenerator):
         root_component = _example_root_component(self.catalogs)
         if root_component is not None:
             base = base.replace(_ROOT_EXAMPLE_LINE, f"root = {root_component}(...)")
+        if self._surface_id != _DEFAULT_SURFACE_ID:
+            base = base.replace(
+                f'`"{_DEFAULT_SURFACE_ID}"`',
+                f"`{json.dumps(self._surface_id)}`",
+            )
         allowed_set = set(effective_allowed) if effective_allowed is not None else None
 
         def allows(*messages: str) -> bool:
