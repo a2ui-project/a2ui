@@ -105,6 +105,26 @@ To activate the A2UI A2A Extension, the renderer adds the extension URI to A2A `
 }
 ```
 
+## Session and `surfaceId` scoping
+
+Over A2A, an A2UI rendering session maps to an A2A `contextId` (when present). Within a `contextId`-scoped session, all surface lifecycle messages (`createSurface`, `updateComponents`, `updateDataModel`, `deleteSurface`), surface-bound events and calls (`action`, `callAgentFunction`, `callRendererFunction` with a `surfaceId`, and `error` with a `surfaceId`), and `functionCallId`-correlated RPC pairs (`callRendererFunction` and `rendererFunctionResponse`, `callAgentFunction` and `agentFunctionResponse`, and `error` with a `functionCallId`) MUST share the same `contextId`.
+
+### Uniqueness within a `contextId`
+
+Every active `surfaceId` MUST be unique across all `Message` turns and `Task`s that share a `contextId`. Sending `createSurface` with a `surfaceId` that is already active in the same `contextId` without first sending `deleteSurface` is a state integrity error (`INTEGRITY_ERROR`). A `surfaceId` MAY be reused in the same `contextId` after `deleteSurface`. Agents MUST NOT assume that starting a new A2A `Task` or turn within the same `contextId` resets the `surfaceId` namespace, even if a particular renderer chooses narrower per-turn rendering.
+
+### Isolation across `contextId`s and agents
+
+Different `contextId` values represent independent A2UI rendering sessions. Renderers managing multiple concurrent A2A contexts MUST isolate active surfaces, `a2uiRendererDataModel` snapshots, outbound message routing (`action`, `callAgentFunction`, `rendererFunctionResponse`, `error`), and `functionCallId` correlation per `contextId`, and per A2A agent when connected to multiple agents. The same `surfaceId` (for example, `"checkout_form"`) MAY exist independently in two different contexts without colliding.
+
+### First-turn and contextless exchanges
+
+When a renderer omits `contextId` on an initial request and the agent assigns a `contextId` in the response `Task` or `Message`, the renderer MUST bind any created surfaces to that agent-assigned `contextId` and include it on subsequent messages in the session. Only when neither the request nor the response carries a `contextId` does surface scope fall back to the A2A `taskId` (if present) or the single message exchange, in which case agents MUST NOT rely on updating or deleting that surface in a later unrelated request.
+
+### Orchestrators and multi-agent delegation
+
+When an orchestrator forwards A2UI `DataPart`s from multiple subagents or peer A2A agents into the same renderer `contextId`, all emitted surfaces share that `contextId`'s `surfaceId` namespace. Orchestrators MUST prevent `surfaceId` and `functionCallId` collisions across delegates. For example, an orchestrator can rewrite `surfaceId`s (including `callRendererFunction.surfaceId` when present) and `functionCallId`s with a per-delegate prefix and reverse the rewrite on inbound `action`, `callAgentFunction`, `rendererFunctionResponse`, `error`, and `a2uiRendererDataModel.surfaces` keys, or track delegate ownership of collision-resistant IDs such as UUIDs. When forwarding `a2uiRendererDataModel` to a delegate, orchestrators MUST filter `surfaces` to include only surfaces owned by that delegate.
+
 ## A2A Renderer to Agent Metadata
 
 Renderers attach `a2uiRendererCapabilities` and `a2uiRendererDataModel` to A2A message metadata (`message.metadata`) to communicate their state and supported catalogs.
@@ -145,7 +165,7 @@ In A2A, renderer capabilities ride on message metadata, so they are scoped to th
 
 ### `a2uiRendererDataModel`
 
-When a surface enables Data Model Sync, the renderer sends `message.metadata["a2uiRendererDataModel"]` = [Renderer Data Model Schema](../../../json/renderer_data_model.json) on every message. This model provides the agent with the latest UI state. For more details, see the [Actions Guide](../../../../../docs/site/src/content/docs/concepts/actions-and-functions.mdx).
+When one or more active surfaces in the current A2A `contextId` enable Data Model Sync (`sendDataModel: true`), the renderer attaches `message.metadata["a2uiRendererDataModel"]` conforming to the [Renderer Data Model Schema](../../../json/renderer_data_model.json) on every message in that `contextId`. Renderers MUST include only active surfaces with `sendDataModel: true` belonging to the target agent and that message's `contextId`, so state never leaks across contexts or agents. This model provides the agent with the latest UI state. For more details, see the [Actions Guide](../../../../../docs/site/src/content/docs/concepts/actions-and-functions.mdx).
 
 **Example `SendMessageRequest` with Data Model:**
 
