@@ -88,9 +88,10 @@ String formatNumber(
 /// Formats [value] as an amount of the ISO 4217 [currency], for example
 /// `$1,234.50`.
 ///
-/// [decimals] defaults to two. The currency code is upper-cased, and a code
-/// the locale has no symbol for is shown as the code itself. Returns an empty
-/// string when [value] is not a number.
+/// [decimals] defaults to the number the currency uses, such as none for `JPY`
+/// and three for `BHD`. The currency code is upper-cased, and a code the locale
+/// has no symbol for is shown as the code itself. Returns an empty string when
+/// [value] is not a number.
 String formatCurrency(
   Object? value, {
   required Object? currency,
@@ -103,7 +104,7 @@ String formatCurrency(
   final format = NumberFormat.simpleCurrency(
     locale: locale,
     name: coerceToString(currency).toUpperCase(),
-    decimalDigits: _digits(decimals) ?? 2,
+    decimalDigits: _digits(decimals),
   );
   if (_groupingOff(grouping)) format.turnOffGrouping();
   return format.format(number);

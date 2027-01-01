@@ -1058,6 +1058,24 @@
     decimals: 2
   expect: "$99.99"
 
+- name: test_evaluate_function_format_currency_default_decimals
+  description: Verifies formatCurrency without decimals shows euros with cents.
+  action: evaluate_function
+  function: formatCurrency
+  args:
+    value: 1234.5
+    currency: "EUR"
+  expect: "€1,234.50"
+
+- name: test_evaluate_function_format_currency_default_decimals_yen
+  description: Verifies formatCurrency without decimals shows yen, which have no smaller unit, as a whole number.
+  action: evaluate_function
+  function: formatCurrency
+  args:
+    value: 1234.56
+    currency: "JPY"
+  expect: "¥1,235"
+
 # --- FormatDateFunction (D29) ---
 - name: test_evaluate_function_format_date_custom_pattern
   description: Verifies formatDate formats date with custom pattern.

@@ -288,7 +288,7 @@ Because `formatString` contains dynamic expressions embedded _within_ a string l
 
 **Description:** Formats a number as a currency string.
 
-**Logic:** Similar to `formatNumber`, but configured for currency style formatting. Apply the ISO 4217 currency code provided in `args.currency` (e.g., 'USD', 'EUR').
+**Logic:** Similar to `formatNumber`, but configured for currency style formatting. Apply the ISO 4217 currency code provided in `args.currency` (e.g., 'USD', 'EUR'). If `args.decimals` is not provided, use the number of decimals of that currency, such as none for 'JPY' and three for 'BHD'.
 
 ### `formatDate`
 

@@ -374,6 +374,14 @@ describe('v1.0 BASIC_FUNCTIONS', () => {
       assert.strictEqual(invoke('formatCurrency', {value: 1234.56, currency: 'usd'}), '$1,234.56');
     });
 
+    it('uses the decimals of the currency when none are given', () => {
+      assert.strictEqual(invoke('formatCurrency', {value: 1234.56, currency: 'JPY'}), '¥1,235');
+      assert.strictEqual(
+        invoke('formatCurrency', {value: 1234.56, currency: 'BHD'}),
+        'BHD\u00a01,234.560',
+      );
+    });
+
     it('falls back to the code itself when Intl rejects it', () => {
       assert.strictEqual(
         invoke('formatCurrency', {value: 1234.56, currency: 'INVALID-CURRENCY', decimals: 2}),
