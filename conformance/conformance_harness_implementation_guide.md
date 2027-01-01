@@ -156,14 +156,12 @@ Implement the suites in stages so each layer is tested before higher-level compo
 | C5. Node resolution and timing            | `core/node_resolution.yaml`, `core/message_processor_scaling.yaml`                                                                                                                     | `NodeResolver` identity, scoped bindings, and notifications; linear-time message processing                                                      |
 | A1. Catalog plumbing                      | `agent/catalog_provider.yaml`, `agent/catalog_transformer.yaml`, `agent/catalog_resolution.yaml`, `agent/renderer_capabilities.yaml`                                                   | `FileSystemCatalogProvider`, `InMemoryCatalogProvider`, `CatalogConfig`, pruning transformers, `readRendererCapabilities`, and `resolveCatalogs` |
 | A2. Direct JSON format                    | `agent/direct_json/response_parser.yaml`, `compiler.yaml`, `decompiler.yaml`, `prompt_generator.yaml`, `response_streaming.yaml`                                                       | Sentinel framing (`<a2ui-json>`), single-block compilation, prompt golden matching, and incremental JSON streaming                               |
-| A3. Express format                        | `agent/express/response_parser.yaml`, `compiler.yaml`, `decompiler.yaml`, `prompt_generator.yaml`                                                                                      | Sentinel framing (`<a2ui>`), Express grammar parsing, compilation, decompilation, and prompt generation                                          |
+| A3. Express format                        | `agent/express/response_parser.yaml`, `compiler.yaml`, `decompiler.yaml`, `prompt_generator.yaml`, `response_streaming.yaml`                                                           | Sentinel framing (`<a2ui>`), Express grammar parsing, compilation, decompilation, prompt generation, and incremental DSL streaming               |
 | A4. Multi-catalog and session pipeline    | `agent/multi_catalog_formats.yaml`, `agent/request_processor.yaml`, `agent/streamed_answer.yaml`                                                                                       | Cross-catalog lookup, `InferenceFormatFactory`, `A2uiGenerator`, `A2uiRequestProcessor`, and `StreamedAnswer`                                    |
 | A5. Specification round-trips             | `catalogs/basic/v1/examples/*.json` (and v0.9 examples if supported)                                                                                                                   | End-to-end `decompile` followed by `compile` across every published basic catalog example                                                        |
 | A6. Skills, macros, and scaling           | `agent/skill.yaml`, `agent/builder/builder.yaml`, `agent/macros/macros.yaml`, `agent/*/scaling.yaml`                                                                                   | Skill generation, typesafe fluent builders, macros, and linear-time parsing                                                                      |
 | A7. Agent functions                       | `agent/agent_functions.yaml`, `agent/renderer_function_calls.yaml`                                                                                                                     | Agent functions on a catalog, answering `callAgentFunction`, routing renderer messages, and calling renderer functions on a fake clock           |
 | F1. Framework adapter                     | `core/adapter_conformance.yaml`, `core/accessibility.yaml`                                                                                                                             | Rendered view trees, repeaters, two-way bindings, action and user-activation gating, validation state, accessibility, and unmount cleanup        |
-
-Notice that `agent/express/` has no `response_streaming.yaml` file. Express parses whole buffered blocks and does not implement `openStream`.
 
 ## Core SDK harness (`conformance/core/`)
 
@@ -277,14 +275,14 @@ All four actions in `response_parser.yaml` run against `format.createParser()`:
 
 ### Chunked response streaming
 
-`parse_chunk` (`agent/direct_json/response_streaming.yaml`) feeds a response to a streaming parser one chunk at a time to check progressive emission timing, partial error recovery, and block-state tracking:
+`parse_chunk` (`agent/direct_json/response_streaming.yaml` and `agent/express/response_streaming.yaml`) feeds a response to a streaming parser one chunk at a time to check progressive emission timing, partial error recovery, and block-state tracking:
 
-1. Construct `DirectJsonFormatFactory` with `args.progressive_keys` (when provided) and create a parser.
+1. Construct the format factory that `args.format` names (`DirectJsonFormatFactory` or `ExpressFormatFactory`) with `args.progressive_keys` (when provided) and create a parser.
 2. Open a stream with `wrapped` set to `args.wrapped ?? true`. When `args.after_rejected_block` is `"continue"`, open a continuing stream that emits `{"error": {"category": ...}}` parts for rejected blocks; otherwise default to `"end"`, which raises immediately.
 3. Loop over `steps` in order and pass `step.input` to `stream.feed(chunk)`:
    1. If `step.expect_error` is present, catch the raised `A2uiError`, assert its category matches `step.expect_error`, and if `step.expect_partial_results` is present, assert `error.partialResults` matches `step.expect_partial_results`. Check `step.expect_in_block` against `stream.isInBlock` if present, then return from the case.
    2. Otherwise, assert the delta returned by `stream.feed(chunk)` equals `step.expect`, append those parts to an accumulated list, and check `step.expect_in_block` against `stream.isInBlock` if present.
-4. Call `stream.close()`. Assert the returned final parts equal `expect_close` when specified, and append them to the accumulated list.
+4. Call `stream.close()`. If the case has a top-level `expect_error`, assert that `close()` raises that category, then return from the case. Otherwise, assert the returned final parts equal `expect_close` when specified, and append them to the accumulated list.
 5. When `expect_matches_single_shot` is `true`, join all `step.input` strings and call `parseResponse(joined, wrapped)` on a fresh parser. Merge adjacent `{"text": ...}` parts on both the accumulated stream list and the single-shot result before asserting equality. Merging adjacent text parts is required because streaming emits conversational text chunk by chunk whereas `parseResponse` emits one combined text part.
 
 ### Format factories, request processors, and streamed answers
