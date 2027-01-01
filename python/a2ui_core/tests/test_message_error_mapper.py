@@ -16,6 +16,7 @@
 
 from a2ui.core.exceptions import A2uiValidationError
 from a2ui.core.processing import (
+    VersionAdapterFactory,
     extract_envelope_error_context,
     map_error_to_renderer_message,
 )
@@ -78,3 +79,34 @@ def test_extract_envelope_error_context_normalizes_v1_0_to_bare_1_0():
     )
     assert err_msg["version"] == "1.0"
     assert err_msg["error"]["surfaceId"] == "s1"
+
+
+def test_map_error_to_renderer_message_defaults_path_for_validation_codes():
+    """Falls back to '/' when a validation error carries no path or detail path."""
+    for code in ("VALIDATION_FAILED", "UNALLOWED_PARENT", "UNALLOWED_CHILD"):
+        err = A2uiValidationError("Missing path", code=code)
+        mapped = map_error_to_renderer_message(
+            err,
+            {"version": "1.0", "createSurface": {"surfaceId": "main"}},
+        )
+        assert mapped["version"] == "1.0"
+        assert mapped["error"]["code"] == code
+        assert mapped["error"]["surfaceId"] == "main"
+        assert mapped["error"]["path"] == "/"
+
+
+def test_map_error_to_renderer_message_maps_unsupported_version_to_version_path():
+    """Maps VersionAdapterFactory unsupported version errors to path '/version'."""
+    raw = {"version": "9.9", "deleteSurface": {"surfaceId": "main"}}
+    try:
+        VersionAdapterFactory.resolve_from_payload(raw)
+    except A2uiValidationError as err:
+        mapped = map_error_to_renderer_message(err, raw)
+    else:
+        raise AssertionError("Expected A2uiValidationError")
+
+    assert mapped["version"] == "1.0"
+    assert mapped["error"]["code"] == "VALIDATION_FAILED"
+    assert mapped["error"]["surfaceId"] == "main"
+    assert mapped["error"]["path"] == "/version"
+    assert "9.9" in mapped["error"]["message"]

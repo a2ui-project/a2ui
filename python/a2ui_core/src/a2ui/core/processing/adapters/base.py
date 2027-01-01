@@ -358,8 +358,7 @@ class BaseVersionAdapter(VersionAdapter, ABC):
             return
         if "version" not in raw_payload:
             msg = (
-                f"Invalid {self.version} message: version: 'version' is a"
-                " required property"
+                f"Invalid {ver_str} message: version: 'version' is a required property"
             )
             raise A2uiValidationError(
                 msg,
@@ -381,7 +380,7 @@ class BaseVersionAdapter(VersionAdapter, ABC):
         if canonical_ver and canonical_ver in self.compatible_catalog_versions:
             return
         expected = self._format_expected_versions(ver_str)
-        msg = f"Invalid {self.version} message: version: Input should be {expected}"
+        msg = f"Invalid {ver_str} message: version: Input should be {expected}"
         raise A2uiValidationError(
             msg,
             details=[
@@ -431,8 +430,11 @@ class BaseVersionAdapter(VersionAdapter, ABC):
             dataclasses.replace(d, surface_id=sid) if d.surface_id is None else d
             for d in details
         ]
+        ver_str = (
+            self.version.value if hasattr(self.version, "value") else str(self.version)
+        )
         raise A2uiValidationError(
-            f"Invalid {self.version} message: {summary}",
+            f"Invalid {ver_str} message: {summary}",
             details=details,
             code=err_code,
             path=err_path,
