@@ -71,7 +71,7 @@ All cross-page links must target these exact Starlight routes (with `docs/site/s
 | **Guides**        | MCP Catalog                                    | **P1**   | `content/docs/guides/mcp-catalog.mdx`                                     | `/guides/mcp-catalog/`                                     |
 | **Guides**        | A2UI over MCP                                  | **P1**   | `content/docs/guides/a2ui-over-mcp.md`                                    | `/guides/a2ui-over-mcp/`                                   |
 | **Guides**        | MCP Apps in A2UI Surfaces                      | **P1**   | `content/docs/guides/mcp-apps-in-a2ui.mdx`                                | `/guides/mcp-apps-in-a2ui/`                                |
-| **Guides**        | A2UI Dynamic Rendering within MCP Applications | **P1**   | `content/docs/guides/a2ui-in-mcp-apps.md`                                 | `/guides/a2ui-in-mcp-apps/`                                |
+| **Guides**        | A2UI Dynamic Rendering within MCP Applications | **P1**   | `content/docs/guides/a2ui-in-mcp-apps.mdx`                                | `/guides/a2ui-in-mcp-apps/`                                |
 | **Guides**        | Authoring Universal Web Components             | **P1**   | `content/docs/guides/authoring-universal-components.md`                   | `/guides/authoring-universal-components/`                  |
 | **Guides**        | SDK Development                                | **P2**   | `content/docs/guides/sdk-development.md`                                  | `/guides/sdk-development/`                                 |
 | **Guides**        | How to Extend the A2UI Agent SDK               | **P1**   | `content/docs/guides/extending-the-agent-sdk.mdx`                         | `/guides/extending-the-agent-sdk/`                         |
@@ -382,7 +382,7 @@ _(Where `<ver>` is `v1.0` or `v0.9.1`.)_
 
 #### A2UI Dynamic Rendering within MCP Applications (`/guides/a2ui-in-mcp-apps/`) [P1]
 
-- Reference the `a2ui-in-mcpapps` sample, removed from the repository: [its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/).
+- `@a2ui/embed` guide in [`src/content/docs/guides/a2ui-in-mcp-apps.mdx`](src/content/docs/guides/a2ui-in-mcp-apps.mdx) covering both MCP Apps authoring modes: host-authored domain rendering kit walkthrough using a sample flights kit (`@a2ui/embed/build`, `app.registerExpressTools`, `allowSubmit`, `app.action`, no server-side LLM) and server-authored agent composition (`@a2ui/agent`), plus `sendDataModel` context updates, multi-language servers (`a2ui-agent-sdk`), strict-CSP image strategies (`transformMessages`), the `structuredContent.a2ui` contract, and a pointer to the removed `a2ui-in-mcpapps` sample ([its last version](https://github.com/a2ui-project/a2ui/tree/f7f75d31e24660c5f2db87618772c207532a8818/samples/community/mcp/a2ui-in-mcpapps/)).
 
 <a id="authoring-universal-web-components"></a>
 
