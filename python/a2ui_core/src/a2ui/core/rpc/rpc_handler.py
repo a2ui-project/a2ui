@@ -1050,7 +1050,9 @@ class RpcHandler:
         def _cleanup_pending(_fut: asyncio.Future[Any]) -> None:
             if timer_handle:
                 timer_handle.cancel()
-            self._pending_agent_calls.pop(call_id, None)
+            # The response can release this ID before the callback runs.
+            if self._pending_agent_calls.get(call_id) is pending:
+                del self._pending_agent_calls[call_id]
 
         future.add_done_callback(_cleanup_pending)
 
@@ -1103,25 +1105,24 @@ class RpcHandler:
 
                 def _on_task_done(completed_task: asyncio.Task[Any]) -> None:
                     if completed_task.cancelled():
-                        pending_call = self._pending_agent_calls.pop(call_id, None)
-                        if pending_call:
-                            pending_call.reject(
-                                A2uiRpcError(
-                                    "Outbound transport task was cancelled.",
-                                    function_call_id=call_id,
-                                    code=RpcErrorCode.CANCELLED.value,
-                                )
-                            )
+                        exc: BaseException | None = A2uiRpcError(
+                            "Outbound transport task was cancelled.",
+                            function_call_id=call_id,
+                            code=RpcErrorCode.CANCELLED.value,
+                        )
                     else:
                         exc = completed_task.exception()
-                        if exc is not None:
-                            pending_call = self._pending_agent_calls.pop(call_id, None)
-                            if pending_call:
-                                pending_call.reject(exc)
+                    if (
+                        exc is not None
+                        and self._pending_agent_calls.get(call_id) is pending
+                    ):
+                        del self._pending_agent_calls[call_id]
+                        pending.reject(exc)
 
                 task.add_done_callback(_on_task_done)
         except Exception as exc:
-            self._pending_agent_calls.pop(call_id, None)
+            if self._pending_agent_calls.get(call_id) is pending:
+                del self._pending_agent_calls[call_id]
             pending.reject(exc)
             raise exc
 
