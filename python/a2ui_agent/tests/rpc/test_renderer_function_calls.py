@@ -789,6 +789,38 @@ class TestResolve:
         assert await _settle(future) == "from thread"
         assert calls.pending_count == 0
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("malformed", [False, True])
+    @pytest.mark.parametrize("cancel", [False, True])
+    async def test_queued_reply_cannot_settle_a_reused_id(
+        self, malformed: bool, cancel: bool
+    ) -> None:
+        calls = RendererFunctionCalls(default_timeout=None)
+        _, first = calls.call(
+            catalog_id=CATALOG, name="now", function_call_id="c1", timeout=0.01
+        )
+        reply = _value("c1", "queued")
+        if malformed:
+            del reply["rendererFunctionResponse"]["value"]
+        thread = threading.Thread(target=calls.resolve, args=(reply,))
+        thread.start()
+        thread.join()
+
+        if cancel:
+            # The queued reply runs before cancellation can stop the timer.
+            first.cancel()
+            await asyncio.sleep(0)
+        else:
+            assert calls.resolve(_value("c1", "first"))
+            assert first.result() == "first"
+        _, second = calls.call(catalog_id=CATALOG, name="now", function_call_id="c1")
+        # Neither the queued reply nor the first call's timeout may settle it.
+        await asyncio.sleep(0.03)
+
+        assert not second.done()
+        assert calls.resolve(_value("c1", "second"))
+        assert second.result() == "second"
+
 
 class TestTimeouts:
 
