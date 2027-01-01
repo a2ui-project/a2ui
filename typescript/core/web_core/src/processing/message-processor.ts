@@ -15,7 +15,12 @@
  */
 
 import {zodToJsonSchema} from 'zod-to-json-schema';
-import {SurfaceModel, ActionListener, type ActionPayload} from '../state/surface-model.js';
+import {
+  SurfaceModel,
+  ActionListener,
+  type A2uiErrorPayload,
+  type ActionPayload,
+} from '../state/surface-model.js';
 import {Catalog, ComponentApi} from '../catalog/types.js';
 import {exclusiveUnionOverride} from '../catalog/exclusive_union.js';
 import {cleanSchemaNode} from '../catalog/schema_generator.js';
@@ -790,11 +795,20 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
   }
 
   private handleProcessingError(err: unknown, context: ErrorEnvelopeContext): RendererErrorMessage {
-    const errorMsg = mapErrorToRendererMessage(err, context);
-    const payload = {
+    const isV08Action =
+      context.actionType === 'beginRendering' ||
+      context.actionType === 'surfaceUpdate' ||
+      context.actionType === 'dataModelUpdate';
+    const effectiveVersion = context.version ?? (isV08Action ? 'v0.8' : this.fallbackWireVersion());
+    const errorMsg = mapErrorToRendererMessage(err, {...context, version: effectiveVersion});
+    const payload: A2uiErrorPayload = {
       code: errorMsg.error.code,
       message: errorMsg.error.message,
-      surfaceId: errorMsg.error.surfaceId,
+      ...(errorMsg.error.surfaceId !== undefined ? {surfaceId: errorMsg.error.surfaceId} : {}),
+      ...(errorMsg.error.path !== undefined ? {path: errorMsg.error.path} : {}),
+      ...(errorMsg.error.functionCallId !== undefined
+        ? {functionCallId: errorMsg.error.functionCallId}
+        : {}),
       details: err instanceof A2uiValidationError ? err.details : undefined,
     };
     const surface = errorMsg.error.surfaceId
@@ -806,17 +820,8 @@ export class MessageProcessor<T extends ComponentApi = ComponentApi> {
       this.model.emitError(payload);
     }
     this.errorHandler?.(errorMsg);
-    const isV08Action =
-      context.actionType === 'beginRendering' ||
-      context.actionType === 'surfaceUpdate' ||
-      context.actionType === 'dataModelUpdate';
-    const effectiveVersion = context.version ?? (isV08Action ? 'v0.8' : this.fallbackWireVersion());
-    const outboundErrorMsg =
-      effectiveVersion === context.version
-        ? errorMsg
-        : mapErrorToRendererMessage(err, {...context, version: effectiveVersion});
-    if (this.unifiedOutbound && compareSemVer(outboundErrorMsg.version, '0.8') !== 0) {
-      this.invokeOutboundListener(outboundErrorMsg);
+    if (this.unifiedOutbound && compareSemVer(errorMsg.version, '0.8') !== 0) {
+      this.invokeOutboundListener(errorMsg);
     }
     return errorMsg;
   }
