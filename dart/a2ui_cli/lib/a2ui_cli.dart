@@ -19,8 +19,11 @@ export 'src/analyzer/types.dart';
 export 'src/cli.dart';
 export 'src/commands/codegen_command.dart';
 export 'src/commands/lint_command.dart';
+export 'src/commands/verify_command.dart'
+    show VerifyClientCommand, VerifyCommand;
 export 'src/emitters/python/python_emitter.dart';
 export 'src/emitters/python/type_mapper.dart';
+export 'src/verifier/a2a_verifier_server.dart' show A2aVerifierServer;
 export 'src/verifier/envelope_matcher.dart'
     show
         matchJson,
