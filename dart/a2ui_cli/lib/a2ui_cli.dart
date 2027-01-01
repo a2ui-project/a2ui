@@ -50,6 +50,8 @@ export 'src/verifier/verifier_case.dart'
         a2uiV1BasicCatalogId,
         a2uiV1ExtensionUri,
         verifierProtocolVersion;
+export 'src/verifier/verifier_engine.dart'
+    show InboundA2aMessage, InboundA2uiPart, VerifierEngine, VerifierReply;
 export 'src/verifier/verifier_loader.dart'
     show
         defaultVerifierBundle,
@@ -59,3 +61,8 @@ export 'src/verifier/verifier_loader.dart'
         normalizeWhitespace,
         selectVerifierCases,
         verifierBundleSourcePaths;
+export 'src/verifier/verifier_report.dart'
+    show
+        formatVerifierReportSummary,
+        writeVerifierManifestJsonl,
+        writeVerifierReportJson;
