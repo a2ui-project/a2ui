@@ -90,25 +90,18 @@ def archive_run(
     """
     script_dir = Path(__file__).resolve().parent.parent
     skill_dir = script_dir.parent
-    if custom_history_dir:
-        history_base = Path(custom_history_dir)
-        workspace_root = str(
-            skill_dir.parents[2] if len(skill_dir.parents) > 2 else skill_dir
-        )
-    else:
-        detected_root = None
-        for p in [skill_dir] + list(skill_dir.parents):
-            if (p / "specification").exists() and (p / "python").exists():
-                detected_root = p
-                break
-        if detected_root:
-            history_base = (
-                detected_root / "eval" / "iterative_format_optimizer" / "history"
-            )
-        else:
-            base = skill_dir.parents[1] if len(skill_dir.parents) > 1 else skill_dir
-            history_base = base / "history"
-        workspace_root = str(detected_root or skill_dir)
+    # Without a repository root, stay inside the skill directory, as
+    # `sync_worktree_history` does.
+    root = skill_dir
+    for p in [skill_dir] + list(skill_dir.parents):
+        if (p / "specification").exists() and (p / "python").exists():
+            root = p
+            break
+    workspace_root = str(root)
+    optimizer_dir = root / "eval" / "iterative_format_optimizer"
+    history_base = (
+        Path(custom_history_dir) if custom_history_dir else optimizer_dir / "history"
+    )
 
     history_dir = history_base / format_name
     history_dir.mkdir(parents=True, exist_ok=True)
@@ -146,12 +139,7 @@ def archive_run(
     # 4. Extract metrics & write run_meta.json
     temp_dir = log_dir
     if not temp_dir or not os.path.exists(temp_dir):
-        base_opt_dir = (
-            detected_root / "eval" / "iterative_format_optimizer"
-            if detected_root
-            else (skill_dir.parents[1] if len(skill_dir.parents) > 1 else skill_dir)
-        )
-        logs_parent = base_opt_dir / "logs"
+        logs_parent = optimizer_dir / "logs"
         matching_dirs = sorted(
             glob.glob(str(logs_parent / f"temp_optimization_{format_name}*")),
             key=lambda d: os.path.getmtime(d) if os.path.exists(d) else 0.0,

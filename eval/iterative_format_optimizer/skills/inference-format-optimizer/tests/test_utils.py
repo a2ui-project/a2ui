@@ -161,22 +161,19 @@ class TestArchiver(unittest.TestCase):
     def test_archive_run(self) -> None:
         temp_dir = tempfile.mkdtemp()
         try:
-            temp_history = Path(temp_dir) / "eval" / "iterative" / "history"
-            temp_history.mkdir(parents=True, exist_ok=True)
-            report_file = Path(temp_dir) / "eval" / "iterative" / "current_report.md"
-            report_file.write_text("# Report", encoding="utf-8")
-
             with patch("utils.archiver.Path") as mock_path:
-                mock_path.resolve.return_value.parent.parent = (
-                    Path(temp_dir) / "eval" / "iterative"
-                )
-                mock_path.return_value = Path(temp_dir) / "eval" / "iterative"
+                mock_path.return_value = Path(temp_dir) / "scripts/utils/archiver.py"
 
                 target = archive_run(
                     format_name="atom",
                     hypothesis="Test hypothesis for archive run",
                     status="Kept",
                     notes="Pytest 100% pass",
+                )
+                self.assertEqual(
+                    Path(target).parent,
+                    Path(temp_dir).resolve()
+                    / "eval/iterative_format_optimizer/history/atom",
                 )
                 self.assertTrue(os.path.exists(target))
                 self.assertTrue(os.path.exists(os.path.join(target, "run_meta.json")))
@@ -195,25 +192,37 @@ class TestArchiver(unittest.TestCase):
         mock_run.side_effect = Exception("git patch error")
         temp_dir = tempfile.mkdtemp()
         try:
-            temp_history = Path(temp_dir) / "eval" / "iterative" / "history"
-            temp_history.mkdir(parents=True, exist_ok=True)
-            report_file = Path(temp_dir) / "eval" / "iterative" / "current_report.md"
-            report_file.write_text("# Report", encoding="utf-8")
-
             with patch("utils.archiver.Path") as mock_path:
-                mock_path.resolve.return_value.parent.parent = (
-                    Path(temp_dir) / "eval" / "iterative"
-                )
-                mock_path.return_value = Path(temp_dir) / "eval" / "iterative"
+                mock_path.return_value = Path(temp_dir) / "scripts/utils/archiver.py"
 
                 target = archive_run(
                     format_name="atom",
                     hypothesis="Test git diff error handling",
                     status="Reverted",
                 )
+                self.assertTrue(
+                    Path(target).is_relative_to(Path(temp_dir).resolve()), target
+                )
                 self.assertTrue(os.path.exists(os.path.join(target, "patch.diff")))
         finally:
             shutil.rmtree(temp_dir)
+
+    @patch("optimize_format.regenerate_master_index")
+    @patch("utils.archiver.sync_worktree_history")
+    @patch("utils.archiver.get_git_diff", return_value="")
+    def test_archive_run_custom_history_dir_without_log_dir(
+        self, mock_diff, _mock_sync, _mock_index
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = archive_run(
+                format_name="atom",
+                hypothesis="Custom history",
+                status="Kept",
+                custom_history_dir=temp_dir,
+            )
+            self.assertEqual(Path(target).parent, Path(temp_dir) / "atom")
+        # The diff is limited to `python/`, which only the repository root has.
+        self.assertTrue((Path(mock_diff.call_args.args[0]) / "python").is_dir())
 
 
 class TestRunnerAndReporter(unittest.TestCase):
