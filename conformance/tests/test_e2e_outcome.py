@@ -317,3 +317,27 @@ def test_compare_cli_wildcard_and_structural_mode(
         ])
         == 0
     )
+
+
+def test_structural_comparison_distinguishes_rpc_outcomes() -> None:
+    def summary(kind: str, **payload: object) -> dict:
+        envelope = {"version": "1.0", kind: {"functionCallId": "c1", **payload}}
+        scenario = {
+            "catalogPaths": ["catalogs/basic/v1/catalog.json"],
+            "turns": [{"expectOutbound": [envelope]}],
+        }
+        return outcome_of(scenario, structural=True)[0]["outbound"][0]
+
+    call = {"@call": "lookup", "catalogId": "urn:example"}
+    request = summary("callAgentFunction", surfaceId="main", callFunction=call)
+    result = summary("rendererFunctionResponse", value=10)
+    error = summary(
+        "rendererFunctionResponse",
+        error={"code": "EXECUTION_ERROR", "message": "Failed"},
+    )
+
+    assert request != result
+    assert request["surfaceId"] == "surfaceId_0"
+    assert result == summary("rendererFunctionResponse", value=20)
+    assert error != result
+    assert error["code"] == "EXECUTION_ERROR"
