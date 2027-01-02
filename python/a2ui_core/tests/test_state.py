@@ -447,6 +447,28 @@ def test_signal_reactivity():
     assert emitted == [10, 20]
 
 
+@pytest.mark.parametrize(("number", "flag"), [(0, False), (1, True)])
+def test_data_model_notifies_on_boolean_number_changes(number: int, flag: bool) -> None:
+    model = DataModel({"items": [{"value": number}]})
+    leaves: list[Any] = []
+    parents: list[Any] = []
+    model.subscribe("/items/0/value", leaves.append)
+    model.subscribe("/items", parents.append)
+
+    model.set("/items/0/value", flag)
+    model.set("/items", [{"value": flag}])
+
+    assert len(leaves) == len(parents) == 1
+    assert leaves[0] is flag
+    assert parents[0][0]["value"] is flag
+
+    model.set("/items", [{"value": number}])
+
+    assert len(leaves) == len(parents) == 2
+    assert type(leaves[1]) is int
+    assert type(parents[1][0]["value"]) is int
+
+
 def test_data_model_set_fluent_chaining():
     dm = DataModel()
     res = dm.set("/a", 1).set("/b", 2).delete("/a")

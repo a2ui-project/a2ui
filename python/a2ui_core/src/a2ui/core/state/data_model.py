@@ -17,6 +17,7 @@ import re
 import sys
 from typing import Any, Callable, Final
 from ..common.events import Subscription, batch
+from ..common.metadata import json_equals
 from ..exceptions import A2uiDataError
 
 # Regex to check if path segment is numeric (representing array index)
@@ -358,7 +359,7 @@ class DataModel:
                 if not self._is_cascade_relevant(p_tokens, tokens):
                     continue
                 new_val = self.get(registered_path)
-                if old_values.get(registered_path) != new_val:
+                if not json_equals(old_values.get(registered_path), new_val):
                     self._notify_listeners(listener_list, new_val)
 
     def dispose(self) -> None:
