@@ -368,6 +368,35 @@ async def test_rpc_handler_sync_execution_of_async_function_in_running_loop() ->
     assert resp["rendererFunctionResponse"]["value"] == "Async via sync bridge"
 
 
+@pytest.mark.asyncio
+async def test_sync_rpc_preserves_async_execution_error_in_running_loop() -> None:
+    async def save(args: dict[str, Any]) -> None:
+        raise RuntimeError("Save failed")
+
+    function = FunctionImplementation(
+        name="save",
+        execute=save,
+        allowed_callers="agentOnly",
+    )
+    catalog = Catalog("basic", protocol_version="1.0", functions=[function])
+    handler = RpcHandler([catalog])
+
+    response = handler.handle_call_renderer_function(
+        CallRendererFunctionMessage(
+            version="1.0",
+            call_renderer_function=CallRendererFunction(
+                function_call_id="save-1",
+                call_function=FunctionCall(call="save", catalog_id="basic"),
+            ),
+        )
+    )
+
+    assert response["rendererFunctionResponse"]["error"] == {
+        "code": "EXECUTION_ERROR",
+        "message": "Save failed",
+    }
+
+
 def test_rpc_handler_passes_validated_and_coerced_args_to_target_fn() -> None:
     from pydantic import BaseModel
 
