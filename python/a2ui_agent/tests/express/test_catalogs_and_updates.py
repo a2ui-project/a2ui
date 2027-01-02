@@ -724,6 +724,20 @@ def test_update_data_model_decompiled_at_assigned_path(
     assert dsl.splitlines() == ['surface("s1")', expected_line]
 
 
+def test_data_update_preserves_literal_event_data(parser: ExpressParser) -> None:
+    _round_trip(
+        parser,
+        [{
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": "s1",
+                "path": "/order",
+                "value": {"event": {"name": "sale"}, "quantity": 2},
+            },
+        }],
+    )
+
+
 def test_update_surface_compiles_data_paths_into_targeted_updates() -> None:
     compiler = ExpressCompiler([_primary("v0.9")], version="v0.9")
     msgs = to_message_dicts(compiler.compile('surface("s1")\n$/a/b = 1\n$/c = "x"'))
@@ -760,6 +774,23 @@ def test_update_surface_root_assignment_emits_root_path() -> None:
             },
         },
     ]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"totals": {"2026": 42}},
+        {"user/name": "Ada", "user": {"name": "Bob"}},
+        {"profile": {"full name": "Ada", "": False}},
+        {"items": [{"part-number": "P1", "event": {"name": "sale"}}]},
+    ],
+)
+def test_create_surface_preserves_literal_data_keys(
+    parser: ExpressParser, data: dict[str, Any]
+) -> None:
+    messages = _compile(parser, 'root = Text("hello")')
+    messages[0]["createSurface"]["dataModel"] = data
+    _round_trip(parser, messages)
 
 
 def test_create_surface_array_override_and_autovivification() -> None:
