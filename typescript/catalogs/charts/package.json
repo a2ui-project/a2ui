@@ -65,8 +65,8 @@
     "copy-catalog": {
       "command": "node scripts/copy-catalog.js",
       "files": [
-        "../../../catalogs/vegachart/v0_9/catalog.json",
-        "../../../catalogs/vegachart/v1/catalog.json",
+        "../../../catalogs/charts/v0_9/catalog.json",
+        "../../../catalogs/charts/v1/catalog.json",
         "scripts/copy-catalog.js"
       ],
       "output": [
