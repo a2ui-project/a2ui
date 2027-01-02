@@ -203,11 +203,9 @@ class CatalogAssembler:
             return target_uri, stem, fragment
 
         # Handle relative paths based on whether the current file is local or remote
-        if is_remote_uri(current_base_uri):
-            if is_remote_uri(ref):
-                target_uri, fragment = urllib.parse.urldefrag(ref)
-            else:
-                target_uri = urllib.parse.urljoin(current_base_uri, file_part)
+        if is_remote_uri(ref) or is_remote_uri(current_base_uri):
+            absolute = urllib.parse.urljoin(current_base_uri, ref)
+            target_uri, fragment = urllib.parse.urldefrag(absolute)
             stem = Path(urllib.parse.urlparse(target_uri).path).stem
         else:
             target_path = (Path(current_base_uri).parent / file_part).resolve()
