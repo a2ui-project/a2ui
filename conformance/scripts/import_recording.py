@@ -147,11 +147,14 @@ def _split_request(text: str) -> tuple[str | None, list[dict[str, Any]] | None]:
     head, _, tail = text.rpartition("\n\n")
     if head and tail.lstrip().startswith("{"):
         try:
-            json.loads(tail)
+            suffix = json.loads(tail)
         except json.JSONDecodeError:
             pass
         else:
-            return head, None
+            if isinstance(suffix, dict) and set(suffix) == {"metadata"}:
+                metadata = suffix["metadata"]
+                if isinstance(metadata, dict) and "a2uiRendererDataModel" in metadata:
+                    return head, None
     return text, None
 
 

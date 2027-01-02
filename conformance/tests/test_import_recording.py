@@ -126,6 +126,19 @@ def test_chunk_recording_splits_data_model_metadata_from_typed_text(
     assert "expectOutbound" not in scenario["turns"][0]
 
 
+@pytest.mark.parametrize("example", [{"order": 42}, {"metadata": {"color": "blue"}}])
+def test_import_preserves_json_in_user_text(tmp_path: Path, example: dict) -> None:
+    recording = json.loads(RECORDING_PATH.read_text(encoding="utf-8"))
+    request = "Render this order.\n\n" + json.dumps(example)
+    recording["requests"] = [recording["request"], request]
+    path = tmp_path / "order.json"
+    path.write_text(json.dumps(recording), encoding="utf-8")
+
+    scenario = import_chunk_recording(path)
+
+    assert scenario["turns"][1]["userText"] == request
+
+
 def test_wire_recording_has_the_golden_outcome(golden: dict, tmp_path: Path):
     wire = {
         "turns": [
