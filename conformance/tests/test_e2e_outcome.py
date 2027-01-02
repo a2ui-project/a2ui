@@ -150,6 +150,34 @@ def test_changed_outcome_different_action_name(base_scenario):
     assert golden_outcome != modified_outcome
 
 
+@pytest.mark.parametrize("structural", [False, True])
+def test_reparented_label_changes_outcome(
+    base_scenario: dict, structural: bool
+) -> None:
+    scenario = copy.deepcopy(base_scenario)
+    scenario["turns"] = scenario["turns"][:1]
+    surface = scenario["turns"][0]["expectWire"][1]["a2ui"][0]["createSurface"]
+    column = {"id": "root", "component": "Column", "children": ["row"]}
+    row = {"id": "row", "component": "Row", "children": ["a", "b"]}
+    surface["components"] = [
+        column,
+        row,
+        {"id": "a", "component": "Text", "text": "A"},
+        {"id": "b", "component": "Text", "text": "B"},
+    ]
+    before = outcome_of(scenario, structural=structural)
+    assert [node["type"] for node in before[0]["surfaces"]["surfaceId_0"]] == [
+        "Column",
+        "Row",
+        "Text",
+        "Text",
+    ]
+
+    column["children"].append(row["children"].pop())
+
+    assert outcome_of(scenario, structural=structural) != before
+
+
 def test_changed_outcome_extra_outbound_envelope(base_scenario):
     golden_outcome = outcome_of(base_scenario)
 
