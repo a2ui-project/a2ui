@@ -2689,3 +2689,100 @@
           - id: "root"
             component: "Text"
             text: "say \"\"\"hi\"\"\"\nto C:\\temp \"you\""
+
+- name: test_compile_express_component_accessibility
+  description: The `accessibility=` keyword argument on a component sets its `@accessibility` envelope, so a control that shows no text gets a name for assistive technologies.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Button(icon, Event("delete"), accessibility={label: "Delete"})
+    icon = Text("×")
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Button"
+            child: "icon"
+            action:
+              event:
+                name: "delete"
+            "@accessibility":
+              label: "Delete"
+          - id: "icon"
+            component: "Text"
+            text: "×"
+
+- name: test_compile_express_component_accessibility_takes_dynamic_strings
+  description: The `label` and `description` of `accessibility=` take a data binding or a function call, like any dynamic string.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Text($/name, accessibility={label: $/name, description: formatString("Row ${/name}")})
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text:
+              "@path": "/name"
+            "@accessibility":
+              label:
+                "@path": "/name"
+              description:
+                "@call": "formatString"
+                args:
+                  value: "Row ${/name}"
+
+- name: test_compile_express_component_accessibility_live_and_hidden
+  description: In v1.0 an `accessibility=` map also takes `live`, a fixed announcement level, and `hidden`, a dynamic boolean.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Text("Saved", accessibility={live: "polite", hidden: $/quiet})
+  expect:
+    - version: "1.0"
+      createSurface:
+        surfaceId: "default_surface"
+        catalogId: "conformance/simplified"
+        components:
+          - id: "root"
+            component: "Text"
+            text: "Saved"
+            "@accessibility":
+              live: "polite"
+              hidden:
+                "@path": "/quiet"
+
+- name: test_compile_express_component_accessibility_unknown_field_is_validation_error
+  description: An `accessibility=` map takes the fields of the accessibility attributes only; any other key is rejected rather than passed through.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Text("Hello", accessibility={role: "heading"})
+  expect_error:
+    category: "ValidationError"
+
+- name: test_compile_express_component_accessibility_not_a_map_is_validation_error
+  description: An `accessibility=` value that is not a map is rejected rather than taken as a label.
+  action: compile
+  args:
+    format: express
+    catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  input: |-
+    root = Text("Hello", accessibility="Greeting")
+  expect_error:
+    category: "ValidationError"

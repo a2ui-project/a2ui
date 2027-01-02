@@ -828,6 +828,8 @@ root = ComponentB([header, ComponentC("Click", action=Event("submit"))])
 
 Keyword arguments (`param=value`) and positional arguments with `_` placeholders are supported. Use `_` (or keyword arguments on component/function calls) to skip optional positional arguments; never pass `null` as a placeholder.
 
+Any component also takes an `accessibility={label: "...", description: "..."}` keyword argument, read by assistive technologies such as screen readers. Give a `label` to a control that shows no text, e.g. ComponentC(icon, action=Event("delete"), accessibility={label: "Delete"}). Each field takes a string, a `\$path` binding or a function call.
+
 Variable names MUST start with a letter or underscore, and only contain letters, digits, and underscores.''';
 
 const String _rootRule =

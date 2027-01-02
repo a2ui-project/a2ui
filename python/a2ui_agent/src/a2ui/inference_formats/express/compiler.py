@@ -74,6 +74,10 @@ _FUNCTION_CALL_ID_KEY = "functionCallId"
 _SEND_DATA_MODEL_KEY = "sendDataModel"
 _UPDATE_KEY = "update"
 _EXTENSIONS_KEY = "extensions"
+_ACCESSIBILITY_KEY = "accessibility"
+# The fields of `AccessibilityAttributes`: v1.0 adds `live` and `hidden`.
+_ACCESSIBILITY_FIELDS_V09 = ("label", "description")
+_ACCESSIBILITY_FIELDS_V10 = ("label", "description", "live", "hidden")
 
 
 def _validate_extensions(
@@ -1863,6 +1867,31 @@ class ExpressCompiler:
             for kw_val in resolved.kwargs.values():
                 self._check_extensions_ast(kw_val, raw_symbols, target, ctx, seen)
 
+    def _compile_accessibility(
+        self,
+        raw_a11y: Any,
+        raw_symbols: dict[str, Any],
+        target: str,
+        ctx: _CompileContext,
+    ) -> dict[str, Any]:
+        """Compiles an `accessibility=` map of `AccessibilityAttributes` fields."""
+        compiled = self._compile_value(raw_a11y, raw_symbols, ctx)
+        if not isinstance(compiled, dict):
+            raise ExpressValidationError(
+                f"{target} accessibility must be a map, got: {compiled!r}"
+            )
+        fields = (
+            _ACCESSIBILITY_FIELDS_V10 if ctx.at_least_v10 else _ACCESSIBILITY_FIELDS_V09
+        )
+        unknown = sorted(set(compiled) - set(fields))
+        if unknown:
+            named = f"{', '.join(fields[:-1])} and {fields[-1]}"
+            raise ExpressValidationError(
+                f"{target} accessibility takes only {named} in A2UI"
+                f" {ctx.version}, got: {', '.join(unknown)}"
+            )
+        return compiled
+
     def _compile_extensions(
         self,
         raw_ext: Any,
@@ -2053,6 +2082,14 @@ class ExpressCompiler:
             if _EXTENSIONS_KEY not in properties
             else None
         )
+        # The accessibility mixin is an envelope key, not a listed property:
+        # `accessibility=` sets it on any component, unless the component
+        # declares its own `accessibility` property.
+        raw_accessibility = (
+            kwargs.pop(_ACCESSIBILITY_KEY, None)
+            if _ACCESSIBILITY_KEY not in properties
+            else None
+        )
         comp_dict: dict[str, Any] = {"id": comp_id, "component": comp_name}
         if write_cat_id is not None:
             comp_dict[envelope_key("catalogId", ctx.at_least_v10)] = write_cat_id
@@ -2063,6 +2100,12 @@ class ExpressCompiler:
             comp_dict[envelope_key("metadata", ctx.at_least_v10)] = {
                 "extensions": compiled_ext
             }
+        if raw_accessibility is not None:
+            comp_dict[envelope_key("accessibility", ctx.at_least_v10)] = (
+                self._compile_accessibility(
+                    raw_accessibility, raw_symbols, f"Component '{comp_name}'", ctx
+                )
+            )
 
         sibling_value_path = None
         custom_envelope = comp_helper.get_custom_envelope_properties(comp_name)

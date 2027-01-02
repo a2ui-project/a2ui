@@ -158,6 +158,15 @@ const String _noSystemFunctions =
     'v0.9 defines no system functions, so a call to @index runs as written '
     'in v1.0 only.';
 
+const String _noBareAccessibility =
+    'Lowered to v0.9, the components of the simplified catalog declare no '
+    'bare accessibility property, which the v0.9 validator rejects, so the '
+    'case runs as written in v1.0 only.';
+
+const String _noLiveOrHidden =
+    'v0.9 accessibility attributes have no live or hidden field, so a case '
+    'setting them runs as written in v1.0 only.';
+
 const String _customEnvelopePropsTestName =
     'test_decompile_express_custom_metadata_and_catalog_id_properties_'
     'beside_mixins';
@@ -269,6 +278,15 @@ const Map<String, String> _v1OnlyCases = {
   'test_decompile_express_legacy_bare_catalog_id_on_v1_0':
       _oneCatalogPerSurface,
   _customEnvelopePropsTestName: _oneCatalogPerSurface,
+  'test_compile_express_component_accessibility': _noBareAccessibility,
+  'test_compile_express_component_accessibility_takes_dynamic_strings':
+      _noBareAccessibility,
+  'test_decompile_express_component_accessibility_writes_keyword':
+      _noBareAccessibility,
+  'test_compile_express_component_accessibility_live_and_hidden':
+      _noLiveOrHidden,
+  'test_decompile_express_component_accessibility_live_and_hidden':
+      _noLiveOrHidden,
 };
 
 /// Why this SDK cannot run [testCase] in [version], or null if it can.

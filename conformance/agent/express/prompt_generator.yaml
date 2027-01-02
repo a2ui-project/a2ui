@@ -514,3 +514,14 @@
     catalogs: []
   expect_error:
     category: CatalogError
+
+- name: test_express_snippet_teaches_component_accessibility
+  features: [F-AGT-04, F-AGT-21]
+  description: The Express grammar rules teach the `accessibility=` keyword argument that any component takes, so the model can name a control that shows no text.
+  action: generate_prompt_snippet
+  args:
+    format: express
+    catalogs:
+      - catalog: "test_data/catalogs/simplified_catalog_v1_0.json"
+  expect_contains:
+    - 'Any component also takes an `accessibility={label: "...", description: "..."}` keyword argument'

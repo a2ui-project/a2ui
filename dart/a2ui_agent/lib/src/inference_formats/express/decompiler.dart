@@ -551,6 +551,15 @@ class _Component {
         : (json.containsKey('checks') && !properties.contains('checks'))
         ? 'checks'
         : null;
+    final String? accessibilityKey = _v1 && json.containsKey('@accessibility')
+        ? '@accessibility'
+        : (json.containsKey('accessibility') &&
+              !properties.contains('accessibility'))
+        ? 'accessibility'
+        : null;
+    if (accessibilityKey != null && json[accessibilityKey] is! Map) {
+      throw _noNotation("The accessibility attributes of component '$id'");
+    }
     Map<Object?, Object?>? compExtensions;
     if (metadataKey != null) {
       final Object? rawMeta = json[metadataKey];
@@ -567,7 +576,8 @@ class _Component {
           key == 'component' ||
           key == checksKey ||
           key == catalogIdKey ||
-          key == metadataKey) {
+          key == metadataKey ||
+          key == accessibilityKey) {
         continue;
       }
       if (!properties.contains(key)) {
@@ -603,6 +613,9 @@ class _Component {
     }
     if (catalogId != null) arguments.add('catalogId=${_string(catalogId)}');
     if (varName != id) arguments.add('id=${_string(id)}');
+    if (accessibilityKey != null) {
+      arguments.add('accessibility=${_value(json[accessibilityKey], null)}');
+    }
     if (compExtensions != null) {
       arguments.add('extensions=${_value(compExtensions, null)}');
     }
