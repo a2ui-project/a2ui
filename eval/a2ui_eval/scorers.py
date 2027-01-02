@@ -817,7 +817,7 @@ def _parse_judge_json(
         return None
     if expected_ids:
         seen_ids = {str(item.get("id")) for item in items if item.get("id") is not None}
-        if not expected_ids.issubset(seen_ids):
+        if len(items) != len(expected_ids) or seen_ids != expected_ids:
             return None
     return parsed
 

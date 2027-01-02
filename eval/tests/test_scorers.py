@@ -998,6 +998,28 @@ async def test_stage1_records_invalid_identifier_subbucket() -> None:
     assert score.metadata["stage1_failure_subbucket"] == "invalid_identifier"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra_id", ["target_intent", "unrequested", None])
+async def test_judge_retries_extra_verdicts(extra_id: str | None) -> None:
+    state = _state_with_completion("anything", {STAGE12_PASSED_KEY: True})
+    passed = {"id": "target_intent", "pass": True}
+    extra: dict[str, Any] = {"pass": False}
+    if extra_id is not None:
+        extra["id"] = extra_id
+    model = MagicMock()
+    model.generate = AsyncMock(
+        side_effect=[
+            MagicMock(completion=json.dumps({"criteria": [extra, passed]})),
+            MagicMock(completion=json.dumps({"criteria": [passed]})),
+        ]
+    )
+    with patch("a2ui_eval.scorers.get_model", return_value=model):
+        score = await stage3_rubric_judge(model="mock/judge")(state, Target("ok"))
+
+    assert model.generate.await_count == 2
+    assert score is not None and score.value == 1.0
+
+
 def test_parse_judge_json_checks_expected_ids_and_fences() -> None:
     from a2ui_eval.scorers import _parse_judge_json
 
