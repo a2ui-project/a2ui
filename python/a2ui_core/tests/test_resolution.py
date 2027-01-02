@@ -264,6 +264,23 @@ def test_resolve_dynamic_values():
     assert resolved == {"title": "Welcome", "user_name": "Bob", "score": 100}
 
 
+@pytest.mark.parametrize(("version", "key"), [("0.9", "call"), ("1.0", "@call")])
+def test_format_string_preserves_unicode_in_structured_values(
+    version: str, key: str
+) -> None:
+    surface = SurfaceModel("main", BasicCatalog(version))
+    surface.data_model.set("/trip", {"cities": ["東京", "Zürich"]})
+    context = DataContext(surface)
+
+    text = context.resolve_dynamic_value({
+        key: "formatString",
+        "args": {"value": "${/trip} ${/trip/cities}"},
+    })
+
+    assert text == '{"cities":["東京","Zürich"]} ["東京","Zürich"]'
+    surface.dispose()
+
+
 def test_string_interpolation_format_string():
     from a2ui.core.basic_catalog import BasicCatalog
 
