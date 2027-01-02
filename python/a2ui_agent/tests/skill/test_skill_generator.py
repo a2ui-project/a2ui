@@ -116,6 +116,27 @@ class TestSkillGenerator(unittest.TestCase):
         basic_sk = skill_set["a2ui-basic"]
         self.assertEqual(basic_sk.name, "a2ui-basic")
 
+    def test_generate_skillset_preserves_catalogs_with_the_same_name(self) -> None:
+        catalogs = [
+            Catalog(
+                catalog_id=f"https://example.com/forms/{version}/catalog.json",
+                protocol_version="1.0",
+            )
+            for version in ("v1", "v2")
+        ]
+        generator = SkillGenerator(DirectJsonFormat(catalogs))
+        skills = generator.generate_skillset(core_name="a2ui-forms")
+
+        self.assertEqual(len(skills), 3)
+        self.assertEqual(
+            skills["a2ui-forms"].content, generator.generate_core_skill().content
+        )
+        for index, catalog in enumerate(catalogs, start=2):
+            name = f"a2ui-forms-{index}"
+            skill = skills[f"{name}/SKILL.md"]
+            self.assertEqual(skill.name, name)
+            self.assertIn(catalog.catalog_id, skill.content)
+
     def test_export_to_directory(self):
         """Verifies exporting SkillSet to directory, ensuring stale skill files are wiped while sibling skills are preserved."""
         # 1. Pre-populate directory with a stale file inside a matching skill folder, an unrelated sibling skill, and a root note
