@@ -464,6 +464,26 @@ void main() {
       );
     });
 
+    test('reports an error in a component that kept growing at its index', () {
+      expect(
+        () => stream(
+          [
+            '<a2ui-json>[{"version": "v0.9", "updateComponents": {"surfaceId": '
+                '"s", "components": [{"id": "root", "component": "Text", '
+                '"text": "Hi"}, {"id": "a", "component": "Text", "text": "Hel',
+            'lo", "extra": 1}]}}]</a2ui-json>',
+          ],
+          progressiveKeys: {'text'},
+          onCanvas: true,
+        ),
+        throwsA(
+          isA<A2uiValidationError>()
+              .having((e) => e.path, 'path', '/components/1/extra')
+              .having((e) => e.errors.single.path, 'detail', '/extra'),
+        ),
+      );
+    });
+
     test('holds a component back until it closes when buffering', () {
       expect(
         stream(
@@ -724,6 +744,30 @@ void main() {
       expect(state.getSurface('s')!.componentsModel.keys, ['root']);
     });
 
+    test('passes on an error of a custom state that it cannot correct', () {
+      for (final A2uiValidationError error in [
+        A2uiValidationError('no', path: '/surfaceId'),
+        _CustomError('no', path: '/components/0/text'),
+      ]) {
+        final state = _RejectingState([basic, custom], error)
+          ..apply(parser().compile(create('s')));
+        final DirectJsonResponseStream reader = parser().openStream(
+          state: state,
+        );
+        reader.feed(
+          '<a2ui-json>[{"version": "v0.9", "updateComponents": {"surfaceId": '
+          '"s", "components": [{"id": "root", "component": "Text", '
+          '"text": "Hi"}, ',
+        );
+        expect(
+          () => reader.feed(
+            '{"id": "a", "component": "Text", "text": "A"}]}}]</a2ui-json>',
+          ),
+          throwsA(same(error)),
+        );
+      }
+    });
+
     test('lets one parser read several responses', () {
       final InferenceFormat format = const DirectJsonFormatFactory()
           .createFormat([basic]);
@@ -921,4 +965,24 @@ void main() {
       );
     });
   });
+}
+
+/// A state that throws [error] for an update with a component `a`.
+class _RejectingState extends RendererState {
+  _RejectingState(super.catalogs, this.error);
+
+  final A2uiValidationError error;
+
+  @override
+  List<String> apply(Iterable<AgentToRendererMessage> messages) {
+    for (final UpdateComponentsMessage message
+        in messages.whereType<UpdateComponentsMessage>()) {
+      if (message.components.any((c) => c['id'] == 'a')) throw error;
+    }
+    return super.apply(messages);
+  }
+}
+
+class _CustomError extends A2uiValidationError {
+  _CustomError(super.message, {super.path});
 }
