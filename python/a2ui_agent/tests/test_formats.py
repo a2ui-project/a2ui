@@ -239,6 +239,28 @@ def test_open_stream_raises_not_implemented(test_catalog):
     assert "Streaming is not supported by ElementalParser" in str(exc_info.value)
 
 
+def test_direct_json_round_trips_multiple_decompiled_blocks() -> None:
+    from a2ui.inference_formats import to_message_models
+
+    catalog = BasicCatalog(ProtocolVersion.V1_0)
+    parser = DirectJsonParser([catalog])
+    create = to_message_models([{
+        "version": "1.0",
+        "createSurface": {"surfaceId": "main", "catalogId": catalog.catalog_id},
+    }])
+    delete = to_message_models(
+        [{"version": "1.0", "deleteSurface": {"surfaceId": "main"}}]
+    )
+
+    wrapped = parser.wrap_decompiled_blocks([
+        parser.decompile(create),
+        parser.decompile(delete),
+    ])
+
+    assert [part.a2ui for part in parser.parse_response(wrapped)] == [create, delete]
+    assert parser.wrap_decompiled_blocks([]) == ""
+
+
 def test_decompiler_delegation(test_catalog):
     from a2ui.inference_formats._shared import to_message_models
     from a2ui.processor import CatalogConfig
@@ -286,10 +308,6 @@ def test_decompiler_delegation(test_catalog):
     assert 'root = Text("Hello World")' in decompiled_dsl
 
     # Verify wrap_decompiled_blocks implementation
-    assert (
-        direct_json_fmt.create_parser().wrap_decompiled_blocks(["{}", "{}"])
-        == "<a2ui-json>\n{}\n{}\n</a2ui-json>"
-    )
     assert (
         expr_parser.wrap_decompiled_blocks(["a = 1", "b = 2"])
         == "<a2ui>\na = 1\nb = 2\n</a2ui>"
