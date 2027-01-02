@@ -192,12 +192,16 @@ def _collect_scalar_values(value: Any, out: list[str]) -> None:
 
 
 def _written_paths(prefix: str, value: Any) -> set[str]:
-    """Returns `prefix` plus the path of every nested object key in `value`."""
+    """Returns JSON Pointers for a write and its nested keys and array indices."""
     paths = {prefix} if prefix else set()
+    base = prefix.rstrip("/")
     if isinstance(value, Mapping):
-        base = prefix.rstrip("/")
         for key, child in value.items():
-            paths |= _written_paths(f"{base}/{key}", child)
+            token = str(key).replace("~", "~0").replace("/", "~1")
+            paths.update(_written_paths(f"{base}/{token}", child))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            paths.update(_written_paths(f"{base}/{index}", child))
     return paths
 
 
